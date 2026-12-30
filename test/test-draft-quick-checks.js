@@ -116,7 +116,7 @@ check('that check fails on every way the wiring could turn false green', () => {
     return { ...shipped, [file]: shipped[file].replace(from, to) };
   };
   const types = '[' + G.PR_TYPES.join(', ') + ']';
-  const shard = "    name: standard shard ${{ matrix.shard }}/20\n" + G.IF_NOT_DRAFT;
+  const shard = "    name: standard shard ${{ matrix.shard }}/22\n" + G.IF_NOT_DRAFT;
   const cases = {
     'the summary job skips drafts itself': swap('test.yml',
       '    needs: [standard-shard, savings-consumer-guard]\n    if: ${{ always() }}',
@@ -155,7 +155,7 @@ check('a ready pull request, and a draft with full-tests, start every long job; 
   const ready = started(shipped, pr('synchronize'));
   for (const id of ['standard-shard', 'refresh-isolation-part', 'early1', 'late2', 'phone-layout', 'diff', 'postgres-proofs', 'escaping'])
     assert(ready.includes(id), id);
-  assert.equal(ready.filter(id => id === 'standard-shard').length, 20);
+  assert.equal(ready.filter(id => id === 'standard-shard').length, 22);
   const labelled = started(shipped, pr('synchronize', { draft: true, labels: ['full-tests'] }));
   // The automated pre-review is a review, not a test, and stays off drafts.
   assert.deepEqual(labelled, ready.filter(id => !['review', 'post'].includes(id)));

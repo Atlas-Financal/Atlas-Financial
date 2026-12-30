@@ -76,6 +76,7 @@ const NOT_SUITES = Object.freeze({
   'test-savings-consumer-contract.js': 'Savings consumer contract cases module (pinned guard machinery), executed only through test-savings-consumer-contract-part-<n>.js',
   'test-close-waits-for-known-purchase.js': 'long case list, executed only through test-close-waits-for-known-purchase-part-<n>.js (test/lib/case-share.js)',
   'test-late-purchase-finished-period.js': 'long case list, executed only through test-late-purchase-finished-period-part-<n>.js (test/lib/case-share.js)',
+  'test-settlement-evidence-confirmation.js': 'long case list, executed only through test-settlement-evidence-confirmation-part-<n>.js (test/lib/case-share.js)',
   'test-second-pay-late-or-in-parts.js': 'long case list, executed only through test-second-pay-late-or-in-parts-part-<n>.js (test/lib/case-share.js)',
   'test-one-payment-one-job.js': 'long case list, executed only through test-one-payment-one-job-part-<n>.js (test/lib/case-share.js)',
   'refresh-concurrent-edit-preload.js': 'preload helper required by the b81 refresh/opening and payday-persist suites (#885), not a standalone suite',
@@ -209,11 +210,12 @@ function selectionFromArgs(args) {
 // manifest order. SHARD_SECONDS holds measured durations in seconds, used only
 // to balance the shards and to start the long suites first; an unlisted suite
 // counts as DEFAULT_SHARD_SECONDS. All were timed on December 30, 2026, four at
-// a time as a shard runs them; those of 6 seconds and more are listed. A stale
+// a time as a shard runs them; those of 6 seconds and more are listed, the
+// figures and confirmation parts as long as a hosted machine takes. A stale
 // hint can only make one shard slower, never drop or repeat a suite
 // (test-ci-split.js proves the partition), but stale hints add up: before this
 // list the longest shard took twice as long as the shortest.
-const SHARD_COUNT = 20;
+const SHARD_COUNT = 22;
 // The most shards a split may have, and the one <index>/<count> spelling (no leading zero); scripts/ci-test.js
 // checks ATLAS_CI_SHARD against the same pattern.
 const MAX_SHARDS = 24;
@@ -222,16 +224,21 @@ const SHARD_ARG = /^([1-9]|1[0-9]|2[0-4])\/([1-9]|1[0-9]|2[0-4])$/;
 const SHARD_LANES = 4;
 const DEFAULT_SHARD_SECONDS = 2;
 const SHARD_SECONDS = Object.freeze({
+  'test-figures-coverage-part-4.js': 160,
+  'test-figures-coverage-part-3.js': 144,
+  'test-figures-coverage-part-7.js': 140,
+  'test-figures-coverage-part-6.js': 130,
+  'test-figures-coverage-part-2.js': 129,
   'test-late-purchase-new-server.js': 129,
   'test-close-waits-for-known-purchase-part-1.js': 127,
   'test-close-waits-for-known-purchase-part-2.js': 127,
-  'test-settlement-evidence-confirmation.js': 123,
-  'test-figures-coverage-part-2.js': 112,
-  'test-figures-coverage-part-1.js': 110,
-  'test-figures-coverage-part-4.js': 107,
+  'test-figures-coverage-part-1.js': 126,
+  'test-figures-coverage-part-5.js': 120,
   'test-late-purchase-finished-period-part-1.js': 102,
   'test-late-purchase-finished-period-part-2.js': 102,
   'test-late-purchase-finished-period-part-3.js': 102,
+  'test-settlement-evidence-confirmation-part-1.js': 100,
+  'test-settlement-evidence-confirmation-part-2.js': 100,
   'test-forecast-shadow.js': 98,
   'test-privacy-guard.js': 94,
   'test-second-pay-late-or-in-parts-part-1.js': 88,
@@ -244,7 +251,6 @@ const SHARD_SECONDS = Object.freeze({
   'test-one-payment-one-job-part-1.js': 76,
   'test-one-payment-one-job-part-2.js': 76,
   'test-production-live-overlay.js': 74,
-  'test-figures-coverage-part-3.js': 70,
   'test-unnamed-card-payment-once.js': 70,
   'test-filed-card-payment-minimum.js': 68,
   'test-finished-period-bills-short.js': 65,
@@ -656,11 +662,12 @@ const LOW_PRIORITY = Object.freeze([
   'test-figures-coverage-part-1.js', 'test-figures-coverage-part-2.js',
   'test-figures-coverage-part-3.js', 'test-figures-coverage-part-4.js',
   'test-figures-coverage-part-5.js', 'test-figures-coverage-part-6.js',
+  'test-figures-coverage-part-7.js',
   'test-savings-consumer-contract-part-1.js', 'test-savings-consumer-contract-part-2.js',
   'test-savings-consumer-contract-part-3.js', 'test-savings-consumer-contract-part-4.js',
   'test-savings-consumer-contract-part-5.js',
   'test-figures-snapshot-credit-planning.js',
-  'test-live-plan.js', 'test-settlement-evidence-confirmation.js',
+  'test-live-plan.js', 'test-settlement-evidence-confirmation-part-1.js', 'test-settlement-evidence-confirmation-part-2.js',
 ]);
 // Suites that rewrite shared checkout state (found by tracing every suite's
 // file writes): they run alone, before the pool starts, never beside another suite.

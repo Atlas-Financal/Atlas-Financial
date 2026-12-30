@@ -3,7 +3,7 @@
  * case exactly once, and a split that would drop a case cannot turn green.
  * `node test/test-suite-parts.js`
  *
- * Failure this guards: the G1 figures-coverage cases now run as six part
+ * Failure this guards: the G1 figures-coverage cases now run as seven part
  * files, and the Savings consumer contract cases as five, so the standard
  * shards can run them at once. If a case were assigned
  * to no part, to two parts, or a part file were left out of the manifest, a
@@ -17,7 +17,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
-const { suites } = require('./test');
+const { suites, SHARD_SECONDS } = require('./test');
 
 const HELPER = path.join(__dirname, 'lib/suite-parts.js');
 let checks = 0;
@@ -124,6 +124,7 @@ check('the real figures-coverage split: every case in one part, every part file 
     const file = `test-figures-coverage-part-${part}.js`;
     assert.ok(manifest.includes(file), `${file} is in the npm test manifest`);
     assert.ok(Object.values(assignment).includes(part), `part ${part} has a case`);
+    assert.ok(SHARD_SECONDS[file] > 20, `${file} has its seconds in SHARD_SECONDS (test/test.js)`);
     assert.strictEqual(fs.readFileSync(path.join(__dirname, file), 'utf8'), [
       `'use strict';`,
       `// Part ${part} of the G1 figures-check coverage cases (test/lib/figures-coverage-cases.js).`,
@@ -167,7 +168,10 @@ check('the real Savings consumer contract split: every case in one part, every p
 
 // The suites that go through their own list of cases (test/lib/case-share.js): the split is computed there, and proved here on the real lists.
 const SHARE = path.join(__dirname, 'lib/case-share.js');
-const SHARED = { 'close-waits-for-known-purchase': 2, 'late-purchase-finished-period': 3, 'one-payment-one-job': 2, 'second-pay-late-or-in-parts': 2 };
+const SHARED = { 'close-waits-for-known-purchase': 2, 'late-purchase-finished-period': 3, 'one-payment-one-job': 2, 'second-pay-late-or-in-parts': 2,
+  'settlement-evidence-confirmation': 2 };
+// They were divided because they are long: without its seconds a part starts last and its shard ends late.
+const timed = file => assert.ok(SHARD_SECONDS[file] > 20, `${file} has its seconds in SHARD_SECONDS (test/test.js)`);
 check('case share: the parts run every case once, a new case joins one part, and what could lose a case is red', () => {
   const cases = n => JSON.stringify(Array.from({ length: n }, (_, i) => ['case ' + i]));
   const share = (part, parts, n, before = '') => run(`const s = require(${JSON.stringify(SHARE)}); ${part ? `s.select(${JSON.stringify(part)}, ${parts});` : ''} ${before}
@@ -187,12 +191,26 @@ check('case share: the parts run every case once, a new case joins one part, and
     assert.match(r.err, why);
   }
 });
+check('case share for a node:test suite: every test(...) is a case, its options and helpers stay, and what could lose a case is red', () => {
+  const suite = (part, n) => run(`const s = require(${JSON.stringify(SHARE)}); s.select(${JSON.stringify(part)}, 2); const test = s.nodeTest(require('node:test'));
+    if (typeof test.mock !== 'object') throw new Error('helpers are gone');
+    for (let i = 0; i < ${n}; i++) test('case ' + i, { timeout: 5000 }, () => { require('node:fs').writeSync(2, 'ran ' + i + ';'); });`);
+  const ran = [1, 2].map(part => { const r = suite(part, 5); assert.strictEqual(r.status, 0, r.err); return r.err.match(/ran \d/g); });
+  assert.deepStrictEqual(ran, [['ran 0', 'ran 2', 'ran 4'], ['ran 1', 'ran 3']]);
+  const listed = suite('list', 5);
+  assert.strictEqual(listed.err, '', 'listing runs nothing');
+  assert.strictEqual(JSON.parse(listed.out).all.length, 5);
+  const none = suite(2, 1);
+  assert.strictEqual(none.status, 1);
+  assert.match(none.err, /a part would have no case/);
+});
 for (const [name, parts] of Object.entries(SHARED)) check(`the real ${name} split: every case in one part, every part file registered, the cases file runs only through them`, () => {
   const manifest = suites.map(([, file]) => file);
   const partFiles = fs.readdirSync(__dirname).filter(file => file.startsWith(`test-${name}-part-`)).sort();
   assert.deepStrictEqual(partFiles, Array.from({ length: parts }, (_, i) => `test-${name}-part-${i + 1}.js`));
   for (const [i, file] of partFiles.entries()) {
     assert.ok(manifest.includes(file), `${file} is in the npm test manifest`);
+    timed(file);
     assert.strictEqual(fs.readFileSync(path.join(__dirname, file), 'utf8'), [
       `'use strict';`,
       `// Part ${i + 1} of ${parts} of test/test-${name}.js (test/lib/case-share.js).`,

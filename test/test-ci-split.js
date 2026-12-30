@@ -403,12 +403,12 @@ check('workflow contract rejects omissions, skips, shallow history, changed refs
     ['run: bash scripts/ci-test.sh install-test', 'run: npm ci'],
     // Sharding: a dropped shard, fail-fast, a wrong count, an unsharded or
     // skippable aggregator, or a second matrix must all be rejected.
-    ['shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]', 'shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]'],
-    ['shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]', 'shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21]'],
+    ['shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22]', 'shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21]'],
+    ['shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22]', 'shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]'],
     ['fail-fast: false', 'fail-fast: true'],
-    ['ATLAS_CI_SHARD: ${{ matrix.shard }}/20', 'ATLAS_CI_SHARD: ${{ matrix.shard }}/19'],
-    ['ATLAS_CI_SHARD: ${{ matrix.shard }}/20', 'ATLAS_CI_SHARD: 1/20'],
-    ['        env:\n          ATLAS_CI_SHARD: ${{ matrix.shard }}/20\n', ''],
+    ['ATLAS_CI_SHARD: ${{ matrix.shard }}/22', 'ATLAS_CI_SHARD: ${{ matrix.shard }}/21'],
+    ['ATLAS_CI_SHARD: ${{ matrix.shard }}/22', 'ATLAS_CI_SHARD: 1/22'],
+    ['        env:\n          ATLAS_CI_SHARD: ${{ matrix.shard }}/22\n', ''],
     ['    needs: [standard-shard, savings-consumer-guard]\n    if: ${{ always() }}', '    needs: [standard-shard, savings-consumer-guard]\n    if: ${{ success() }}'],
     ['    needs: [standard-shard, savings-consumer-guard]\n', ''],
     ['    name: standard\n', '    name: standard aggregate\n'],

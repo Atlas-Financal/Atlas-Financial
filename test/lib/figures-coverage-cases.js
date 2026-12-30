@@ -20,9 +20,9 @@
  * Every input in this file is invented or is the committed household dated
  * opening, which never leaves this process except as counts. No git writes.
  */
-// Balanced by measured time (December 30, 2026: 70 to 130 seconds a part). Every part builds BASE once (~15 seconds), and cases that
+// Balanced by measured time (December 30, 2026: 70 to 110 seconds a part). Every part builds BASE once (~15 seconds), and cases that
 // read the same perturbed snapshots share a part.
-const PART_COUNT = 6;
+const PART_COUNT = 7;
 const PARTS = Object.freeze({
   'the itemized Savings checks are mirrored exactly by the privileged posting step': 4,
   'the fixed vocabulary is mirrored exactly by the privileged posting step': 6,
@@ -38,15 +38,16 @@ const PARTS = Object.freeze({
   'pristine: head against head reads unchanged with every declared class observed, and posts green': 6,
   'E19, E27 and E28 read changed on this check and move 0 keys on the pre-G1 snapshot': 1,
   'a defect in Forecast.utilisation moves a compared Revolving key, per facility and in the totals': 1,
-  'a declared class going dark reads INCOMPLETE, never unchanged, even when values also changed': 2,
-  'the coverage manifest is reconciled: missing, renamed, malformed, forged or orphaned entries cannot turn green': 5,
+  'a declared class going dark reads INCOMPLETE, never unchanged, even when values also changed': 7,
+  'the coverage manifest is reconciled: missing, renamed, malformed or forged entries cannot turn green': 5,
+  'the coverage manifest is reconciled: orphaned entries, a schema or digest that is off, or no manifest at all cannot turn green': 7,
   'input accounting keeps added, edited and removed inputs apart from like-for-like comparisons': 3,
-  'the posting step posts nothing it did not compute: smuggled, forged and stale bodies are refused': 1,
+  'the posting step posts nothing it did not compute: smuggled, forged and stale bodies are refused': 3,
   'the public body carries counts and fixed vocabulary only': 6,
   'independence: a decoy data.json leaves every invented-input key byte-identical': 3,
   'legitimate zero is observed money; explicit null and missing are not; transitions read as changes': 6,
   'deterministic across runs and time zones, and the CLI emits exactly the check snapshot': 6,
-  'the private detail separates household, invented and metadata rows and formats counters as counts': 2,
+  'the private detail separates household, invented and metadata rows and formats counters as counts': 7,
 });
 const test = require('./suite-parts').testFor('figures-coverage', PART_COUNT, PARTS);
 const assert = require('node:assert/strict');
@@ -819,20 +820,8 @@ test('a declared class going dark reads INCOMPLETE, never unchanged, even when v
   assert.deepEqual(coverageOf(PERTURBED('E19'), 'budget-period-bad-trust'), [0, 0]);
 });
 
-test('the coverage manifest is reconciled: missing, renamed, malformed, forged or orphaned entries cannot turn green', async () => {
-  const id = 'savings-close-stock';
-  const variants = {
-    missing: map => { delete map['coverage.' + id + '.invented']; },
-    renamed: map => { map['coverage.savings-close-stocks.invented'] = map['coverage.' + id + '.invented'];
-      delete map['coverage.' + id + '.invented']; },
-    malformed: map => { map['coverage.' + id + '.household'] = '1'; },
-    forged: map => { map['coverage.plan-opening-gap.household'] = 1; },
-    beyond: map => { map['coverage.' + id + '.invented'] = inputs.length + 1; },
-    orphan: map => { map['fixture.unlisted.plan.weeklyCap'] = 1; },
-    extraCheck: map => { map['check.note'] = 'x'; },
-    schema: map => { delete map['check.schema']; },
-    badDigest: map => { map['fixture.' + inputs[0].id + '.input.sha256'] = 'not-a-digest'; },
-  };
+// Each variant builds and posts whole summaries (~12 seconds), so two cases share them.
+async function manifestRefuses(variants) {
   for (const [name, mutate] of Object.entries(variants)) {
     const head = json(BASE());
     mutate(head);
@@ -845,6 +834,25 @@ test('the coverage manifest is reconciled: missing, renamed, malformed, forged o
     assert.equal(result.posted.length, 1, name + ': the posting step computes the same INCOMPLETE body');
     assert.equal(result.annotations.length, 1, name);
   }
+}
+test('the coverage manifest is reconciled: missing, renamed, malformed or forged entries cannot turn green', async () => {
+  const id = 'savings-close-stock';
+  await manifestRefuses({
+    missing: map => { delete map['coverage.' + id + '.invented']; },
+    renamed: map => { map['coverage.savings-close-stocks.invented'] = map['coverage.' + id + '.invented'];
+      delete map['coverage.' + id + '.invented']; },
+    malformed: map => { map['coverage.' + id + '.household'] = '1'; },
+    forged: map => { map['coverage.plan-opening-gap.household'] = 1; },
+    beyond: map => { map['coverage.' + id + '.invented'] = inputs.length + 1; },
+  });
+});
+test('the coverage manifest is reconciled: orphaned entries, a schema or digest that is off, or no manifest at all cannot turn green', async () => {
+  await manifestRefuses({
+    orphan: map => { map['fixture.unlisted.plan.weeklyCap'] = 1; },
+    extraCheck: map => { map['check.note'] = 'x'; },
+    schema: map => { delete map['check.schema']; },
+    badDigest: map => { map['fixture.' + inputs[0].id + '.input.sha256'] = 'not-a-digest'; },
+  });
   // A pre-G1 snapshot as the head has no manifest at all.
   const legacy = Object.fromEntries(Object.entries(BASE()).filter(([k]) => !/^(check|coverage|fixture)\./.test(k)));
   assert.equal(line(summary(legacy, legacy), 'Coverage:'), 'Coverage: INCOMPLETE.');

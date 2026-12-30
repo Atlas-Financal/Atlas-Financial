@@ -1,8 +1,9 @@
 'use strict';
 /* Run one long suite that goes through its own list of cases as several part files, so the standard shards can run them at the same time on
- * different machines. (A node:test suite uses suite-parts.js.)
+ * different machines. (A node:test suite with a few long cases is better assigned by hand: suite-parts.js.)
  *
- * A part file selects its part and loads the suite; the suite asks `share` for the cases to run. Case number i belongs to part i modulo the
+ * A part file selects its part and loads the suite; the suite asks `share` for the cases to run, or wraps
+ * its `test` function in `nodeTest`. Case number i belongs to part i modulo the
  * number of parts, so the split is computed: a case added tomorrow is in exactly one part without an edit here. Loaded by itself the suite
  * runs every case, as before.
  *
@@ -32,9 +33,30 @@ function share(cases, nameOf = row => row[0]) {
   if (cases.length < parts) throw new Error('a part would have no case');
   asked = true;
   if (part !== 'list') return cases.filter(mine(part, parts));
-  const names = cases.map((row, i) => `${i + 1}. ${nameOf(row)}`);
-  fs.writeSync(1, JSON.stringify({ all: names, parts: Array.from({ length: parts }, (_, i) => names.filter(mine(i + 1, parts))) }));
+  list(cases.map(nameOf), parts);
   return process.exit(0);
 }
+function list(cases, parts) {
+  const names = cases.map((name, i) => `${i + 1}. ${name}`);
+  fs.writeSync(1, JSON.stringify({ all: names, parts: Array.from({ length: parts }, (_, i) => names.filter(mine(i + 1, parts))) }));
+}
 
-module.exports = { select, share };
+// The same for a node:test suite: every test(...) it registers is a case.
+function nodeTest(test) {
+  if (!selected) return test;
+  if (asked) throw new Error('the cases were handed over twice');
+  asked = true;
+  const { part, parts } = selected, names = [];
+  process.on('exit', () => {
+    if (part === 'list') list(names, parts);
+    if (names.length >= parts) return;
+    process.exitCode = 1;
+    fs.writeSync(2, 'a part would have no case\n');
+  });
+  return new Proxy(test, { apply(run, self, args) {
+    names.push(String(args[0]));
+    return part !== 'list' && mine(part, parts)(null, names.length - 1) ? Reflect.apply(run, self, args) : undefined;
+  } });
+}
+
+module.exports = { select, share, nodeTest };
