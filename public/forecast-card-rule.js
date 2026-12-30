@@ -76,7 +76,7 @@
         left -= rest;
         if (!pay.savings) { const before = line.beyond; line.off += rest; if (meets.some(row => row.due <= period.end)) line.dueHere += rest; else line.beyond += rest; take('goal'); if (!pay.weekly || ask.weeklyBeyondComesOff) { line.off += left; line.beyond += left; } if (line.beyond > before) line.beyondCount += 1; }
         // What the issuer had already counted when it read the minimum settles nothing of it.
-        let sent = pay.cents;
+        let sent = pay.cents - (goalPart.get(pay) || 0); // what repaid a present pays no minimum as well
         for (const group of groups(meets.filter(row => !(row.read && pay.date <= row.read)))) {
           const most = Math.max(0, ...group.map(row => row.left));
           for (const row of group) row.left = Math.max(0, row.left - sent);
@@ -183,19 +183,25 @@
       const counted = new Map((budget?.items || []).flatMap(item => item.recon || []).filter(row => isCard(row.account)).map(row => [row.id, row]));
       const movement = cardPeriodMovements(plan, debts, asOf, { start: cycle.start, end: cycle.end }, { currentPeriodActuals: opts.currentPeriodActuals,
         cardPeriodBalanceEvidence: opts.cardPeriodBalanceEvidence || null, liveOverlay: opts.cardLiveOverlay || null });
-      const charges = (chargedAt.get(cycle.start) || []).filter(row => row.cents > 0), uncounted = [], goals = [], returns = [], unclear = new Map();
+      const charges = (chargedAt.get(cycle.start) || []).filter(row => row.cents > 0), uncounted = [], goals = [], returns = [], unclear = new Map(), doubled = new Set();
+      // A pending purchase that a posted one may be the settlement of is spending, but no sure debt: it stands on no list.
+      const shop = tx => String(tx?.displayedPayee || tx?.originalMerchant || '').trim().toLowerCase();
+      for (const card of movement?.cards || []) for (const row of ended ? [] : card.pending || []) {
+        const tx = byId.get(row.id);
+        if (row.amount > 0 && counted.has(row.id) && (CardPeriodMovement.lookalikeRow(row) || shop(tx) && txs.some(other => other.pending === false && other.amount > 0 && accountOf(other) === accountOf(tx)
+          && shop(other) === shop(tx) && other.date >= tx.date && other.date <= addDays(tx.date, 3)))) doubled.add(row.id);
+      }
       // What the ledger calls a transfer, a refund or income while the card shows a charge: nobody can say, so it comes off beside the Budget, also where
       // the Budget listed it.
       for (const card of movement?.cards || []) for (const row of [...(card.posted || []), ...(ended ? [] : card.pending || [])]) {
         if (row.kind === 'movement-unconfirmed' && !row.chargeCategoryUnconfirmed && counted.has(row.id) && counted.get(row.id).amount > 0 && bought(row, byId.get(row.id))) counted.delete(row.id);
       }
       for (const row of counted.values()) {
+        if (doubled.has(row.id)) continue;
         if (row.amount > 0) charges.push({ card: String(row.account), cents: cents(row.amount) });
         else returns.push({ card: String(row.account), cents: -cents(row.amount) });
       }
       for (const card of movement?.cards || []) for (const row of [...(card.posted || []), ...(ended ? [] : card.pending || [])]) {
-        // A pending purchase that looks like a posted one may be the same: it is spending, but no sure cover for the minimum.
-        if (CardPeriodMovement.lookalikeRow(row) && row.amount > 0) unclear.set(card.id, (unclear.get(card.id) || 0) + cents(row.amount));
         if (counted.has(row.id) || billTx.has(row.id)) continue;
         if (CardPeriodMovement.unclearCredit(row)) unclear.set(card.id, (unclear.get(card.id) || 0) - cents(row.amount));
         const tx = byId.get(row.id), goal = isGoal(tx);
