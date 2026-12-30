@@ -2174,6 +2174,17 @@ function finishPacket(packet, { now, version, sourceCheck, retainedRefresh }) {
   return packet;
 }
 
+// An earlier finished packet as the answer of now: no figure in it moves and its own time stays. It is no longer called live, and the check
+// of now is the one that was not begun.
+function datePacket(packet, attempt) {
+  const { metadata } = packet, { freshness, effectiveAsOf, generatedAt } = metadata, before = freshness.retainedRefresh;
+  freshness.confidence = 'dated-opening';
+  freshness.retainedRefresh = retainedRefreshMetadata({ schema: 'atlas-latest-complete-refresh/v1',
+    observedAt: metadata.sourceCheck.evidenceCheckedAt || generatedAt, asOf: effectiveAsOf, ...before, attempt });
+  metadata.sourceCheck = projectSourceCheck({ check: { ...attempt, retained: true }, attemptedAt: attempt.attemptedAt });
+  return packet;
+}
+
 function tokenConfigured(env) {
   const token = env && env.ATLAS_ASSISTANT_TOKEN;
   return typeof token === 'string' && token.length >= TOKEN_MIN_LENGTH;
@@ -2192,6 +2203,7 @@ module.exports = {
   DECISION_POSTURE_FIELDS,
   buildPacket,
   finishPacket,
+  datePacket,
   parseOpenQuestions,
   unresolvedQuestions,
   versionIdentifier,
