@@ -367,7 +367,7 @@ if (!isMainThread) {
   const active = new Set();
   const jobs = new Map();
   let generation = 0n, observationEpoch = 0n, activeWrites = 0;
-  let lastDisplayIdentity = null;
+  let lastDisplayIdentity = null, lastDisplayAdmitted = null;
   // Set when any live provider attempt fails (forced or automatic): the
   // retained observation stays in its slot, but replay is held until a later
   // qualified publish, so the failure is not hidden behind the earlier
@@ -911,6 +911,7 @@ if (!isMainThread) {
   function finishJob(job, error, data) {
     if (job.settled) return;
     job.settled = true;
+    if (lastDisplayIdentity === job.lastDisplayProof) lastDisplayIdentity = null;
     job.finished = performance.now();
     job.outcome = error ? error.code : 'completed';
     clearTimeout(job.timer);
@@ -1015,7 +1016,12 @@ if (!isMainThread) {
               } catch (_) { return false; }
             };
             try {
-              if (current()) lastDisplayIdentity = { account: result.accountId, context: displayKey(canonical, env), plan: planFingerprint(canonical), current };
+              if (env.ATLAS_LAST_DISPLAY_CACHE === 'on' && current()) {
+                const identity = displayIdentityDigest();
+                if (identity) job.lastDisplayProof = lastDisplayIdentity = {
+                  account: result.accountId, context: displayKey(canonical, env), plan: planFingerprint(canonical), identity, current,
+                };
+              }
               retainedPictures.attestRestore(displayKey(canonical, env), result.accountId, current); }
             catch (_) { /* No proof for a context that cannot be read. */ }
           }
@@ -1168,6 +1174,15 @@ if (!isMainThread) {
                 context: metadata.billContext, householdAccountId: accountId,
               } : undefined, result.cardActivity, result.savingsDisplay, prepared);
               published = true;
+              if (env.ATLAS_LAST_DISPLAY_CACHE === 'on') {
+                // Bind a delivered answer to the same identity attestation
+                // as its worker. A later /me or changed mapping cannot
+                // retrospectively authorize an older admitted document.
+                const proof = job.lastDisplayProof;
+                lastDisplayAdmitted = completeDisplay && !displayHolds.length && proof?.current()
+                  && proof.account === accountId && proof.identity === displayIdentityDigest()
+                  ? { account: proof.account, context: proof.context, plan: proof.plan, identity: proof.identity, at: result.check.checkedAt } : null;
+              }
             } catch (_) { /* Live path only. */ }
           }
           if (published) {
@@ -1685,12 +1700,28 @@ if (!isMainThread) {
   // acquisition never starts a provider (live) job, never joins one,
   // and is never returned to a serve caller. Each call reacquires; no
   // acquisition is retained after its waiters settle.
-  // Display-only binding; never asks the provider, saves, or restores a source observation.
-  function lastDisplayBinding(canonical, env, { build, at } = {}) {
+  // A deployment can change inode and build SHA without changing the
+  // evidence rules. Bind the optional display to the rules' meaning, not
+  // either artifact identifier. Array order is significant; object key
+  // order and whitespace are not. Never return or log the rules themselves.
+  function displayIdentityDigest() {
     try {
-      if (activeWrites || !Credentials.envToken(env) || require('./live-plan').overlayModeFromEnv(env) !== 'live'
-        || typeof build !== 'string' || !/^[0-9a-f]{40}$/i.test(build)) return null;
-      const context = displayKey(canonical, env), plan = planFingerprint(canonical);
+      const raw = fs.readFileSync(Observer.DEFAULT_IDENTITY, 'utf8');
+      if (Buffer.byteLength(raw) > 1024 * 1024) return null;
+      const parsed = JSON.parse(raw);
+      if (!parsed || !Array.isArray(parsed.rules) || !Array.isArray(parsed.billPaymentPayees)) return null;
+      const stable = value => Array.isArray(value) ? value.map(stable)
+        : value && typeof value === 'object' ? Object.fromEntries(Object.keys(value).sort().map(key => [key, stable(value[key])])) : value;
+      return crypto.createHash('sha256').update(JSON.stringify(stable(parsed))).digest('hex');
+    } catch (_) { return null; }
+  }
+  // Display-only binding; never asks the provider, saves, or restores a source observation.
+  function lastDisplayBinding(canonical, env, { at } = {}) {
+    try {
+      if (env.ATLAS_LAST_DISPLAY_CACHE !== 'on' || activeWrites || !Credentials.envToken(env)
+        || require('./live-plan').overlayModeFromEnv(env) !== 'live') return null;
+      const context = displayKey(canonical, env), plan = planFingerprint(canonical), identity = displayIdentityDigest();
+      if (!identity) return null;
       const period = Forecast.spendingCycle(canonical.plan, financialDay());
       if (!period || !period.start || !period.end) return null;
       let who;
@@ -1700,17 +1731,18 @@ if (!isMainThread) {
           || clear.planFingerprint !== plan || clear.data?.liveOverlay?.fetchedAt !== at
           || ObservationMemory.displayWithheld(clear.data) || clear.data?.liveOverlay?.retainedRefresh
           || clear.data?.liveOverlay?.scopedCardRefresh) return null;
+        const proof = lastDisplayAdmitted;
+        if (!proof || proof.at !== at || proof.account !== clear.householdAccountId || proof.plan !== plan
+          || proof.identity !== identity || !isDeepStrictEqual(proof.context, context)) return null;
         who = clear.householdAccountId;
       } else {
         const proof = lastDisplayIdentity;
-        if (!proof?.current() || proof.plan !== plan || !isDeepStrictEqual(proof.context, context)) return null;
+        if (!proof?.current() || proof.plan !== plan || proof.identity !== identity || !isDeepStrictEqual(proof.context, context)) return null;
         who = proof.account;
       }
       if (typeof who !== 'string' || !who) return null;
-      const metadata = { readable: true }, identity = fileRevision(Observer.DEFAULT_IDENTITY, metadata);
-      if (!metadata.readable) return null;
       const hash = value => crypto.createHash('sha256').update(JSON.stringify(contextValue(value))).digest('hex');
-      return { household: hash(['last-page/v1', who]), fingerprint: hash([build, plan, context, identity]),
+      return { household: hash(['last-page/v1', who]), fingerprint: hash(['last-page-binding/v2', plan, context, identity]),
         start: period.start, end: period.end };
     } catch (_) { return null; }
   }

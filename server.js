@@ -678,7 +678,7 @@ app.get('/data.json', async (req, res) => {
         && !page.liveOverlay?.retainedRefresh && !page.liveOverlay?.scopedCardRefresh
         && page.periodHistoryStatus?.status !== 'unavailable'
         ? ServerLiveRefresh.lastDisplayBinding(loadCanonicalData(),environment,
-          {build:runningBuildSha,at:page.liveOverlay?.fetchedAt}) : null;
+          {at:page.liveOverlay?.fetchedAt}) : null;
       if (lastDisplayEnabled && browserPage && !refreshing && !displayWitness && page.liveOverlay?.applied === true
         && !page.liveOverlay.retainedRefresh) res.once('finish', lastDisplay.retireDisplay);
       const text = browserPage ? pageAnswer.body(page, { start: !refreshing, displayBinding: binding,
@@ -743,7 +743,7 @@ app.get('/last-display.json', (req,res) => {
   res.set('Cache-Control','no-store');
   if (!lastDisplayEnabled || !sessionActor(req)) return res.status(204).end();
   try {
-    const binding = ServerLiveRefresh.lastDisplayBinding(loadCanonicalData(),environment,{build:runningBuildSha});
+    const binding = ServerLiveRefresh.lastDisplayBinding(loadCanonicalData(),environment);
     const display = binding && lastDisplay.read(binding);
     if (display) return res.json(display);
   } catch (_) { /* fail closed, optional display only */ }
