@@ -1110,10 +1110,11 @@ async function liveParallelReads(tasks, outerSignal) {
 
 // #2622: a move the bank itself makes between two of the household's accounts carries no TFR reference. It names the other account by
 // number on each side ("PTS TO: ...8391" out of the account ending 5274, "PTS FRM: ...5274" into the one ending 8391). A pair needs all
-// of it: the bank's own text on both sides ends in the other account's last digits, with the direction before it, on one day, for exactly
-// opposite amounts, both posted, and no second row fits either side. An equal amount alone never ties anything.
+// of it: the bank's own two texts and no other, whole, each ending in the other account's last digits, on one day, for exactly opposite
+// amounts, both posted, and no second row fits either side. Other words with the same endings can be two payments of their own.
+// Known limit: the ledger knows only the last digits, so two outside accounts with the endings of both of ours would pass.
 // Returns transaction id -> the id of its other side, for both rows. Whose accounts they are is asked where the pair is used.
-const BANK_MOVE_TEXT_RE = /^(?!.*\bE-?\s?(?:TFR|TRANSFER))(?:.*[^A-Z])?(TO|FR|FRM|FROM)\b[\s:.#*-]*([\dX*][\dX*\s-]*)$/i;
+const BANK_MOVE_TEXT_RE = /^PTS (TO|FRM):\s*(\d+)$/i;
 function bankNamedMoves(accounts, transactions) {
   const endings = new Map(), moves = new Map(), legs = [];
   for (const account of accounts || []) {
@@ -1123,7 +1124,7 @@ function bankNamedMoves(accounts, transactions) {
   for (const raw of transactions || []) {
     const text = typeof raw?.original_name === 'string' && BANK_MOVE_TEXT_RE.exec(raw.original_name.trim());
     if (!text || raw.id == null || raw.is_pending !== false || raw.is_group_parent === true || raw.is_group === true || raw.group_parent_id != null) continue;
-    const number = text[2].replace(/[\s-]/g, ''), named = [...endings].filter(([, ending]) => number.endsWith(ending));
+    const named = [...endings].filter(([, ending]) => text[2].endsWith(ending));
     const cents = Math.round(lunchMoneyDebitAmount(raw.amount) * 100), from = raw.plaid_account_id ?? raw.manual_account_id;
     if (named.length !== 1 || from == null || !cents || (text[1].toUpperCase() === 'TO') !== cents > 0) continue;
     legs.push({ id: String(raw.id), account: String(from), other: named[0][0], date: raw.date, cents, currency: raw.currency });
