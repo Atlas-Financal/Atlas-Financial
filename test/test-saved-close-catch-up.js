@@ -20,7 +20,8 @@ const SPEND = [['2026-10-12', 50], ['2026-10-25', 80]];
 const good = (day, more = {}) => household({ day, spend: SPEND, ...more });
 const noPayA = (day, more = {}) => good(day, { pay: PAYDAYS.filter(d => d !== A), ...more }); // A's pay is not in this reading: A is incomplete
 const state = (book, start) => book.closes(start).map(r => [r.content.closingState, r.content.publication.closeStackSurplus?.amount ?? null]);
-const reseal = candidate => { const { schema, capturedAt, content } = candidate; return { schema, capturedAt, content, captureId: History.contract.digest({ schema, capturedAt, content }) }; };
+// A copy has no receipt for its engine commit, so it gets one no invented id is a piece of.
+const reseal = candidate => { const { schema, capturedAt, content } = structuredClone(candidate); content.engine.commit = 'f'.repeat(40); return { schema, capturedAt, content, captureId: History.contract.digest({ schema, capturedAt, content }) }; };
 const closeOf = (input, start) => { const { payload, ...rest } = structuredClone(input); return History.capture({ ...rest, payload, kind: 'closing', periodStart: start }, { now: clockOf(input) }); };
 const LONG_AFTER = '2027-02-10', FOR_IT = { pay: Array.from({ length: 10 }, (_, i) => Forecast.addDays(A, 14 * i)) }; // period A is no longer rebuilt
 // Waits for the thing itself. A busy machine may take long; after half a minute the checks that follow fail.
