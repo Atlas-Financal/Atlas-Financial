@@ -1,6 +1,6 @@
 'use strict';
 /* Forecast's published funding contribution, schedule and trust on invented
- * inputs, and the source guards on the payday instruction block in the Stack start-up file.
+ * inputs, and the source guards on the Stack start-up file.
  */
 const assert = require('assert/strict');
 const fs = require('fs');
@@ -93,30 +93,23 @@ check('A4: estimated income keeps the funding path estimated for a confirmed cos
   assert.equal(schedule.costs.find(c => c.id === 'proptax').confidence, 'confirmed', 'the cost itself is confirmed');
 });
 
-// Source guards: the page must not rank, score, sort, or compute.
-// The block lives in the Stack start-up file now (public/stack-boot.js, moved from the deleted classic page's script).
-const planSource = sourceText(fs.readFileSync(path.join(__dirname, '../public/stack-boot.js'), 'utf8'));
+// Source guards: the page must not rank, score, sort, or compute. The funding block that stood in the Stack start-up file
+// left with the info panel (Dale, 2026-12-29), so the guards now hold for that whole file.
+const bootSource = sourceText(fs.readFileSync(path.join(__dirname, '../public/stack-boot.js'), 'utf8'));
 
-const slice5Region = (() => {
-  const start = planSource.indexOf('AMANDA SLICE 5');
-  assert.ok(start !== -1, 'slice 5 block present in stack-boot.js');
-  const end = planSource.indexOf('const plannedBlock', start);
-  assert.ok(end !== -1 && end > start, 'slice 5 region bounded');
-  return planSource.slice(start, end);
-})();
-
-check('C1: no page-side ordering of costs in the slice 5 region', () => {
-  assert.doesNotMatch(slice5Region, /\.sort\(/, 'no sort() — Forecast order kept');
+check('C1: no page-side ordering of costs in the start-up file', () => {
+  assert.match(bootSource, /App\.boot\(/, 'positive control: the start-up file was read');
+  assert.doesNotMatch(bootSource, /\.sort\(/, 'no sort() — Forecast order kept');
 });
 
-check('C2: no priority/rank/score constructs in the slice 5 region', () => {
+check('C2: no priority/rank/score constructs in the start-up file', () => {
   // Property access or assignment — prose mentions in comments do not count.
-  assert.doesNotMatch(slice5Region, /\.(priority|rank|score)\b/i, 'no .priority/.rank/.score reads');
-  assert.doesNotMatch(slice5Region, /\b(priorityScore|rankScore|priorityRank)\b/i, 'no ranking variables');
+  assert.doesNotMatch(bootSource, /\.(priority|rank|score)\b/i, 'no .priority/.rank/.score reads');
+  assert.doesNotMatch(bootSource, /\b(priorityScore|rankScore|priorityRank)\b/i, 'no ranking variables');
 });
 
-check('C3: no Math.* financial computation in the slice 5 region', () => {
-  assert.doesNotMatch(slice5Region, /Math\./, 'no Math.* — the page reprints, Forecast computes');
+check('C3: no Math.* financial computation in the start-up file', () => {
+  assert.doesNotMatch(bootSource, /Math\./, 'no Math.* — the page reprints, Forecast computes');
 });
 
 console.log(`\n${checks} checks passed.`);

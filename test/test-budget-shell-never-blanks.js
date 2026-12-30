@@ -186,7 +186,7 @@ async function shellHolds(d, why) {
       check(/data-stack-refresh aria-label="Refresh"/.test(root.innerHTML)
         && root.querySelector('[data-stack-refresh-status]').textContent === 'Refresh withheld. The last refresh time is unavailable.'
         && updatedLine(page) === '', 'the normal Refresh stays available without a borrowed date');
-      check(!/<img/.test(root.innerHTML) && !root.querySelector('[data-stack-cash-info]').innerHTML
+      check(!/<img/.test(root.innerHTML)
         && !BLOCKS.some(name => amounts(root.querySelector('[data-stack-block="' + name + '"]').innerHTML).length),
         'no raw timestamp, balances or period figures appear');
     };

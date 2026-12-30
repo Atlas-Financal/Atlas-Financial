@@ -225,7 +225,8 @@ el.stage = h('div', { id: 'money-stage' }, el.perch, el.comp, el.bot);
 el.live = h('div', { id: 'money-live', role: 'status', 'aria-live': 'polite' });
 
 /* state: chat holds { who, text, picks, remote, state, nonce, id, since, node }, a message of ours also line (Money's line a
- * tapped Yes or No answers) and going (this page is delivering it), a line of Money's also to (the message it answers) and past (the server
+ * tapped Yes or No answers) going (this page is delivering it),
+ * known (the server's own last word on it) and unsure (from which question to the server on its list decides), a line of Money's also to (the message it answers) and past (the server
  * no longer has it) */
 const ui = { comp: false, box: false, used: false, answering: 0, set: false, unseen: false, signedOut: false };
 let chat = [], picks = [];
@@ -292,6 +293,7 @@ function openComp(type) {
     folding?.cancel(); folding = null;
     ui.comp = true; atEnd = true; ui.box = chat.length > 0; root.classList.add('money-picking'); el.comp.hidden = false;
     watch.observe(document.getElementById('stack-root'), { childList: true, subtree: true });
+    for (const b of still.keys()) stand(b); // whatever stood here before the bar was closed
     looking = setInterval(look, LOOK_MS);
     drawComp(true); mark(); Bot.place(); seen(); ask(true);
     if (moving()) el.comp.animate(fold(), { duration: 440, direction: 'reverse', easing: 'cubic-bezier(.8,0,.8,.2)' });
@@ -322,11 +324,17 @@ const watch = new MutationObserver(() => { cancelAnimationFrame(redraw); redraw 
 
 /* A tap that Money may act on counts only on a button that has stood still in view for STILL_MS. An answer can arrive just before the
  * finger lands and put another question's Yes in that very place: a new button, a moved one and one scrolled by anybody begin anew.
- * The press has to begin and to end on it; Enter on a focused button waits the same time. A tap that comes too early does nothing. */
+ * The time runs from the last change, counted from when the screen has shown it; how often a busy phone gets to look does not matter.
+ * The press has to begin and to end on it; Enter on a focused button waits the same time. A tap that comes too early is never sent
+ * later by itself, for it may have been meant for what stood there before: the button says so, and a second tap counts. */
 const STILL_MS = 700, LOOK_MS = 100;
-const GAP_MS = 7 * LOOK_MS; // a slow phone looks less often; after a longer gap nobody can say what was on the screen
-const still = new Map(); // button -> { at, since }: where it was seen last, and since when it has been there
-let looking = 0, looked = 0, press = null;
+const still = new Map(); // button -> { at, since }: where it was seen last, and since when it has been shown there
+let looking = 0, press = null;
+// Two frames on, the one with the change in it has been drawn. A page that is held up draws none, so the time does not run either.
+function stand(b, at = null) {
+  const now = { at, since: Infinity }; still.set(b, now);
+  if (at) requestAnimationFrame(() => requestAnimationFrame(() => { now.since = performance.now(); }));
+}
 function spot(b) {
   const r = b.getBoundingClientRect(), box = el.log.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
   if (document.hidden || !r.width || r.top < box.top - 1 || r.bottom > box.bottom + 1) return null;
@@ -334,20 +342,29 @@ function spot(b) {
 }
 const sameSpot = (a, b) => !!a && !!b && Math.abs(a.x - b.x) <= 1 && Math.abs(a.y - b.y) <= 1;
 function look() {
-  const now = performance.now(), blind = now - looked > GAP_MS; looked = now;
   for (const [b, was] of still) {
     if (!b.isConnected) { still.delete(b); continue; }
     const at = spot(b);
-    if (blind || !sameSpot(at, was.at)) still.set(b, { at, since: now });
+    if (!sameSpot(at, was.at)) stand(b, at);
   }
 }
-const steady = b => { const was = still.get(b), now = performance.now(); return !!was && now - looked <= GAP_MS && now - was.since >= STILL_MS && sameSpot(spot(b), was.at); };
+document.addEventListener('visibilitychange', look);
+// By the time of the finger, not of the moment the page gets to it.
+const steady = (b, e) => { const was = still.get(b); return !!was && Math.min(e.timeStamp, performance.now()) - was.since >= STILL_MS && sameSpot(spot(b), was.at); };
+// Too early: seen on the button until its time is over. One that stands half out of sight is brought into it.
+function early(b) {
+  const r = b.getBoundingClientRect(), box = el.log.getBoundingClientRect(), t = performance.now();
+  if (el.log.contains(b)) el.log.scrollTop += r.bottom > box.bottom ? r.bottom - box.bottom + 8 : r.top < box.top ? r.top - box.top - 8 : 0;
+  look(); b.classList.add('money-early'); el.live.textContent = ''; setTimeout(() => { el.live.textContent = 'Just moved. Tap again.'; }, 40);
+  const over = () => { const was = still.get(b), now = performance.now(); if (b.isConnected && now - t < 3000 && !(was && now - was.since >= STILL_MS)) return setTimeout(over, LOOK_MS); b.classList.remove('money-early'); };
+  setTimeout(over, STILL_MS);
+}
 function carefully(b, act) {
-  still.set(b, { at: null, since: performance.now() });
-  b.addEventListener('pointerdown', () => { press = { b, ok: steady(b) }; });
+  stand(b);
+  b.addEventListener('pointerdown', e => { press = { b, ok: steady(b, e) }; });
   b.addEventListener('click', e => {
     const p = press; press = null;
-    if (steady(b) && !(e.detail > 0 && p && (p.b !== b || !p.ok))) act();
+    if (steady(b, e) && !(e.detail > 0 && p && (p.b !== b || !p.ok))) act(); else early(b);
   });
   return b;
 }
@@ -356,12 +373,22 @@ const asksYes = m => !!m && m.who === 'money' && /(?:^|\s)OK\?$/.test(m.text.tri
 // Money's questions that still wait for a yes or a no. A tapped answer closes the one it names. A typed yes or no
 // closes a question only when it is the only one: with two open, Money asks which one is meant. Any other message closes none.
 const SAYS = /^(?:y|yes|yep|yeah|yup|ok|okay|sure|no|nope|nah|do it|go ahead|please do|cancel|stop|leave it|wait|hold on|not that one|dont|don['\u2019]t)\b/i;
+// What Money has or may have. The server's word counts beside this page's: a second try that got nowhere takes nothing back.
+const CLOSES = new Set(['sending', 'sent', 'held', 'maybe', 'answered', 'gone']);
+// The question that a typed yes or no answers: the only one open here, the last thing Money said, and in sight for STILL_MS. Not a no
+// while a yes is under way, which is meant to stop that one. The server names none by itself (scripts/money-bridge.js).
+const PLAIN = /^(?:y|yes|yep|yeah|yup|ok|okay|sure|do it|go ahead|please do|no|nope|nah)[\s.!]*$/i;
+function meant(text) {
+  if (!PLAIN.test(text)) return null;
+  const open = questions(), q = open[0];
+  return open.length === 1 && chat.findLast(m => m.who === 'money') === q && ui.box && performance.now() - q.drawn >= STILL_MS && !(/^n/i.test(text) && chat.some(m => m.remote && m.decides && ['sending', 'sent', 'maybe'].includes(m.state))) ? q : null;
+}
 function questions(upTo = chat, without = null) {
   let list = [];
   for (const m of upTo) {
     if (m === without) continue;
     if (m.who === 'money') { if (m.to) list = list.filter(q => q.to !== m.to); if (m.to && !m.past && asksYes(m)) list.push(m); }
-    else if (m.remote && ['sending', 'sent', 'held', 'maybe', 'answered', 'gone'].includes(m.state)) list = m.line ? list.filter(q => q.id !== m.line) : list.length === 1 && SAYS.test(m.text) ? [] : list;
+    else if (m.remote && (CLOSES.has(m.state) || CLOSES.has(m.known))) list = m.line ? list.filter(q => q.id !== m.line) : list.length === 1 && SAYS.test(m.text) ? [] : list;
   }
   return list;
 }
@@ -406,7 +433,8 @@ function draw(m, before) {
   const node = h('li', { class: 'money-line ' + (me ? 'money-me' : 'money-it'), 'data-who': m.who },
     h('small', { class: (me ? about || !last || last.who !== m.who : quote) ? '' : 'money-sr' }, me ? PEOPLE[m.who] + (about ? ' about ' + about : '') : quote || mine.name),
     h('p', {}, m.text));
-  m.node = node; m.note = null;
+  m.node = node; m.note = null; m.drawn = Infinity;
+  requestAnimationFrame(() => requestAnimationFrame(() => { m.drawn = performance.now(); })); // as in stand()
   return node;
 }
 const signOf = m => noteOf(m) + (canAgain(m) ? '+' : '');
@@ -434,7 +462,7 @@ function drawComp(jump) {
   for (const q of asked) {
     q.chips ||= h('li', { class: 'money-quick', role: 'group', 'aria-label': 'Answer to: ' + q.text.slice(0, 80) }, ['Yes', 'No'].map(t =>
       carefully(h('button', { type: 'button', class: t === 'Yes' ? 'money-yes' : '' }, t), () => { if (questions().includes(q)) say(t, q); })));
-    for (const b of q.chips.children) if (!still.has(b)) still.set(b, { at: null, since: performance.now() });
+    for (const b of q.chips.children) if (!still.has(b)) stand(b);
     if (q.node.nextSibling !== q.chips) q.node.after(q.chips);
   }
   if (busy()) log.append(h('li', { class: 'money-line money-it money-wait', 'aria-hidden': 'true' }, h('span', { class: 'money-dots' }, h('i'), h('i'), h('i'))));
@@ -459,7 +487,7 @@ function drawComp(jump) {
     const t = performance.now(), follow = () => { toEnd(); if (performance.now() - t < 330) requestAnimationFrame(follow); };
     if (box) follow();
   }
-  Bot.mood();
+  look(); Bot.mood();
 }
 // To the newest line, but never while a finger is on the conversation: then as soon as it has gone.
 let finger = false, missed = false;
@@ -471,7 +499,7 @@ const nearEnd = () => el.log.scrollHeight - el.log.scrollTop - el.log.clientHeig
 // from before that has been taken in (logBox) says nothing about the reader, and who was at the end is kept there.
 let logBox = '';
 const boxNow = () => el.log.clientWidth + 'x' + el.log.clientHeight;
-el.log.addEventListener('scroll', () => { if (boxNow() === logBox) atEnd = nearEnd(); }, { passive: true });
+el.log.addEventListener('scroll', () => { look(); if (boxNow() === logBox) atEnd = nearEnd(); }, { passive: true });
 new ResizeObserver(() => { logBox = boxNow(); if (!ui.comp) return; if (nearEnd()) atEnd = true; else toEnd(); }).observe(el.log);
 el.log.addEventListener('pointerdown', () => { finger = true; });
 for (const end of ['pointerup', 'pointercancel']) document.addEventListener(end, () => { if (finger && missed) setTimeout(toEnd, 60); finger = missed = false; }, true);
@@ -532,7 +560,8 @@ function quickAnswer(text, about) {
 }
 function say(text, question = null) {
   text = text.trim(); if (!text) return;
-  // A tapped yes or no is about its question and nothing else: what is pointed at waits for the next message.
+  question ||= meant(text);
+  // A yes or no is about its question and nothing else: what is pointed at waits for the next message.
   const about = ui.used || question ? [] : picks, m = { who: mine.who, text, picks: about.map(p => p.name), line: question && question.id };
   const answer = question ? null : quickAnswer(text, about.length ? about : picks);
   chat.push(m); ui.box = true; atEnd = true; if (!question) ui.used = true;
@@ -544,6 +573,7 @@ function say(text, question = null) {
     m.nonce = [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, '0')).join('');
     // Only the printed fields and the page's own row reference; the key is this page's.
     m.about = about.map(({ key, ...shown }) => shown);
+    if (!question && PLAIN.test(text) && !/^n/i.test(text)) m.saw = questions(chat, m).map(q => q.id);
     deliver(m);
   }
   drawComp();
@@ -585,24 +615,31 @@ const talk = options => fetch('/money/messages' + (options.seen ? '?seen=' + opt
 let line = Promise.resolve(); // one after the other, in the order they were written
 function deliver(m) {
   line = line.then(async () => {
-    let state = 'failed';
+    // A typed yes that names no question here: one that came in unseen, in the last seconds, must not be the one it confirms.
+    if (m.saw) {
+      const saw = m.saw; m.saw = null;
+      await Promise.race([refresh(), new Promise(done => setTimeout(done, 4000))]);
+      if (questions(chat, m).some(q => !saw.includes(q.id))) { m.state = 'changed'; m.going = false; drawComp(); return plan(); }
+    }
+    let state = null; // this page does not know: the message or only its reply was lost on the way
     try {
       const r = await talk({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ who: m.who, text: m.text, picks: m.about || [], nonce: m.nonce, line: m.line || null }) });
       if (r.type === 'opaqueredirect' || r.status === 401) state = 'out';
       else if (r.status === 429) state = 'busy';
       else if (r.status === 409) state = 'changed';
       else if (r.status === 400 || r.status === 403 || r.status === 404) state = 'refused';
-      else if (r.ok) { const { message } = await r.json(); m.id = message.id; m.decides = message.decides; state = message.state; }
-    } catch { /* no connection: not delivered */ }
+      else if (r.ok) { const { message } = await r.json(); m.id = message.id; m.decides = message.decides; m.line = message.line || null; m.known = state = message.state; }
+    } catch { /* no connection, or it broke */ }
     // An answer that came while this was on its way has already closed it.
-    if (m.state !== 'answered' && !(state === 'failed' && m.state === 'sent')) m.state = state;
-    m.going = false;
+    if (m.state !== 'answered' && (state || m.state !== 'sent')) m.state = state || 'maybe';
+    m.going = false; m.unsure = state ? 0 : asks + 1;
     // The server knows better: this page's question is over. What it has, the newer question or the other answer, comes at once.
     if (m.state === 'changed') { const q = chat.find(x => x.id === m.line); if (q) q.past = true; await refresh(); }
+    else if (m.unsure) void refresh(); // not waited for: on a bad line it would hold up the next message
     drawComp(); plan();
   });
 }
-let clock = 0, seenMark = '', lastAsk = 0, asking = false;
+let clock = 0, seenMark = '', lastAsk = 0, asking = false, asks = 0;
 const pause = () => (waiting() ? 3000 : ui.comp ? 20000 : 120000);
 function plan() { clearTimeout(clock); if (!document.hidden && !ui.signedOut) clock = setTimeout(ask, pause()); }
 async function refresh() { while (asking) await new Promise(done => setTimeout(done, 50)); lastAsk = 0; await ask(true); }
@@ -610,13 +647,24 @@ async function ask(soon) {
   clearTimeout(clock);
   if (document.hidden || ui.signedOut || asking || (soon && Date.now() - lastAsk < 2000)) return plan();
   asking = true; lastAsk = Date.now();
+  const n = ++asks, run = seenMark.split('.')[0];
   try {
     const r = await talk({ seen: seenMark });
     if (r.type === 'opaqueredirect' || r.status === 401) ui.signedOut = true;
-    else if (r.status === 200) take(await r.json());
+    else if (r.status === 200) { take(await r.json()); decide(n, run); }
+    else if (r.status === 204) decide(n, run);
   } catch { /* the next time */ }
   asking = false; plan(); Bot.mood();
   if (el.comp.querySelector('.money-wait') && !busy() || chat.some(m => m.node && signOf(m) !== m.note) || (late() || null) !== lateShown) drawComp();
+}
+// A message whose reply was lost, once the list was read after it: the server's own word where it has one, and "not delivered" where
+// the server has never heard of it. A server that began anew cannot tell: it stays "maybe".
+function decide(n, run) {
+  for (const m of chat) {
+    if (!m.unsure || m.unsure > n || m.going) continue;
+    m.unsure = 0;
+    if (m.state === 'maybe' && (!run || run === seenMark.split('.')[0])) m.state = m.known || 'failed';
+  }
 }
 function take({ mark: now, messages }) {
   const first = !seenMark, another = !first && now.split('.')[0] !== seenMark.split('.')[0];
@@ -624,8 +672,8 @@ function take({ mark: now, messages }) {
   const fresh = [];
   for (const m of messages) {
     const have = chat.find(x => x.id === m.id || (m.nonce && x.nonce === m.nonce));
-    if (have) { have.id = m.id; if (m.who !== 'money') have.decides = m.decides; if (m.state && (!have.going && have.state !== 'changed' || m.state === 'answered')) have.state = m.state; continue; }
-    fresh.push({ id: m.id, who: m.who, text: m.text, picks: m.picks, ...(m.who === 'money' ? { to: m.to } : { line: m.line, decides: m.decides, remote: true, state: m.state, nonce: m.nonce, about: null, since: Date.now() - m.ago }) });
+    if (have) { have.id = m.id; if (m.who !== 'money') { have.decides = m.decides; have.line = m.line || null; have.known = m.state; } if (m.state && (!have.going && have.state !== 'changed' || m.state === 'answered')) have.state = m.state; continue; }
+    fresh.push({ id: m.id, who: m.who, text: m.text, picks: m.picks, ...(m.who === 'money' ? { to: m.to } : { line: m.line, decides: m.decides, remote: true, state: m.state, known: m.state, nonce: m.nonce, about: null, since: Date.now() - m.ago }) });
   }
   // The server began anew and no longer knows what was asked: no answer to it can come.
   if (another) for (const m of chat) if (open(m) && !m.going && !messages.some(x => x.id === m.id)) m.state = 'gone';

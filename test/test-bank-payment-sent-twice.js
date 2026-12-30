@@ -22,8 +22,7 @@ const ROOT = process.env.ATLAS_TEST_APP_ROOT || path.join(__dirname, '..');
 const app = name => require(path.join(ROOT, name));
 const Auto = app('scripts/period-history-auto-capture'), Capture = app('scripts/period-history-refresh-capture');
 const Forecast = app('public/forecast'), Live = app('scripts/live-plan');
-const { project } = app('scripts/private-period-history-postgres');
-const { memoryArchive } = require('./ledger-simulator/previous-day-period-close');
+const { memoryArchive, projected } = require('./ledger-simulator/previous-day-period-close');
 
 const START = '2026-12-18', END = '2026-12-31', NEXT = '2027-01-01', RUNNING = '2026-12-31', FINISHED = '2027-01-03';
 const BILLS = 'chequing-a', CARD = 'travelvisa';
@@ -107,7 +106,7 @@ async function figures(rows, { later = rows, ...world } = {}) {
   const again = check.evidence ? shown((await served(x, check.evidence)).data, FINISHED, START) : null;
   return [shown(open.data, RUNNING, START), shown(check.data, FINISHED, START), again,
     ...closes.map((close, i) => close?.content.publication.closeStackSurplus?.amount ?? answers[i]),
-    shown(check.data, FINISHED, NEXT), closes[1] ? shown(check.data, FINISHED, NEXT, [JSON.parse(JSON.stringify(project(closes[1])))]) : null];
+    shown(check.data, FINISHED, NEXT), closes[1] ? shown(check.data, FINISHED, NEXT, [JSON.parse(JSON.stringify(projected(closes[1])))]) : null];
 }
 
 const grocery = bank(row(78101), 'invented-bank-a'), plain = row(78101);
@@ -162,6 +161,16 @@ if (process.env.PLAY) (async () => {
 })();
 else {
   for (const one of CASES) test(one[0], async () => assert.deepEqual(await figures(...world(one)), one[2]));
+  // The version Atlas runs on is part of every saved record, and any commit can hold one of the ledger numbers here by chance. One in the merge
+  // queue did (1cec7dd7b, ...5d78101f2...), and every case failed. The privacy check leaves out the commit its own capture recorded.
+  test('a commit that holds the ledger number of the payment', async t => {
+    const lstat = fs.lstatSync, kept = { ...process.env }, commit = '5'.repeat(35) + '78101';
+    t.after(() => { fs.lstatSync = lstat; for (const key of ['RENDER', 'RENDER_GIT_COMMIT']) if (kept[key] === undefined) delete process.env[key]; else process.env[key] = kept[key]; });
+    // A checkout without .git takes its commit from the host.
+    fs.lstatSync = (file, ...more) => file === path.join(ROOT, '.git') ? undefined : lstat(file, ...more);
+    Object.assign(process.env, { RENDER: 'true', RENDER_GIT_COMMIT: commit });
+    assert.deepEqual(await figures([grocery]), all(900));
+  });
   // Not one figure alone: with a copy in the ledger the whole answer, and the copy a restart reads, are those of the single row.
   // The shapes that broke an earlier repair, where some readers still saw both rows (#2634).
   test('the whole answer is that of the single row, whatever the row is', async () => {
