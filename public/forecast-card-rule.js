@@ -135,7 +135,7 @@
     if (!Array.isArray(txs)) return null;
     const known = [packet.transactionWindow?.startDate, plan?.cardPurchaseCoverage?.opening?.asOf].filter(savingsDate).sort().at(-1);
     const payDown = new Set((plan?.cardPurchaseCoverage?.payDownOnly || []).map(String)), cents = value => savingsCents(value, true) || 0;
-    const isCard = id => (id === 'heloc' || isRevolvingCardAccount({ account: id })) && debts.some(debt => String(debt?.id) === String(id)), kind = id => (id === 'heloc' ? 'heloc' : payDown.has(id) ? 'payDown' : 'everyday');
+    const isCard = id => id != null && (id === 'heloc' || isRevolvingCardAccount({ account: id })), kind = id => (id === 'heloc' ? 'heloc' : payDown.has(id) ? 'payDown' : 'everyday');
     const cycles = [];
     for (let cycle = spendingCycle(plan, asOf); cycle && cycles.length <= PERIODS_BACK && (!known || cycle.start >= known); cycle = spendingCycle(plan, addDays(cycle.start, -1))) cycles.unshift(cycle);
     if (!cycles.length) return null;
