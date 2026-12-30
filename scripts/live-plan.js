@@ -2576,7 +2576,10 @@ async function applyForServer(canonical, env, options) {
         if (error.code !== 'observation-input-too-large') qualified = false;
       }
     }
+    let purchaseSeals = null; // what this reading knows of split purchases (split-purchase.js): never part of what is served
+    try { if (qualified) purchaseSeals = require('./split-purchase').read(payload); } catch (_) { /* Then a missing purchase stays missing. */ }
     options?.onObservation?.({ qualified, checkedAt: report.fetchedAt || null, evidence, coverageDiagnostics,
+      ...(purchaseSeals ? { purchaseSeals } : {}),
       ...(observedReady && !qualified ? { observedReady: true } : {}),
       ...(householdAccountId ? { householdAccountId } : {}),
       ...(credentialSource ? { credentialSource } : {}),
