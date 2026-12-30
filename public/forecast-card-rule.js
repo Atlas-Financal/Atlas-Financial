@@ -27,7 +27,11 @@
   // payments, unnamed }; `minimums`: { card, due, close, cents, planned, read }. Answers per period and card.
   function walkCards(periods, minimums, ask = QUESTIONS) {
     const cards = new Map(), book = id => { if (!cards.has(id)) cards.set(id, { old: 0, now: 0, away: 0, goal: 0 }); return cards.get(id); };
+    // Several open statements of one minimum do not add up: a new one holds what the older left open, so the largest counts. Two separate rows of the
+    // plan are two payments: they do (#2307).
     const open = minimums.map(row => ({ ...row, left: row.cents }));
+    const groups = rows => [...new Set(rows.map(row => row.row))].map(id => rows.filter(row => row.row === id));
+    const asked = rows => groups(rows).reduce((sum, group) => sum + Math.max(0, ...group.map(row => row.left)), 0);
     return periods.map(period => {
       const out = new Map(), of = id => { if (!out.has(id)) out.set(id, { off: 0, held: 0, paidBack: 0, beyond: 0, dueHere: 0 }); return out.get(id); };
       let unnamed = 0;
@@ -67,14 +71,19 @@
           if (repays && (!pay.namesMinimum || ask.namedMinimumRepaysOlder)) take('old');
           if (!older) { if (repays) take('now'); line.off += take('away'); }
         }
-        const most = Math.max(0, ...meets.map(row => row.left)), rest = Math.min(left, Math.max(0, most - (pay.cents - left)));
+        const rest = Math.min(left, Math.max(0, asked(meets) - (pay.cents - left)));
         left -= rest;
         if (!pay.savings) { line.off += rest; if (meets.some(row => row.due <= period.end)) line.dueHere += rest; take('goal'); if (!pay.weekly || ask.weeklyBeyondComesOff) { line.off += left; line.beyond += left; } }
         // What the issuer had already counted when it read the minimum settles nothing of it.
-        for (const row of meets) if (!(row.read && pay.date <= row.read)) row.left = Math.max(0, row.left - pay.cents);
+        let sent = pay.cents;
+        for (const group of groups(meets.filter(row => !(row.read && pay.date <= row.read)))) {
+          const most = Math.max(0, ...group.map(row => row.left));
+          for (const row of group) row.left = Math.max(0, row.left - sent);
+          sent = Math.max(0, sent - most);
+        }
       }
       for (const id of new Set(open.map(row => row.card))) {
-        const card = book(id), most = Math.max(0, ...open.filter(row => row.card === id && row.due <= period.end).map(row => row.left));
+        const card = book(id), most = asked(open.filter(row => row.card === id && row.due <= period.end));
         const line = of(id);
         line.open = most;
         // A credit nobody can explain may be a refund: the purchases it could take back do not stand against the minimum.
@@ -233,11 +242,12 @@
       return { start: cycle.start, end: cycle.end, ended, charges, uncounted, goals, returns, payments, unclear, over };
     });
     const first = cycles[0].start, last = addDays(cycles.at(-1).end, 45);
+    const family = row => { const older = row.continuesRow != null && (plan.obligations || []).find(one => one?.id === row.continuesRow); return older && older !== row ? family(older) : row.id; };
     // A line whose interest is added to the debt states its cash minimum beside it (nonCash, cashPayment).
     const minimums = (plan.obligations || []).filter(row => row && row.debtId != null && (row.nonCash || row.effect === 'payment') && isCard(row.debtId)).flatMap(row =>
       (row.nonCash ? capitalisingCashMinimumOccurrences(row, first, last) : obligationOccurrences(row, first, last, null, plan)).filter(one => one.amount > 0 && one.date >= first).map(one => {
         const scheduled = one.scheduledDate || one.date, read = statementPaymentsReflectedThrough(plan, row.id, scheduled);
-        return { card: String(row.debtId), due: one.date, close: cardStatementDateForDue(debts, row.debtId, one.date), cents: cents(one.amount),
+        return { card: String(row.debtId), row: family(row), due: one.date, close: cardStatementDateForDue(debts, row.debtId, one.date), cents: cents(one.amount),
           planned: !(row.statementOccurrences || []).some(record => record?.scheduledDate === scheduled), read };
       })).sort((a, b) => a.due.localeCompare(b.due));
     return walkCards(periods, minimums);
