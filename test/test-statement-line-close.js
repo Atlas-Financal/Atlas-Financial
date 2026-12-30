@@ -10,7 +10,7 @@
  * Paid before the payday, wholly or partly: a payment comes off the period it left Bills in, once, so the period before (850 too, saved
  * on Nov 20) loses what left early, and this one only what left in it. Open, saved and reopened read the same.
  * If an older version saved that period and took less off, the rest comes off this one, and both writers save it so.
- * The bill itself counts 60 every time. What is not proved to have left in this period stays unknown and saves no complete close.
+ * What is not proved to have left in this period is not taken off in it, and does not keep the close waiting.
  * `node test/test-statement-line-close.js` */
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -93,25 +93,27 @@ const seen = (amount, date) => bank('card', -amount, date, 'credit');
 for (const [paid, surplus] of [[60, 770], [140, 710]]) test(`an everyday card with a purchase of 80: ${paid} paid`, () =>
   assert.deepEqual(close('travelvisa', [bank('card', 80, NOV(22), 'purchase'), pay(paid, NOV(23)), seen(paid, NOV(24))], { payDown: false }).saved, ['complete', surplus, 60]));
 
-for (const [label, rows, also = []] of [
-  ['a part of the minimum', [pay(40, NOV(23))]],
-  ['two parts that fall short of it', [pay(40, NOV(23)), pay(10, NOV(30))]],
-  ['the rest after the period', [pay(40, NOV(23)), pay(20, '2026-12-04')]],
-  ['all of it after the period', [pay(60, '2026-12-04')]],
-  ['only a part of it, before the payday', [pay(40, NOV(16))]],
-  ['a part before the payday, the rest still pending', [pay(40, NOV(16)), pay(20, NOV(24), { is_pending: true, status: 'pending' })]],
-  ['a part before the payday, the rest after the period', [pay(40, NOV(16)), pay(20, '2026-12-04')]],
-  ['all of it before its statement', [pay(60, NOV('08'))]],
-  ['all of it before the payday, sent back after it', [pay(60, NOV(16)), seen(60, NOV(17)),
+// What of the minimum was not sent in the period is not taken off in it: 850 less what left for the card. The rest goes on into the next period
+// (OD-055, #2719; test/lib/cards-one-rule/RULE.md, 7), so none of these waits for it. One still pending is not there yet (#2796 waits for it).
+for (const [label, surplus, rows, also = []] of [
+  ['a part of the minimum', 810, [pay(40, NOV(23))]],
+  ['two parts that fall short of it', 800, [pay(40, NOV(23)), pay(10, NOV(30))]],
+  ['the rest after the period', 810, [pay(40, NOV(23)), pay(20, '2026-12-04')]],
+  ['all of it after the period', 850, [pay(60, '2026-12-04')]],
+  ['only a part of it, before the payday', 850, [pay(40, NOV(16))]],
+  ['a part before the payday, the rest still pending', 850, [pay(40, NOV(16)), pay(20, NOV(24), { is_pending: true, status: 'pending' })]],
+  ['a part before the payday, the rest after the period', 850, [pay(40, NOV(16)), pay(20, '2026-12-04')]],
+  ['all of it before its statement', 850, [pay(60, NOV('08'))]],
+  ['all of it before the payday, sent back after it', 850, [pay(60, NOV(16)), seen(60, NOV(17)),
     bank('card', 60, NOV(23), 'purchase', { payee: 'PAYMENT REVERSED', original_name: 'PAYMENT REVERSED', category_name: 'Transfer' })]],
-  ['a payment still pending', [pay(60, NOV(23), { is_pending: true, status: 'pending' })]],
+  ['a payment still pending', 850, [pay(60, NOV(23), { is_pending: true, status: 'pending' })]],
   // The bank has not given the 60 back yet: the close waits for that too.
-  ['a payment the card sent back', [pay(60, NOV(23)), seen(60, NOV(24)),
+  ['a payment the card sent back', 790, [pay(60, NOV(23)), seen(60, NOV(24)),
     bank('card', 60, NOV(26), 'purchase', { payee: 'PAYMENT REVERSED', original_name: 'PAYMENT REVERSED', category_name: 'Transfer' })],
   ['publication:actuals-coverage-not-precise']],
-]) test('no complete close: ' + label, () => {
+]) test('the minimum is not met in the period: ' + label, () => {
   const { saved, reasons } = close('travelvisa', rows);
-  assert.deepEqual([saved, reasons], [['incomplete', null, null], [...also, 'publication:bills-actual-unavailable']]);
+  assert.deepEqual([saved, reasons], [[also.length ? 'incomplete' : 'complete', surplus, 0], also]);
 });
 
 for (const [kind, card, options] of KINDS) for (const [label, rows, before, during] of EARLY) for (const lines of ['both', 'card']) test(`${kind}, ${lines === 'both' ? 'both ledger lines' : 'the card line alone'}: ${label}, open, saved and reopened`, () => {
