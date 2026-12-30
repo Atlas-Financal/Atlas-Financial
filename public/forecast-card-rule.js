@@ -151,6 +151,12 @@
       const nameless = (movement?.unconfirmedPayments || []).map(row => ({ date: row.date, cents: cents(row.amount), savings: !!row.fromSavings }));
       const sent = txs.filter(tx => tx.amount > 0 && (tx.pending === false || !ended && tx.pending === true && tx.pendingPostedDuplicate !== true) && tx.date >= cycle.start && tx.date <= cycle.end && !isCard(accountOf(tx))
         && ['household-cash', 'household-reserve'].includes(tx.accountRole) && tx.representedBill !== true).sort((a, b) => a.date.localeCompare(b.date));
+      // One that came back in the same period never left: each credit takes the last payment of its amount from that account with it.
+      for (const back of txs.filter(tx => tx.amount < 0 && tx.pending === false && tx.date >= cycle.start && tx.date <= cycle.end && ['household-cash', 'household-reserve'].includes(tx.accountRole)
+        && (tx.cardPaymentIdentity === true || payingSidePayment(tx)?.cardId))) {
+        const at = sent.findLastIndex(tx => tx.amount === -back.amount && accountOf(tx) === accountOf(back) && tx.date <= back.date && (tx.cardPaymentIdentity === true || payingSidePayment(tx)?.cardId));
+        if (at >= 0) sent.splice(at, 1);
+      }
       const named = new Map(sent.map(tx => [tx, payingSidePayment(tx)?.cardId || null]));
       for (const [tx, id] of named) if (id) claim(tx, id);
       const payments = [];
