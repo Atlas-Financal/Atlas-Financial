@@ -474,6 +474,18 @@ if (!isMainThread) {
     return ObservationMemory.planWithheld(data)
       && Forecast.incomeReconciliationState(data.plan, data.meta?.asOf).issues.length > 0;
   }
+  // A picture restored at boot can be weeks old: only one without a hold is kept (#2811). It is shown while the pay period it was read in
+  // still runs, and in the first days of the next one: a bank that delivers late over a payday and a long weekend (Friday to Monday) must
+  // not empty the page. After that it is as if nothing were kept, for every answer: it is not shown, and it is not preferred to a newer
+  // reading either. Only retainedDisplay asks this. The slot keeps the picture for the guards that compare a reading with it, and for the saves.
+  const LATE_BANK_DAYS = 4;
+  function outOfPeriod(picture) {
+    if (!observations.wasRestored(picture)) return false;
+    const start = day => Forecast.paydayPeriodOrigin(picture.data.plan, day), today = financialDay();
+    const read = start(picture.data.meta.asOf), running = start(today);
+    if (!read || !running) return true;
+    return read !== running && (today >= Forecast.addDays(running, LATE_BANK_DAYS) || read !== start(Forecast.addDays(running, -1)));
+  }
   function retainedDisplay(canonical, env, accountId, attempt, persist = true, preferClear = true, page = false) {
     try {
       // Lead ruling: the normal production provider environment is assumed
@@ -489,11 +501,13 @@ if (!isMainThread) {
       // shown instead (under the banner), if this process still holds it.
       // Precedence checks (preferClear false) read the newest held cohort.
       const newest = observations.readDisplay(context);
+      if (newest && outOfPeriod(newest)) return null;
       const holds = page ? ObservationMemory.displayHoldCodes(newest?.data) : [];
       const scoped = holds.length === 1 && holds[0] === 'card-purchase-coverage-unconfirmed'
         && newest?.data.liveOverlay.scopedCardRefresh === true;
-      const clear = preferClear && newest && ObservationMemory.displayWithheld(newest.data)
+      let clear = preferClear && newest && ObservationMemory.displayWithheld(newest.data)
         ? observations.readClearDisplay(context) : null;
+      if (clear && outOfPeriod(clear)) clear = null;
       const admitted = !holds.length || scoped || !clear;
       let current = false;
       const age = page ? Date.now() - Date.parse(newest?.checkedAt) : NaN;
