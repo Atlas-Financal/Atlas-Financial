@@ -172,7 +172,7 @@ async function posting(body, apiError, sourceBase, sourceHead, existing = false,
     'figures-head-snapshot', 'figures-base-snapshot', 'figures-base-checkout',
     'acceptance-scoreboard', 'browser-forecast-text-escaping', 'browser-page-renderer-escaping',
     'browser-stack-credit-phone-head', 'browser-stack-long-bill-name', 'browser-page-day-notice-contrast',
-    'test-money-chat-browser', 'test-answer-aside']) {
+    'test-money-chat-browser', 'browser-answer-aside']) {
     outcome(run(streams + channelCode, official, identity), 0, identity);
     outcome(run(streams + channelCode + 'process.exit(7);', official, identity), 7, identity);
   }

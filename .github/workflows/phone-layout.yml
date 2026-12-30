@@ -4,8 +4,8 @@
 #   test/browser-stack-credit-phone-head.js    the open Credit total fits a phone, nothing cut
 #   test/browser-stack-long-bill-name.js       a long bill name wraps, no sideways scroll
 #   test/browser-page-day-notice-contrast.js   the page-day notice is readable on the dark page
+#   test/browser-answer-aside.js               a changed reading does not stop the open page; without a worker the page takes over
 #   test/test-money-chat-browser.js            the chat with Money, every case (a part of its own: it takes minutes)
-#   test/test-answer-aside.js                  a changed reading does not stop the open page; without a worker the page takes over (with the chat)
 #
 # `npm test` has no browser, and a suite registered there skips itself without one. Here every suite is started by
 # scripts/run-browser-suite.js: no Playwright, or no browser opened, is a failure, never a silent green.
@@ -72,11 +72,11 @@ jobs:
                 browser-stack-credit-phone-head
                 browser-stack-long-bill-name
                 browser-page-day-notice-contrast
+                browser-answer-aside
               ) ;;
             chat)
               suites=(
                 test-money-chat-browser
-                test-answer-aside
               ) ;;
             *)
               echo "unknown part"
