@@ -59,11 +59,13 @@ async function proveGroupedRefundPostedOriginal() {
     ['P2 refund above the posted original', [P, [7003, -50]], { spent: 18, applied: 40, unmatched: 10, confirm: 1 }],
     ['P3 two partial refunds add up only to the original', [P, V, [7004, -25]], { spent: 18, applied: 40, unmatched: 10, confirm: 1 }],
     ['P4 two valid partials above the original, same date', [P, V, [7004, -20]], { spent: 18, applied: 40, unmatched: 5, confirm: 1 }],
-    ['P5 a refund on another account matches nothing', [P, [7003, -25, 'chequing-b']], { spent: 58, applied: 0, unmatched: 25, confirm: 1 }],
+    // RE-POINT (#1706), P5, P7 and P9: the ledger's group says what the credit gives back. Another account, another line of the budget or a second
+    // purchase in the group doesn't take that away: 18 + 40 - 25 = 33; 18 + 40 - 40, no more than was bought = 18; 18 + 40 + 10 - 25 = 43.
+    ['P5 a refund on another account counts', [P, [7003, -25, 'chequing-b']], { spent: 33, applied: 25, unmatched: 0, confirm: 0 }],
     ['P6 a pending refund does not count yet', [P, [7003, -25, A, true]], { spent: 58, applied: 0, unmatched: 0, confirm: 1 }],
-    ['P7 transfer credit and other-category credit beside one valid refund', [P, [7000, -30, A, false, 'Transfer'], [7010, -30, A, false, 'Restaurants'], V], { spent: 33, applied: 25, unmatched: 30, confirm: 0 }],
+    ['P7 transfer credit and other-category credit beside one valid refund', [P, [7000, -30, A, false, 'Transfer'], [7010, -30, A, false, 'Restaurants'], V], { spent: 18, applied: 40, unmatched: 15, confirm: 0 }],
     ['P8 a transfer debit beside the original lends no room', [P, [7005, 30, A, false, 'Transfer'], [7003, -80]], { spent: 18, applied: 40, unmatched: 40, confirm: 1 }],
-    ['P9 two posted originals (ambiguity control)', [P, [7007, 10], V], { spent: 68, applied: 0, unmatched: 25, confirm: 1 }],
+    ['P9 two posted originals', [P, [7007, 10], V], { spent: 43, applied: 25, unmatched: 0, confirm: 0 }],
     ['P10 an original on another account leaves the refund uniquely linked', [P, [7007, 10, 'chequing-b'], V], { spent: 43, applied: 25, unmatched: 0, confirm: 0 }],
     ['P11 a posted original dated after the observation is no original', [[7002, 40, A, false, 'Groceries', '2026-10-16'], V], { spent: 18, applied: 0, unmatched: 25, confirm: 1 }],
     ['P12 a refund on an unidentified account reduces nothing', [P, [7003, -25, 'UNMAPPED']], { spent: null, applied: 0, unmatched: 0, confirm: 1 }],
