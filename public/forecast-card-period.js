@@ -264,6 +264,8 @@
           if (!pending) count.posted++;
           identities.set(key, count);
         }
+        // Nothing below reads a dated row of another day than this period's.
+        if (primitives.date(tx.date) && (tx.date < start || tx.date > through)) continue;
         const inPeriod = primitives.date(tx.date) && tx.date >= start && tx.date <= through;
         // Only a row the ledger already recognises as payment-like (a card-payment identity, a card note, or an explicit
         // payment or transfer kind) can hide a repayment; an independently classified purchase never vetoes the zero.
