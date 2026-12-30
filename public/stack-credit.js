@@ -479,6 +479,19 @@
   // unavailable, even when another part of the card is known.
   function sheetHtml(line, h, view) {
     const { esc: escape, date: formatDate, head } = h;
+    // #2806: a saved period's row can be proved from its own retained
+    // readings although today's charge and repayment fields are withheld.
+    // Read that exact pair, not a newer allocation. It does not prove the
+    // full debt still owing, or the missing transaction list.
+    if (view?.capturedClose && line.creditRow && ['spent', 'minimum'].includes(line.closedSheet)) {
+      const row = line.creditRow;
+      const item = (label, value) => `<div><dt>${escape(label)}</dt><dd class="stack-n">${num(value) ? escape(progressMoney(value, true)) : dash}</dd></div>`;
+      return head('Credit', line.label || '') + '<dl>'
+        + item(line.closedSheet === 'minimum' ? 'Minimum' : 'Spent', row.total)
+        + item('Paid back', row.paid) + item('Still owing', line.id === 'heloc' && line.closedSheet === 'minimum' && num(row.total) && num(row.paid)
+          ? Math.max(0, Math.round(row.total * 100) - Math.round(row.paid * 100)) / 100 : null) + '</dl>'
+        + (line.id === 'heloc' ? '' : cardTransactionsHtml(line, Array.isArray(line.transactions) ? line.transactions : [], h));
+    }
     // A repayment that Forecast counted as zero only because it was unavailable is a dash here too, never $0 (the row's rule).
     const unnamedReturn = line.id !== 'heloc' && ['payment-direction-unresolved', 'card-payment-destination-unconfirmed'].every(why => line.minimumCovered?.reasons?.includes(why)); // a return that names no card: a dash, never a guess
     const repaidFigure = figure => (unnamedReturn || paidAmount(figure) == null ? { amount: null } : figure);

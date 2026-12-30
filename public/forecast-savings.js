@@ -1578,6 +1578,39 @@
           && link?.status !== 'linked') allLinks.set(tag.ref, { ...link, occurrenceKey: tag.occurrenceKey });
     }
     const poolAccounts = new Set(config.pools.map(pool => pool.accountId));
+    // A reserved source pool can fund only its named goals. Read native group
+    // membership rather than the display's remaining members, since a finished
+    // occurrence can still be a rival. Unknown identities remain conservative.
+    const goalIdentities = new Map();
+    function goalIdentity(key) {
+      if (goalIdentities.has(key)) return goalIdentities.get(key);
+      let identity = null;
+      if (typeof key === 'string') {
+        const split = key.indexOf(':'), kind = key.slice(0, split), id = key.slice(split + 1);
+        if (split > 0 && ['commitment', 'group', 'yearly-bill', 'budget-reserve'].includes(kind)) {
+          const goal = savingsGoal(plan, { kind, id }, packet.observationAsOf);
+          if (goal.resolved && goal.key === key) {
+            const members = kind === 'group' ? (plan.commitments || []).filter(row => row?.group === id).map(row => row.id) : [id];
+            if (members.length) identity = { key, members: new Set(members) };
+          }
+        }
+      }
+      goalIdentities.set(key, identity);
+      return identity;
+    }
+    const namedPools = new Map(config.pools.filter(pool => pool.goalRefs?.length).map(pool => [pool.accountId,
+      pool.goalRefs.map(ref => goalIdentity(ref.kind + ':' + ref.id))]));
+    const tagByRef = new Map((tagged?.links || []).map(link => [link.ref, link]));
+    function sourceAllowsRival(move, link) {
+      const owned = namedPools.get(move.sourceAccountId);
+      if (!owned || owned.some(identity => !identity)) return true;
+      const tag = tagByRef.get(link.ref);
+      const tagGoal = tag?.status === 'linked' && tag.history === 'complete' ? tag.goalKey : null;
+      if (link.goalKey && tagGoal && link.goalKey !== tagGoal) return true;
+      const rival = goalIdentity(link.goalKey || tagGoal);
+      if (!rival) return true;
+      return owned.some(identity => identity.key === rival.key || [...rival.members].some(id => identity.members.has(id)));
+    }
     const claims = new Map();
     const inside = (link, date) => savingsDate(date) && date >= link.effectiveFrom
       && date <= link.effectiveThrough && date <= packet.observationAsOf;
@@ -1631,8 +1664,8 @@
           // treat those too as rival relief, not as another native route.
           const relievedAnywhere = relievedOccurrences.has(occurrence) || participants.some(member =>
             member?.accountRole === 'household-reserve' && savingsCents(member.amount, true) > 0);
-          for (const move of movements) if (relievedAnywhere ? overlapsMove(move, link)
-              : holdsMove(move, link) && accounts.has(move.destinationAccountId)) {
+          for (const move of movements) if (sourceAllowsRival(move, link) && (relievedAnywhere ? overlapsMove(move, link)
+              : holdsMove(move, link) && accounts.has(move.destinationAccountId))) {
             const key = moveKey(move);
             if (!key) continue;
             if (!claims.has(key)) claims.set(key, new Map());
@@ -1642,6 +1675,22 @@
           }
         }
       }
+    }
+    // The old equal-amount cash-rival check must still refuse unknown,
+    // ambiguous, mixed or pending payments. Only a posted debit with a single
+    // independently proved occurrence, every link known outside this source
+    // pool, may be excluded from that local check as well as the global census.
+    function provedOutsidePool(row, move) {
+      if (row.pending !== false || row.savingsPostingEvidence !== 'posted') return false;
+      const items = evidence.filter(item => item.direction === 'charge' && String(item.transactionRef) === String(row.id));
+      const proved = new Set(items.filter(item => item.state === 'posted' && item.occurrenceKey).map(item => item.occurrenceKey));
+      if (proved.size !== 1) return false;
+      const [occurrence] = proved;
+      const refs = new Set(items.flatMap(item => item.linkRefs || []));
+      return refs.size > 0 && [...refs].every(ref => {
+        const link = allLinks.get(ref);
+        return link?.occurrenceKey === occurrence && !sourceAllowsRival(move, link);
+      });
     }
     const refunded = new Set((tagged?.evidence || []).filter(item => item.direction === 'refund').map(item => item.occurrenceKey));
     for (const item of tagged?.evidence || []) {
@@ -1666,7 +1715,7 @@
       // A same-amount outgoing transfer can also have carried the released cash away.
       // Do not treat it as a new expense, but it prevents an inferred payment route.
       const possibleDebits = txs.filter(row => row && householdCashLocationId(row) === account && savingsCents(row.amount, true) === cents
-        && inWindow(row.date));
+        && inWindow(row.date) && !provedOutsidePool(row, matched[0]));
       if (possibleDebits.length !== 1 || possibleDebits[0] !== tx) continue;
       spending.set(item.transactionRef, { occurrenceKey: item.occurrenceKey, direction: item.direction, date: item.date, tagged: true });
     }

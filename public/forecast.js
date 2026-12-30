@@ -10387,8 +10387,7 @@
   // business days have passed since its date: its amount stays the planned figure, tagged estimated
   // (never calculated or received), and it goes back to calculated when the posted deposit is seen.
   // A pending credit near it never changes that: it only adds the hint "Possible pending deposit". Business days are
-  // Monday to Friday by the household's America/Vancouver date: the repository holds no BC holiday
-  // calendar, so a statutory holiday counts as a business day here (the earlier the hold, the more cautious).
+  // weekdays in the household's America/Vancouver date, excluding the verified 2027 household bank closures.
   const MISSING_DEPOSIT_BUSINESS_DAYS = 2;
   function businessDaysAfter(date, asOf, newYearOff) {
     if (!date || !asOf || asOf <= date) return 0;
@@ -10437,7 +10436,7 @@
     if (incomeClassForEvent(plan, event) === 'other') return {};
     const cycle = spendingCycle(plan, asOf);
     if (!cycle || !cycle.start || event.date < cycle.start) return {};
-    const late = businessDaysAfter(event.date, asOf);
+    const late = missingPayBusinessDaysAfter(event.date, asOf);
     return {
       ...(late >= MISSING_DEPOSIT_BUSINESS_DAYS ? { depositStatus: 'to-confirm', businessDaysLate: late } : {}),
       ...(pendingIncomeHint(plan, event, asOf, opts, cycle) ? { pendingDepositHint: true } : {}),
@@ -14120,7 +14119,7 @@
   const {
     heldOutflowCycleSpend, postedUnassignedCashIds, pendingPostedDuplicateIdSet, pendingHoldReleases, heldOutflowReader,
     budgetSupportingRowSink, classifyCurrentPeriodTransactionCore, sumCategoryActuals, pairHouseholdInternalMovements, householdRowSpent, ownerAllowanceListing, provenPendingSavingsMoves,
-    moneyBackShare, moneyBackExpected, filedAsPayment, MONEY_BACK_QUESTIONS, lineOfCreditPayments, paidFromPayCategory, ownTransferName,
+    moneyBackShare, moneyBackExpected, filedAsPayment, MONEY_BACK_QUESTIONS, lineOfCreditPayments, paidFromPayCategory, ownTransferName, missingPayBusinessDaysAfter,
   } = registry.useModule(typeof module !== 'undefined' && module.exports && typeof require === 'function'
     ? require('./forecast-ledger-reading') : root.ForecastLedgerReading);
   Object.assign(classifyCurrentPeriodTransaction, { postedUnassignedCashIds, lineOfCreditPayments, MONEY_BACK_QUESTIONS, moneyBackExpected, filedAsPayment });
