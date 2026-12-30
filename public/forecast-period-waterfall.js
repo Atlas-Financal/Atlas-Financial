@@ -50,7 +50,7 @@
   simulateModel, simulationCashFloor, skipSplitParent, spendableHouseholdCash, spendingCycle, startingCashOpeningRows,
   stackBillPartContext, stackBillPartOf, startingCashRowTrust, streamAmount, sumCategoryActuals, timelineEstimatedDaleRegime, timelinePayPeriodWindows,
   transactionPendingState, uniqueSpendingCycle, unlinkedCategoryRefund, withSavingsItemCardRow, groupedRefundShare, linkedCategoryRefund,
-  ownerCategoryCreditShare,
+  moneyBackShare,
   } = lookup;
   // The recommend module loads after this one and needs these functions when it loads. Each helper it owns is looked up on
   // its first call, then reused.
@@ -61,6 +61,8 @@
   const paydayScheduleUnavailable = late('paydayScheduleUnavailable');
   // Private handoff of the incumbent Budget walk, never a page calculation.
   const savingsClosingWalks = new WeakMap();
+  // Private: the Budget rows that return an earlier period's purchase (#2624). Never published.
+  const lateReturnRows = new WeakSet();
   const uncertainPayroll = row => row?.id === 'payroll'
     && row.notReliedUponReason === 'early-inbound-ambiguous' && row.actual == null;
 
@@ -349,6 +351,7 @@
           pendingAmountEstimated,
           cardPurchaseCoverage: amt > 0 && isRevolvingCardAccount(tx)
             ? cardCoverageAnnotation(tx, finished?.annotations ? finished : cardCoverage) : null });
+        if (cls.lateReturn === true) lateReturnRows.add(row);
         // Both facts count (Dale, 2026-11-30; #1760): the category decides the row, and an owner tag also counts the
         // purchase toward that person's allowance. The household counts it once (in the row that carries the plan,
         // else the allowance); the other row shows it in its Spent, listed apart and published as spentCountedElsewhere.
@@ -482,9 +485,8 @@
           unlinkedRefundRows.push(reconTxFrom({ ...tx, amount: -share.excess }, { kind: 'refund', reason: 'refund-unlinked', includeReason: 'refund-unlinked' }));
           continue;
         }
-        // CORE1-r4 R23 (M1): the part of an unlinked merchant credit that now nets in its category is not listed again; any
-        // excess over the category's posted spend lists on its own.
-        const ownerCredit = !share ? ownerCategoryCreditShare(tx, packet, plan, opts, windowStart, through) : null;
+        // The part of a credit that came back (moneyBackReading) is not listed again; any excess lists on its own.
+        const ownerCredit = moneyBackShare(tx, packet, plan, opts, windowStart, through);
         if (ownerCredit && ownerCredit.matched > 0) {
           if (ownerCredit.excess > 0) {
             unlinkedRefundRows.push(reconTxFrom({ ...tx, amount: -ownerCredit.excess }, { kind: 'refund', reason: 'refund-unlinked', includeReason: 'refund-unlinked' }));
@@ -736,7 +738,7 @@
       const targetKnown = otherTarget != null;
       const knownOther = observed ?? (coverageLost || otherReplacementUnresolved ? confirmationSpent : 0);
       const otherHold = lookback ? roundCent(observed || 0) : targetKnown
-        ? roundCent(Math.max(otherTarget, knownOther)) : roundCent(knownOther);
+        ? roundCent(Math.max(otherTarget, knownOther)) : roundCent(Math.max(0, knownOther));
       items.push({
         id: OTHER_SPENDING_ID,
         label: 'Other spending',
@@ -875,11 +877,13 @@
         Object.assign(row, { hold: null, remaining: null, overspend: null, remainingTrust: 'unavailable', pendingAllocation: true });
       }
     }
-    if (targetsInvalid || ledgerTargetWithheld || !items.some(row => row.id === OTHER_SPENDING_ID && row.hold > 0)) otherCardCharges.clear();
+    // A row whose purchases all came back holds nothing any more, and still counted them.
+    const holdsCharges = row => row.hold > 0 || row.hold != null && (row.recon || []).some(tx => tx.amount < 0);
+    if (targetsInvalid || ledgerTargetWithheld || !items.some(row => row.id === OTHER_SPENDING_ID && holdsCharges(row))) otherCardCharges.clear();
     // A dedicated row offsets Credit only while its own hold is a measured one entering this deduction: never a withheld
     // or scoped row, and never when the period's targets are unavailable.
     if (!targetsInvalid && !ledgerTargetWithheld) for (const [tx, rowId] of managedCardCharges) {
-      if (items.some(row => row.id === rowId && row.managedCategory === true && !row.withheldReason && row.hold > 0)) otherCardCharges.add(tx);
+      if (items.some(row => row.id === rowId && row.managedCategory === true && !row.withheldReason && holdsCharges(row))) otherCardCharges.add(tx);
     }
     // BUD-F defect 3: a withheld active-period category whose spent is
     // unknown can exceed its plan, so a total including its seeded hold
@@ -944,12 +948,13 @@
           if (Number.isFinite(p.row.remaining)) p.row.remaining = Math.max(0, p.plan - (p.heldSpend - p.repeat)) / 100;
         }
         const over = parts.reduce((s, p) => s + Math.max(0, p.heldSpend - p.repeat - p.plan), 0);
-        const room = parts.reduce((s, p) => s + Math.max(0, Math.min(p.hold, p.hold - p.heldSpend)), 0);
+        // #2624: a row that got more back than it spent lends that as well: the pot is all planned or all spent, no row stops at zero.
+        const room = parts.reduce((s, p) => s + Math.max(0, p.hold - p.heldSpend), 0);
         let left = Math.min(over, room);
         pooledRelease = left;
         for (const p of parts) {
           if (left <= 0) break;
-          const take = Math.min(left, Math.max(0, Math.min(p.hold, p.hold - p.heldSpend)));
+          const take = Math.min(left, Math.max(0, p.hold - p.heldSpend));
           if (take <= 0) continue;
           left -= take;
           p.row.hold = (p.hold - take) / 100;
@@ -1199,7 +1204,7 @@
         // A minimum paid from income is given back only against purchases this closed Budget counts, with no credit beside them.
         if (part.purchases?.some(link => {
           const items = budget.items.filter(item => (item.recon || []).some(row => row.id === link.ref));
-          return !link.ref || items.length !== 1 || items[0].withheldReason || items[0].recon.some(t => t.amount < 0
+          return !link.ref || items.length !== 1 || items[0].withheldReason || items[0].recon.some(t => t.amount < 0 && !lateReturnRows.has(t)
             || t.id === link.ref && (t.account !== part.account || t.pending !== false || t.date < window.start || t.date > window.end
               || savingsCents(t.amount) < link.cents));
         })) continue;
@@ -1236,12 +1241,12 @@
         const { item, row } = matches[0];
         if (!link.id || row.account !== link.account || row.pending !== false || row.date < window.start || row.date > window.end
             || !['resolved', 'awaiting-coverage'].includes(row.cardPurchaseCoverage?.status) || row.cardPurchaseCoverage.savingsFunded !== 0
-            || item.withheldReason || !justEnded && item.recon.some(t => t.amount < 0)) continue;
+            || item.withheldReason || !justEnded && item.recon.some(t => t.amount < 0 && !lateReturnRows.has(t))) continue;
         const applied = savingsCents(row.amount) - savingsCents(row.cardPurchaseCoverage.remaining, true);
         if (!Number.isSafeInteger(applied) || applied < link.cents) continue;
         // A refund on this card takes its part out of the Budget row already: only what the row still counts for the card is given back.
         const onCard = item.id + ' ' + link.account, counted = item.recon.reduce((sum, t) => sum
-          + (t.account === link.account && (t.amount < 0 || t.pending === false) ? savingsCents(t.amount, true) : 0), 0);
+          + (t.account === link.account && !lateReturnRows.has(t) && (t.amount < 0 || t.pending === false) ? savingsCents(t.amount, true) : 0), 0);
         const cents = justEnded ? Math.min(link.cents, counted - (used.get(onCard) || 0)) : link.cents;
         if (justEnded && !(cents > 0)) continue;
         used.set(onCard, (used.get(onCard) || 0) + cents);
@@ -1270,9 +1275,9 @@
     return early;
   }
 
-  // A completed period's purchases on one card, each once, as its Budget counts them.
+  // A completed period's purchases on one card, each once, as its Budget counts them. A return of an earlier period's purchase takes nothing off them (#2624).
   function cardPurchaseCents(budget, id) {
-    const counted = new Map((budget.items || []).flatMap(item => item.recon || []).filter(row => row.account === id).map(row => [row.id ?? row, row]));
+    const counted = new Map((budget.items || []).flatMap(item => item.recon || []).filter(row => row.account === id && !lateReturnRows.has(row)).map(row => [row.id ?? row, row]));
     return Math.max(0, [...counted.values()].reduce((sum, row) => sum + savingsCents(row.amount, true), 0));
   }
 

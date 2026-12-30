@@ -69,8 +69,12 @@ const available = (state, value, why) => assert.equal(state.period.fromTodayFund
       ['ready', 'estimated', 'card-credit-purpose-unconfirmed', 0]);
     assert.equal(coverage.toConfirm[0].amount, 60);
   }
-  withheld(run(world([purchase, credit({ is_pending: true })])), 'coverage-payment-or-credit-purpose-unconfirmed',
+  withheld(run(world([purchase, credit({ is_pending: true, payee: 'Another Store', original_name: 'ANOTHER STORE' })])), 'coverage-payment-or-credit-purpose-unconfirmed',
     'a standalone pending credit withholds coverage');
+  // RE-POINT (#1706): the purchase's own shop says what the credit is. While pending it gives nothing back: 500 - 25 - 100 - 50 groceries = 325, as without it.
+  const waiting = run(world([purchase, credit({ is_pending: true })]));
+  ready(waiting, 100, 'a pending return from the same shop leaves the whole purchase reserved');
+  available(waiting, 325, 'a pending return from the same shop moves nothing yet');
   const linked = run(world([purchase, credit({ is_group_parent: true })]));
   ready(linked, 100, 'an unproved parent-only group credit does not release reserve');
   assert.equal(linked.coverage.purchases[0].refunded, 0);

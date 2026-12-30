@@ -151,7 +151,8 @@ async function proveCardGroupedRefundOriginal() {
     .replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
   // RE-POINT: 3.3 decision 3 no confirmation wording on the page: the sheet prints no group status. Pinned the "To confirm" line before.
   assert.doesNotMatch(ambiguousSheet, /To confirm|Transaction group/);
-  assert.match(ambiguousSheet, /Groceries \$99 \/ \$150/);
+  // RE-POINT (#1706): which of the two came back is open, but 25 did, off the same line: 18 + 30 + 40 + 11 - 25 = 74. The card still owes all 99.
+  assert.match(ambiguousSheet, /Groceries \$74 \/ \$150/);
 
   // User-facing path: the observer's normalized observation is served to the
   // real Stack scripts, which must retain the independent card figures and

@@ -603,10 +603,6 @@
       otherChargeCounted: tx => opts.otherCardCharges?.has(tx) === true,
       classify: (tx, selectedPlan) => classifyCurrentPeriodTransaction(tx, selectedPlan,
         Object.assign({}, opts, { currentPeriodActuals: packet, useActuals: true })),
-      // CORE1-r4 R41 (TL rulings D1-D4): the household budget's own rows for the current spending cycle (each transaction with the
-      // row it is held on, its category refunds netted there): the card Credit reads which card purchases a row still holds.
-      householdRows: () => { const c = savingsDate(asOf) && packet && Array.isArray(packet.transactions) ? spendingCycle(plan, asOf) : null;
-        return c ? householdBudgetSupportingRows(plan, packet, c.start, asOf, Object.assign({}, opts, { categoryRefunds: true })) : []; },
     });
   }
 
@@ -12592,20 +12588,20 @@
       // as a negative amount; every other refund stays out.
       if (opts && opts.categoryRefunds === true && cls.kind === 'refund'
           && (transactionPendingState(tx) === 'posted' || unpostedGroupRows.has(tx))) {
-        const share = groupedRefundShare(tx, packet, plan, classifyOpts), shown = share ? -share.matched : amount, linked = linkedCategoryRefund(tx, cls, plan, classifyOpts), refundCat = share && share.matched <= 0 ? null : linked; if (linked && share && share.excess > 0) opts.recordBudgetGroupToConfirm?.(share.parent, visibleCategories.has(linked) ? { atlasRow: linked } : confirmationResult('no-row-category-refund'), tx, false); // unmatched part: existing To confirm
-        // CORE1-r4 R23 (M1): an unlinked posted merchant credit of one named category joins it, up to its posted spend, as a
-        // ledger-linked refund does. Any excess stays out (listed on its own by the waterfall).
-        const ownerCredit = !linked && !share ? ownerCategoryCreditShare(tx, packet, plan, opts, windowStart, through) : null;
-        if (ownerCredit && ownerCredit.matched > 0) {
-          addSupportingRow(tx, visibleCategories.has(ownerCredit.category)
-            ? Object.assign(spendResult(ownerCredit.category, 'category-refund'), { direction: 'refund' })
-            : confirmationResult('no-row-category-refund'), -ownerCredit.matched);
+        const share = groupedRefundShare(tx, packet, plan, classifyOpts), shown = share ? -share.matched : amount, linked = linkedCategoryRefund(tx, cls, plan, classifyOpts), refundCat = share && share.matched <= 0 ? null : linked, lateGroup = !!refundCat && moneyBackLate(tx, packet, plan, opts, windowStart, through) > 0;
+        // The one rule for money that comes back (moneyBackReading): what it matched joins the line its purchase came off, and any excess stays out
+        // (listed on its own by the waterfall). The part an earlier period took off is a row of its own.
+        const back = refundCat ? null : moneyBackShare(tx, packet, plan, opts, windowStart, through);
+        if (linked && share && share.excess > 0 && !(back?.matched > 0)) opts.recordBudgetGroupToConfirm?.(share.parent, visibleCategories.has(linked) ? { atlasRow: linked } : confirmationResult('no-row-category-refund'), tx, false); // unmatched part: existing To confirm
+        if (back && back.matched > 0) {
+          for (const [lateReturn, part] of [[true, back.late], [false, roundCent(back.matched - back.late)]]) if (part > 0) addSupportingRow(tx,
+            Object.assign(visibleCategories.has(back.category) ? spendResult(back.category, 'category-refund') : confirmationResult('no-row-category-refund'), { direction: 'refund', lateReturn }), -part);
         } else if (refundCat && visibleCategories.has(refundCat)) {
-          addSupportingRow(tx, Object.assign(spendResult(refundCat, 'category-refund'), { direction: 'refund' }), shown);
+          addSupportingRow(tx, Object.assign(spendResult(refundCat, 'category-refund'), { direction: 'refund', lateReturn: lateGroup }), shown);
         } else if (refundCat) {
           // A refund inherits its original bucket: here, the Other residual
           // (a calendar category with no row, or a named non-calendar one).
-          addSupportingRow(tx, confirmationResult('no-row-category-refund'), shown);
+          addSupportingRow(tx, Object.assign(confirmationResult('no-row-category-refund'), { lateReturn: lateGroup }), shown);
         }
         continue;
       }
@@ -14080,10 +14076,10 @@
   const {
     heldOutflowCycleSpend, postedUnassignedCashIds, pendingPostedDuplicateIdSet, pendingHoldReleases, heldOutflowReader,
     budgetSupportingRowSink, classifyCurrentPeriodTransactionCore, sumCategoryActuals, groupedRefundShare, pairHouseholdInternalMovements, householdRowSpent, ownerAllowanceListing, provenPendingSavingsMoves,
-    ownerCategoryCreditShare, lineOfCreditPayments,
+    moneyBackShare, moneyBackLate, moneyBackExpected, MONEY_BACK_QUESTIONS, lineOfCreditPayments,
   } = registry.useModule(typeof module !== 'undefined' && module.exports && typeof require === 'function'
     ? require('./forecast-ledger-reading') : root.ForecastLedgerReading);
-  Object.assign(classifyCurrentPeriodTransaction, { postedUnassignedCashIds, lineOfCreditPayments });
+  Object.assign(classifyCurrentPeriodTransaction, { postedUnassignedCashIds, lineOfCreditPayments, MONEY_BACK_QUESTIONS });
 
   const {
     OWNER_PAID_SOURCE, SAVINGS_LEDGER_SOURCE, budgetSavingsCashSeed, savingsCents,

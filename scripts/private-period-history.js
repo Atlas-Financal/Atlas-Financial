@@ -461,7 +461,10 @@ function sourceCompletenessFor({ period, fetchedAt, transactionWindow, pendingCo
   }
   const packet = report && report.currentPeriodActuals;
   if (!packet || typeof packet !== 'object') add('evidence:current-period-actuals-unavailable');
-  else if (Array.isArray(packet.transactions) && packet.transactions.some(tx => tx && tx.accountRole === 'unmapped')) {
+  // A return grouped with its purchase on another card: the group over two accounts has none of its own. Its members stand beside it, each with its own
+  // account, and only they count. A group without money coming back, or with a member missing, is unmapped as before.
+  else if (Array.isArray(packet.transactions) && packet.transactions.some(tx => tx && tx.accountRole === 'unmapped'
+      && !(tx.isLedgerGroup === true && tx.groupMembersIncomplete !== true && packet.transactions.some(row => row && row !== tx && row.amount < 0 && row.parentId != null && row.parentId === tx.id)))) {
     add('evidence:unmapped-transaction-account');
   }
   const recon = report && report.obligationReconciliationReceipt;

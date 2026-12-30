@@ -174,9 +174,9 @@ function billPieces(value) {
     && /^[a-f0-9]{64}$/.test(row.seal))) throw new Error('observation-input-invalid');
   return value.map(row => ({ billId: row.billId, date: row.date, usual: row.usual, paid: row.paid, ids: row.ids.slice(), seal: row.seal }));
 }
-// A group parent's children: only their ids, account ids and parent id
-// (provider-observe groupParentAccountId). No payee, note, amount or metadata.
-const CHILD_ACCOUNT = ['id', 'plaid_account_id', 'manual_account_id', 'group_parent_id'];
+// A group parent's children: only their ids, account ids, parent id (provider-observe groupParentAccountId),
+// category id and tag ids (groupChildTagIds, #2536). No payee, note, amount or metadata.
+const CHILD_ACCOUNT = ['id', 'plaid_account_id', 'manual_account_id', 'group_parent_id', 'category_id'];
 function transaction(row, fetchedAt) {
   const out = pick(row, TRANSACTION);
   // A replay can use the observer's pending absence only on the exact reading
@@ -184,7 +184,8 @@ function transaction(row, fetchedAt) {
   if (out.is_pending === true && row.atlasPendingAbsentAt === fetchedAt) out.atlasPendingAbsentAt = fetchedAt;
   if (Object.hasOwn(row, 'children')) {
     if (!Array.isArray(row.children)) throw new Error('observation-input-invalid');
-    out.children = row.children.map(child => pick(child, CHILD_ACCOUNT));
+    out.children = row.children.map(child => ({ ...pick(child, CHILD_ACCOUNT),
+      ...(Array.isArray(child.tag_ids) ? { tag_ids: child.tag_ids.map(tag) } : {}) }));
   }
   for (const field of ['tags', 'tag_ids', 'tagIds']) if (Object.hasOwn(row, field)) {
     out[field] = row[field] === null ? null : row[field].map(tag);
