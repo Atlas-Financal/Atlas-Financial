@@ -40,10 +40,12 @@ function category(row) {
 // Lunch Money recurring items (S1): only the schedule fields the observer's
 // sanitizer reads (scripts/provider-observe.js sanitizedRecurringEvidence),
 // plus the match dates stampLunchMoneyMatched reads (S3).
-// No description, payee, overrides, amount or provenance is retained.
+// The item's own payee (overrides.payee, criteria.payee) is kept too: it names the item's bill and ties a card charge to it
+// (recurringItemBillsFrom, addPostedBillChargeHits), so without it the copy differed and the reading was refused (#2741).
+// No description, note, category, served amount or provenance is retained.
 // amount: the item's expected amount per occurrence, which the cadence
 // consistency check reads (#1289); never a served amount.
-const RECURRING_CRITERIA = 'startDate endDate granularity quantity anchorDate currency amount plaidAccountId manualAccountId'.split(' ');
+const RECURRING_CRITERIA = 'payee startDate endDate granularity quantity anchorDate currency amount plaidAccountId manualAccountId'.split(' ');
 function recurring(value) {
   if (value?.status !== 'read') return { status: 'unavailable', reason: 'recurring-read-failed' };
   const read = value.read;
@@ -58,6 +60,7 @@ function recurring(value) {
     items: read.items.map(item => ({ ...pick(item, ['providerId', 'status']),
       unavailableFields: strings(item.unavailableFields),
       criteria: item.criteria === null ? null : pick(item.criteria, RECURRING_CRITERIA),
+      ...(typeof item.overrides?.payee === 'string' ? { overrides: { payee: item.overrides.payee } } : {}),
       matches: item.matches === null ? null : {
         expectedOccurrenceDates: Array.isArray(item.matches.expectedOccurrenceDates)
           ? strings(item.matches.expectedOccurrenceDates) : null,
@@ -177,8 +180,10 @@ function billPieces(value) {
 // A group parent's children: only their ids, account ids and parent id
 // (provider-observe groupParentAccountId). No payee, note, amount or metadata.
 const CHILD_ACCOUNT = ['id', 'plaid_account_id', 'manual_account_id', 'group_parent_id'];
+// `source` says who wrote the row: a credit entered by hand is never an issuer's fee reversal (normalizeLunchMoneyTransaction, #2741).
+const WRITTEN_ROW = [...TRANSACTION, 'source'];
 function transaction(row, fetchedAt) {
-  const out = pick(row, TRANSACTION);
+  const out = pick(row, WRITTEN_ROW);
   // A replay can use the observer's pending absence only on the exact reading
   // it came from. The same stamp on another evidence date never qualifies.
   if (out.is_pending === true && row.atlasPendingAbsentAt === fetchedAt) out.atlasPendingAbsentAt = fetchedAt;
