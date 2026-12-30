@@ -71,7 +71,7 @@ const measure = page => page.$$eval('[data-stack-pile] > [data-stack-slot]', els
 }));
 // Move a slot to the bottom with the pile's own keyboard reordering (Alt+ArrowDown from its head).
 async function moveLast(page, id) {
-  const head = page.locator(`[data-stack-slot="${id}"] > details > summary, [data-stack-slot="${id}"] .stack-credit-head`).first();
+  const head = page.locator(`[data-stack-slot="${id}"] > details > summary, [data-stack-slot="${id}"] [data-stack-credit-toggle]`).first();
   const n = (await measure(page)).length;
   await head.focus();
   for (let i = 0; i < n; i++) await page.keyboard.press('Alt+ArrowDown');

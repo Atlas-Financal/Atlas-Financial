@@ -195,14 +195,23 @@ async function captureOnce({ input, store, transferPeriods = [], closeWaits = fa
     // Only on the pay period's own first day can capture() accept an original opening. On any other day it works the whole
     // page out before it refuses, so that attempt is left out and the answer is the same (#2530).
     const Forecast = require('../public/forecast'), today = Forecast.financialDate(now().toISOString());
-    let candidate = null;
-    if (Forecast.spendingCycle(input.data?.plan, today)?.start === today) {
-      try { candidate = History.capture({ ...input, kind: 'original' }, { now }); }
-      catch (error) { if (code(error) !== 'history-original-opening-unproven') throw error; }
-    }
-    candidate ||= History.capture({ ...input, kind: 'first-observed' }, { now });
     const BASELINES = ['original', 'first-observed', 'reconstructed'];
-    result.opening = await append(candidate, period => rows.some(row => BASELINES.includes(row.kind) && samePeriod(row, period)));
+    const opened = period => rows.some(row => BASELINES.includes(row.kind) && samePeriod(row, period));
+    const cycle = Forecast.spendingCycle(input.data?.plan, today);
+    // A running period that has its opening gets no second one: the calendar and the archive say so before a page is worked out for it.
+    // That page stood on top of the close's, and the host was killed for memory there (#2805).
+    // A reading from before payday that is saved after it opens the period it was read in, not the one that runs by now.
+    const readIn = Forecast.spendingCycle(input.data?.plan, Forecast.financialDate(input.payload.fetchedAt));
+    if (cycle && readIn?.start === cycle.start && opened(cycle)) result.opening = 'already-captured';
+    else {
+      let candidate = null;
+      if (cycle?.start === today) {
+        try { candidate = History.capture({ ...input, kind: 'original' }, { now }); }
+        catch (error) { if (code(error) !== 'history-original-opening-unproven') throw error; }
+      }
+      candidate ||= History.capture({ ...input, kind: 'first-observed' }, { now });
+      result.opening = await append(candidate, opened);
+    }
   } catch (error) { result.opening = code(error, 'history-capture-failed'); }
   try { if (latest) await catchUp(latest); } catch (error) { result.closing = code(error, 'history-capture-failed'); }
   if (olderCheck) result.finalCloseEnds = [latest?.end, olderCheck.period.end].filter(end => finalEnds.has(end));

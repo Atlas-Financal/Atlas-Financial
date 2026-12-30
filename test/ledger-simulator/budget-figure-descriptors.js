@@ -77,7 +77,7 @@ async function proveBudgetFigureDescriptors({ served = false } = {}) {
     const browser = await H.openBudget(data, { view: 'stack' });
     try {
       const root = browser.page.locator('#stack-root');
-      await root.locator('[data-stack-card="savings"] > summary').click();
+      await root.locator('[data-stack-card="savings"] > summary .sc-go').click();
       await root.locator('[data-stack-sheet="' + ITEM + '"]').click();
       const dialog = browser.page.getByRole('dialog');
       assert.equal(await dialog.locator('dt').filter({ hasText: /^Spent$/ }).locator('..').locator('dd').innerText(), expected);

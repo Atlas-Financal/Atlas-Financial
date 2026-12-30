@@ -30,7 +30,7 @@ async function shown(data, start = P, cards = CARDS) {
   const text = html => stripMarkup(String(html || '')).replace(/\s+/g, ' ').trim();
   const view = driver.advise(data).payPeriodViews.find(item => item.start === start), credit = view.stackSummary.credit;
   const pair = row => (row ? [row.paid, row.total] : null), line = id => credit.lines.find(item => item.id === id);
-  return { saved: view.capturedClose?.kind, recordOnly: view.capturedClose?.savedOnly === true, surplus: view.stackSummary.surplus.amount, rows: cards.map(id => pair(line(id).creditRow)), head: pair(credit.totals.rowTotals),
+  return { saved: view.capturedClose?.kind, recordOnly: view.capturedClose?.savedOnly === true, surplus: view.stackSummary.surplus.amount, rows: cards.map(id => pair(line(id).creditRow)), head: pair(credit.totals.rowTotals), left: credit.totals.rowsLeft,
     blocks: ['waterfall', 'credit', 'bills', 'budget'].map(name => text(page.blockHtml(name))),
     sheets: Object.fromEntries(cards.map(id => [id, text(page.sandbox.StackSheet.html(page.context(), 'card:' + id))])) };
 }
@@ -51,7 +51,7 @@ let was;
 
 test('with the plan as it was: the figures by hand, on every later day', async () => {
   was = await play(null);
-  for (const x of was) assert.deepEqual([x.saved, x.rows, x.head], ['closing', ROW, HEAD], x.date);
+  for (const x of was) assert.deepEqual([x.saved, x.rows, x.head, x.left], ['closing', ROW, HEAD, 15], x.date); // left: 25 less 10, the other two are paid
 });
 for (const [what, edit] of [['higher', minimums({ triangle: 19, mbna: 17, heloc: 95 })], ['lower', minimums({ triangle: 9, mbna: 6, heloc: 40 })]]) {
   test('a ' + what + ' minimum in the plan since then changes nothing in the saved period', async () => {

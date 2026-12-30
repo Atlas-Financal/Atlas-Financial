@@ -559,7 +559,7 @@ async function proveStaleAndLimitCases() {
     const { credit, creditBreakdown, surplus } = view.stackSummary;
     const waterfall = page.sandbox.StackWaterfall.html(ctx, { creditOpen: true });
     const dropdown = waterfall.match(/<li[^>]*data-debt-id="travelvisa"[\s\S]*?<\/li>/)?.[0] || '';
-    const header = page.blockHtml('credit').match(/<button class="stack-credit-head"[\s\S]*?<\/button>/)?.[0] || '';
+    const header = page.blockHtml('credit').match(/<div class="stack-credit-head"[\s\S]*?<\/div>/)?.[0] || '';
     return { credit, creditBreakdown, surplus, dropdown, header,
       card: data.debts.find(debt => debt.id === 'travelvisa') };
   }
