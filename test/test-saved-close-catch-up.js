@@ -182,9 +182,9 @@ async function served(book, day, more) { // what the household's page is given, 
       try { eq((await visit(good(day), book)).opening, 'appended', day + ': the opening is saved'); } finally { Live.fromObservation = real; }
       return [book.rows().filter(r => r.content.kind !== 'closing').map(r => [r.content.kind, r.content.period.start]), readings];
     };
-    // A close is chosen, then captured: two readings. The opening is one more on either day.
-    eq(await opening('2026-10-23'), [[['original', B]], 3], 'on payday, an original');
-    eq(await opening('2026-10-24'), [[['first-observed', B]], 3], 'the day after, first observed, worked out once');
+    // A close is chosen and captured from one reading (#2530). The opening is one more on either day.
+    eq(await opening('2026-10-23'), [[['original', B]], 2], 'on payday, an original');
+    eq(await opening('2026-10-24'), [[['first-observed', B]], 2], 'the day after, first observed, worked out once');
   }
 
   console.log('PASS ended pay periods are caught up, provisional once, complete once (' + checks + ' checks)');
