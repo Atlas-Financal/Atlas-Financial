@@ -161,7 +161,7 @@ async function run(browser) {
       await s.until(async () => (await s.look()).says, 'what the refresh said'); const after = await s.look();
       ok(/^Refresh withheld\. This page has not been updated\./.test(after.says) && after.old === LAST_DAY && after.chosen === ENDED && after.name === null, how + ': nothing came, and it is said', JSON.stringify(after));
       ok(s.asked.slice(1).filter(a => a === 'open').length === reads, how + ': ' + reads + ' read(s)', s.asked.join());
-      if (how === 'nobody') { s.down = null; await s.back(); await s.until(async () => (await s.look()).chosen === NEW, 'back again'); ok((await s.look()).name === 'This pay period', 'whoever comes back later gets the right period'); }
+      if (how === 'nobody') { s.down = null; await s.back(); await s.until(async () => (await s.look()).chosen === NEW, 'back again'); const later = await s.look(); ok(right(later) && later.says === null, 'whoever comes back later gets the right period, and the old sentence is gone', JSON.stringify(later)); }
       await s.done();
     }
   }
