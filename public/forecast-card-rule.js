@@ -207,6 +207,8 @@
       for (const card of movement?.cards || []) for (const row of [...(card.posted || []), ...(ended ? [] : card.pending || [])]) {
         if (row.kind === 'movement-unconfirmed' && !row.chargeCategoryUnconfirmed && counted.has(row.id) && counted.get(row.id).amount > 0 && bought(row, byId.get(row.id))) counted.delete(row.id);
       }
+      // Nor does a row whose own evidence contradicts itself.
+      for (const id of counted.keys()) { const tx = byId.get(id); if (tx?.isGroup === true || tx?.contradictoryEvidence === true) doubled.set(id, false); }
       for (const row of counted.values()) {
         if (doubled.has(row.id)) { if (doubled.get(row.id)) covers.set(String(row.account), (covers.get(String(row.account)) || 0) + cents(row.amount)); continue; }
         if (row.amount > 0) charges.push({ card: String(row.account), cents: cents(row.amount) });
