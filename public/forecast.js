@@ -603,6 +603,7 @@
       // The one qualified TD rewards redemption (Grok Bot ruling, rule 17, 2026-11-17; #1839): a known non-payment credit,
       // read by the card publication for a posted card-side row only, exactly as card purchase coverage reads it.
       tdRewardsRedemptionCredit: isTdRewardsRedemptionCredit,
+      moneyBackShare, // the Budget's canonical return proof, for display only
       ...reconcileCardPurchases.payerEvidence(plan, opts, debts, reconciliation),
       // Stack credit balance snapshot: Forecast's statement-cycle verdict on
       // the snapshot's own published date, never re-derived in the module.
@@ -3144,6 +3145,7 @@
   }
 
   function knowledgeHorizon(plan, asOf, opts) {
+    plan = savingsPlanAt(plan, asOf, opts);
     opts = opts || {};
     const disabled = new Set(opts.disabled || []);
     let lastDated = 0;
@@ -3660,6 +3662,7 @@
   // skip). Malformed statement-contract entries are strictly refused per
   // occurrence and surfaced here so unrelated cash and obligations advance.
   function scheduledAmountState(plan, start, end, opts) {
+    plan = savingsPlanAt(plan, plan?.opening?.asOf < start ? plan.opening.asOf : start, opts);
     const unknowns = scheduledAmountUnknowns(plan, start, end, opts);
     if (!unknowns.length) {
       return { status: 'ready', start, end, source: 'Forecast.scheduledAmountState',
@@ -4621,6 +4624,7 @@
   // The debt walk's amount-free trace stays private; every public caller
   // still uses the same four-argument schedule authority above.
   function expandEventsInternal(plan, start, end, opts, debtTrace) {
+    plan = savingsPlanAt(plan, plan?.opening?.asOf < start ? plan.opening.asOf : start, opts);
     // The options exactly as the caller passed them. resolveDalePayrollWalk
     // returns a new object with a new occurrence-adjustment closure on every
     // call, so only these can be recognised again by a payday search's
@@ -5616,6 +5620,7 @@
   }
 
   function fundingSequence(plan, asOf, opts) {
+    plan = savingsPlanAt(plan, asOf, opts);
     opts = opts || {};
     const disabled = new Set(opts.disabled || []);
     const groupMeta = commitmentGroupMeta(plan);
@@ -11570,6 +11575,7 @@
   // The exported recommend(): opens the scope above around one recommend()
   // call and drops it when the outermost call returns or throws.
   function recommendWithIncomeTxFacts(plan, asOf, opts) {
+    plan = savingsPlanAt(plan, asOf, opts);
     const estimatedDisplay = (opts = withLateBillRest(plan, opts))?.retainedFigureTrust === 'estimated';
     if (estimatedDisplay) {
       opts = { ...opts };
@@ -14133,7 +14139,7 @@
     savingsLedgerOnlyIndexes, savingsLinkTarget, savingsPlannedRequirements, savingsPolicyBacking,
     savingsProjectedTopUp, savingsReliefIndex, savingsScheduleAgreesWithTopUp, savingsScheduleWithheld,
     savingsCommitmentId, savingsOccurrenceCutoff,
-    savingsStillToFund, savingsTaggedSpendFact, savingsTaggedTalliesFor,
+    savingsStillToFund, savingsTaggedSpendFact, savingsTaggedTalliesFor, savingsPlanAt,
   } = registry.useModule(typeof module !== 'undefined' && module.exports && typeof require === 'function'
     ? require('./forecast-savings') : root.ForecastSavings);
 
@@ -16227,6 +16233,7 @@
   // gross (owner target, current-regime, or historical). Without that the
   // plan pays Shaw twice: once on the calendar and once inside the category.
   function budgetBreakdown(plan, periods, opts) {
+    plan = savingsPlanAt(plan, opts?.asOf || opts?.start || periods?.asOf || plan?.opening?.asOf, opts);
     opts = opts || {};
     const budget = plan.budget;
     if (!budget || !periods) return null;

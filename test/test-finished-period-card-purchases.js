@@ -6,7 +6,7 @@
  *   2. 41.11 and 23.22 bought, all repaid:         row 64.33 / 64.33, sheet 64.33, 64.33, 0. Surplus 1,948 - 64.33 = 1,883.67.
  *   3. 80 bought, repaid on Oct 2:                 row 0 / 80, sheet 80, 0, 80: that payment is the next period's.
  *   4. 80 bought, and 25 that is still pending at payday and posts on Oct 3: row 0 / 105 all along. Surplus 1,948 - 105 = 1,843.
- *   5. 80 bought, 20 given back by the shop:      row 0 / 80, as on the last evening. Surplus 1,948 - 60 = 1,888.
+ *   5. 80 bought, 20 proved returned by its shop: last active evening row/sheet 0 / 60; finished/saved row 0 / 80. Surplus 1,948 - 60 = 1,888 throughout.
  *   6. 80 bought, 40 sent without a card's name:  it may be this card's, so what is paid back and still owed are dashes. Surplus 1,828.
  * `node test/test-finished-period-card-purchases.js` */
 const { test, before, after } = require('node:test'), assert = require('node:assert/strict'), path = require('node:path');
@@ -45,9 +45,13 @@ for (const [name, rows, pair, sheet, surplus] of [
     const all = rowsFor({ rows: () => [GROCERIES, ...rows] }), session = driver.session();
     for (const [date, hour, save] of [['2026-10-01', 20, false], ['2026-10-02', 12, false], ['2026-10-04', 12, false], ['2026-10-05', 12, true]]) {
       const x = await shown((await refresh(session, all, date, hour, save)).data);
-      assert.deepEqual({ row: x.row, surplus: x.surplus }, { row: pair, surplus }, date);
+      // The owner accepts the qualified net display only while this is the active period. Its
+      // already-finished/saved purchase display, and the operating deduction throughout, stay as they were.
+      const activeReturn = name === 'a refund' && date === P_END;
+      assert.deepEqual({ row: x.row, surplus: x.surplus }, { row: activeReturn ? [0, 60] : pair, surplus }, date);
       assert.equal(x.saved, save, date);
-      if (!save && date > P_END) assert.deepEqual(x.sheet, sheet, date);
+      if (activeReturn) assert.deepEqual(x.sheet, ['$60', '$0', '$60'], date);
+      else if (!save && date > P_END) assert.deepEqual(x.sheet, sheet, date);
     }
   });
 }

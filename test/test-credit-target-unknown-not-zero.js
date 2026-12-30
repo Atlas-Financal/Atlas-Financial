@@ -4,10 +4,10 @@
  * exception is a target that is $0 only because Forecast cannot establish the period's new charges (published amount 0 with
  * the reason new-charges-unavailable): that prints the dash, never a false "$0".
  *
- *   1. An invented card with a $47 purchase, an unlinked $16 merchant credit and no payment, with a $25 minimum: Forecast
- *      publishes a target of 25 (reason new-charges-unavailable). The sheet, the row and the head print the plain $25.
- *   2. The same card with no minimum: the published target is 0 only because charges are unknown. The sheet, the row, the sheet
- *      headline and the head show the dash, never "$0", and the row keeps no bare "/ $0" divisor.
+ *   1. An invented card with a $47 purchase, a canonically proved $16 same-card return and no payment, with a $25 minimum: Forecast
+ *      retains target 25 (reason new-charges-unavailable); Budget and the displayed card pair/sheet use the known net $31.
+ *   2. The same card with no minimum: the published target is 0 only because charges are unknown. The known net $31 is printed, never a bare
+ *      "/ $0" divisor. A different-shop credit supplies no canonical purchase proof and preserves the $47 gross display.
  *   3. Control: a published complete target prints plainly.
  *   4. Mutant: a Credit block that renders "≥" is caught by the no-"≥" check.
  *
@@ -30,8 +30,8 @@ let checks = 0;
 const ok = (cond, label, detail = '') => { assert.ok(cond, label + (detail ? ' — ' + detail : '')); checks++; console.log('  PASS  ' + label); };
 const visible = html => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
 
-async function scenario(hasMinimum) {
-  const input = world([['card', 47, null, 'purchase'], ['card', -16, null, 'refund']],
+async function scenario(hasMinimum, proved = true) {
+  const input = world([['card', 47, null, 'purchase'], ['card', -16, null, 'refund', proved ? {} : { payee: 'Invented different shop' }]],
     { identity, edit(w) {
       if (!hasMinimum) w.data.plan.obligations = [];
       for (const account of w.payload.accounts) account.last_fetch = w.asOf + 'T17:00:00Z';
@@ -49,7 +49,7 @@ async function scenario(hasMinimum) {
   const head = /data-stack-credit-total[^>]*>([\s\S]*?)<\/span><\/span><span class="stack-credit-go"/.exec(credit);
   const row = /stack-credit-fig[^>]*>([\s\S]*?)<\/span><svg class="stack-chev"/.exec(credit);
   return { card, sheet, fields, head: head ? visible(head[1]) : '', row: row ? visible(row[1]) : '',
-    credit, page, ctx, cardId: input.cardId };
+    credit, page, ctx, cardId: input.cardId, transactions: data.liveOverlay.currentPeriodActuals.transactions, budget: active.householdBudget };
 }
 
 (async () => {
@@ -58,31 +58,39 @@ async function scenario(hasMinimum) {
   const a = await scenario(true);
   ok(a.card.target.amount === 25 && a.card.target.newCharges === null && a.card.target.reasons.includes('new-charges-unavailable'),
     'Forecast publishes a target of 25 with new-charges-unavailable', JSON.stringify(a.card.target));
-  // Hand value (a): the card has a posted $47 purchase and an unlinked $16 credit of unknown purpose. Amendment 3.3 item 2: a credit of unknown
-  // purpose is ignored until identified, so $47 is owed; 3.8: one hold = max(purchases 47, minimum 25) = 47; nothing is paid. The published target
-  // (25) is no longer printed on the sheet, which lists Spent / Paid back / Still owing.
-  ok(JSON.stringify(a.fields) === JSON.stringify({ Spent: '$47', 'Paid back': '$0', 'Still owing': '$47' }) && !/Target/.test(a.sheet),
-    'the card sheet lists Spent $47, Paid back $0, Still owing $47 and no Target pair', JSON.stringify(a.fields));
-  // #2281 (b) + 3.6 + 3.8: the head and row print paid / total, the total being the card's one hold, max(purchases 47, minimum 25) = $47,
+  // Hand value (a): the one canonical same-card return gives back 16 of the 47 grocery purchase. Displayed Spent and owing are 31;
+  // the incumbent target 25 still has newCharges unavailable. The display never manufactures a numeric financial target.
+  ok(JSON.stringify(a.fields) === JSON.stringify({ Spent: '$31', 'Paid back': '$0', 'Still owing': '$31' }) && !/Target/.test(a.sheet),
+    'the card sheet lists Spent $31, Paid back $0, Still owing $31 and no Target pair', JSON.stringify(a.fields));
+  // #2281 (b) + 3.6 + 3.8: the head and row print paid / total, the total being the card's one hold, max(purchases 31, minimum 25) = $31,
   // and nothing paid is $0 (never a dash: Amendment 3.6). Never the old "/ $25".
-  ok(a.head === '$0 / $47', 'the Credit head reads "$0 / $47", not the old "/ $25"', a.head);
-  ok(a.row.endsWith(' $0 / $47') && !/\/ \$25/.test(a.row) && !/—/.test(a.row), 'the Credit row reads "$0 / $47", not the old "/ $25"', a.row);
+  ok(a.head === '$0 / $31', 'the Credit head reads "$0 / $31", not the old "/ $25"', a.head);
+  ok(a.row.endsWith(' $0 / $31') && !/\/ \$25/.test(a.row) && !/—/.test(a.row), 'the Credit row reads "$0 / $31", not the old "/ $25"', a.row);
   ok(noBound(a.sheet) && noBound(a.credit), 'no "≥" anywhere on the sheet or the Credit block');
 
   console.log('2. Unknown new charges, no minimum: a target of zero only because charges are unknown never prints as $0');
   const b = await scenario(false);
   ok(b.card.target.amount === 0 && b.card.target.reasons.includes('new-charges-unavailable'),
     'Forecast publishes a target of 0 with new-charges-unavailable', JSON.stringify(b.card.target));
-  // Hand value (b): no minimum, but the same posted $47 purchase: hold = max(47, 0) = 47, so the sheet and the row print $47 and never a $0 total.
-  ok(JSON.stringify(b.fields) === JSON.stringify({ Spent: '$47', 'Paid back': '$0', 'Still owing': '$47' }) && !/Target/.test(b.sheet),
-    'the card sheet lists Spent $47, Paid back $0, Still owing $47 and no Target pair', JSON.stringify(b.fields));
+  // Hand value (b): no minimum, but the same proved net purchase 31: the sheet and the row print $31 and never a $0 total.
+  ok(JSON.stringify(b.fields) === JSON.stringify({ Spent: '$31', 'Paid back': '$0', 'Still owing': '$31' }) && !/Target/.test(b.sheet),
+    'the card sheet lists Spent $31, Paid back $0, Still owing $31 and no Target pair', JSON.stringify(b.fields));
   const zeroTarget = /\/ ?\$0(?![\d.])/;
   ok(noBound(b.sheet) && noBound(b.credit), 'no "≥" anywhere on the sheet or the Credit block');
   ok(!zeroTarget.test(JSON.stringify(b.fields)) && !zeroTarget.test(b.head) && !zeroTarget.test(b.row), 'no "$0" target on the sheet, the row or the head', [JSON.stringify(b.fields), b.head, b.row].join(' | '));
-  ok(b.head === '$0 / $47' && b.row.endsWith(' $0 / $47'), 'the Credit head and the row read "$0 / $47", never a "/ $0" total', b.head + ' | ' + b.row);
+  ok(b.head === '$0 / $31' && b.row.endsWith(' $0 / $31'), 'the Credit head and the row read "$0 / $31", never a "/ $0" total', b.head + ' | ' + b.row);
   // The sheet is the plain Spent / Paid back / Still owing list: it never prints a "/ $0" total or a "≥".
   ok(Object.keys(b.fields).join() === 'Spent,Paid back,Still owing' && !/\/ \$0\b/.test(visible(b.sheet)) && !/≥/.test(b.sheet),
     'the sheet is never a "$0" target: it lists Spent, Paid back and Still owing only', visible(b.sheet));
+
+  const returned = a.transactions.find(row => row.amount === -16);
+  const original = a.transactions.find(row => row.amount === 47);
+  ok(JSON.stringify(returned.moneyBackFrom) === JSON.stringify([String(original.id)]), 'canonical observer names the posted same-card purchase alone');
+  ok(a.budget.find(row => row.id === 'groceries').spent === 31 && a.card.activity.displayRefunds[0].amount === -16,
+    'Budget and card display consume the same proved $16 return');
+  const c = await scenario(false, false);
+  ok(c.card.target.newCharges === null && !c.card.activity.displayRefunds?.length, 'different shop has no proved card return; target remains unknown');
+  ok(c.head === '$0 / $47' && c.fields.Spent === '$47' && c.fields['Still owing'] === '$47', 'unproved credit leaves known gross purchase $47 in both displays');
 
   console.log('3. Control: a published complete target prints exactly');
   {
@@ -93,7 +101,7 @@ async function scenario(hasMinimum) {
     // figure has, so a sheet that printed the target anywhere, for example as Still owing, fails.
     const html = a.page.sandbox.StackSheet.html({ ...a.ctx }, 'card:' + a.cardId);
     const exact = Object.fromEntries([...html.matchAll(/<dt>([^<]*)<\/dt><dd[^>]*>([\s\S]*?)<\/dd>/g)].map(m => [m[1], visible(m[2])]));
-    ok(JSON.stringify(exact) === JSON.stringify({ Spent: '$47', 'Paid back': '$0', 'Still owing': '$47' }) && !/Target/.test(html) && !/63/.test(visible(html)), 'a complete published target of 63 leaves the sheet at Spent $47, Paid back $0, Still owing $47', JSON.stringify(exact));
+    ok(JSON.stringify(exact) === JSON.stringify({ Spent: '$31', 'Paid back': '$0', 'Still owing': '$31' }) && !/Target/.test(html) && !/63/.test(visible(html)), 'a complete published target of 63 leaves the sheet at Spent $31, Paid back $0, Still owing $31', JSON.stringify(exact));
   }
 
   console.log('4. Mutant: a Credit block that renders a "≥" is caught');

@@ -42,7 +42,8 @@ scope(representedKeys.has('noble-garbage@2026-09-18')
 scope((plan.defaults.extraDebtMonthly || 0) === 0,
   'extra-debt payments require an independent absorption ledger');
 
-const unsettled = (plan.commitments || []).filter(row => !(row.settledOn && row.settledOn <= start));
+// An item whose first day is still to come is not in the plan yet (owner, December 30, 2026), so it does not reach out the horizon.
+const unsettled = (plan.commitments || []).filter(row => !(row.settledOn && row.settledOn <= start) && !(row.savingsFrom > start));
 const fullDays = Math.max(365, ...unsettled.filter(row => row.date)
   .map(row => (time(row.date) - time(start)) / DAY + 1));
 scope(Number.isInteger(fullDays), 'the authoritative horizon contains an invalid date');
