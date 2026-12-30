@@ -45,14 +45,15 @@ async function open(status) {
 async function proveKeptPastSurplus() {
   const proved = date(0), rebuilt = date(-14);
   const control = await open(null);
-  assert.equal(amountOf(chipOf(control, proved)), '+$12.34', 'control: the archive is readable and the transfer is posted');
+  const surplusOf = page => page.context().recommendation.payPeriodViews.find(view => view.start === proved).stackSummary.surplus.amount;
+  assert.deepEqual([surplusOf(control), amountOf(chipOf(control, proved))], [12.34, '+$12'], 'control: the archive is readable and the transfer is posted');
 
   for (const reason of ['history-not-loaded', 'history-read-failed']) {
     const page = await open({ status: 'unavailable', reason });
     const views = page.context().recommendation.payPeriodViews;
     const kept = views.find(view => view.start === proved), other = views.find(view => view.start === rebuilt);
     assert.equal(kept.savedHistoryUnavailable.reason, reason, 'Forecast still marks the archive unavailable');
-    assert.equal(amountOf(chipOf(page, proved)), '+$12.34', reason + ': the proved surplus stays on its chip');
+    assert.deepEqual([surplusOf(page), amountOf(chipOf(page, proved))], [12.34, '+$12'], reason + ': the proved surplus stays on its chip');
     assert.equal(kept.stackSummary.surplus.basis, 'posted-payday-transfer');
     assert.equal(kept.stackSummary.surplus.asOf, date(14), 'and stays dated by its transfer');
     assert.deepEqual(Object.keys(kept.stackSummary), ['surplus'], 'nothing else of the period is published');
@@ -60,7 +61,7 @@ async function proveKeptPastSurplus() {
     assert.match(chipOf(page, rebuilt), /not available/);
     assert.equal(other.stackSummary, undefined, reason + ': a reconstruction is not kept');
     assert.equal(page.selectPeriod(proved), proved);
-    assert.match(page.blockHtml('waterfall'), /\+\$12\.34/, 'the selected period prints the kept surplus');
+    assert.match(page.blockHtml('waterfall'), /\+\$12</, 'the selected period prints the kept surplus');
     assert.equal(page.status(), 'rendered');
     assert.equal(page.selectPeriod(rebuilt), rebuilt);
     assert.doesNotMatch(page.blockHtml('waterfall'), /\$\d/, 'the rebuilt period prints no amount');

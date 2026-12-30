@@ -153,19 +153,14 @@ async function proveShoppingRowLedgerCategory() {
   const sheet = page.sandbox.StackSheet.html(ctx, 'budget:other-spending');
   assert.ok(sheet, 'the Other spending row opens');
   assert.ok(sheet.includes('Invented shop one'), 'the sheet lists the untagged Shopping purchase');
-  const alsoAt = sheet.indexOf('Also counted in Dale guilt-free spending');
-  assert.ok(alsoAt > sheet.indexOf('Invented shop one'), 'the sheet names the Dale allowance under the counted list');
-  assert.ok(sheet.indexOf('Blue ribbon') > alsoAt, 'the Dale-tagged purchase is listed under that name');
-  assert.ok(sheet.includes('Also counted in Amanda guilt-free spending') && sheet.includes('Green ribbon'),
-    'the Amanda-noted purchase is listed under the Amanda allowance');
+  // Only what the figure above the list counts is listed (2026-12-29; it replaces the separate lists of #1760): the two purchases for a person stand in their own row alone.
+  assert.ok(!/Also counted|Blue ribbon|Green ribbon/.test(sheet), 'no purchase that another row counts');
   assert.ok(!sheet.includes('Invented grocer'), 'a Groceries purchase is never in the Shopping sheet');
   const daleSheet = page.sandbox.StackSheet.html(ctx, 'budget:dale-guilt-free');
   assert.ok(daleSheet.includes('Blue ribbon') && !daleSheet.includes('Invented shop one'),
     'the Dale sheet lists its own counted purchase, not the untagged Shopping one');
-  assert.ok(daleSheet.indexOf('Also counted in Household') > daleSheet.indexOf('Blue ribbon')
-    && daleSheet.indexOf('Invented hardware') > daleSheet.indexOf('Also counted in Household'),
-    'the Dale sheet lists the tagged Household purchase apart, under the row that counts it');
-  assert.ok(!daleSheet.includes('Invented grocer') && !daleSheet.includes('Also counted in Groceries'),
+  assert.ok(!/Also counted|Invented hardware/.test(daleSheet), 'the tagged Household purchase stands in the row that counts it alone');
+  assert.ok(!daleSheet.includes('Invented grocer'),
     'a Groceries purchase is never in a guilt-free sheet, whatever its tag');
   return { counted: COUNTED_ONCE };
 }

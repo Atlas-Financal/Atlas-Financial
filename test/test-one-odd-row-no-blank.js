@@ -78,7 +78,7 @@ const line = (cards, label, next) => {
     const cards = p.blockHtml('cards');
     const billsHead = cards.match(/data-stack-card="billsacct"[^>]*>\s*<summary[^>]*>([\s\S]*?)<\/summary>/)?.[1] || '';
     const current = p.context().recommendation.payPeriodViews.find(v => v.timelineRole === 'current');
-    return { waterfall: text(p.blockHtml('waterfall')), cards: text(cards),
+    return { waterfall: text(p.blockHtml('waterfall')), cards: text(cards), budgetTaken: current?.stackSummary?.surplus?.terms?.household,
       currentContribution: current?.fromTodayFunding?.contribution,
       paydayMarkers: paydayMarkers(cards), billsHeadMarkers: paydayMarkers(billsHead) };
   };
@@ -89,7 +89,8 @@ const line = (cards, label, next) => {
     eq([clean.check.qualified, clean.data.liveOverlay.operatingPlan], [true, 'live'], 'the clean refresh is current');
     eq(line(cleanPage.cards, 'Groceries', 'Fuel'), 'Groceries $309 / $450', 'Groceries counts 212.40 + 96.15');
     // One pot (Amendment 3.7): the larger of 450 + 160 + 120 = 730 and 212.40 + 96.15 + 74.20 + 38.75 + 1,400 + 22.99 = 1,844.49.
-    eq(line(cleanPage.waterfall, '− Budget', '− Mortgage'), '− Budget $1,844.49', 'the clean Budget line is all that was spent');
+    eq(line(cleanPage.waterfall, '− Budget', '− Mortgage'), '− Budget $1,844', 'the clean Budget line, in whole dollars');
+    eq(cleanPage.budgetTaken, 1844.49, 'and to the cent it is all that was spent');
 
     for (const [name, edit] of FAULTS) {
       console.log('2. ' + name + ', fresh process (no retained picture)');

@@ -22,7 +22,7 @@ function planned(reading, control, credit, why) {
   assert.deepEqual([view.income, view.other, view.surplus], [3614.42, 0, 2932.06], why + ': the plan stands, the credit is not income');
   assert.equal(view.row.amount, 1300, why + ': the planned pay stays planned');
   assert.notEqual(view.row.status, 'received', why);
-  assert.match(reading.html, /data-source="stackSummary\.surplus\.amount"[^>]*>[^<]*2,932\.06</, why + ': Surplus is printed');
+  assert.match(reading.html, /data-source="stackSummary\.surplus\.amount"[^>]*>[^<]*2,932</, why + ': Surplus is printed');
   assert.doesNotMatch(reading.html, /to confirm|unconfirmed|Early deposit/i, why + ': no confirmation wording (decision 3)');
   const bills = r => r.recommendation.defaultView.billsAccountPeriodBalance;
   assert.equal(cents(bills(reading).observedCash), cents(bills(control).observedCash) + cents(credit), why + ': the real balance shows');
