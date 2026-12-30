@@ -81,11 +81,6 @@ async function show(result) {
   const active = advice.payPeriodViews.find(view => view.role === 'active');
   const page = await loadStackPage({ data });
   const cards = page.blockHtml('cards');
-  const root = page.document.getElementById('stack-root');
-  const controls = root.querySelector('[data-stack-cash-info]').innerHTML;
-  const panelId = /aria-controls="([^"]+)"/.exec(controls)?.[1];
-  const panel = panelId && root.querySelector('#' + panelId).innerHTML;
-  const money = /<details\b[^>]*data-payday-breakdown="Money available"[^>]*>[\s\S]*?<\/details>/.exec(panel || '')?.[0];
   const tile = /<details\b[^>]*\bdata-stack-card="billsacct"[^>]*>[\s\S]*?<\/details>/.exec(cards)?.[0];
   return {
     figure: billsAccountFigureText(cards), tile: stripMarkup(tile || ''),
@@ -93,7 +88,7 @@ async function show(result) {
       otherCards: cards.replace(tile || '', ''), waterfall: page.blockHtml('waterfall'),
       timeline: page.blockHtml('timeline'), credit: page.blockHtml('credit'),
       surplus: active?.stackSummary?.surplus, available: active?.fromTodayFunding?.availableNow ?? null,
-      money, saved: advice.payPeriodViews.filter(view => view.capturedClose),
+      saved: advice.payPeriodViews.filter(view => view.capturedClose),
       close: active?.billsAccountPeriodBalance, cohort: data.liveOverlay?.observedCash?.accounts,
     },
   };

@@ -10,6 +10,9 @@ const transfer = make({ id: 88101, amount: 25, category: 'Transfer',
 const ordinary = make({ id: 88102, amount: 25, category: 'Transfer',
   payee: 'Sample ledger payee', notes: 'sample private note' });
 const noteMismatch = { ...ordinary, payee: 'ATM Cash Withdrawal', notes: 'ATM Cash Withdrawal ' };
+// #2739: a debit whose note names the item shows it, and only that text: never the payee, the bank text or a later line.
+const itemAtm = { ...ordinary, id: 88107, notes: 'item: ATM Cash Withdrawal\nsample private note' };
+const itemOther = { ...ordinary, id: 88108, notes: 'PayPal: Sample books (receipt 2026-10-12)' };
 const pending = { ...transfer, id: 88103, is_pending: true, status: 'pending' };
 const replaced = { ...transfer, pending_transaction_id: pending.id };
 const groceries = make({ id: 88104, amount: 25, category: 'Groceries', payee: 'Sample grocer' });
@@ -35,13 +38,15 @@ async function proveUnassignedCashInOtherSpending() {
     // budgeted = 400 + 30 = 430, spent 65, household term max(430, 65) = 430, Surplus = 1400 - 430 = 970. The old per-row rule held 400 + max(30, 65) = 465 (935).
     { target: 30, txs: [ordinary], expected: [65, 65, 970], household: 430, delta: 35, names: ['Unassigned cash debit'], prior: 935 },
     { target: 100, txs: [noteMismatch], expected: [65, 100, 900], names: ['Unassigned cash debit'], prior: 875 },
+    { target: 100, txs: [itemAtm], expected: [65, 100, 900], names: ['Unassigned cash debit'], shown: ['ATM Cash Withdrawal'], prior: 875 },
+    { target: 100, txs: [itemOther], expected: [65, 100, 900], names: ['Unassigned cash debit'], shown: ['Sample books'], prior: 875 },
     { target: 100, txs: [pending], expected: [40, 100, 900], names: [], prior: 900 },
     { target: 100, txs: [pending, replaced], expected: [65, 100, 900], names: ['ATM Cash Withdrawal'], prior: 875 },
     { target: 100, txs: [groceries], expected: [40, 100, 900], names: [], prior: 900 },
     { target: 100, txs: [mortgageAtm], expected: [65, 100, 900], names: ['ATM Cash Withdrawal'], prior: 875 },
     { target: 100, txs: [mortgageOther], expected: [65, 100, 900], names: ['Unassigned cash debit'], prior: 875 },
   ];
-  for (const { target, txs, expected, names, prior, household, delta } of cases) {
+  for (const { target, txs, expected, names, shown = names, prior, household, delta } of cases) {
     const w = H.baseWorld();
     w.debts = withInventedCards(w.asOf, w.debts || []);
     w.categories.push({ id: MORTGAGE_ID, name: 'Mortgage', is_income: false, exclude_from_totals: false });
@@ -53,7 +58,9 @@ async function proveUnassignedCashInOtherSpending() {
       ...txs,
     ];
     const { data, packet, error } = H.dataOf(w);
-    assert.doesNotMatch(JSON.stringify(packet), /Sample ATM payee|SAMPLE RAW|Sample ledger payee|Sample mortgage payee|MTG SAMPLE RAW|sample private note|ATM Cash Withdrawal|unassignedCashPayee/i);
+    const published = JSON.stringify(packet, (key, value) => (key === 'displayedNote' ? undefined : value));
+    assert.deepEqual(packet.transactions.filter(row => row.displayedNote).map(row => row.displayedNote), shown === names ? [] : shown);
+    assert.doesNotMatch(published, /Sample ATM payee|SAMPLE RAW|Sample ledger payee|Sample mortgage payee|MTG SAMPLE RAW|sample private note|ATM Cash Withdrawal|unassignedCashPayee/i);
     assert.equal(packet.transactions.filter(row => row.unassignedCashAtm === true).length,
       names.includes('ATM Cash Withdrawal') ? 1 : 0, 'only the exact note and posted unassigned status yield the closed flag');
     if (error) throw error;
@@ -76,7 +83,8 @@ async function proveUnassignedCashInOtherSpending() {
     assert.ok(!period.heldOutflowsToConfirm?.recon.some(r => names.includes(r.displayedPayee)));
     const details = page.sandbox.StackSheet.html(page.context(), 'budget:other-spending');
     assert.ok(details);
-    for (const name of names) assert.ok(details.includes(name), 'real sheet renders the closed label');
+    for (const name of shown) assert.ok(details.includes(name), 'real sheet renders the closed label or the item text');
+    if (shown !== names) assert.ok(!details.includes('Unassigned cash debit'), 'the item text replaces the closed label');
     assert.doesNotMatch(details, /SAMPLE RAW|MTG SAMPLE RAW|Sample ATM payee|Sample ledger payee|Sample mortgage payee|sample private note/);
     if (txs.includes(groceries)) {
       const grocer = period.householdBudget.find(r => r.id === 'groceries');

@@ -25,6 +25,8 @@ const Quick = (() => {
   const LEFT = set('how much is are there do does we i have has got still left remaining whats what the a in on for of our to spend can money budget');
   const SPENT = set('how much did do we i you have has what whats was is the a in on at for of our spent spend spending');
   const PAID = set('is are was has have did do we the been paid pay for our yet already bill');
+  // "We paid hydro" and "hydro paid" tell Money something; only a question is answered here.
+  const ASKS_PAID = /^(?:is|was|has|have|did|are) (?!paid\b|pay\b)/;
   const SURPLUS = set('what whats is the our how much surplus now');
   const HERE = set('here it this that these those them');
   const same = (a, b) => a === b || a + 's' === b || a === b + 's';
@@ -122,11 +124,14 @@ const Quick = (() => {
         return found.length ? say([spentAt(found)]) : null;
       }
       const row = has('at') ? null : named(over, rowThings), shop = named(over, buys);
-      return row && shop && !(within(words(row[0].name), over)) ? null
+      // One shop's whole name can be a word of another's ("Cafe", "Cafe Luna"): which one is meant is for Money to ask.
+      const many = new Set(buys.filter(buy => within(over, words(buy.name))).map(buy => buy.group)).size > 1;
+      return row && (shop || many) && !(within(words(row[0].name), over)) ? null : many && !row ? null
         : row ? say([spentOn(row[0].row)]) : shop ? say([spentAt(shop)]) : null;
     }
 
     if (has('paid', 'pay')) {
+      if (!/\?\s*$/.test(text) && !ASKS_PAID.test(asked.join(' '))) return null;
       const bills = (Array.isArray(view.bills) ? view.bills : []).filter(b => b && b.label && b.id != null
         && (b.stackBillPart === 'other' || b.stackBillPart === 'mortgage'));
       const state = bill => {
@@ -198,14 +203,15 @@ el.picks = h('div', { id: 'money-picks', role: 'group', 'aria-label': 'Selected'
 el.hints = h('div', { id: 'money-hints', class: 'money-quick', role: 'group', 'aria-label': 'Suggestions', hidden: true });
 el.whoMark = h('span');
 el.who = h('button', { id: 'money-who', type: 'button' }, el.whoMark);
-el.msg = h('input', { id: 'money-msg', type: 'text', autocomplete: 'off', autocapitalize: 'sentences', enterkeyhint: 'send', maxlength: '500' });
+el.msg = h('textarea', { id: 'money-msg', rows: '1', autocomplete: 'off', autocapitalize: 'sentences', enterkeyhint: 'send' });
+el.long = h('p', { id: 'money-long', role: 'status', hidden: true });
 el.gear = h('button', { id: 'money-gear', class: 'money-rb', type: 'button', 'aria-label': 'Settings' }, h('span', {},
   s('svg', { viewBox: '0 0 18 18', 'aria-hidden': 'true', ...stroke(1.8) }, s('path', { d: 'M2 5h6M13 5h3M2 13h3M10 13h6' }),
     s('circle', { cx: '10.5', cy: '5', r: '2.3' }), s('circle', { cx: '7.5', cy: '13', r: '2.3' }))));
 el.send = h('button', { id: 'money-send', class: 'money-rb', type: 'submit', 'aria-label': 'Send' }, h('span', {},
   s('svg', { viewBox: '0 0 20 20', 'aria-hidden': 'true', ...stroke(2.4) }, s('path', { d: 'M10 16V4M5 9l5-5 5 5' }))));
 el.bar = h('form', { id: 'money-bar' }, el.who, el.msg, el.gear, el.send);
-el.comp = h('section', { id: 'money-comp', hidden: true }, el.handle, el.log, el.picks, el.hints, el.bar);
+el.comp = h('section', { id: 'money-comp', hidden: true }, el.handle, el.log, el.picks, el.hints, el.long, el.bar);
 const INK = '#0f2417', GREEN = '#22d45c';
 el.eyes = s('g', { class: 'money-eyes', fill: INK }, s('ellipse', { cx: '39', cy: '60', rx: '4.6', ry: '8.6' }), s('ellipse', { cx: '61', cy: '60', rx: '4.6', ry: '8.6' }));
 el.bot = h('button', { id: 'money-bot', type: 'button', 'data-mood': 'idle' }, h('span', { id: 'money-kid' },
@@ -219,17 +225,22 @@ el.stage = h('div', { id: 'money-stage' }, el.perch, el.comp, el.bot);
 el.live = h('div', { id: 'money-live', role: 'status', 'aria-live': 'polite' });
 
 /* state: chat holds { who, text, picks, remote, state, nonce, id, since, node }, a message of ours also line (Money's line a
- * tapped Yes or No answers) and going (this page is delivering it), a line of Money's also to (the message it answers) and past (the server
+ * tapped Yes or No answers) going (this page is delivering it),
+ * known (the server's own last word on it) and unsure (from which question to the server on its list decides), a line of Money's also to (the message it answers) and past (the server
  * no longer has it) */
 const ui = { comp: false, box: false, used: false, answering: 0, set: false, unseen: false, signedOut: false };
 let chat = [], picks = [];
 const WAIT_MS = 5 * 60 * 1000;
-const open = m => m.remote && (m.state === 'sending' || m.state === 'sent');
-const waiting = () => chat.some(m => open(m) && Date.now() - m.since < WAIT_MS);
+const open = m => m.remote && ['sending', 'sent', 'held'].includes(m.state);
+const waiting = () => chat.some(m => (open(m) || m.remote && m.state === 'maybe') && Date.now() - m.since < WAIT_MS);
+// The yes or no Money has not answered yet: what is written after it waits on the server (state 'held') until it has.
+const LATE_MS = 90 * 1000;
+const late = () => chat.findLast((m, i) => m.remote && m.decides && ['sent', 'maybe'].includes(m.state) && Date.now() - m.since >= LATE_MS
+  && !chat.slice(i + 1).some(x => x.remote && x.who !== 'money' && !x.line && SAYS.test(x.text))); // not once something else was typed to it
 const busy = () => ui.answering > 0 || waiting();
 
 /* ---------------------------------------------------------------- what can be pointed at: what the page shows, read from the page */
-const TAPS = '.stack-sheet-tx > li, .sc-acct, #stack-root [data-stack-sheet], #stack-root .wf-card, #stack-root .wf-line, #stack-root .wf-slab, '
+const TAPS = '.stack-sheet-tx > li, .sc-acct, #stack-root [data-stack-sheet], #stack-root .wf-card, #stack-root .wf-line:not(:has(> .wf-toggle)), #stack-root .wf-line > .wf-toggle, #stack-root .wf-slab, '
   + '#stack-root [data-stack-card] > summary, #stack-root [data-stack-credit-toggle]';
 const KIND = { budget: 'budget row', bill: 'bill', mortgage: 'mortgage', savings: 'savings goal', card: 'credit card' };
 // The printed text of an element, without its decoration (aria-hidden marks and drawings).
@@ -257,7 +268,8 @@ function thing(node) {
       date: kind === 'bill' ? at('.sc-when') : '', amount: kind === 'bill' || kind === 'budget row' ? at('.sc-a') : '' });
     if (/^[a-z]+:[\w@:.-]{1,100}$/.test(ref)) out.ref = ref;
   } else if (node.matches('summary, [data-stack-credit-toggle]')) put('card', { name: at('.sc-t') || at('.stack-credit-title') });
-  else put('line', { name: at('.wf-name b') || at('.lab') || at('.sl') || at('.wf-name') });
+  // A line that opens into its cards is its own head: never the name of one of them.
+  else put('line', { name: node.matches('.wf-card') ? at('.wf-name b') || at('.wf-name') : at('.lab') || at('.sl') });
   if (!out.name) return null;
   const twins = out.kind === 'purchase' ? [...node.parentNode.children].filter(n => n === node || n.textContent === node.textContent).indexOf(node) : 0;
   out.key = [out.kind, out.ref || '', out.name, out.date || '', out.amount || '', out.row || '', twins].join('|');
@@ -279,8 +291,9 @@ let folding = null, hintAt = 0;
 function openComp(type) {
   if (!ui.comp) {
     folding?.cancel(); folding = null;
-    ui.comp = true; ui.box = chat.length > 0; root.classList.add('money-picking'); el.comp.hidden = false;
+    ui.comp = true; atEnd = true; ui.box = chat.length > 0; root.classList.add('money-picking'); el.comp.hidden = false;
     watch.observe(document.getElementById('stack-root'), { childList: true, subtree: true });
+    for (const b of still.keys()) stand(b); // whatever stood here before the bar was closed
     looking = setInterval(look, LOOK_MS);
     drawComp(true); mark(); Bot.place(); seen(); ask(true);
     if (moving()) el.comp.animate(fold(), { duration: 440, direction: 'reverse', easing: 'cubic-bezier(.8,0,.8,.2)' });
@@ -311,11 +324,17 @@ const watch = new MutationObserver(() => { cancelAnimationFrame(redraw); redraw 
 
 /* A tap that Money may act on counts only on a button that has stood still in view for STILL_MS. An answer can arrive just before the
  * finger lands and put another question's Yes in that very place: a new button, a moved one and one scrolled by anybody begin anew.
- * The press has to begin and to end on it; Enter on a focused button waits the same time. A tap that comes too early does nothing. */
+ * The time runs from the last change, counted from when the screen has shown it; how often a busy phone gets to look does not matter.
+ * The press has to begin and to end on it; Enter on a focused button waits the same time. A tap that comes too early is never sent
+ * later by itself, for it may have been meant for what stood there before: the button says so, and a second tap counts. */
 const STILL_MS = 700, LOOK_MS = 100;
-const GAP_MS = 7 * LOOK_MS; // a slow phone looks less often; after a longer gap nobody can say what was on the screen
-const still = new Map(); // button -> { at, since }: where it was seen last, and since when it has been there
-let looking = 0, looked = 0, press = null;
+const still = new Map(); // button -> { at, since }: where it was seen last, and since when it has been shown there
+let looking = 0, press = null;
+// Two frames on, the one with the change in it has been drawn. A page that is held up draws none, so the time does not run either.
+function stand(b, at = null) {
+  const now = { at, since: Infinity }; still.set(b, now);
+  if (at) requestAnimationFrame(() => requestAnimationFrame(() => { now.since = performance.now(); }));
+}
 function spot(b) {
   const r = b.getBoundingClientRect(), box = el.log.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
   if (document.hidden || !r.width || r.top < box.top - 1 || r.bottom > box.bottom + 1) return null;
@@ -323,32 +342,53 @@ function spot(b) {
 }
 const sameSpot = (a, b) => !!a && !!b && Math.abs(a.x - b.x) <= 1 && Math.abs(a.y - b.y) <= 1;
 function look() {
-  const now = performance.now(), blind = now - looked > GAP_MS; looked = now;
   for (const [b, was] of still) {
     if (!b.isConnected) { still.delete(b); continue; }
     const at = spot(b);
-    if (blind || !sameSpot(at, was.at)) still.set(b, { at, since: now });
+    if (!sameSpot(at, was.at)) stand(b, at);
   }
 }
-const steady = b => { const was = still.get(b), now = performance.now(); return !!was && now - looked <= GAP_MS && now - was.since >= STILL_MS && sameSpot(spot(b), was.at); };
+document.addEventListener('visibilitychange', look);
+// By the time of the finger, not of the moment the page gets to it.
+const steady = (b, e) => { const was = still.get(b); return !!was && Math.min(e.timeStamp, performance.now()) - was.since >= STILL_MS && sameSpot(spot(b), was.at); };
+// Too early: seen on the button until its time is over. One that stands half out of sight is brought into it.
+function early(b) {
+  const r = b.getBoundingClientRect(), box = el.log.getBoundingClientRect(), t = performance.now();
+  if (el.log.contains(b)) el.log.scrollTop += r.bottom > box.bottom ? r.bottom - box.bottom + 8 : r.top < box.top ? r.top - box.top - 8 : 0;
+  look(); b.classList.add('money-early'); el.live.textContent = ''; setTimeout(() => { el.live.textContent = 'Just moved. Tap again.'; }, 40);
+  const over = () => { const was = still.get(b), now = performance.now(); if (b.isConnected && now - t < 3000 && !(was && now - was.since >= STILL_MS)) return setTimeout(over, LOOK_MS); b.classList.remove('money-early'); };
+  setTimeout(over, STILL_MS);
+}
 function carefully(b, act) {
-  still.set(b, { at: null, since: performance.now() });
-  b.addEventListener('pointerdown', () => { press = { b, ok: steady(b) }; });
+  stand(b);
+  b.addEventListener('pointerdown', e => { press = { b, ok: steady(b, e) }; });
   b.addEventListener('click', e => {
     const p = press; press = null;
-    if (steady(b) && !(e.detail > 0 && p && (p.b !== b || !p.ok))) act();
+    if (steady(b, e) && !(e.detail > 0 && p && (p.b !== b || !p.ok))) act(); else early(b);
   });
   return b;
 }
-const asksYes = m => !!m && m.who === 'money' && /\b(?:ok|okay|yes|confirm|shall i|should i|go ahead|correct|right)\b[^?]*\?\s*$/i.test(m.text);
+// Only Money's fixed question, the last word of its line. "What would you like me to do?" is no yes or no.
+const asksYes = m => !!m && m.who === 'money' && /(?:^|\s)OK\?$/.test(m.text.trim());
 // Money's questions that still wait for a yes or a no. A tapped answer closes the one it names. A typed yes or no
 // closes a question only when it is the only one: with two open, Money asks which one is meant. Any other message closes none.
-const SAYS = /^(?:y|yes|yep|yeah|yup|ok|okay|sure|no|nope|nah|do it|go ahead|please do|cancel|stop|leave it)\b/i;
-function questions(upTo = chat) {
+const SAYS = /^(?:y|yes|yep|yeah|yup|ok|okay|sure|no|nope|nah|do it|go ahead|please do|cancel|stop|leave it|wait|hold on|not that one|dont|don['\u2019]t)\b/i;
+// What Money has or may have. The server's word counts beside this page's: a second try that got nowhere takes nothing back.
+const CLOSES = new Set(['sending', 'sent', 'held', 'maybe', 'answered', 'gone']);
+// The question that a typed yes or no answers: the only one open here, the last thing Money said, and in sight for STILL_MS. Not a no
+// while a yes is under way, which is meant to stop that one. The server names none by itself (scripts/money-bridge.js).
+const PLAIN = /^(?:y|yes|yep|yeah|yup|ok|okay|sure|do it|go ahead|please do|no|nope|nah)[\s.!]*$/i;
+function meant(text) {
+  if (!PLAIN.test(text)) return null;
+  const open = questions(), q = open[0];
+  return open.length === 1 && chat.findLast(m => m.who === 'money') === q && ui.box && performance.now() - q.drawn >= STILL_MS && !(/^n/i.test(text) && chat.some(m => m.remote && m.decides && ['sending', 'sent', 'maybe'].includes(m.state))) ? q : null;
+}
+function questions(upTo = chat, without = null) {
   let list = [];
   for (const m of upTo) {
+    if (m === without) continue;
     if (m.who === 'money') { if (m.to) list = list.filter(q => q.to !== m.to); if (m.to && !m.past && asksYes(m)) list.push(m); }
-    else if (m.remote && ['sending', 'sent', 'answered', 'gone'].includes(m.state)) list = m.line ? list.filter(q => q.id !== m.line) : list.length === 1 && SAYS.test(m.text) ? [] : list;
+    else if (m.remote && (CLOSES.has(m.state) || CLOSES.has(m.known))) list = m.line ? list.filter(q => q.id !== m.line) : list.length === 1 && SAYS.test(m.text) ? [] : list;
   }
   return list;
 }
@@ -356,14 +396,14 @@ function questions(upTo = chat) {
 // from Money about it since, and no other answer to it, whatever became of that one. A typed yes or no names no question, so
 // it goes stale with anything new from Money as well.
 function canAgain(m) {
-  if (m.state !== 'failed' && m.state !== 'busy') return false;
+  if (m.state !== 'failed' && m.state !== 'busy' && m.state !== 'maybe') return false;
   const typed = !m.line && SAYS.test(m.text);
   if (!m.line && !typed) return true;
   const isAnswer = x => x.who !== 'money' && x.remote && (x.line || SAYS.test(x.text));
   // A typed yes or no, whatever became of it, can only have meant this question when it was the one open question then.
-  const meantIt = x => { const were = questions(chat.slice(0, chat.indexOf(x))); return !x.line && isAnswer(x) && were.length === 1 && were[0].id === m.line; };
-  return !chat.slice(chat.indexOf(m) + 1).some(x => (typed ? x.to || isAnswer(x) : x.line === m.line || meantIt(x)))
-    && (typed || questions().some(q => q.id === m.line));
+  const meantIt = x => { const were = questions(chat.slice(0, chat.indexOf(x)), m); return !x.line && isAnswer(x) && were.length === 1 && were[0].id === m.line; };
+  return !chat.slice(chat.indexOf(m) + 1).some(x => (typed ? x.to || isAnswer(x) : x.line === m.line && x.state !== 'changed' || meantIt(x)))
+    && (typed || questions(chat, m).some(q => q.id === m.line));
 }
 function suggestions() {
   if (busy() || questions().length) return [];
@@ -380,15 +420,21 @@ function hint() {
 }
 setInterval(() => { if (!ui.comp || document.hidden || el.msg.value) return; hintAt++; el.msg.placeholder = hint(); }, 3400);
 
-const NOTE = { failed: 'Not delivered.', busy: 'Too many at once. Try again in a few minutes.', out: 'You are signed out. Reload the page and sign in.', refused: 'This could not be sent.', gone: 'No answer came. Please ask again.', changed: 'This question has changed. Please look again.' };
-const noteOf = m => (!m.remote || m.who === 'money' ? '' : NOTE[open(m) && Date.now() - m.since >= WAIT_MS ? 'gone' : m.state] || '');
+const NOTE = { held: 'Sent after the answer.', failed: 'Not delivered.', maybe: 'Maybe not delivered.', busy: 'Too many at once. Try again in a few minutes.', out: 'You are signed out.', refused: 'This could not be sent.', gone: 'No answer came. Please ask again.', changed: 'This question has changed. Please look again.' };
+const noteOf = m => (!m.remote || m.who === 'money' ? '' : NOTE[open(m) && !m.decides && m.state !== 'held' && Date.now() - m.since >= WAIT_MS ? 'gone' : m.state] || '');
+const firstWords = text => { const all = text.replace(/\s+/g, ' '); return all.length <= 40 ? all : all.slice(0, 40).replace(/\s\S*$/, '') + '\u2026'; };
 function draw(m, before) {
   const me = m.who !== 'money', last = me ? before.findLast(x => x.who !== 'money') : null;
   const about = m.picks && m.picks.length ? m.picks.join(', ') : '';
+  // An answer says which message it is for unless it stands right under it, or under another answer to it: Money can be late.
+  const asked = m.to && before.find(x => x.id === m.to), above = before.at(-1), apart = asked && above !== asked && above.to !== m.to;
+  const question = asked && asked.line && before.find(x => x.id === asked.line);
+  const quote = !apart ? '' : (question ? asked.text + ' to' : 'About') + ' \u201c' + firstWords(question ? question.text : asked.text) + '\u201d';
   const node = h('li', { class: 'money-line ' + (me ? 'money-me' : 'money-it'), 'data-who': m.who },
-    h('small', { class: me && (about || !last || last.who !== m.who) ? '' : 'money-sr' }, me ? PEOPLE[m.who] + (about ? ' about ' + about : '') : mine.name),
+    h('small', { class: (me ? about || !last || last.who !== m.who : quote) ? '' : 'money-sr' }, me ? PEOPLE[m.who] + (about ? ' about ' + about : '') : quote || mine.name),
     h('p', {}, m.text));
-  m.node = node; m.note = null;
+  m.node = node; m.note = null; m.drawn = Infinity;
+  requestAnimationFrame(() => requestAnimationFrame(() => { m.drawn = performance.now(); })); // as in stand()
   return node;
 }
 const signOf = m => noteOf(m) + (canAgain(m) ? '+' : '');
@@ -398,8 +444,10 @@ function drawNote(m) {
   m.note = sign;
   m.node.querySelector('.money-note')?.remove();
   if (note) m.node.append(h('div', { class: 'money-note' }, h('span', {}, note),
+    m.state === 'out' && h('button', { type: 'button', on: () => document.querySelector('[data-manual-refresh]')?.click() }, 'Sign in'), // the page's own refresh leads there
     canAgain(m) && carefully(h('button', { type: 'button' }, 'Send again'), () => { if (!canAgain(m)) return; m.state = 'sending'; m.going = true; m.since = Date.now(); deliver(m); drawComp(); })));
 }
+let lateShown = null;
 function drawComp(jump) {
   if (!ui.comp) return Bot.mood();
   const h0 = el.comp.offsetHeight, log = el.log, box = ui.box && chat.length > 0;
@@ -408,16 +456,20 @@ function drawComp(jump) {
   log.hidden = !box; log.setAttribute('aria-label', 'Conversation with ' + mine.name);
   const asked = questions();
   // The buttons of a question stay the same ones as long as it is open, so that a redraw does not take one from under a finger.
-  log.querySelectorAll('.money-wait, .money-quick').forEach(e => { if (!asked.some(q => q.chips === e)) e.remove(); });
+  log.querySelectorAll('.money-wait, .money-late, .money-quick').forEach(e => { if (!asked.some(q => q.chips === e)) e.remove(); });
   log.querySelectorAll('.money-line').forEach(e => { if (!chat.some(m => m.node === e)) e.remove(); });
   chat.forEach((m, i) => { if (!m.node?.isConnected) { log.append(draw(m, chat.slice(0, i))); if (!jump) m.node.classList.add('money-new'); } drawNote(m); });
   for (const q of asked) {
     q.chips ||= h('li', { class: 'money-quick', role: 'group', 'aria-label': 'Answer to: ' + q.text.slice(0, 80) }, ['Yes', 'No'].map(t =>
       carefully(h('button', { type: 'button', class: t === 'Yes' ? 'money-yes' : '' }, t), () => { if (questions().includes(q)) say(t, q); })));
-    for (const b of q.chips.children) if (!still.has(b)) still.set(b, { at: null, since: performance.now() });
+    for (const b of q.chips.children) if (!still.has(b)) stand(b);
     if (q.node.nextSibling !== q.chips) q.node.after(q.chips);
   }
   if (busy()) log.append(h('li', { class: 'money-line money-it money-wait', 'aria-hidden': 'true' }, h('span', { class: 'money-dots' }, h('i'), h('i'), h('i'))));
+  // At the bottom, where it is seen, and not at the old message. The same yes goes out again, under the same number.
+  const slow = late(); lateShown = slow || null;
+  if (slow) log.append(h('li', { class: 'money-line money-it money-late' }, h('span', {}, 'No answer to your ' + (/^n/i.test(slow.text) ? 'No' : 'Yes') + ' yet. Money may be waiting for an OK in Grok Bot.'),
+    carefully(h('button', { type: 'button' }, 'Ask again'), () => { if (late() !== slow) return; slow.going = true; slow.since = Date.now(); deliver(slow); drawComp(); })));
   const quick = suggestions().map(t => h('button', { type: 'button', on: () => say(t) }, t));
   if (box && quick.length) log.append(h('li', { class: 'money-quick', role: 'group', 'aria-label': 'Suggestions' }, quick));
   el.hints.hidden = box || !quick.length; el.hints.replaceChildren(...(box ? [] : quick));
@@ -435,17 +487,36 @@ function drawComp(jump) {
     const t = performance.now(), follow = () => { toEnd(); if (performance.now() - t < 330) requestAnimationFrame(follow); };
     if (box) follow();
   }
-  Bot.mood();
+  look(); Bot.mood();
 }
 // To the newest line, but never while a finger is on the conversation: then as soon as it has gone.
 let finger = false, missed = false;
-function toEnd() { if (finger) missed = true; else el.log.scrollTop = el.log.scrollHeight; }
+// Nor while somebody reads further up: only from the end itself (within 40 px), or for what was just written here.
+let atEnd = true;
+function toEnd() { if (!atEnd) return; if (finger) missed = true; else el.log.scrollTop = el.log.scrollHeight; }
+const nearEnd = () => el.log.scrollHeight - el.log.scrollTop - el.log.clientHeight <= 40;
+// Only a person leaves the end. The box itself changes size when the bar opens, the field grows or the keyboard comes: a scroll event
+// from before that has been taken in (logBox) says nothing about the reader, and who was at the end is kept there.
+let logBox = '';
+const boxNow = () => el.log.clientWidth + 'x' + el.log.clientHeight;
+el.log.addEventListener('scroll', () => { look(); if (boxNow() === logBox) atEnd = nearEnd(); }, { passive: true });
+new ResizeObserver(() => { logBox = boxNow(); if (!ui.comp) return; if (nearEnd()) atEnd = true; else toEnd(); }).observe(el.log);
 el.log.addEventListener('pointerdown', () => { finger = true; });
 for (const end of ['pointerup', 'pointercancel']) document.addEventListener(end, () => { if (finger && missed) setTimeout(toEnd, 60); finger = missed = false; }, true);
 // How tall the bar is once every movement has ended: never more than half of what is visible.
 const tall = () => Math.min(el.stage.offsetHeight / 2, [...el.comp.children].reduce((t, e) => t + (e === el.log ? (e.hidden ? 0 : e.scrollHeight) : e.offsetHeight), 0));
 const pad = () => { if (ui.comp) root.style.setProperty('--money-pad', tall() + 44 + 'px'); };
-const ready = () => { const empty = !el.msg.value.trim(); el.send.setAttribute('aria-disabled', String(empty)); el.gear.hidden = !empty; };
+const MAX_TEXT = 500; // as the server takes it (scripts/money-bridge.js)
+function ready() {
+  const text = el.msg.value.trim(), over = text.length - MAX_TEXT, h0 = el.comp.offsetHeight, read = el.log.scrollTop;
+  el.send.setAttribute('aria-disabled', String(!text || over > 0)); el.gear.hidden = !!text;
+  el.long.hidden = over <= 0; el.long.textContent = over > 0 ? (over === 1 ? '1 character' : over + ' characters') + ' too long. Please shorten it.' : '';
+  // The field grows with the text up to four lines, then it scrolls (money-bot.css, max-height).
+  el.msg.style.height = 'auto'; el.msg.style.height = el.msg.scrollHeight + 'px';
+  // Measuring it moved the conversation: back to where it was read, or to the end.
+  if (atEnd) toEnd(); else el.log.scrollTop = read;
+  if (ui.comp && el.comp.offsetHeight !== h0) pad();
+}
 const setBox = open => { if (ui.box !== open) { ui.box = open; drawComp(); } };
 // Bring something into the part of the screen that the bar leaves free.
 function reveal(node) {
@@ -458,7 +529,12 @@ function reveal(node) {
 el.bot.addEventListener('click', () => (ui.set ? closeSet() : ui.comp ? closeComp() : openComp()));
 el.who.addEventListener('click', () => { mine.who = mine.who === 'dale' ? 'amanda' : 'dale'; keep(); drawComp(); el.msg.placeholder = PEOPLE[mine.who] + ' is writing'; if (fine.matches) el.msg.focus(); });
 el.msg.addEventListener('input', ready);
-el.bar.addEventListener('submit', e => { e.preventDefault(); const t = el.msg.value.trim(); if (!t) return el.msg.focus(); el.msg.value = ''; say(t); });
+// Enter sends, as the key says; Shift and Enter begin a new line. A word still being composed is not sent by the Enter that ends it.
+// A message that is too long is not submitted at all: whoever keeps the unsent text forgets it at the "submit" (public/stack-shell.js).
+const tooLong = () => el.msg.value.trim().length > MAX_TEXT;
+el.msg.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); if (!tooLong()) el.bar.requestSubmit(); } });
+el.send.addEventListener('click', e => { if (tooLong()) { e.preventDefault(); el.msg.focus(); } });
+el.bar.addEventListener('submit', e => { e.preventDefault(); const t = el.msg.value.trim(); if (!t || tooLong()) return el.msg.focus(); el.msg.value = ''; say(t); });
 {
   let y0 = null, moved = false; const k = el.handle;
   k.addEventListener('pointerdown', e => { y0 = e.clientY; moved = false; k.setPointerCapture(e.pointerId); });
@@ -468,20 +544,27 @@ el.bar.addEventListener('submit', e => { e.preventDefault(); const t = el.msg.va
 }
 
 /* ---------------------------------------------------------------- the conversation */
+// The one place where a question is offered to an answering module before it goes to Money: window.AtlasMoneyAnswers.answer(given),
+// asked at once, with what it is given here and nothing else. A text is shown as the answer and Money hears nothing of the
+// question; anything else, an error too, and it goes to Money. Without such a module Quick, above, is asked with the same.
+// A tapped Yes or No never comes here (say, below).
 function quickAnswer(text, about) {
   try {
     const ctx = StackBlocks.context();
     const when = bill => printed(document.querySelector('#stack-root [data-stack-sheet="' + CSS.escape('bill:' + bill.id + '@' + bill.date) + '"] [data-bill-when]'));
-    return Quick.answer(text, { ctx, picks: about, when, money: (v, o) => StackBlocks.money(v, o), billName: label => StackBlocks.billName(label),
-      savedClose: !!document.querySelector('#stack-root [data-saved-close]'), stale: root.hasAttribute('data-page-day-passed') });
+    const given = { ctx, picks: about, when, money: (v, o) => StackBlocks.money(v, o), billName: label => StackBlocks.billName(label),
+      savedClose: !!document.querySelector('#stack-root [data-saved-close]'), stale: root.hasAttribute('data-page-day-passed') };
+    const module = window.AtlasMoneyAnswers, answer = module ? module.answer({ ...given, text, who: mine.who }) : Quick.answer(text, given);
+    return typeof answer === 'string' && answer.trim() ? answer : null;
   } catch { return null; }
 }
 function say(text, question = null) {
   text = text.trim(); if (!text) return;
-  // A tapped yes or no is about its question and nothing else: what is pointed at waits for the next message.
+  question ||= meant(text);
+  // A yes or no is about its question and nothing else: what is pointed at waits for the next message.
   const about = ui.used || question ? [] : picks, m = { who: mine.who, text, picks: about.map(p => p.name), line: question && question.id };
   const answer = question ? null : quickAnswer(text, about.length ? about : picks);
-  chat.push(m); ui.box = true; if (!question) ui.used = true;
+  chat.push(m); ui.box = true; atEnd = true; if (!question) ui.used = true;
   if (answer) {
     ui.answering++;
     setTimeout(() => { ui.answering--; arrive({ who: 'money', text: answer }); }, 450);
@@ -490,12 +573,30 @@ function say(text, question = null) {
     m.nonce = [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, '0')).join('');
     // Only the printed fields and the page's own row reference; the key is this page's.
     m.about = about.map(({ key, ...shown }) => shown);
+    if (!question && PLAIN.test(text) && !/^n/i.test(text)) m.saw = questions(chat, m).map(q => q.id);
     deliver(m);
   }
   drawComp();
 }
+// Money has answered a yes, so the ledger can have changed: what was picked is let go, and the page refreshes once, by its own
+// button. Never twice within two minutes: a change in between is shown by the refresh after them.
+const AGAIN_MS = 2 * 60 * 1000;
+let refreshed = -Infinity, refreshing = 0;
+function pressRefresh() {
+  clearTimeout(refreshing);
+  const left = refreshed + AGAIN_MS - Date.now(), button = document.querySelector('[data-manual-refresh]');
+  if (!button) return;
+  if (left > 0 || button.disabled || document.hidden) { refreshing = setTimeout(pressRefresh, Math.max(left, 5000)); return; }
+  refreshed = Date.now(); button.click();
+}
+function afterYes(m) {
+  const yes = m.to && chat.find(x => x.id === m.to);
+  if (!yes || !yes.decides || /^n/i.test(yes.text)) return;
+  if (chat.findLast(x => x.who !== 'money') === yes) { picks = []; mark(); } // not what is picked for a newer message meanwhile
+  clearTimeout(refreshing); refreshing = setTimeout(pressRefresh, 1500); // the answer can be read first
+}
 function arrive(m) {
-  chat.push(m); trim();
+  chat.push(m); trim(); afterYes(m);
   el.live.textContent = ''; setTimeout(() => { el.live.textContent = mine.name + ': ' + m.text; }, 40);
   if (ui.comp) seen(); else if (m.id) ui.unseen = true;
   drawComp();
@@ -514,24 +615,31 @@ const talk = options => fetch('/money/messages' + (options.seen ? '?seen=' + opt
 let line = Promise.resolve(); // one after the other, in the order they were written
 function deliver(m) {
   line = line.then(async () => {
-    let state = 'failed';
+    // A typed yes that names no question here: one that came in unseen, in the last seconds, must not be the one it confirms.
+    if (m.saw) {
+      const saw = m.saw; m.saw = null;
+      await Promise.race([refresh(), new Promise(done => setTimeout(done, 4000))]);
+      if (questions(chat, m).some(q => !saw.includes(q.id))) { m.state = 'changed'; m.going = false; drawComp(); return plan(); }
+    }
+    let state = null; // this page does not know: the message or only its reply was lost on the way
     try {
       const r = await talk({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ who: m.who, text: m.text, picks: m.about || [], nonce: m.nonce, line: m.line || null }) });
       if (r.type === 'opaqueredirect' || r.status === 401) state = 'out';
       else if (r.status === 429) state = 'busy';
       else if (r.status === 409) state = 'changed';
       else if (r.status === 400 || r.status === 403 || r.status === 404) state = 'refused';
-      else if (r.ok) { const { message } = await r.json(); m.id = message.id; state = message.state; }
-    } catch { /* no connection: not delivered */ }
+      else if (r.ok) { const { message } = await r.json(); m.id = message.id; m.decides = message.decides; m.line = message.line || null; m.known = state = message.state; }
+    } catch { /* no connection, or it broke */ }
     // An answer that came while this was on its way has already closed it.
-    if (m.state === 'sending') m.state = state;
-    m.going = false;
+    if (m.state !== 'answered' && (state || m.state !== 'sent')) m.state = state || 'maybe';
+    m.going = false; m.unsure = state ? 0 : asks + 1;
     // The server knows better: this page's question is over. What it has, the newer question or the other answer, comes at once.
     if (m.state === 'changed') { const q = chat.find(x => x.id === m.line); if (q) q.past = true; await refresh(); }
+    else if (m.unsure) void refresh(); // not waited for: on a bad line it would hold up the next message
     drawComp(); plan();
   });
 }
-let clock = 0, seenMark = '', lastAsk = 0, asking = false;
+let clock = 0, seenMark = '', lastAsk = 0, asking = false, asks = 0;
 const pause = () => (waiting() ? 3000 : ui.comp ? 20000 : 120000);
 function plan() { clearTimeout(clock); if (!document.hidden && !ui.signedOut) clock = setTimeout(ask, pause()); }
 async function refresh() { while (asking) await new Promise(done => setTimeout(done, 50)); lastAsk = 0; await ask(true); }
@@ -539,13 +647,24 @@ async function ask(soon) {
   clearTimeout(clock);
   if (document.hidden || ui.signedOut || asking || (soon && Date.now() - lastAsk < 2000)) return plan();
   asking = true; lastAsk = Date.now();
+  const n = ++asks, run = seenMark.split('.')[0];
   try {
     const r = await talk({ seen: seenMark });
     if (r.type === 'opaqueredirect' || r.status === 401) ui.signedOut = true;
-    else if (r.status === 200) take(await r.json());
+    else if (r.status === 200) { take(await r.json()); decide(n, run); }
+    else if (r.status === 204) decide(n, run);
   } catch { /* the next time */ }
   asking = false; plan(); Bot.mood();
-  if (el.comp.querySelector('.money-wait') && !busy() || chat.some(m => m.node && signOf(m) !== m.note)) drawComp();
+  if (el.comp.querySelector('.money-wait') && !busy() || chat.some(m => m.node && signOf(m) !== m.note) || (late() || null) !== lateShown) drawComp();
+}
+// A message whose reply was lost, once the list was read after it: the server's own word where it has one, and "not delivered" where
+// the server has never heard of it. A server that began anew cannot tell: it stays "maybe".
+function decide(n, run) {
+  for (const m of chat) {
+    if (!m.unsure || m.unsure > n || m.going) continue;
+    m.unsure = 0;
+    if (m.state === 'maybe' && (!run || run === seenMark.split('.')[0])) m.state = m.known || 'failed';
+  }
 }
 function take({ mark: now, messages }) {
   const first = !seenMark, another = !first && now.split('.')[0] !== seenMark.split('.')[0];
@@ -553,8 +672,8 @@ function take({ mark: now, messages }) {
   const fresh = [];
   for (const m of messages) {
     const have = chat.find(x => x.id === m.id || (m.nonce && x.nonce === m.nonce));
-    if (have) { have.id = m.id; if (m.state && (!have.going && have.state !== 'changed' || m.state === 'answered')) have.state = m.state; continue; }
-    fresh.push({ id: m.id, who: m.who, text: m.text, picks: m.picks, ...(m.who === 'money' ? { to: m.to } : { line: m.line, remote: true, state: m.state, nonce: m.nonce, about: null, since: Date.now() - m.ago }) });
+    if (have) { have.id = m.id; if (m.who !== 'money') { have.decides = m.decides; have.line = m.line || null; have.known = m.state; } if (m.state && (!have.going && have.state !== 'changed' || m.state === 'answered')) have.state = m.state; continue; }
+    fresh.push({ id: m.id, who: m.who, text: m.text, picks: m.picks, ...(m.who === 'money' ? { to: m.to } : { line: m.line, decides: m.decides, remote: true, state: m.state, known: m.state, nonce: m.nonce, about: null, since: Date.now() - m.ago }) });
   }
   // The server began anew and no longer knows what was asked: no answer to it can come.
   if (another) for (const m of chat) if (open(m) && !m.going && !messages.some(x => x.id === m.id)) m.state = 'gone';
@@ -584,7 +703,7 @@ function pick(node, add) {
 }
 const ours = target => target instanceof Element && !!target.closest('#money-stage, #money-set');
 // The page's own controls keep working while the bar is open.
-const LEAVE = '.stack-sheet-close, .stack-chip, .stack-now, .stack-refresh, [data-stack-cash-info], .stack-cash-evidence, .sc-go, [data-stack-move], [data-boot-notice], '
+const LEAVE = '[data-manual-refresh], .stack-sheet-close, .stack-chip, .stack-now, .stack-refresh, [data-stack-cash-info], .stack-cash-evidence, .sc-go, [data-stack-move], [data-boot-notice], '
   + '.page-day-notice, .app-release-notice, .stack-retry, .sc-completed > summary, .stack-credit-issues, a[href]';
 let held = false, hold = 0, from = null, inside = false;
 document.addEventListener('click', e => {
@@ -594,7 +713,7 @@ document.addEventListener('click', e => {
   if (e.target.closest(LEAVE) || e.target.matches('[data-stack-sheet-scrim]')) return;
   const node = tapOf(e.target), t = thing(node), add = e.ctrlKey || e.metaKey || e.shiftKey;
   if (!t) { if (!sheetOpen()) closeComp(false); return; }
-  if (!add && !ui.used && isPicked(t.key) && t.kind !== 'purchase' && t.kind !== 'line') return;
+  if (!add && !ui.used && isPicked(t.key) && t.kind !== 'purchase' && (t.kind !== 'line' || node.matches('.wf-toggle, summary'))) return;
   e.preventDefault(); e.stopPropagation(); pick(node, add);
 }, true);
 document.addEventListener('pointerdown', e => {
@@ -639,11 +758,18 @@ const Bot = (() => {
   const happy = () => { glee = performance.now() + 1500; slept = false; mood(); clearTimeout(timers.g); timers.g = setTimeout(mood, 1550); };
   const lookAt = (node, ms) => { const r = node.getBoundingClientRect(); rest = performance.now() + ms; if (!busy()) point(r.left + r.width * .4, r.top + r.height / 2); };
   function wake() { if (slept) { slept = false; mood(); } clearTimeout(timers.s); timers.s = setTimeout(() => { if (busy()) return wake(); slept = true; mood(); }, 40000); }
+  // Never on a printed amount or an arrow: on a phone the figure steps aside to the edge of the screen while the page moves and while
+  // one of them stands where it would sit. The figures of the page end left of that edge.
+  const PRINTED = '.n, .stack-n, .sc-a, .sc-f, .sc-go, .stack-credit-go, .stack-chip-value, .stack-sheet-txa, .stack-sheet-close, .stack-refresh, .budget-cash-how';
+  let still = true;
+  const covers = a => { const sheet = document.documentElement.classList.contains('stack-sheet-open') && document.querySelector('.stack-sheet'); // what lies behind an open drawer is not seen
+    return [.08, .36, .64, .92].some(x => [.06, .28, .5, .72, .94].some(y => document.elementsFromPoint(a.left + a.width * x, a.top + a.height * y).some(e => !el.stage.contains(e) && (!sheet || sheet.contains(e)) && e.closest(PRINTED)))); };
+  const aside = a => (innerWidth >= 700 || ui.set || (still && !covers(a)) ? 0 : mine.side === 'left' ? -48 : 48);
   function place() {
     const stage = el.stage.getBoundingClientRect(), a = el.perch.getBoundingClientRect();
     root.style.setProperty('--money-cw', (stage.width >= 700 ? 520 : stage.width - 24) + 'px');
     if (ui.comp) { const low = parseFloat(getComputedStyle(el.comp).bottom), k = .64; at = { x: (stage.width >= 700 ? stage.width / 2 - 260 : 12) + 11, y: stage.height - low - 27 - 30 * k - 1, k }; }
-    else at = { x: a.left - stage.left, y: a.top - stage.top, k: 1 };
+    else at = { x: a.left - stage.left + aside(a), y: a.top - stage.top, k: 1 };
     const to = 'translate(' + at.x.toFixed(1) + 'px,' + at.y.toFixed(1) + 'px) scale(' + at.k + ')';
     if (bot.style.transform !== to) bot.style.transform = to;
   }
@@ -660,6 +786,9 @@ const Bot = (() => {
   const play = kind => { bot.classList.remove('money-tip', 'money-lean'); void bot.offsetWidth; bot.classList.add(kind); clearTimeout(timers.t); timers.t = setTimeout(() => bot.classList.remove('money-tip', 'money-lean'), kind === 'money-tip' ? 2950 : 1950); };
   const trick = () => { if (lively() && bot.dataset.mood === 'idle') play(Math.random() < .6 ? 'money-tip' : 'money-lean'); setTimeout(trick, 9000 + Math.random() * 9000); };
   function start() {
+    addEventListener('scroll', () => { if (ui.comp) return; if (still) { still = false; place(); } clearTimeout(timers.p); timers.p = setTimeout(() => { still = true; place(); }, 250); }, { passive: true, capture: true });
+    // A drawer that opens, a card that unfolds, a period that changes.
+    document.addEventListener('click', () => { if (!ui.comp) for (const ms of [30, 450]) setTimeout(place, ms); });
     addEventListener('pointermove', e => { wake(); if (e.pointerType !== 'mouse' || busy() || performance.now() < rest) return; lastPointer = performance.now(); if (moving()) point(e.clientX, e.clientY); }, { passive: true });
     addEventListener('pointerdown', e => { wake(); if (busy()) return; rest = performance.now() + (e.pointerType === 'mouse' ? 0 : 1700); point(e.clientX, e.clientY); }, { passive: true, capture: true });
     addEventListener('scroll', e => { wake(); const y = e.target === document ? scrollY : e.target.scrollTop || 0, d = y - sy; sy = y; if (!moving() || busy() || performance.now() < rest - 1500 || Math.abs(d) > 400) return; lastPointer = performance.now() - 1600; gaze(0, Math.max(-12, Math.min(8, d * 1.2))); }, { passive: true, capture: true });
@@ -708,7 +837,7 @@ function fit() {
   root.classList.toggle('money-kb', kb);
   if (kb) { root.style.setProperty('--money-vh', vv.height + 'px'); root.style.setProperty('--money-vt', vv.offsetTop + 'px'); }
   else { root.style.removeProperty('--money-vh'); root.style.removeProperty('--money-vt'); }
-  Bot.place(); if (ui.comp) { pad(); el.log.scrollTop = el.log.scrollHeight; }
+  Bot.place(); if (ui.comp) { pad(); toEnd(); }
 }
 // Once, when the page has drawn its figures and this file's stylesheet is there. Without either there is no figure in the corner.
 let styled = false, begun = false;

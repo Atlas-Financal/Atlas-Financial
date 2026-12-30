@@ -293,7 +293,7 @@ const slabInk = (page, amount) => page.evaluate(value => {
       }
       await page.close();
     }
-    console.log('the top: no header bar, "as of" and a refresh icon beside the title, dark always (owner, Dale, 2026-11-20)');
+    console.log('the top: one line, the refresh icon with its time, no visible title, "Now" only when it is needed, dark always (owner, Dale, 2026-12-29)');
     {
       // Its own page: counts the data requests, and can start from a light device and a stored light theme.
       const top = async ({ scheme = 'light', storedTheme = null, query = '' } = {}) => {
@@ -324,20 +324,21 @@ const slabInk = (page, amount) => page.evaluate(value => {
       const t = await page.evaluate(() => {
         const head = document.querySelector('.site-head');
         const h1 = document.querySelector('#stack-root .stack-top h1').getBoundingClientRect();
-        const asof = document.querySelector('#stack-root .stack-asof').getBoundingClientRect();
+        const asof = document.querySelector('#stack-root .stack-updated').getBoundingClientRect();
+        const now = document.querySelector('#stack-root [data-stack-now]'), chips = document.querySelector('#stack-root [data-stack-chips]').getBoundingClientRect();
         const btn = document.querySelector('#stack-root [data-stack-refresh]');
         const b = btn.getBoundingClientRect();
         return { headShown: !!head && head.getClientRects().length > 0, h1Top: Math.round(h1.top),
-          sameRow: asof.top < h1.bottom && asof.bottom > h1.top, asofRight: Math.round(innerWidth - asof.right), asofLeft: Math.round(asof.left),
-          h1Right: Math.round(h1.right), text: document.querySelector('[data-stack-updated]').textContent,
+          sameRow: asof.top < b.bottom && asof.bottom > b.top, gap: Math.round(asof.left - b.right), title: h1.width <= 1 && h1.height <= 1,
+          nowHidden: now.hidden, chipsTop: Math.round(chips.top), text: document.querySelector('[data-stack-updated]').textContent,
           name: btn.getAttribute('aria-label'), w: Math.round(b.width), h: Math.round(b.height),
           icon: Math.round(btn.querySelector('svg').getBoundingClientRect().width),
           bg: getComputedStyle(document.body).backgroundColor, scheme: getComputedStyle(document.documentElement).colorScheme,
           theme: document.documentElement.dataset.theme || null };
       });
-      ok(!t.headShown && t.h1Top < 60, 'no header bar: the page starts with the "Budget" title', JSON.stringify(t));
-      ok(t.sameRow && t.asofLeft > t.h1Right && t.asofRight <= 16 && t.text === 'as of Aug 20, 4 a.m.',
-        '"as of" sits on the title\'s row, at the right, in the short form', JSON.stringify(t));
+      ok(!t.headShown && t.h1Top < 60, 'no header bar', JSON.stringify(t));
+      ok(t.title && t.nowHidden && t.chipsTop < 90, 'the title is for a screen reader only, "Now" is not there on the current period, and the periods stand right under the line', JSON.stringify(t));
+      ok(t.sameRow && t.gap <= 4 && t.text === 'Aug 20, 4 a.m.', 'the time stands right beside the refresh icon, with its date when it is not today', JSON.stringify(t));
       ok(t.name === 'Refresh' && t.w >= 44 && t.h >= 44 && t.icon <= 18, 'the refresh icon is small (16px) on a button named "Refresh" with a 44px tap target', JSON.stringify(t));
       ok(t.bg === 'rgb(12, 13, 16)' && t.scheme === 'dark',
         'dark always: a light device with a stored light theme still gets the dark page', JSON.stringify(t));

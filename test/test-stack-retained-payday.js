@@ -174,7 +174,6 @@ test('the retained Budget crosses payday by its calendar, not by advancing the e
     assert.doesNotMatch(page.blockHtml('timeline'), /stack-chip-gap/, 'no warning badge on a dated picture');
     assert.equal(calendarView.stackSummary.bills.paid, 0, 'nothing of the new period is paid in that reading');
     assert.match(page.document.__root.querySelector('[data-stack-period-head]').innerHTML, /This pay period/);
-    assert.equal(page.document.__root.querySelector('[data-stack-cash-info]').hidden, false);
     assertScheduledStacks(page, '+$1,870', '$0');
     assert.equal(page.periodKeys().includes(OLD), true, 'the old period stays, dated');
     assert.equal(page.selectPeriod(OLD), OLD);

@@ -6,7 +6,7 @@
   color-scheme: dark; color: var(--m-ink); font: 400 16px/1.4 var(--stack-sans, system-ui, sans-serif); -webkit-font-smoothing: antialiased;
 }
 #money-stage *, #money-stage *::before, #money-stage *::after, #money-set *, #money-set *::before, #money-set *::after { box-sizing: border-box; min-width: 0; }
-#money-stage button, #money-set button, #money-stage input, #money-set input { font: inherit; color: inherit; }
+#money-stage button, #money-set button, #money-stage textarea, #money-set input { font: inherit; color: inherit; }
 #money-stage button, #money-set button {
   background: none; border: 0; padding: 0; margin: 0; min-height: 0; cursor: pointer; text-align: inherit; -webkit-tap-highlight-color: transparent; touch-action: manipulation;
 }
@@ -28,7 +28,7 @@ html.money-picking .wf-slab.money-picked { background: #14361f; outline-color: #
 @media (hover: none) { html.money-picking #stack-root { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; } }
 
 /* The stage: exactly what is visible, the keyboard taken off. */
-#money-stage { position: fixed; left: 0; right: 0; top: 0; height: 100vh; height: var(--money-vh, 100dvh); transform: translateY(var(--money-vt, 0px)); z-index: 60; pointer-events: none; }
+#money-stage { position: fixed; left: 0; right: 0; top: 0; height: 100vh; height: var(--money-vh, 100dvh); transform: translateY(var(--money-vt, 0px)); z-index: 60; pointer-events: none; overflow-x: clip; }
 #money-stage > * { pointer-events: auto; }
 #money-perch { position: absolute; right: 12px; bottom: calc(12px + var(--m-sb)); width: 60px; height: 60px; pointer-events: none !important; }
 .money-left #money-perch { right: auto; left: 12px; }
@@ -57,9 +57,13 @@ body:has(> .app-release-notice) #money-perch { bottom: calc(170px + var(--m-sb))
 .money-me { align-self: flex-end; display: flex; flex-direction: column; align-items: flex-end; }
 .money-me p { background: var(--m-c); color: var(--m-on); border-bottom-right-radius: 6px; font-weight: 500; }
 .money-me small:not(.money-sr) { margin: 0 8px 3px; font-size: 13px; color: var(--m-muted); text-align: right; }
+.money-it small:not(.money-sr) { display: block; margin: 0 8px 3px; font-size: 13px; color: var(--m-muted); }
 .money-it p { background: var(--m-comp2); border-bottom-left-radius: 6px; }
 .money-note { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 0 10px; margin: 2px 8px 0; font-size: 13.5px; color: var(--m-bad); }
 #money-stage .money-note button { min-height: 44px; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
+/* The one thing in the chat that asks to be noticed while waiting. */
+.money-late { display: flex; align-items: center; gap: 0 12px; max-width: 100%; margin-left: 8px; font-size: 14.5px; color: var(--m-muted); }
+#money-stage .money-late button { flex: none; min-height: 44px; font-weight: 700; color: var(--m-ink); text-decoration: underline; text-underline-offset: 3px; }
 .money-dots { display: flex; gap: 5px; padding: 15px; width: fit-content; border-radius: 19px; border-bottom-left-radius: 6px; background: var(--m-comp2); }
 .money-dots i { width: 7px; height: 7px; border-radius: 50%; background: var(--m-green); animation: money-dots 1s infinite; }
 .money-dots i:nth-child(2) { animation-delay: .15s; }
@@ -68,6 +72,10 @@ body:has(> .app-release-notice) #money-perch { bottom: calc(170px + var(--m-sb))
 .money-quick { display: flex; flex-wrap: wrap; gap: 8px; }
 #money-stage .money-quick button { min-height: 44px; padding: 8px 16px; border-radius: 22px; box-shadow: inset 0 0 0 1.5px #6b7082; font-size: 15.5px; font-weight: 600; }
 #money-stage .money-quick button.money-yes { background: var(--m-green); color: var(--m-on); box-shadow: none; }
+/* Tapped too early: it looks pressed until it counts, and says so beside it. Nothing moves for it. */
+#money-stage button.money-early { opacity: .5; }
+#money-stage .money-quick button.money-early { box-shadow: inset 0 2px 8px rgba(0, 0, 0, .55), inset 0 0 0 1.5px #6b7082; }
+.money-quick:has(> .money-early)::after { content: "Just moved. Tap again."; flex: 1 1 0; align-self: center; font-size: 13.5px; color: var(--m-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #money-comp > .money-quick { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding: 8px 12px 2px; }
 #money-comp > .money-quick button { flex: none; white-space: nowrap; }
 #money-picks { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; padding: 8px 12px 0; }
@@ -79,13 +87,18 @@ body:has(> .app-release-notice) #money-perch { bottom: calc(170px + var(--m-sb))
 #money-stage .money-pk button { width: 34px; height: 32px; display: grid; place-items: center; flex: none; }
 .money-pk button::before { content: ""; position: absolute; right: 0; top: -6px; bottom: -6px; width: 44px; }
 .money-pk svg { width: 10px; height: 10px; }
-#money-bar { display: flex; align-items: center; gap: 2px; height: 54px; margin: 0; padding: 0 6px 0 52px; }
+/* A finger that slides on the bar moves nothing behind it. */
+#money-comp { touch-action: none; }
+#money-log, html #money-stage #money-bar #money-msg { touch-action: pan-y; }
+#money-picks, #money-comp > .money-quick { touch-action: pan-x; }
+#money-bar { display: flex; align-items: flex-end; gap: 2px; min-height: 54px; height: auto; margin: 0; padding: 5px 6px 5px 52px; }
 #money-stage #money-who { width: 40px; height: 44px; display: grid; place-items: center; flex: none; }
 #money-who span { width: 26px; height: 26px; border-radius: 9px; display: grid; place-items: center; background: var(--m-c); color: var(--m-on); font-size: 13px; font-weight: 800; }
 #money-stage #money-msg {
-  flex: 1; height: 44px; padding: 0 4px; margin: 0; border: 0; background: none; box-shadow: none; font-size: 16.5px; color: var(--m-ink); outline: none; -webkit-appearance: none; appearance: none; border-radius: 8px;
+  flex: 1; display: block; min-height: 44px; max-height: 106px; padding: 11px 4px; line-height: 21px; overflow-y: auto; overscroll-behavior: contain; resize: none; scrollbar-width: none; margin: 0; border: 0; background: none; box-shadow: none; font-size: 16.5px; color: var(--m-ink); outline: none; -webkit-appearance: none; appearance: none; border-radius: 8px;
 }
-#money-msg::placeholder { color: var(--m-muted); opacity: 1; }
+#money-msg::placeholder { color: var(--m-muted); opacity: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#money-long { margin: 0; padding: 8px 16px 0; font-size: 13.5px; color: var(--m-bad); }
 #money-stage .money-rb { width: 44px; height: 44px; display: grid; place-items: center; flex: none; }
 .money-rb span { width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center; transition: background-color .2s; }
 .money-rb svg { width: 18px; height: 18px; }
