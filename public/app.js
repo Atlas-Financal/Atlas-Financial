@@ -1029,6 +1029,7 @@ const App = (() => {
     function cancelFollow() {
       if (!follow) return;
       clearTimeout(follow.timer);
+      if (follow.offline) removeEventListener('offline', follow.offline);
       follow.controller.abort();
       follow = null;
     }
@@ -1101,18 +1102,31 @@ const App = (() => {
       const deadline = Date.now() + 245000; // does not extend the server worker's 240s budget
       let delay = 500;
       const current = () => active === follow && !controller.signal.aborted && DATA === previous;
-      const finish = (message) => {
+      const finish = (message, transport = false) => {
         const told = message && current();
         if (active === follow) { cancelFollow(); awaitPeriods(); }
-        if (told) failed(message);
+        if (told) (transport ? showRefreshNotice : failed)(message);
       };
       const statusUnavailable = 'Refresh status could not be confirmed. This page has not been updated.';
-      // What the last status read found: null when it gave no answer. Only the deadline speaks of it; a failure is a failure (#2517).
-      let lastRead = null;
+      const connectionLost = 'Connection lost. This page has not been updated.';
+      // A connection loss is not a provider failure. Two consecutive unanswered status reads are enough to stop the arrow;
+      // an actual running response resets the count. Retain the page, and never send another refresh to find out.
+      let lastRead = null, missed = 0;
       const atDeadline = () => (lastRead === null ? statusUnavailable
-        : (lastRead === 'lost' ? 'Connection lost.' : 'Refresh running in the background.') + ' This page has not been updated.');
+        : lastRead === 'lost' ? connectionLost : 'Refresh running in the background. This page has not been updated.');
+      const offline = active.offline = () => finish(connectionLost, true);
+      addEventListener('offline', offline);
+      const missing = (reason) => {
+        lastRead = reason;
+        if (++missed >= 2 || globalThis.navigator?.onLine === false) {
+          finish(reason === 'lost' || globalThis.navigator?.onLine === false ? connectionLost : statusUnavailable, true);
+          return;
+        }
+        later();
+      };
       const later = () => {
         if (!current()) { finish(); return; }
+        if (globalThis.navigator?.onLine === false) { offline(); return; }
         const remaining = deadline - Date.now();
         if (remaining <= 0) { finish(atDeadline()); return; }
         active.timer = setTimeout(check, Math.min(delay, remaining));
@@ -1120,6 +1134,7 @@ const App = (() => {
       };
       async function check() {
         if (!current()) return;
+        if (globalThis.navigator?.onLine === false) { offline(); return; }
         const remaining = deadline - Date.now();
         if (remaining <= 0) { finish(atDeadline()); return; }
         const read = new AbortController();
@@ -1135,8 +1150,8 @@ const App = (() => {
         let timeout = setTimeout(stalled, Math.min(8000, remaining));
         const retryTimedOutRead = () => {
           if (!readTimedOut && Date.now() < deadline) return false;
-          lastRead = null;
-          later();
+          if (Date.now() >= deadline) { lastRead = null; finish(atDeadline(), true); }
+          else missing(null);
           return true;
         };
         let installOutcome = null;
@@ -1147,8 +1162,7 @@ const App = (() => {
             // Fetch reports a connection failure before headers as TypeError.
             // Abort and all response/body decisions have their own paths.
             if (!read.signal.aborted && current() && error?.name === 'TypeError') {
-              lastRead = 'lost';
-              later();
+              missing('lost');
               return null;
             }
             throw error;
@@ -1193,7 +1207,7 @@ const App = (() => {
                 });
               }
             }
-            lastRead = 'running';
+            missed = 0; lastRead = 'running';
             later(); return;
           }
           const qualified = response.headers?.get('X-Atlas-Observation-Qualified');
@@ -1220,7 +1234,7 @@ const App = (() => {
               if (!mayReplace(previous, data)) {
                 periodsOwed = true;
                 installOutcome = null;
-                lastRead = 'running';
+                missed = 0; lastRead = 'running';
                 delay = ASK_PERIODS_MS;
                 later(); return;
               }
@@ -1295,6 +1309,8 @@ const App = (() => {
       activeLoad = attempt;
       let cancelled = false;
       const timer = setTimeout(() => controller.abort(), 180000);
+      const disconnected = () => controller.abort();
+      if (forceRefresh) addEventListener('offline', disconnected);
       notice.className = 'note-box is-loading';
       if (forceRefresh) notice.setAttribute('data-force-refresh', '');
       else notice.removeAttribute('data-force-refresh');
@@ -1469,6 +1485,7 @@ const App = (() => {
         loading = false;
         refresh.disabled = publicationFailed;
         clearTimeout(timer);
+        if (forceRefresh) removeEventListener('offline', disconnected);
         if (follows && !publicationFailed && DATA === follows) followRefresh(follows);
         else awaitPeriods();
       });
