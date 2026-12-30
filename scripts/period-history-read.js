@@ -23,6 +23,9 @@ const REFRESH_MS = 10 * 60 * 1000;
 const READ_TIMEOUT_MS = 60000;
 const PROVISIONAL_TRUST = ['balanceAfterDeductionsTrust', 'afterBillsTrust', 'budgetHoldTrust', 'incomeTrust',
   'periodBillLoadTrust', 'plannedPeriodCloseTrust'];
+// Until the saved periods are there for the first time (askUntilRead): four times a minute for five minutes, then every other minute.
+const ASK_MS = 15000, ASK_OFTEN = 20, ASK_RARELY_MS = 120000;
+const waits = { pause: ms => new Promise(resolve => { setTimeout(resolve, ms).unref?.(); }) };
 // Leave room within the browser's initial-load deadline after a live refresh.
 const BUDGET_RECOVERY_WAIT_MS = 25000;
 
@@ -127,7 +130,8 @@ async function recordsFrom(store, list, { whole = false } = {}) {
 // as if that one had taken every early card payment off. A period that was never saved is simply not here.
 const earlierCloses = (store, rows) => recordsFrom(store, rows.filter(row => ['closing', 'actual-correction'].includes(row.kind)), { whole: true });
 
-function create({ env = process.env, openStore, clock = () => Date.now(), log = line => console.log(line), gate = SessionGate.shared } = {}) {
+function create({ env = process.env, openStore, clock = () => Date.now(), log = line => console.log(line), gate = SessionGate.shared,
+  onFirstRead = () => {} } = {}) {
   const open = openStore || (() => require('./private-period-history-postgres').openPeriodHistoryPostgres({ env }));
   let records = null, loadedAt = -Infinity, loading = null, lastFailure = null;
   async function load(afterSave) {
@@ -198,10 +202,26 @@ function create({ env = process.env, openStore, clock = () => Date.now(), log = 
     finally { clearTimeout(timer); }
   }
   // Called as the server starts to listen: no page, refresh or save of its own wants the archive yet. Without it the first page
-  // after a restart had no saved period (#2557). If this reading fails, the page asks for itself, as it did before.
+  // after a restart had no saved period (#2557). If this reading fails, the next page asks at once, and the server goes on asking by itself.
   function readAtStart() {
     if (!readable(env)) return;
-    refresh()?.then(() => { if (!records) { loadedAt = -Infinity; lastFailure = null; } });
+    Promise.resolve(refresh()).then(() => {
+      if (records) return onFirstRead();
+      loadedAt = -Infinity; lastFailure = null;
+      return askUntilRead();
+    }).catch(() => {});
+  }
+  // The server that goes away can still hold the archive's one connection when its successor starts, and an archive can stay away for longer
+  // (#2797). Nobody has to open a page for the next try. It waits for whoever has the session here; a save is never stopped for it.
+  async function askUntilRead() {
+    for (let tries = 0; !records; tries++) {
+      await waits.pause(tries < ASK_OFTEN ? ASK_MS : ASK_RARELY_MS);
+      await gate.currentRelease();
+      if (records) break;
+      loadedAt = -Infinity;
+      await refresh();
+    }
+    onFirstRead();
   }
   function withHistory(data, { deferRefresh = false } = {}) {
     try {
@@ -228,4 +248,4 @@ function create({ env = process.env, openStore, clock = () => Date.now(), log = 
   return Object.freeze({ withHistory, prepareBudgetHold, readAtStart });
 }
 
-module.exports = { FLAG, REFRESH_MS, create, served, recordsFrom, earlierCloses };
+module.exports = { FLAG, REFRESH_MS, waits, create, served, recordsFrom, earlierCloses };

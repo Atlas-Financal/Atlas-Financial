@@ -686,6 +686,12 @@ write to the archive and the saved picture, but not this read. Exactly `hold`
 blocks this read too: every past period is then shown as unavailable.
 The server starts one such read as it starts to listen, before anything else
 needs the archive, so that the first page after a restart has them (#2557).
+If that read fails, for instance because the server that goes away still holds
+the one connection, it asks again by itself, four times a minute for five
+minutes and then every other minute, until the records were read once (#2797).
+Until then a page has a dash for the running Surplus, which could be too high
+without them, and an open page keeps its last complete picture. Both ask again
+while somebody is there and take the first reading that has the records.
 `withHistory()` never throws and never waits on the store. It serves the last
 completed read, or nothing, and starts one background read when that read is
 older than ten minutes. A failed or slow read serves the page exactly as it

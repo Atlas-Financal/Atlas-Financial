@@ -196,6 +196,9 @@ try {
     }
     return { inputs, key: [text.length, a >>> 0, b >>> 0].join('-') };
   };
+  // Figures without the saved pay periods: the server has not been able to read them since it started (scripts/period-history-read.js).
+  StackBlocks.periodsMissing = d => d?.liveOverlay?.applied === true && d.periodHistoryStatus?.status === 'unavailable'
+    && d.periodHistoryStatus.reason !== 'history-held' && !d.periodHistory;
   // The reorderable stacks' order rule (below), readable by tests without a page.
   StackBlocks.orderOf = (defaults, saved) => orderOf(defaults, saved);
   if (typeof window !== 'undefined') window.StackBlocks = StackBlocks;
@@ -245,6 +248,19 @@ try {
       const kept = view.savedHistoryUnavailable.reason === 'history-held' ? null : provedSurplus(view);
       return kept ? { ...identity, stackSummary: { surplus: kept } } : identity;
     }) });
+  }
+  // The server has figures but has not read the saved periods since it started (#2797). What a bill cost beyond what its saved period took
+  // then comes off nowhere, so the running period's Surplus could be too high: it has a dash like the finished ones beside it, until the
+  // saved periods are there. An archive that is on hold, or that there is none of, is no such wait.
+  const SURPLUS_LINES = ['terms', 'deductions', 'budgetReserve', 'unassignedPayments', 'basis', 'incomeBasis', 'projected'];
+  function withholdRunning(data, recommendation) {
+    if (!StackBlocks.periodsMissing(data) || !Array.isArray(recommendation?.payPeriodViews)) return recommendation;
+    return { ...recommendation, payPeriodViews: recommendation.payPeriodViews.map(view => {
+      if (view?.role !== 'active' || view.capturedClose || !view.stackSummary?.surplus) return view;
+      // Its lines stay; the figure, and an estimate that would stand in for it, do not.
+      const lines = Object.fromEntries(Object.entries(view.stackSummary.surplus).filter(([key]) => SURPLUS_LINES.includes(key)));
+      return { ...view, stackSummary: { ...view.stackSummary, surplus: { ...lines, amount: null, trust: 'unavailable' } } };
+    }) };
   }
   // The server holds no picture at all: what Forecast has then is the plan alone, run on from its old opening date. No period shows a
   // figure from it. A finished period with a saved close shows that close, as Forecast itself reads it on an ordinary page: asked again for today,
@@ -1242,7 +1258,7 @@ try {
       && typeof Forecast.budgetSettlementIndependentFacts === 'function'
       ? Forecast.budgetSettlementIndependentFacts(d, settlement, periods) : null;
     if (computeTimer) AtlasClientTiming.computeEnd(computeTimer);
-    state.recommendation = withholdPlanOnly(d, withholdUnavailableHistory(state.recommendation), periods);
+    state.recommendation = withholdRunning(d, withholdPlanOnly(d, withholdUnavailableHistory(state.recommendation), periods));
     state.savedBudgetClose = settlement.kind === 'unavailable' ? null
       : Forecast.savedBudgetCloseDisplay(d, state.recommendation);
     const list = views();

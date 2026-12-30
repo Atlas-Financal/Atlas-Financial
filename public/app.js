@@ -1033,26 +1033,49 @@ const App = (() => {
       && view.liveOverlay.currentPeriodActuals?.transactionCoverage === 'complete';
     const weaker = (shown, data) => completeView(shown) && !completeView(data)
       && typeof shown.meta?.asOf === 'string' && shown.meta.asOf === data?.meta?.asOf;
+    // The server has figures, but it has not read the saved pay periods since it started (#2797). Such a reading takes no complete picture
+    // off the page. A page without figures takes it (stack-shell.js then leaves the running Surplus out). In both cases the page asks again
+    // while somebody is there, without starting a refresh, until a reading with the saved periods stands.
+    const periodsMissing = data => typeof window !== 'undefined' && window.StackBlocks?.periodsMissing?.(data) === true;
+    const readAt = data => Date.parse(data?.liveOverlay?.retainedRefresh?.observedAt || data?.liveOverlay?.fetchedAt);
+    const mayReplace = (shown, data) => !periodsMissing(data) || shown?.liveOverlay?.applied !== true
+      || (periodsMissing(shown) && readAt(data) > readAt(shown));
+    const ASK_PERIODS_MS = 15000;
+    let periodsOwed = false, periodsTimer = null;
+    function awaitPeriods() {
+      clearTimeout(periodsTimer);
+      periodsTimer = null;
+      if (!(periodsOwed || periodsMissing(DATA)) || publicationFailed) return;
+      periodsTimer = setTimeout(async () => {
+        if (!document.hidden) await comeBack(null, '/data.json?refresh=status');
+        awaitPeriods();
+      }, ASK_PERIODS_MS);
+      periodsTimer?.unref?.(); // a harness without a browser ends all the same
+    }
     // Somebody is back at a page whose pay period has ended (#2721). It asks for what a reload would show and puts it in place, so an
     // open list and a half-typed message stay. A refresh this starts on the server is followed like any other; if that brings
     // nothing, and somebody is still there, the page asks once more, for the server then dates the old reading by the attempt and the
     // calendar rolls. If that fails too, the page says what the refresh said.
     let comingBack = false;
-    async function comeBack(message = null) {
+    async function comeBack(message = null, ask = '/data.json') {
       if (comingBack || loading || follow || !DATA || publicationFailed) return;
       comingBack = true;
       const previous = DATA, still = () => DATA === previous && !loading && !follow && !publicationFailed;
       const controller = new AbortController(), timer = setTimeout(() => controller.abort(), 60000);
       const nothing = () => { if (message && still()) showRefreshNotice(message); };
       try {
-        const response = await fetch('/data.json', { credentials: 'same-origin', signal: controller.signal });
+        const response = await fetch(ask, { credentials: 'same-origin', signal: controller.signal });
         if (!response.ok) { nothing(); return; }
-        const running = response.headers?.get('X-Atlas-Refresh-State') === 'running', data = await response.json();
+        const running = response.headers?.get('X-Atlas-Refresh-State') === 'running';
+        let data = await response.json();
         const overlay = data?.liveOverlay, kept = overlay?.retainedRefresh;
         if (still() && overlay?.applied === true && overlay.operatingPlan !== 'unavailable' && !weaker(previous, data)
-          && !(data.meta?.asOf < previous.meta?.asOf) && (!kept || kept.attempt?.attemptedAt)) {
+          && !(data.meta?.asOf < previous.meta?.asOf) && (!kept || kept.attempt?.attemptedAt)
+          && mayReplace(previous, data) && !(ask !== '/data.json' && readAt(data) < readAt(previous))) {
+          if (ask !== '/data.json') data = await window.AtlasAnswerAside?.(data, PERIODS, controller.signal) || data;
           await SettlementSave.publishBackground(() => {
             if (!still()) return;
+            periodsOwed = false;
             sayRefresh(null);
             DATA = data;
             const asof = $('asof');
@@ -1060,12 +1083,12 @@ const App = (() => {
             notice.remove(); // what an earlier refresh said is over
             rerender();
           });
-        }
+        } else if (still() && !mayReplace(previous, data)) periodsOwed = true;
         if (loading || follow) return;
         if (running) followRefresh(DATA, message ? undefined : reason => (document.hidden ? showRefreshNotice(reason) : comeBack(reason)));
         else nothing();
       } catch { nothing(); /* No connection: the page stays marked, and asks when somebody comes back again. */ }
-      finally { clearTimeout(timer); comingBack = false; }
+      finally { clearTimeout(timer); comingBack = false; if (!follow) awaitPeriods(); }
     }
     function followRefresh(previous, failed = showRefreshNotice) {
       cancelFollow();
@@ -1077,7 +1100,7 @@ const App = (() => {
       const current = () => active === follow && !controller.signal.aborted && DATA === previous;
       const finish = (message) => {
         const told = message && current();
-        if (active === follow) cancelFollow();
+        if (active === follow) { cancelFollow(); awaitPeriods(); }
         if (told) failed(message);
       };
       const statusUnavailable = 'Refresh status could not be confirmed. This page has not been updated.';
@@ -1191,6 +1214,13 @@ const App = (() => {
             }
             if (current() && data?.liveOverlay?.applied === true && (displayOnly || !data.liveOverlay.retainedRefresh
               && data.liveOverlay.currentPeriodActuals?.transactionCoverage === 'complete')) {
+              if (!mayReplace(previous, data)) {
+                periodsOwed = true;
+                installOutcome = null;
+                lastRead = 'running';
+                delay = ASK_PERIODS_MS;
+                later(); return;
+              }
               const unchangedFrom = admitted ? response.headers.get('X-Atlas-Unchanged-From') : null;
               // A changed reading: Forecast is asked beside the page, which goes on scrolling and typing (answer-aside.js). The read itself
               // is over, so its limit does not count that time.
@@ -1206,6 +1236,7 @@ const App = (() => {
               await SettlementSave.publishBackground(() => {
                 if (!current() || Date.now() >= deadline) return;
                 callbackEntered = true;
+                periodsOwed = false;
                 sayRefresh(null);
                 DATA = data;
                 const asof = $('asof');
@@ -1436,6 +1467,7 @@ const App = (() => {
         refresh.disabled = publicationFailed;
         clearTimeout(timer);
         if (follows && !publicationFailed && DATA === follows) followRefresh(follows);
+        else awaitPeriods();
       });
     }
     load();
