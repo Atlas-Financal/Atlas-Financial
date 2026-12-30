@@ -372,7 +372,8 @@ function readingFigures(data, known = []) {
   try {
     const input = readingQuestion(data);
     try {
-      const same = known.find(one => one?.figures && sameActiveQuestion(one.question, input, one.later));
+      const same = known.find(one => one?.figures
+        && (isDeepStrictEqual(one.question, input) || sameActiveQuestion(one.question, input, one.later)));
       if (same) return same.figures;
     } catch (_) { /* Fall through to the original calculation. */ }
     return activeFigures(Forecast.recommend(input.plan, input.asOf, input.options));
