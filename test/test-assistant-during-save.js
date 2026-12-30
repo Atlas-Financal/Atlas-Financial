@@ -46,6 +46,9 @@ threads.Worker = class extends RealWorker {
     setImmediate(() => { packets.whenBegun?.(); packets.whenBegun = null; });
   }
 };
+// This test holds a whole household, bank and server. Above 384 MB a packet is worked out on the server's own thread instead of a worker,
+// which test-assistant-packet-worker.js covers; here it is always a worker.
+process.memoryUsage.rss = () => 260 * 1024 ** 2;
 const Packet = require('../scripts/assistant-packet'), buildPacket = Packet.buildPacket;
 Packet.buildPacket = (...args) => { packetBegins(); return buildPacket(...args); };
 // The bound on waiting, 45 seconds, is half a second in the two cases that wait it out.
@@ -168,8 +171,10 @@ const CASES = {
   async 'a save begins while a packet is worked out'(w) {
     await w.refresh(LATE, 800);
     Object.assign(packets, { begun: 0, beside: 0 });
-    const save = new Promise(resolve => { packets.whenBegun = () => resolve(w.gate.tryAcquire(() => {})); });
-    const asking = w.assistant(), end = await save; // at once: such a small packet is soon ready
+    let end = null;
+    packets.whenBegun = () => { end = w.gate.tryAcquire(() => {}); }; // at once: such a small packet is soon ready
+    const asking = w.assistant();
+    await helpers.until(() => !!end, 'the packet begins');
     await helpers.until(() => !packets.running, 'its worker ends');
     end();
     assert.deepEqual(told(await asking).slice(0, 2), [LATE, 'live'], 'begun again after the save');
