@@ -26,6 +26,7 @@ function heldPictures() {
       { data: copy, context: {}, credentialSource: 'env', checkedAt: at, householdAccountId: '7', lastBudgetAccountId: '7' }));
   };
   const data = Fixture.served(), memory = Memory.create();
+  let without = 0;
   assert.equal(publish(memory, data), 1, 'the first picture is asked about once');
   assert.equal(publish(memory, data, 5), 0, 'nothing new');
   assert.equal(publish(memory, data, 10), 0, 'nothing new again');
@@ -33,13 +34,17 @@ function heldPictures() {
     ['a purchase', d => { d.liveOverlay.currentPeriodActuals.transactions[1].amount += 0.01; }],
     ['the plan', d => { d.plan.defaults.targetBuffer++; }],
     ['the card hold', d => { d.liveOverlay.scopedCardRefresh = true; }],
+    ['a plan on hold, which withholds the Surplus', d => { d.liveOverlay.operatingPlan = 'unavailable'; }],
     ['a saved close, whose time is compared with the check', d => { d.periodHistory = [{ kind: 'closing' }]; }],
   ]) {
     const held = Memory.create(), changed = structuredClone(data);
     publish(held, data);
     change(changed);
     assert.equal(publish(held, changed, 5), 1, what + ' is asked about');
+    if (!Number.isFinite(figures(changed)[0])) without++;
+    if (!changed.periodHistory) assert.equal(publish(held, changed, 10), 0, what + ', and nothing new after it');
   }
+  assert.ok(without > 0, 'one of them has no Surplus');
   const question = (closedPeriods, paydayTransferReadAt, more) => ({ plan: data.plan, asOf: data.meta.asOf,
     options: { closedPeriods, paydayTransferReadAt, periodHistory: null, ...more } });
   const lists = end => ({ missing: { end, refs: ['invented'] } }), start = cycle(data.plan, data.meta.asOf).start;
