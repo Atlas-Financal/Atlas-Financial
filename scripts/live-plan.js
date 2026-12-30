@@ -2023,6 +2023,7 @@ function failedOverlay(canonical, reason, extra) {
     canonical,
     report: extra && extra.report,
     cashEvidenceRefusal: extra && extra.cashEvidenceRefusal,
+    operatingEvaluation: extra && extra.operatingEvaluation,
   });
   if (cashReport) {
     retainPaydayAccountObservations(next, canonical.plan, liveAsOf, cashReport);

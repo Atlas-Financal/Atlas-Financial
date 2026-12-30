@@ -1515,6 +1515,10 @@ if (!isMainThread) {
   function pageViews(canonical, env) {
     return [true, 'pending'].map(slot => retainedDisplay(canonical, env, null, null, false, true, slot)?.data);
   }
+  // The page without any picture is worked out at every status poll, and its few words need a whole recommendation. That one is kept while
+  // there is no picture: its evaluation compares the complete input each time (plan, day, options, saved periods), so another question is
+  // asked anew, and hands out copies. The document itself is built afresh for each poll. Dropped with the first picture.
+  let noPictureEvaluation = null;
   function servePage(canonical, env, options = {}) {
     const Live = require('./live-plan');
     if (Live.overlayModeFromEnv(env) !== 'live') return serve(canonical, env, options);
@@ -1600,6 +1604,7 @@ if (!isMainThread) {
         });
     }
     if (pageRefresh) options.onBackgroundRefresh?.();
+    if (picture || dated) noPictureEvaluation = null;
     if (picture) {
       options.onCheck?.(picture.current ? picture.check : { ...picture.check, retained: true });
       options.onServedPath?.(picture.current ? 'replay' : 'retained');
@@ -1621,7 +1626,8 @@ if (!isMainThread) {
     // A pending persisted picture cannot be served before the provider has
     // confirmed its household, even on cold boot. Render an unavailable shell.
     options.onServedPath?.('canonical');
-    const data = Live.withoutCompleteRefresh(Live.failedOverlay(canonical, retry?.reason || 'current-observation-unavailable', { quiet: true }));
+    const data = Live.withoutCompleteRefresh(Live.failedOverlay(canonical, retry?.reason || 'current-observation-unavailable', { quiet: true,
+      operatingEvaluation: noPictureEvaluation ||= require('./operating-answer').createRefreshEvaluation() }));
     logPageSlot('none', 'no-compatible-picture', null, env);
     return data;
   }
