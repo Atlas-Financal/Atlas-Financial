@@ -192,6 +192,9 @@ function transaction(row, fetchedAt) {
   for (const field of ['tags', 'tag_ids', 'tagIds']) if (Object.hasOwn(row, field)) {
     out[field] = row[field] === null ? null : row[field].map(tag);
   }
+  // A posted incoming row's listing clock can prove late second pay across a restart. Keep only a valid timestamp.
+  if (out.is_pending === false && Number(out.amount) < 0 && typeof row.created_at === 'string'
+      && Number.isFinite(Date.parse(row.created_at))) out.created_at = new Date(row.created_at).toISOString();
   // Preserve only the settlement source IDs the incumbent observer consumes.
   // Never retain arbitrary provider metadata (including unexpected secrets).
   for (const field of ['plaid_metadata', 'plaidMetadata']) if (Object.hasOwn(row, field)) {

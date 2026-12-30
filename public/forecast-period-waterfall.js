@@ -1393,6 +1393,91 @@
     });
   }
 
+  // The late-listing boundary for proved incoming second pay. A row first listed after the preceding
+  // close's read can enter this window once; the next close's later read advances that boundary, never the old record.
+  function lateListingHistory(window, opts) {
+    const history = opts.periodHistory || opts.earlierCloses;
+    if (!Array.isArray(history)) return null;
+    const closes = history.map(record => record?.content).filter(content => content?.kind === 'closing' && content.publication && content.period?.end < window.start);
+    const last = closes.find(content => addDays(content.period.end, 1) === window.start)?.publication;
+    const readAt = Date.parse(last?.budgetCloseReadAt ?? last?.paydayTransferReadAt);
+    return Number.isFinite(readAt) ? { closes, readAt } : null;
+  }
+  // #2509: only the already-qualified second pay is eligible. It keeps its actual scheduled allocation for the old-period
+  // reading, but a saved close which had none of this cash must not swallow it. The saved close read sets the cutoff. Cap by the old income increase as well as the independently dated receipts, and never add the source transfer twice.
+  function lateListedIncomeRows(window, plan, asOf, opts) {
+    const packet = currentPeriodActualsPacket(opts), read = packet?.transactionWindow;
+    if (window.role === 'future' || packet?.transactionCoverage !== 'complete' || read?.complete !== true || read.hasMore !== false || read.truncated === true) return [];
+    const history = lateListingHistory(window, opts);
+    if (!history) return [];
+    const { closes, readAt } = history, streams = (plan.income || []).filter(row => row && ['amandaSalary15', 'amandaSalaryMonthEnd'].includes(row.id));
+    if (!streams.length) return [];
+    const txs = packet.transactions || [], byId = new Map(txs.map(tx => [tx.id, tx])), counts = new Map();
+    for (const tx of txs) counts.set(tx.id, (counts.get(tx.id) || 0) + 1);
+    const qualify = (tx, cutoff) => tx?.lateListedSecondPay === true && tx.pending === false && tx.savingsPostingEvidence === 'posted' && !tx.coverageCurrencyConflict
+      && !tx.contradictoryEvidence && !tx.pendingPostedAmbiguous && tx.accountRole === 'household-cash' && tx.amount < 0
+      && counts.get(tx.id) === 1 && listedHere(tx.lateSecondPayListedAt, cutoff);
+    function listedHere(value, cutoff) {
+      const at = Date.parse(value), day = financialDate(value);
+      return Number.isFinite(at) && at > cutoff && savingsDate(day) && day <= asOf && day <= window.end;
+    }
+    const result = [];
+    for (const close of closes) {
+      const { period, publication: pub } = close;
+      if (close.closingState === 'provisional' || !Array.isArray(pub.income) || !Number.isFinite(pub.incomeTotal)
+          || !Number.isFinite(pub.closeStackSurplus?.amount) || !Number.isFinite(pub.balanceAfterDeductions)) continue;
+      const ownRead = Date.parse(pub.budgetCloseReadAt ?? pub.paydayTransferReadAt);
+      if (!Number.isFinite(ownRead)) continue;
+      const cutoff = Math.max(readAt, ownRead), inPeriod = d => d >= period.start && d <= period.end;
+      // Captured income rows retain their IDs, not the transient lateListedIncome flag. A different occurrence already carried
+      // into this saved period cannot offset this occurrence's newly proved pay.
+      const inside = (row, stream) => row && (row.id === stream.id || String(row.id).startsWith(stream.id + ':'))
+        && !row.lateListedIncome && !String(row.id).startsWith(stream.id + ':late-listed:');
+      let movedExtra = pub.closeStackSurplus.basis === 'posted-payday-transfer'
+        ? Math.max(0, Math.round((pub.closeStackSurplus.amount - pub.balanceAfterDeductions) * 100)) : 0;
+      if (!['posted-payday-transfer', 'period-formula'].includes(pub.closeStackSurplus.basis)) continue;
+      for (const stream of streams) {
+        const partsByOccurrence = new Map();
+        const bucket = date => {
+          if (!partsByOccurrence.has(date)) partsByOccurrence.set(date, { cash: new Map(), source: 0, dates: [] });
+          return partsByOccurrence.get(date);
+        };
+        // One represented deposit can have several proved parts. Each local id can only contribute once.
+        for (const entry of packet.representedActuals || []) if (entry.id === stream.id && inPeriod(entry.date) && entry.pending !== true && entry.actual < 0) {
+          const rows = (entry.transactionIds || [entry.transactionId]).map(id => byId.get(id));
+          if (!rows.length || rows.some(tx => !tx || !(tx.amount < 0) || counts.get(tx.id) !== 1)
+              || new Set(rows).size !== rows.length || rows.reduce((sum, tx) => sum + (savingsCents(-tx.amount) || 0), 0) !== savingsCents(-entry.actual)) continue;
+          for (const tx of rows) if (qualify(tx, cutoff)) { const b = bucket(entry.date); b.cash.set(tx.id, savingsCents(-tx.amount)); b.dates.push(financialDate(tx.lateSecondPayListedAt)); }
+        }
+        for (const tx of txs) if (tx.salaryDepositStream === stream.id && tx.salaryDepositAtPayday === true && !tx.salaryDepositUnproven
+            && inPeriod(tx.salaryDepositPayday) && qualify(tx, cutoff)) {
+          const b = bucket(tx.salaryDepositPayday); b.cash.set(tx.id, savingsCents(-tx.amount)); b.dates.push(financialDate(tx.lateSecondPayListedAt));
+        }
+        for (const [key, receipt] of Object.entries(packet.salarySourceReceipts || {})) {
+          const date = key.slice(stream.id.length + 1);
+          if (!key.startsWith(stream.id + '@') || !inPeriod(date) || !(receipt.actual < 0)) continue;
+          const late = (receipt.lateListedParts || []).filter(part => part.amount > 0 && listedHere(part.listedAt, cutoff));
+          if (late.length) { const b = bucket(date); b.source = Math.min(savingsCents(-receipt.actual), late.reduce((sum, part) => sum + savingsCents(part.amount), 0)); b.dates.push(...late.map(part => financialDate(part.listedAt))); }
+        }
+        if (!partsByOccurrence.size) continue;
+        // A deposit from the employer and the move into Bills may be the same money; use the greater of the two proved readings, not their sum.
+        const proved = [...partsByOccurrence.values()].reduce((sum, b) => sum + Math.max(b.source, [...b.cash.values()].reduce((n, v) => n + v, 0)), 0);
+        if (!(proved > 0)) continue;
+        const old = pub.income.filter(row => inside(row, stream)).reduce((sum, row) => sum + savingsCents(calendarIncomeContribution(row)), 0);
+        const ended = { start: period.start, end: period.end, id: 'late-income:' + period.start + ':' + stream.id };
+        const now = (calendarIncomeSections(plan, asOf, [ended], opts)[ended.id] || []).filter(row => inside(row, stream) && row.actual < 0)
+          .reduce((sum, row) => sum + savingsCents(-row.actual), 0);
+        const difference = Math.min(proved, Math.max(0, now - old));
+        const cents = Math.max(0, difference - movedExtra); movedExtra = Math.max(0, movedExtra - difference);
+        if (!(cents > 0)) continue;
+        const date = [...partsByOccurrence.values()].flatMap(b => b.dates).sort().at(-1);
+        result.push({ id: stream.id + ':late-listed:' + period.start, label: stream.label, date: date < window.start ? window.start : date,
+          kind: 'income', incomeClass: 'amanda', amount: cents / 100, actual: -cents / 100, planned: 0, remaining: 0,
+          status: 'received', settlement: 'represented', confidence: 'confirmed', alreadyInCash: true, lateListedIncome: true });
+      }
+    }
+    return result;
+  }
   function calendarPeriodWaterfalls(plan, asOf, alloc, plans, debts, opts) {
     opts = opts || {};
     const windows = opts.periodWindows || operatingPayPeriodWindows(plan, asOf);
@@ -1568,6 +1653,7 @@
         }
         return sealed;
       });
+      income = income.concat(lateListedIncomeRows(window, plan, asOf, opts));
       // The incumbent assignment/opening exclusions are independent of
       // historical settlement disclosure. Retain that basis while sealing
       // copies for publication; a planned/unknown stamp cannot reassign a
@@ -2067,7 +2153,7 @@
           // A pending gift in history is still outstanding, never actual income.
           row.remaining = lookback && row.notReliedUponReason === 'pending-other-income' ? row.amount : 0;
         }
-        if (planUnavailable) continue;
+        if (planUnavailable || row.lateListedIncome === true) continue; // allocation only, never add the existing receipt to cash stock again
         // not-relied-upon is live-cash settlement. It must not drop
         // period income from the payday-boundary income term.
         // Early receipts the close's seed provably holds are not added
