@@ -9,7 +9,7 @@
   else root.ForecastCardRule = factory;
 })(typeof window !== 'undefined' ? window : globalThis, function createForecastCardRule({
   BILLS_ACCOUNT_ID, CardPeriodMovement, DESIGNATED_RESERVE_ID, addDays, billAssignedAmount, calendarBillSections, calendarHouseholdBudget, capitalisingCashMinimumOccurrences, cardPeriodMovements, cardStatementDateForDue,
-  cardMoneyCents, cardPaymentNoteEvidence, classifyCurrentPeriodTransaction, currentPeriodActualsPacket, householdCashLocationId, isRevolvingCardAccount, normalizeCategoryLabel, obligationOccurrences, payingSidePayment, recommendationCardAnswers,
+  cardMoneyCents, cardMinimumState, cardPaymentNoteEvidence, classifyCurrentPeriodTransaction, currentPeriodActualsPacket, householdCashLocationId, isRevolvingCardAccount, moneyBackShare, normalizeCategoryLabel, obligationOccurrences, payingSidePayment, recommendationCardAnswers, reconcileCardPurchases,
   savingsCents, savingsDate, skipSplitParent, spendingCycle, statementPaymentsReflectedThrough, TRANSFER_CATEGORY_LABELS, utilisation,
 }) {
   // Four questions that stand open for the owner. Each is answered here and nowhere else (test/lib/cards-one-rule/RULE.md).
@@ -35,9 +35,22 @@
     const groupKey = row => row.planned ? `${row.row}@${row.due}` : row.row;
     const groups = rows => [...new Set(rows.map(groupKey))].map(id => rows.filter(row => groupKey(row) === id));
     const asked = rows => groups(rows).reduce((sum, group) => sum + Math.max(0, ...group.map(row => row.left)), 0);
+    // Distinct projected occurrence identities stay distinct for allocating
+    // a payer. The held remainder on one recurring statement family is a
+    // single reserve, however, not the sum of successive billing guesses.
+    const heldAsked = rows => [...new Set(rows.map(row=>row.row))].reduce((sum,key)=>sum+Math.max(0,...rows.filter(row=>row.row===key).map(row=>row.left)),0);
+
     return periods.map(period => {
       const out = new Map(), of = id => { if (!out.has(id)) out.set(id, { off: 0, held: 0, paidBack: 0, beyond: 0, beyondCount: 0, dueHere: 0 }); return out.get(id); };
       let unnamed = 0;
+      // A real later statement of the same recurring family supersedes
+      // older unbilled plan guesses once its issuer close is observable.
+      // Do not accumulate guessed past amounts beside that actual statement;
+      // distinct occurrences or earlier actual bills stay independently due.
+      const through = period.through || period.end;
+      for (const row of open) if (row.planned && row.due < period.start
+        && open.some(next => !next.planned && next.row === row.row && next.card === row.card
+          && next.due > row.due && next.close && next.close <= through)) row.left = 0;
       for (const card of cards.values()) { card.old += card.now; card.now = 0; }
       // Before a period still to come, what is open now is paid, and repays what the card is owed first.
       if (period.future) for (const id of new Set(open.map(row => row.card))) {
@@ -61,16 +74,16 @@
         return amount - left;
       };
       for (const row of period.goals) book(row.card).goal += row.cents;
-      const lower = (card, cents) => { let left = cents; for (const key of ['now', 'old']) { const part = Math.min(left, card[key]); card[key] -= part; left -= part; } return cents - left; };
+      const lower = (card, cents, late=false) => { let left = cents; for (const key of late ? ['old'] : ['now', 'old']) { const part = Math.min(left, card[key]); card[key] -= part; left -= part; } return cents - left; };
       for (const row of period.returns) {
         if (row.goal) { const card = book(row.card); card.goal = Math.max(0, card.goal - row.cents); continue; }
-        const own = lower(book(row.card), row.cents);
+        const own = lower(book(row.card), row.cents,row.late);
         // On another card than the purchase: the credit repays what that card is owed, the purchase's own card stays owed whole.
-        if (row.boughtOn && row.boughtOn !== row.card) { const bought = book(row.boughtOn); bought.away += lower(bought, row.cents - own); }
+        if (row.boughtOn && row.boughtOn !== row.card) { const bought = book(row.boughtOn); bought.away += lower(bought, row.cents - own,row.late); }
       }
       // Savings buys the goals: its money repays them first, whichever payment left first, and one that names no card may have repaid any of them.
       const goalPart = new Map();
-      for (const pay of period.payments) if (pay.savings) for (const card of pay.card ? [book(pay.card)] : cards.values()) {
+      for (const pay of period.payments) if (pay.savings && !pay.pending) for (const card of pay.card ? [book(pay.card)] : cards.values()) {
         const part = Math.min(pay.cents - (goalPart.get(pay) || 0), card.goal);
         card.goal -= part;
         goalPart.set(pay, (goalPart.get(pay) || 0) + part);
@@ -82,14 +95,15 @@
         let left = pay.cents - (goalPart.get(pay) || 0);
         if (!pay.card) { if (!pay.savings) unnamed += left; continue; }
         const card = book(pay.card), line = of(pay.card);
+        if (pay.guessedOnly) { if (!pay.savings) { line.off += left; line.beyond += left; line.beyondCount += 1; } continue; }
         if (pay.bounced) { if (!pay.savings) line.off += left; continue; } // the card sent it back and the bank has not returned it: gone, and it paid nothing
         if (!pay.savings) line.paidBack += left;
         // What was sent before a statement closed pays none of its minimum (3.8), nor does what is marked for a later one.
-        const may = row => row.card === pay.card && row.left > 0 && !(row.close && pay.date <= row.close) && !(pay.statement && pay.statement >= row.due);
+        const may = row => !pay.minimumHeld && !pay.guessedOnly && !(pay.savings && pay.pending) && row.card === pay.card && row.left > 0 && !(row.read && pay.date <= row.read) && !(row.close && pay.date <= row.close) && !(pay.statement && pay.statement >= row.due);
         // A newer statement holds what the older one left open: once it has closed, one payment pays both.
         const owed = open.filter(row => may(row) && row.due <= period.end), due = owed.concat(open.filter(row => may(row) && !row.planned && row.close && row.due > period.end && owed.some(one => !one.planned && one.row === row.row)));
-        const named = pay.statement && open.filter(row => row.card === pay.card && row.close === pay.statement);
-        const meets = named && (named.length || pay.olderStatement) ? named.filter(row => row.left > 0) : due.length ? due : open.filter(row => may(row) && row.close).slice(0, 1);
+        const named = !pay.minimumHeld && !pay.guessedOnly && !(pay.savings && pay.pending) && pay.statement && open.filter(row => row.card === pay.card && row.close === pay.statement);
+        let meets = named && (named.length || pay.olderStatement) ? named.filter(row => row.left > 0) : due.length ? due : open.filter(row => may(row) && row.close).slice(0, 1);
         const older = pay.olderStatement && !meets.length; // a newer statement has followed the one it names, and that one's minimum is met
         const take = key => { const part = Math.min(left, card[key]); card[key] -= part; left -= part; return part; };
         const repays = ask.payDownCardIsLikeAnyCard || !pay.payDown;
@@ -97,14 +111,30 @@
         // A minimum actually due in this period is the next purpose after
         // an explicit note. Current purchases can share that period's hold,
         // but an older counted purchase may not swallow its minimum.
-        const currentDue = !namedFirst && !pay.savings && meets.some(row => row.due >= period.start && row.due <= period.end);
+        // Matcher's per-payer occurrence proof, not a reconstructed date or
+        // amount. It may assign a carried confirmed statement or an early
+        // payment split across two actual obligations.
+        const exact = !namedFirst && !pay.minimumHeld && !pay.disputed && !pay.guessedOnly && !(pay.savings && pay.pending) && Array.isArray(pay.exactMinimumParts)
+          ? pay.exactMinimumParts.flatMap(part => open.filter(row => row.card === pay.card && row.obligationId === part.obligationId
+            && row.scheduled === part.scheduledDate && !(row.read && pay.date <= row.read)).map(row => ({ row, cents: savingsCents(part.amount) }))) : [];
+        let exactSet = exact.length && exact.length===pay.exactMinimumParts.length && exact.every(one => one.cents > 0) && new Set(exact.map(one=>one.row)).size === exact.length
+          && exact.reduce((sum,one)=>sum+one.cents,0) <= pay.cents ? exact : null;
+        if (exactSet) meets = exactSet.map(one=>one.row);
+        // Weekly cash never funds a later period’s minimum early. Its current
+        // purchase and debt allocation remains governed by the existing rule.
+        if (pay.weekly) {
+          meets = meets.filter(row => row.due <= period.end);
+          if (exactSet) exactSet=exactSet.filter(one=>one.row.due<=period.end);
+        }
+        const currentDue = !namedFirst && !pay.savings && (meets.some(row => row.due >= period.start && row.due <= period.end)
+          || !!exactSet?.some(one => !one.row.planned && one.row.due <= period.end));
         // Issuer satisfaction and the payer's explicitly assigned minimum
         // cash are different facts. A generic old-purchase repayment may
         // satisfy a statement without charging its named purpose. A later
         // exact note still assigns that purpose, up to its original amount
         // less cash already allocated to this exact minimum.
         const exactNamed = namedFirst && pay.statement && named.length > 0 && !pay.disputed;
-        const purposes = exactNamed ? named : meets;
+        const purposes = exactNamed ? named.filter(row=>!pay.weekly || row.due<=period.end) : meets;
         const capacity = rows => groups(rows).reduce((sum, group) => sum + Math.max(0, ...group.map(row => row.cents - row.purposeAssigned)), 0);
         let rest = namedFirst ? Math.min(left, exactNamed ? capacity(purposes) : asked(meets)) : 0;
         const assignedNamed = rest;
@@ -117,10 +147,12 @@
           const overlap = Math.min(rest, card.now);
           card.now -= overlap; rest -= overlap;
         }
+        let consumedCurrent = 0;
         if (!pay.savings) {
-          if (!older) { if (repays) { take('now'); left -= takeExcluded(pay, left); } line.off += take('away'); }
+          if (!older) { if (repays) { consumedCurrent += take('now'); const part = takeExcluded(pay,left); consumedCurrent += part; left -= part; } line.off += take('away'); }
           if (currentDue) {
-            rest = Math.min(left, Math.max(0, asked(meets) - (pay.cents - left)));
+            const need = exactSet ? exactSet.filter(one=>one.row.due<=period.end).reduce((sum,one)=>sum+Math.min(one.cents,one.row.left),0) : asked(meets);
+            rest = Math.min(left, Math.max(0, need - (pay.cents - left)));
             left -= rest;
           }
           if (repays) take('old');
@@ -142,22 +174,49 @@
           const before = line.beyond; line.off += rest; if (purposes.some(row => row.due <= period.end)) line.dueHere += rest; else line.beyond += rest; take('goal'); if (!pay.weekly || ask.weeklyBeyondComesOff) { line.off += left; line.beyond += left; } if (line.beyond > before) line.beyondCount += 1;
         }
         // What the issuer had already counted when it read the minimum settles nothing of it.
-        let sent = pay.cents - (goalPart.get(pay) || 0); // what repaid a present pays no minimum as well
-        for (const group of groups(meets.filter(row => !(row.read && pay.date <= row.read)))) {
+        let sent = pay.cents - (goalPart.get(pay) || 0);
+        // A guessed rival can be the apparent early payment. When the
+        // proved payer has already repaid this period's purchases, none of
+        // those cents may be inferred a second time as early-minimum proof.
+        if (!exactSet && meets.length && meets.every(row=>row.due>period.end)
+          && period.payments.some(other=>other.card===pay.card && other.guessedOnly)) sent=Math.max(0,sent-consumedCurrent);
+ // what repaid a present pays no minimum as well
+        if (exactSet) {
+          for (const {row,cents} of exactSet) if (!(row.read && pay.date <= row.read)) row.left = Math.max(0,row.left-cents);
+        } else for (const group of groups(meets.filter(row => !(row.read && pay.date <= row.read)))) {
           const most = Math.max(0, ...group.map(row => row.left));
           for (const row of group) row.left = Math.max(0, row.left - sent);
           sent = Math.max(0, sent - most);
         }
+        // Posted Savings cash left after extinguishing a carried prior
+        // minimum may meet the next eligible one; excess over an actual
+        // minimum of this period cannot be applied to a second occurrence.
+        if (!exactSet && pay.savings && !pay.minimumHeld && !pay.pending && !pay.disputed && !pay.guessedOnly && sent>0
+          && meets.length && meets.every(row=>row.due<period.start && row.left===0)
+          && !open.some(row=>row.card===pay.card && row.due>=period.start && row.due<=period.end)) {
+          const next=open.find(row=>may(row) && row.due>period.end && row.close && !(row.read && pay.date<=row.read));
+          if(next) next.left=Math.max(0,next.left-sent);
+        }
       }
       for (const row of excluded) book(row.card).now += row.left;
       for (const id of new Set(open.map(row => row.card))) {
-        const card = book(id), most = asked(open.filter(row => row.card === id && row.due <= period.end));
+        const card = book(id), most = heldAsked(open.filter(row => row.card === id && row.due <= period.end));
         const line = of(id);
         line.open = most;
         // A credit nobody can explain may be a refund: the purchases it could take back do not stand against the minimum, nor does a bill the card has
         // not shown.
         const bought = period.charges.reduce((sum, row) => sum + (row.card === id ? row.cents : 0), 0);
         line.held = period.ended ? 0 : Math.max(0, most - Math.max(0, card.now - card.expected - Math.min(period.unclear?.get(id) || 0, bought)) - (period.covers?.get(id) || 0));
+        // A pay-down-only issuer credit of unknown purpose is not a
+        // repayment. With no independently proved payer, hold the whole
+        // uncertain purchase portion or the unpaid minimum, whichever is
+        // larger. A filed receipt and actual merchant refund stay separate.
+        if (!period.ended && period.payDown?.has(id) && line.paidBack===0 && period.unclear?.get(id)>0)
+          line.held=Math.max(line.held,most,Math.min(bought,period.unclear.get(id)));
+        // The same card's unresolved purchase may be what Savings repaid.
+        // Its minimum cannot be released by uncertainty about that purpose.
+        if (!period.ended && period.payments.some(pay=>pay.card===id && pay.savings && pay.minimumHeld))
+          line.held=Math.max(line.held,most);
       }
       // What a card is over its limit today has to be paid back as well (OD-033): the larger of that and the minimum, less what was paid already.
       if (!period.ended) for (const [id, cents] of period.over || []) { const line = of(id), card = book(id); line.held = Math.max(line.held, cents - card.old - card.now - line.paidBack); }
@@ -166,6 +225,24 @@
       const minimumFacts = open.filter(row => row.due >= period.start && row.due <= period.end)
         .map(row => ({ card: row.card, obligationId: row.obligationId, due: row.due, scheduled: row.scheduled, cents: row.cents, left: row.left }));
       if (period.ended && !ask.partPaidPlannedMinimumRolls) for (const row of open) if (row.planned && row.left < row.cents && row.due <= period.end) row.left = 0;
+      // A complete saved close's own exact paid obligation remains paid.
+      // A later ledger note refile is not a second proof that the original
+      // statement reopened. Apply after this period's own arithmetic; do
+      // not rewrite the saved record or suppress a proved later reversal.
+      if(period.ended)for(const row of open)if(row.due>=period.start&&row.due<=period.end
+        && period.sealedMinimums?.some(saved=>saved.id===row.obligationId && saved.date===row.due
+          && (!saved.scheduledDate||saved.scheduledDate===row.scheduled) && savingsCents(saved.planned)===row.cents))row.left=0;
+      // A posted pay-down interest charge is inside a physical Bills
+      // payment, not another payment purpose. Preserve the published
+      // beyond-minimum split while leaving the total cash cost unchanged.
+      for (const id of new Set(period.uncounted.filter(row => row.payDownInterest).map(row => row.card))) {
+        const line = of(id), due = open.filter(row => row.card === id && row.due >= period.start && row.due <= period.end);
+        if (due.length !== 1) continue;
+        const sent = period.payments.filter(pay => pay.card === id && !pay.savings && !pay.weekly && !pay.bounced && !pay.disputed)
+          .reduce((sum,pay)=>sum+pay.cents,0);
+        const beyond = Math.min(line.off, Math.max(0, sent - due[0].cents));
+        if (beyond > line.beyond) { line.beyond = beyond; line.beyondCount = Math.max(1,line.beyondCount); }
+      }
       for (const [id, card] of cards) Object.assign(of(id), { owed: card.old + card.now });
       const sum = key => [...out.values()].reduce((total, line) => total + line[key], 0);
       return { start: period.start, end: period.end, ended: period.ended, minimumFacts, crossPeriodReturns: period.crossPeriodReturns || new Set(), paymentCards: new Map(period.payments.map(pay => [pay.id, pay.card])), namedRefs: new Set(period.payments.filter(pay => pay.card && pay.ref).map(pay => pay.ref)), spent: period.spent || [], cards: out, unnamed, off: sum('off') + unnamed, held: sum('held'), dueHere: sum('dueHere') };
@@ -214,7 +291,7 @@
     // allocated in that earlier period. Until the one-rule walk explicitly
     // reallocates it, retain the incumbent minimum/return calculation for
     // this affected period, never release its reserve from gross history.
-    if (period.minimumFacts.some(row => period.crossPeriodReturns.has(row.card))) return null;
+    if (period.crossPeriodReturns.size) return null;
     const byCard = new Map([...period.cards].map(([id, line]) => [id, line.off + line.held]));
     for (const row of heldRows || []) if (period.paymentCards.get(row.id)) { const id = period.paymentCards.get(row.id); byCard.set(id, (byCard.get(id) || 0) - row.cents); }
     const cents = [...byCard.values()].reduce((sum, value) => sum + value, 0);
@@ -237,6 +314,9 @@
   function readBooks(plan, asOf, debts, opts, packet) {
     const txs = packet.transactions;
     if (!Array.isArray(txs)) return null;
+    const minimumRecon = reconcileCardPurchases(txs, { plan, debts, asOf, packet, paymentDiagnostics: true });
+    const minimumProof=minimumRecon?.paymentAllocations;
+
     const known = [packet.transactionWindow?.startDate, plan?.cardPurchaseCoverage?.opening?.asOf].filter(savingsDate).sort().at(-1)
       ?? txs.map(tx => tx.date).filter(savingsDate).sort()[0] ?? asOf; // a reading that doesn't say where it starts knows nothing before its first row
     const payDown = new Set((plan?.cardPurchaseCoverage?.payDownOnly || []).map(String)), cents = value => savingsCents(value, true) || 0;
@@ -271,12 +351,19 @@
       && row.date >= addDays(tx.date, -5) && row.date <= addDays(tx.date, 5));
     const isGoal = tx => !!tx && !copied(tx) && classifyCurrentPeriodTransaction(tx, plan, { ...opts, packet, currentPeriodActuals: packet })?.tagged === true;
     // The minimum's own category names the card when nothing else on the row does and nothing disagrees.
-    const categoryCard = tx => (tx.pending === false && packet.cardMinimumOwnership === 'available' && !tx.cardMinimumUnknown && !tx.cardMinimumDisagreement
+    const categoryCard = tx => (tx.pending === false && tx.cardPaymentNoteByAmount!==true && packet.cardMinimumOwnership === 'available' && !tx.cardMinimumUnknown && !tx.cardMinimumDisagreement
       && (fromSavings(tx) || tx.cardMinimumOwned === true) && isCard(tx.minimumCategoryDebt)
       && [tx.cardPaymentDestination, tx.cardPaymentNoteDestination].every(id => !id || id === tx.minimumCategoryDebt) ? tx.minimumCategoryDebt : null);
-    const records = (plan.obligations || []).filter(row => row?.effect === 'payment' && isCard(row.debtId)).flatMap(row => (Array.isArray(row.sentPayments) ? row.sentPayments : [])
-      .filter(one => one?.confirmed === true && one.pending === false && one.intent === 'minimum' && savingsDate(one.postedOn) && cents(one.amount) > 0)
-      .map(one => ({ card: String(row.debtId), date: one.postedOn, cents: cents(one.amount) })));
+    const ownerMinimum = cardMinimumState(plan,asOf,opts);
+    // Only occurrence-specific, independently satisfied and included owner
+    // records may stand in place of a ledger debit. Unresolved owner
+    // evidence uses the incumbent withholding path.
+    if (ownerMinimum.status === 'unavailable' && ownerMinimum.payments.some(row => !row.minimumConfirmationSource)) return null;
+    const records = ownerMinimum.payments.filter(row=>!row.minimumConfirmationSource && row.issuerMinimumStatus==='satisfied'
+      && row.cashInclusionStatus==='included' && row.additionalCashRequired===0 && !row.householdPaymentEvidence).flatMap(row=>{
+      const ob=(plan.obligations || []).find(item=>item.id===row.id && isCard(item.debtId));
+      return ob ? [{card:String(ob.debtId),date:row.cashSentOn,cents:cents(row.cashPaid),exactMinimumParts:[{obligationId:row.id,scheduledDate:row.scheduledDate,amount:row.cashPaid}]}] : [];
+    });
     const periods = cycles.map(cycle => {
       const ended = cycle.end < asOf, role = ended ? 'lookback' : 'active';
       const budget = calendarHouseholdBudget(plan, asOf, cycle.start, cycle.end, role, { ...opts, cardCoverageReuse: undefined });
@@ -305,8 +392,41 @@
       for (const row of counted.values()) {
         if (doubled.has(row.id)) { if (doubled.get(row.id)) covers.set(String(row.account), (covers.get(String(row.account)) || 0) + cents(row.amount)); continue; }
         if (row.amount > 0) charges.push({ card: String(row.account), cents: cents(row.amount) });
-        else returns.push({ card: String(row.account), cents: -cents(row.amount) });
+        else {
+          // Read only the exact existing Budget refund's proved shares.
+          // A credit on another card cannot settle its original's debt.
+          let left=-cents(row.amount);
+          const tx=byId.get(row.id), share=tx&&moneyBackShare(tx,packet,plan,opts,cycle.start,ended?cycle.end:asOf);
+          for(const part of share?.purchases || []) {
+            if(!isCard(part.account)||part.account===String(row.account)||!(part.cents>0))continue;
+            const amount=Math.min(left,part.cents);
+            if(amount>0)returns.push({card:String(row.account),boughtOn:part.account,cents:amount,late:!!part.late});
+            left-=amount;
+          }
+          if(left>0)returns.push({card:String(row.account),cents:left});
+        }
       }
+      // An issuer may reverse an old payment with positive signed
+      // payment wording, not its separate reversal flag. Qualify it only
+      // beside the bank's own exact posted return and an earlier proved
+      // same-card payer, never by amount alone or an unknown deposit.
+      const lateReversed = new Set();
+      const exactLateReturn=(card,tx)=>{
+        if(!tx || tx.pending!==false || tx.savingsPostingEvidence!=='posted' || tx.issuerPositivePaymentWords!==true
+          || !tx.coverageRef || tx.contradictoryEvidence || tx.pendingPostedAmbiguous || tx.pendingPostedDuplicate) return false;
+        const n=cardMoneyCents(tx);
+        if(!(n>0))return false;
+        const backs=txs.filter(other=>other.date===tx.date && other.pending===false && other.savingsPostingEvidence==='posted'
+          && ['household-cash','household-reserve'].includes(other.accountRole) && other.internalTransferIdentity===true
+          && !other.externalCashDeposit && !other.isIncome && !other.contradictoryEvidence && !other.pendingPostedAmbiguous
+          && !other.pendingPostedDuplicate && !other.isGroup && !!other.coverageRef && cardMoneyCents(other)===-n
+          && payingSidePayment(other)?.cardId===card);
+        if(backs.length!==1 || txs.filter(other=>accountOf(other)===card && other.date===tx.date && cardMoneyCents(other)===n
+          && other.issuerPositivePaymentWords===true).length!==1)return false;
+        return txs.some(other=>other.date<cycle.start && other.pending===false && other.savingsPostingEvidence==='posted'
+          && other.accountRole==='household-cash' && payingSidePayment(other)?.cardId===card && cardMoneyCents(other)>=n
+          && !other.contradictoryEvidence && !other.pendingPostedAmbiguous && !other.pendingPostedDuplicate && !!other.coverageRef);
+      };
       const excludedLabel = tx => !!tx?.categoryLabel && (plan.budget?.excluded || []).some(row => normalizeCategoryLabel(row?.from || row?.label) === normalizeCategoryLabel(tx.categoryLabel));
       const clean = tx => tx.pending === false && tx.savingsPostingEvidence === 'posted'
         && !!tx.coverageRef && txs.filter(other => other.coverageRef === tx.coverageRef).length === 1
@@ -317,6 +437,7 @@
         if (counted.has(row.id) || billTx.has(row.id)) continue;
         if (CardPeriodMovement.unclearCredit(row)) unclear.set(card.id, (unclear.get(card.id) || 0) - cents(row.amount));
         const tx = byId.get(row.id), goal = isGoal(tx);
+        if(row.amount>0 && row.kind==='movement-unconfirmed' && exactLateReturn(card.id,tx)){lateReversed.add(card.id);continue;}
         if (goal) (row.amount > 0 ? goals : returns).push({ card: card.id, cents: Math.abs(cents(row.amount)), goal: true });
         else if (row.amount > 0 && card.id !== 'heloc' && excludedLabel(tx)
           && row.kind === 'movement-unconfirmed' && !CardPeriodMovement.returnedPayment(row)
@@ -324,7 +445,7 @@
           && !['transfer','internal-transfer','refund','income','payment','card-payment','bill-payment','interest'].includes(tx.kindHint)) {
           excluded.push({ card: card.id, date: row.date, cents: cents(row.amount), proved: clean(tx) });
         }
-        else if (row.amount > 0 && (row.kind === 'interest' ? !INTEREST_WHEN_PAID[kind(card.id)] : kind(card.id) !== 'heloc' && bought(row, tx))) uncounted.push({ card: card.id, cents: cents(row.amount) });
+        else if (row.amount > 0 && (row.kind === 'interest' ? !INTEREST_WHEN_PAID[kind(card.id)] : kind(card.id) !== 'heloc' && bought(row, tx))) uncounted.push({ card: card.id, cents: cents(row.amount), payDownInterest: row.kind === 'interest' && kind(card.id) === 'payDown' });
       }
       // The page of a finished period lists nothing pending, but a present still on its way is a present there too.
       if (ended) for (const tx of txs) if (tx.pending === true && tx.amount > 0 && tx.pendingPostedDuplicate !== true && isCard(accountOf(tx)) && tx.date >= cycle.start && tx.date <= cycle.end && isGoal(tx)) goals.push({ card: String(accountOf(tx)), cents: cents(tx.amount) });
@@ -337,8 +458,8 @@
       };
       const nameless = (movement?.unconfirmedPayments || []).map(row => ({ ref: CardPeriodMovement.payerCoverageRefOf(row), date: row.date, cents: cents(row.amount), savings: !!row.fromSavings }));
       const sent = txs.filter(tx => tx.amount > 0 && (tx.pending === false || !ended && tx.pending === true && tx.pendingPostedDuplicate !== true) && tx.date >= cycle.start && tx.date <= cycle.end && !isCard(accountOf(tx))
-        && ['household-cash', 'household-reserve'].includes(tx.accountRole) && tx.representedBill !== true && !tx.helocRecurringBillOverlap).sort((a, b) => a.date.localeCompare(b.date));
-      const cameBack = [], credits = new Set(), less = new Map(), bounced = new Map(), crossPeriodReturns = new Set(), open = tx => cents(tx.amount) - (less.get(tx) || 0) - (bounced.get(tx) || 0);
+        && ['household-cash', 'household-reserve'].includes(tx.accountRole) && tx.isGroup !== true && !skipSplitParent(tx,packet) && tx.representedBill !== true && !tx.helocRecurringBillOverlap).sort((a, b) => a.date.localeCompare(b.date));
+      const cameBack = [], credits = new Set(), less = new Map(), bounced = new Map(), crossPeriodReturns = new Set(lateReversed), open = tx => cents(tx.amount) - (less.get(tx) || 0) - (bounced.get(tx) || 0);
       const cardOf = tx => payingSidePayment(tx)?.cardId || (isCard(tx.minimumCategoryDebt) ? tx.minimumCategoryDebt : null), pays = tx => tx.cardPaymentIdentity === true || !!payingSidePayment(tx) || !!cardOf(tx);
       const disputedRow = tx => tx.parentId != null || tx.isGroup === true || tx.contradictoryEvidence === true; // evidence that contradicts itself gives nothing back
       const add = (map, tx, value) => map.set(tx, (map.get(tx) || 0) + value);
@@ -350,7 +471,7 @@
         if (one) { add(less, one, value); cameBack.push({ card: cardOf(one), cents: value, date: one.date }); credits.add(back); }
       }
       for (const card of movement?.cards || []) for (const row of card.posted || []) {
-        if (!(row.amount > 0) || !CardPeriodMovement.returnedPayment(row)) continue;
+        if (!(row.amount > 0) || !CardPeriodMovement.returnedPayment(row) || row.kind === 'payment-return-conflict') continue;
         const value = cents(row.amount), back = cameBack.findIndex(one => one.cents === value && (!one.card || one.card === card.id) && one.date <= row.date);
         if (back >= 0) { cameBack.splice(back, 1); continue; }
         const could = sent.filter(tx => tx.date <= row.date && (cardOf(tx) === card.id || !cardOf(tx) && pays(tx)) && open(tx) >= value).reverse();
@@ -363,17 +484,23 @@
         if (credit) credits.add(credit);
         add(credit ? less : bounced, one, value);
       }
-      const named = new Map(sent.map(tx => [tx, payingSidePayment(tx)?.cardId || null]));
+      const named = new Map(sent.map(tx => [tx, fromSavings(tx) && tx.cardPaymentNoteByAmount===true ? null : payingSidePayment(tx)?.cardId || null]));
       for (const [tx, id] of named) if (id) claim(tx, id);
       const payments = [];
       for (const [tx, id] of named) {
-        const savings = fromSavings(tx), found = id || (savings ? null : claim(tx, null)) || categoryCard(tx) || (!savings && isCard(payingSidePayment(tx)?.byAmountCard) ? payingSidePayment(tx).byAmountCard : null);
+        const savings = fromSavings(tx), proved = id || (savings ? null : claim(tx, null)) || categoryCard(tx);
+        const guessedOnly = !proved && !savings && isCard(payingSidePayment(tx)?.byAmountCard);
+        const found = proved || (guessedOnly ? payingSidePayment(tx).byAmountCard : null);
         if (!found && savings && payingSidePayment(tx)?.byAmountCard) continue; // Savings by amount only is a guess: it repays nothing
         const at = found ? -1 : nameless.findIndex(row => tx.coverageRef && row.ref === tx.coverageRef && row.date === tx.date && row.cents === cents(tx.amount) && row.savings === savings);
         if (!found && at < 0) continue;
         if (at >= 0) nameless.splice(at, 1);
         if (!found && spentCash.has(tx.id)) { spent.push({ id: tx.id, ref: tx.coverageRef, cents: cents(tx.amount) }); continue; } // the Budget counted it as spending: once is enough
-        const payment = { id: tx.id, ref: tx.coverageRef, card: found, date: tx.date, cents: open(tx), savings, weekly: !savings && householdCashLocationId(tx) !== BILLS_ACCOUNT_ID, payDown: payDown.has(found),
+        const payment = { id: tx.id, ref: tx.coverageRef, card: found, date: tx.date, cents: open(tx), savings, pending: tx.pending === true, guessedOnly,
+          minimumHeld: savings && (minimumRecon?.publication?.unconfirmedCards || []).some(card=>card.cardId===found
+            && (card.carried || card.periods?.includes(cycle.start) || card.periods?.includes(null))),
+          weekly: !savings && householdCashLocationId(tx) !== BILLS_ACCOUNT_ID, payDown: payDown.has(found),
+          exactMinimumParts: minimumProof?.minimumPartsFor?.(tx.coverageRef),
           statement: tx.cardMinimumStatement || null, olderStatement: tx.cardMinimumOlderStatement === true, namesMinimum: tx.cardMinimumNamed === true, disputed: tx.cardMinimumDisagreement === true || tx.cardMinimumUnknown === true };
         if (payment.cents > 0) payments.push(payment);
         if (bounced.get(tx)) payments.push({ ...payment, cents: bounced.get(tx), bounced: true });
@@ -383,8 +510,8 @@
         const own = payments.find(pay => !pay.savings && !pay.recorded && pay.cents === record.cents && (!pay.card || pay.card === record.card)
           && pay.date >= addDays(record.date, -3) && pay.date <= addDays(record.date, 3));
         if (own?.disputed) continue; // the ledger and the record disagree about it: neither minimum is met
-        if (own) Object.assign(own, { card: record.card, recorded: true });
-        else payments.push({ id: 'recorded ' + record.card + ' ' + record.date, card: record.card, date: record.date, cents: record.cents, savings: false, weekly: false, payDown: payDown.has(record.card), recorded: true });
+        if (own) Object.assign(own, { card: record.card, recorded: true, exactMinimumParts: record.exactMinimumParts });
+        else payments.push({ id: 'recorded ' + record.card + ' ' + record.date, card: record.card, date: record.date, cents: record.cents, savings: false, weekly: false, payDown: payDown.has(record.card), recorded: true, exactMinimumParts: record.exactMinimumParts });
       }
       // Read only the same proof as the card drawer's outside-account lane.
       // A reversal or contradictory leg leaves the original purchase held.
@@ -394,13 +521,17 @@
         && !externalRows.some(other => other.amount < 0 && cardPaymentNoteEvidence(other)?.destination === cardPaymentNoteEvidence(tx)?.destination)
         && [tx.cardPaymentDestination,tx.minimumCategoryDebt].every(id => !id || id === cardPaymentNoteEvidence(tx)?.destination))
         .map(tx => ({ card: cardPaymentNoteEvidence(tx).destination, date: tx.date, cents: cardMoneyCents(tx), external: true }));
-      return { start: cycle.start, end: cycle.end, ended, charges, uncounted, excluded, external, goals, returns, payments, spent, unclear, covers, over, crossPeriodReturns };
+      const sealed = ended && (opts.periodHistory || opts.earlierCloses || []).map(record=>record?.content)
+        .filter(content=>content?.kind==='closing' && content.closingState==='complete-at-capture' && content.period?.start===cycle.start);
+      const sealedMinimums=sealed?.length===1 ? (sealed[0].publication?.bills||[]).filter(row=>row.kind==='obligation'
+        && row.status==='PAID' && row.settlement==='represented' && row.remaining===0 && row.confidence==='confirmed') : [];
+      return { start: cycle.start, end: cycle.end, through: ended ? cycle.end : asOf, ended, sealedMinimums, charges, uncounted, excluded, external, goals, returns, payments, spent, unclear, covers, over, payDown, crossPeriodReturns };
     });
     // The periods still to come: the minimums that fall due in them, against what the cards will still be owed.
     for (let i = 0, end = cycles.at(-1).end; i < PERIODS_BACK; i++) {
       const next = spendingCycle(plan, addDays(end, 1));
       if (!next || !(next.end > end)) break;
-      periods.push({ start: next.start, end: next.end, ended: false, future: true, charges: [], uncounted: [], goals: [], returns: [], payments: [] });
+      periods.push({ start: next.start, end: next.end, ended: false, future: true, through: asOf, charges: [], uncounted: [], goals: [], returns: [], payments: [] });
       end = next.end;
     }
     const first = cycles[0].start, last = addDays(periods.at(-1).end, 45);

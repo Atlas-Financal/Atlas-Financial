@@ -3656,10 +3656,16 @@
     // the published allocation, which also feeds display and diagnostics.
     const payerRefs = new Map();
     paymentAllocations.payerRefFor = ref => payerRefs.get(ref);
+    const minimumPartsByPayer = new Map();
+    paymentAllocations.minimumPartsFor = ref => minimumPartsByPayer.get(ref);
     for (const [ref, link] of paymentLinks) {
       if (paymentAllocations.get(ref)?.status === 'reconciled' && typeof link.refs[0] === 'string') {
         acceptedCashRefs.add(link.refs[0]);
         if (link.refs[0] !== ref) payerRefs.set(ref, link.refs[0]);
+        const row = publishedPayments[link.index];
+        if (link.refs[0] !== ref && Array.isArray(row.minimumOccurrences) && row.minimumOccurrences.length && !minimumPartsByPayer.has(link.refs[0])) {
+          minimumPartsByPayer.set(link.refs[0], row.minimumOccurrences);
+        }
       }
     }
     // A payment and the cash its issuer return gave back are one card movement each, and cancel.

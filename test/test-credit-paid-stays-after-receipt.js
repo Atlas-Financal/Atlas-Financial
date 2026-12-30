@@ -74,7 +74,8 @@ const KEPT = [
   ['exactly 20', [sent(20)], [receipt(20)], 20, [true, 0, 20], '$20'],
   ['12 on 20 shows 12', [sent(12)], [receipt(12)], 12, [false, 8, 20], '$12'],
   ['from Savings', [sent(43, { atlasAccountId: 'savings', accountRole: 'household-reserve' })], [receipt(43)], 43, [true, 0, 0], '$43'],
-  ['from Weekly', [sent(43, { atlasAccountId: 'chequing-b' })], [receipt(43)], 43, [true, 0, 43], '$43'],
+  // Q1: Weekly older-debt excess does not leave the Credit deduction; all 43 was still paid.
+  ['from Weekly', [sent(43, { atlasAccountId: 'chequing-b' })], [receipt(43)], 43, [true, 0, 20], '$43'],
   ['two payments, two receipts: once each', [sent(43), sent(25)], [receipt(43), receipt(25)], 68, [true, 0, 68], '$68'],
   ['two payments, one receipt', [sent(43), sent(25)], [receipt(43)], 68, [true, 0, 68], '$68'],
   ['the receipt still pending', [sent(43)], [receipt(43, '2026-08-20', { pending: true })], 43, [true, 0, 43], '$43'],

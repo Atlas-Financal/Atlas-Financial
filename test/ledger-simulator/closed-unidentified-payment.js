@@ -49,9 +49,15 @@ async function proveClosedUnidentifiedPayment() {
     ['one payment of 200', [pay(200)], 1200],
     ['two payments, each once', [pay(200), pay(90, { date: '2026-10-15' })], 1110],
     ['200 beside 150 of card purchases', [buy(150), pay(200)], 1050],
-    ['control: a pending payment, as in the current period', [pay(200, { pending: true })], 1400],
+    ['control: a pending payment, as in the current period', [pay(200, { pending: true })], null],
     ['control: no payment', [buy(150)], 1250],
-  ]) assert.equal(saved(close(reading(rows))).amount, hand, name);
+  ]) {
+    const record=close(reading(rows));
+    // Still-present unmatched authorization is not proof no cash left.
+    // A final 1400 could be high by 200 when it posts: keep it provisional.
+    if(hand===null) {assert.equal(record.content.closingState,'provisional',name);assert.equal(saved(record)?.amount,undefined,name);}
+    else assert.equal(saved(record).amount,hand,name);
+  }
 
   const record = close(reading([pay(200)])), before = JSON.stringify(record);
   assert.equal(saved(record).trust, 'estimated', 'an unidentified payment never leaves the figure stronger than estimated');

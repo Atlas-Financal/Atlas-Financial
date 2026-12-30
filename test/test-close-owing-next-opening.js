@@ -56,8 +56,8 @@ const owing = view => view.bills.filter(b => b.id === 'invented-min').reduce((su
 const opens = view => view.bills.filter(b => b.carriedRemainder).reduce((sum, b) => sum + b.remaining, 0);
 
 for (const [what, payments, close, left, next] of [
-  ['20 before the statement, 40 after it', [...paid('10', 20), ...paid('18', 40)], 1300, 20, 1000],
-  ['all 60 before the statement', paid('10', 60), 1300, 60, 980],
+  ['20 before the statement, 40 after it', [...paid('10', 20), ...paid('18', 40)], 1300, 20, 980],
+  ['all 60 before the statement', paid('10', 60), 1300, 60, 940],
   ['all 60 after it', paid('18', 60), 1300, 0, 1000],
 ]) test(what, () => {
   const { saved, pages } = read(payments);

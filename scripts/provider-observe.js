@@ -10769,6 +10769,13 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
       // TD "PAYMENT - THANK YOU" card credit (Grok Bot ruling): only the
       // boolean enters the packet, never the bank description.
       ...(flags.tdCardPaymentCredit === true ? { tdCardPaymentCredit: true } : {}),
+      // A positive issuer row with the exact bank payment wording is not
+      // a payment by itself. Preserve only its boolean proof so the card
+      // rule may recognize a separately proved same-card bank return.
+      ...(amount > 0 && tx.pending === false && savingsPostingEvidence === 'posted'
+        && atlasAccountRole(mapping) === 'revolving-credit'
+        && /^payment - thank you$/i.test(String(tx.originalName || '').trim())
+        ? { issuerPositivePaymentWords: true } : {}),
       ...(amount > 0 && tx.pending === false && savingsPostingEvidence === 'posted'
         && atlasAccountRole(mapping) === 'revolving-credit' && MinimumCategory.paymentReversal(tx)
         ? { cardPaymentReversal: true,

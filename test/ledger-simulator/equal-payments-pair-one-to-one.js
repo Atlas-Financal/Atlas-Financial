@@ -96,11 +96,12 @@ function mutantResults(from, to) {
     const eq = require(${JSON.stringify(__filename)});
     process.stdout.write(JSON.stringify(eq.statuses()));`;
   const res = spawnSync(process.execPath, ['-e', code], { encoding: 'utf8', cwd: path.resolve(__dirname, '..', '..') });
+  assert.doesNotMatch(res.stderr || '', /mutant did not apply/, 'mutant must remove a real source guard');
   // A mutant that makes the page code throw is caught as surely as one that changes a result.
   return res.status === 0 ? JSON.parse(res.stdout) : 'CRASH: ' + res.stderr.split('\n').find(line => /Error/.test(line));
 }
 // A mutant shows in the hold or in a figure: a debit nobody noted is not held, so the status alone would miss its guard.
-const statuses = () => scenarios().map(([name, s]) => [name, s.coverage.status, s.period.stackSummary.surplus.amount, s.period.fromTodayFunding.availableNow]);
+const statuses = () => scenarios().map(([name, s]) => [name, s.coverage.status, s.period.stackSummary.surplus.amount, s.period.fromTodayFunding.availableNow, s.coverage.reservedCash, s.period.stackSummary.surplus.unassignedPayments, s.coverage.payments.map(p=>[p.amount,p.minimumPayment,p.backfill,p.cardPayment]).sort()]);
 
 async function proveEqualPaymentsPairOneToOne() {
   const all = scenarios();
@@ -162,7 +163,7 @@ async function proveEqualPaymentsPairOneToOne() {
   const mutants = {
     'unequal counts allowed': ['group.length !== cash.length', 'false'],
     'note not required': ['notePays(c) !== first.account', 'false'],
-    'signatures not compared': ['new Set(group.map(cohortSignature)).size !== 1 || new Set(cash.map(cohortSignature)).size !== 1', 'false'],
+    'signatures not compared': ['new Set(group.map(undated).map(cohortSignature)).size !== 1 || new Set(cash.map(undated).map(cashSignature)).size !== 1', 'false'],
     'debit day not compared with receipt day': ['cash.some(c => c.tx.date !== first.tx.date)', 'false'],
     'represented debit ignored': ['cash.some(c => c.tx.id != null && representedIds.has(String(c.tx.id)))', 'false'],
     // Each debit's own note check is also implied by the signature (it carries the note destination), so checking only the first debit is an equivalent mutant.
