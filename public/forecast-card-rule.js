@@ -104,7 +104,7 @@
       if (period.ended && !ask.partPaidPlannedMinimumRolls) for (const row of open) if (row.planned && row.left < row.cents && row.due <= period.end) row.left = 0;
       for (const [id, card] of cards) Object.assign(of(id), { owed: card.old + card.now });
       const sum = key => [...out.values()].reduce((total, line) => total + line[key], 0);
-      return { start: period.start, end: period.end, ended: period.ended, paymentCards: new Map(period.payments.map(pay => [pay.id, pay.card])), namedRefs: new Set(period.payments.filter(pay => pay.card && pay.ref).map(pay => pay.ref)), cards: out, unnamed, off: sum('off') + unnamed, held: sum('held'), dueHere: sum('dueHere') };
+      return { start: period.start, end: period.end, ended: period.ended, paymentCards: new Map(period.payments.map(pay => [pay.id, pay.card])), namedRefs: new Set(period.payments.filter(pay => pay.card && pay.ref).map(pay => pay.ref).concat(period.spent || [])), cards: out, unnamed, off: sum('off') + unnamed, held: sum('held'), dueHere: sum('dueHere') };
     });
   }
 
@@ -190,6 +190,7 @@
       const counted = new Map((budget?.items || []).flatMap(item => item.recon || []).filter(row => isCard(row.account)).map(row => [row.id, row]));
       const movement = cardPeriodMovements(plan, debts, asOf, { start: cycle.start, end: cycle.end }, { currentPeriodActuals: opts.currentPeriodActuals,
         cardPeriodBalanceEvidence: opts.cardPeriodBalanceEvidence || null, liveOverlay: opts.cardLiveOverlay || null });
+      const spentCash = new Set((budget?.items || []).filter(item => Number.isFinite(item.hold)).flatMap(item => item.recon || []).filter(row => !isCard(row.account) && row.amount > 0).map(row => row.id)), spent = [];
       const charges = (chargedAt.get(cycle.start) || []).filter(row => row.cents > 0), uncounted = [], goals = [], returns = [], unclear = new Map(), covers = new Map(), doubled = new Map();
       // A pending purchase that a posted one may be the settlement of is spending, but no sure debt: it stands on no list.
       const shop = tx => String(tx?.displayedPayee || tx?.originalMerchant || '').trim().toLowerCase();
@@ -267,6 +268,7 @@
         const at = found ? -1 : nameless.findIndex(row => row.date === tx.date && row.cents === cents(tx.amount) && row.savings === savings);
         if (!found && at < 0) continue;
         if (at >= 0) nameless.splice(at, 1);
+        if (!found && spentCash.has(tx.id)) { spent.push(tx.coverageRef); continue; } // the Budget counted it as spending: once is enough
         const payment = { id: tx.id, ref: tx.coverageRef, card: found, date: tx.date, cents: open(tx), savings, weekly: !savings && householdCashLocationId(tx) !== BILLS_ACCOUNT_ID, payDown: payDown.has(found),
           statement: tx.cardMinimumStatement || null, olderStatement: tx.cardMinimumOlderStatement === true, namesMinimum: tx.cardMinimumNamed === true, disputed: tx.cardMinimumDisagreement === true || tx.cardMinimumUnknown === true };
         if (payment.cents > 0) payments.push(payment);
@@ -280,7 +282,7 @@
         if (own) Object.assign(own, { card: record.card, recorded: true });
         else payments.push({ id: 'recorded ' + record.card + ' ' + record.date, card: record.card, date: record.date, cents: record.cents, savings: false, weekly: false, payDown: payDown.has(record.card), recorded: true });
       }
-      return { start: cycle.start, end: cycle.end, ended, charges, uncounted, goals, returns, payments, unclear, covers, over };
+      return { start: cycle.start, end: cycle.end, ended, charges, uncounted, goals, returns, payments, spent, unclear, covers, over };
     });
     // The periods still to come: the minimums that fall due in them, against what the cards will still be owed.
     for (let i = 0, end = cycles.at(-1).end; i < PERIODS_BACK; i++) {
