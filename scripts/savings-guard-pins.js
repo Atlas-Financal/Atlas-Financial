@@ -7,10 +7,10 @@
  *   node scripts/savings-guard-pins.js --write     update test/fixtures/savings-consumer-manifest/
  *                                                  in place for the differing entries, print the diff
  *
- * The manifest is stored one file per entry (layout and loader in
- * test/lib/savings-consumer-contract.js), so --write touches only the files of
- * the entries that differ, and changes pinning different consumers merge in git
- * without a textual conflict.
+ * The manifest is stored one file per entry, one hash per source line (layout and
+ * loader in test/lib/savings-consumer-contract.js), so --write touches only the
+ * entries that differ, and two changes git can merge in the source merge in the
+ * records too, without a re-pin.
  *
  * The guard is computed by the contract's own computeGuard (test/lib/savings-consumer-contract.js);
  * this file holds no second implementation. CI and test-savings-consumer-contract.js keep comparing
@@ -24,6 +24,9 @@ const ROOT = path.join(__dirname, '..');
 const Contract = require('../test/lib/savings-consumer-contract.js');
 const MANIFEST_REL = Contract.MANIFEST_DIR;
 
+// A stored line list as one comparable value: its length and the digest of its hashes in order.
+const listed = lines => lines.length + ' lines, digest ' + Contract.sha(lines.join('\n'));
+
 // Every comparable entry of a guard: key -> { value, covers }. A value is a hash or a short
 // structural string; covers says what the entry protects.
 function entries(guard) {
@@ -31,11 +34,11 @@ function entries(guard) {
   const put = (key, value, covers) => out.set(key, { value: typeof value === 'string' ? value : JSON.stringify(value), covers });
   for (const [file, m] of Object.entries(guard.modules || {})) {
     put(file + ' [mode]', m.mode, 'how ' + file + ' is protected (function pins or whole module)');
-    if (m.mode === 'module') put(file + ' [module]', m.sha256, 'the whole module source (' + m.reason + ')');
-    else put(file + ' [residual]', m.residual.length + ' lines, digest ' + Contract.sha(m.residual.join('\n')),
+    if (m.mode === 'module') put(file + ' [module]', listed(m.source), 'the whole module source (' + m.reason + ')');
+    else put(file + ' [residual]', listed(m.residual),
       'module-scope code outside the pinned functions (data and glue), one stored hash per line');
     put(file + ' [deferred]', m.deferred || [], 'callbacks registered but never invoked by the capture');
-    for (const p of m.pins || []) put(p.id, p.sha256, 'function or data binding ' + p.id.split('#')[1] + ' in ' + file);
+    for (const p of m.pins || []) put(p.id, listed(p.lines), 'function or data binding ' + p.id.split('#')[1] + ' in ' + file);
   }
   // The contract compares the selector region as an ordered list, so a reorder is a difference.
   put('selector region [order]', (guard.selectorRegion || []).map(p => p.id), 'order of the selector region functions by public file and source position');
@@ -44,7 +47,7 @@ function entries(guard) {
     put('page ' + page + ' [scripts]', v.scripts, 'script list the ' + page + ' page loads');
     put('page ' + page + ' [html]', v.html, 'the ' + page + ' page HTML');
   }
-  for (const [f, h] of Object.entries(guard.machinery || {})) put('machinery: ' + f, h.length + ' lines, digest ' + Contract.sha(h.join('\n')),
+  for (const [f, h] of Object.entries(guard.machinery || {})) put('machinery: ' + f, listed(h),
     'review machinery file ' + f + ', one stored hash per line');
   return out;
 }

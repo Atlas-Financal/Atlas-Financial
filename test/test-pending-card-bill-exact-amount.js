@@ -94,10 +94,7 @@ function engine(w) {
   const charge = (packet.transactions || []).find(t => t && t.pending === true) || null;
   return { bad: view.balanceAfterDeductions, charge };
 }
-async function badOf(p) {
-  return ((await p.rows('[data-operating-question="07"]')).join(' ')
-    .match(/Balance After Deductions[^$]*(\$[\d,]+\.\d\d)/) || [])[1] || '';
-}
+const { readLivePage } = require('./lib/live-page-reading');
 
 // A near miss with the Budget untouched (inside the pot) and used up (the whole charge comes off).
 const nearMiss = (name, amount, usedUp, variant) => [
@@ -169,21 +166,23 @@ function hasBrowser() {
   } else {
     for (const c of cases) {
       await report('page: ' + c.name, () => H.withBudget(world(c.amount, c.variant), async p => {
-        const s = await H.snap(p);
-        H.expectMatch(H.bill(s, 'Invented streaming'), /\$9\.99/, 'the bill row shows its scheduled 9.99');
+        const s = await readLivePage(p);
+        // The row prints whole dollars.
+        H.expectMatch(H.bill(s, 'Invented streaming'), /\$10\b/, 'the bill row shows its scheduled 9.99');
+        if (c.page == null) {
+          // The evidence is incomplete: no Surplus, no spent figures and no purchase list, rather than a part of them.
+          H.expect(s.surplus === '', `no Surplus is printed (got ${s.surplus})`);
+          H.expectExcludes(s.household, 'Invented streamer', 'no list stands beside a withheld figure');
+          return;
+        }
+        // The charge once, beside a bill that is still due, so the possible double count is in sight: today's page says it with the two
+        // rows, not with the old note about a new price.
         if (c.occupies === false) {
-          H.expectIncludes(s.household, 'Invented streamer', 'the charge is listed as spending');
-          // The possible double count is disclosed, not silent.
-          H.expectIncludes(s.household, 'Possibly Invented streaming at a new price — to confirm',
-            'the charge says it may be the bill at a new price');
-        } else {
-          H.expectExcludes(s.all, 'at a new price', 'no price-change note without a near-miss charge');
+          H.expect(H.occurrences(s.household, 'Invented streamer') === 1, 'the charge is listed as spending, once');
+          H.expectNoMatch(H.bill(s, 'Invented streaming'), /Paid/, 'and the bill is not marked paid');
         }
         if (c.occupies === true) H.expectExcludes(s.household, 'Invented streamer', 'the bill charge is not also spending');
-        if (c.page != null) {
-          const bad = await badOf(p);
-          H.expect(bad === c.page, `Balance After Deductions shows ${c.page} (got ${bad || 'nothing'})`);
-        }
+        H.expect(s.surplus === c.page, `the Surplus shows ${c.page} (got ${s.surplus || 'nothing'})`);
       }));
     }
     await H.closeBrowser();

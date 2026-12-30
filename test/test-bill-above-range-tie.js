@@ -32,6 +32,7 @@ const Module = require('module');
 const F = require('../public/forecast.js');
 const O = require('../scripts/provider-observe.js');
 const H = require('./acceptance/harness.js');
+const { readLivePage } = require('./lib/live-page-reading');
 
 let checks = 0, failures = 0;
 const ok = (cond, label, detail = '') => {
@@ -341,13 +342,16 @@ async function pages() {
   const untied = () => worldOf([pay(96.40)]);
   await H.withBudget(w(), async p => {
     const t = await p.stackText();
-    ok(/Surplus after deductions\s*\n\s*\+\$872\.53(?!\d)/.test(t), 'Stack: Surplus after deductions +$872.53 (920.73 - 48.20 excess)', t.match(/Surplus after deductions\s*\n[^\n]*/)?.[0]);
+    // Whole dollars on the page (owner, Dale, 2026-12-29, #2765), from the amount to the cent.
+    const { surplus } = await readLivePage(p);
+    ok(surplus === '$872.53' && /Surplus after deductions\s*\n\s*\+\$873(?![\d.])/.test(t), 'Stack: Surplus after deductions +$873, from 872.53 (920.73 - 48.20 excess)', surplus + ' ' + t.match(/Surplus after deductions\s*\n[^\n]*/)?.[0]);
     ok(/Bills\s*\n\s*\$96 \/ \$127\b/.test(t), 'Stack Bills card: $96 / $127 (the 96.40 glaze paid; 31.07 clay due)', t.match(/Bills\s*\n\s*\$[^\n]*\/[^\n]*/)?.[0]);
   });
   await H.withBudget(untied(), async p => {
     const t = await p.stackText();
-    ok(/Surplus after deductions\s*\n\s*\+\$920\.73(?!\d)/.test(t), 'Stack, untied control: +$920.73 (3.7: the 96.40 in Other sits under the 400 pot; the plan stays due)',
-      t.match(/Surplus after deductions\s*\n[^\n]*/)?.[0]);
+    const { surplus } = await readLivePage(p);
+    ok(surplus === '$920.73' && /Surplus after deductions\s*\n\s*\+\$921(?![\d.])/.test(t), 'Stack, untied control: +$921, from 920.73 (3.7: the 96.40 in Other sits under the 400 pot; the plan stays due)',
+      surplus + ' ' + t.match(/Surplus after deductions\s*\n[^\n]*/)?.[0]);
   });
 }
 

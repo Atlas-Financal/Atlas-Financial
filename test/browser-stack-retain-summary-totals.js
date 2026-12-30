@@ -79,7 +79,7 @@ async function main() {
   }
 }
 
-main().catch(error => {
+main().then(() => console.log('PASS summary totals kept')).catch(error => {
   console.error(error);
   process.exitCode = 1;
 });

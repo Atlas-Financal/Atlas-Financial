@@ -18,7 +18,6 @@ const DIGESTS_REL = 'scripts/demo-asset-digests';
 const DIGESTS_DIR = path.join(ROOT, DIGESTS_REL);
 const TEXT_ASSET = /\.(?:js|json|html|css|svg|webmanifest)$/;
 const HASH_RE = /^[0-9a-f]{64}$/;
-const HASH_KEYED_ASSETS = new Set(['public/forecast.js']);
 const HOUSEHOLD_PATHS = ['data.json', 'public/periods.json', 'raw', 'derived', 'snapshots'];
 const CREDENTIAL_PATHS = ['scripts/local-config.json', 'docs/connectivity/provider-account-map.local.json'];
 const DEMO_SCRIPT_MARKER = '/* Atlas demo asset */\n';
@@ -44,43 +43,41 @@ const BANNER = '<p id="atlas-demo-banner" style="margin:0;padding:10px 16px;back
   'color:#241c0a;text-align:center;font:600 15px/1.4 system-ui">' +
   'Demo — made-up numbers, not a real household.</p>';
 
-function assetDigest(body) {
-  return createHash('sha256').update(Buffer.isBuffer(body) ? body : Buffer.from(body)).digest('hex');
-}
+const sha256 = body => createHash('sha256').update(body).digest('hex');
 
-function formatDigest(hash) {
-  return hash + '\n';
-}
-
-function parseDigest(text, label) {
-  const normalized = text.replaceAll('\r\n', '\n');
-  if (!normalized.endsWith('\n')) throw new Error(`Malformed demo asset digest: ${label}`);
-  const lines = normalized.slice(0, -1).split('\n');
-  if (lines.length !== 1 || !HASH_RE.test(lines[0])) {
-    throw new Error(`Malformed demo asset digest: ${label}`);
+// The approval of one prepared asset, as its record file's text. A text asset
+// is the ordered list of its line hashes, byte for byte (a final newline is a
+// last empty line), so any changed, added, removed, reordered or repeated line
+// changes the record, and two approved changes to different lines merge in Git
+// where the asset itself merges. Any other asset is one whole-file hash.
+function assetRecord(name, body) {
+  const bytes = Buffer.isBuffer(body) ? body : Buffer.from(body);
+  if (!TEXT_ASSET.test(name)) return sha256(bytes) + '\n';
+  const hashes = [];
+  for (let at = 0; ;) {
+    const end = bytes.indexOf(10, at);
+    hashes.push(sha256(bytes.subarray(at, end < 0 ? bytes.length : end)));
+    if (end < 0) return hashes.join('\n') + '\n';
+    at = end + 1;
   }
-  return lines[0];
 }
 
-function digestRecordPath(name, hash) {
-  // The Forecast and Plan approvals use distinct paths for distinct hashes.
-  // Verification still requires one approval for each prepared asset.
-  return HASH_KEYED_ASSETS.has(name) ? `${name}/${hash}.sha256` : `${name}.sha256`;
+function parseRecord(text, name) {
+  const record = text.replaceAll('\r\n', '\n');
+  const lines = record.split('\n');
+  if (lines.pop() !== '' || !lines.length || !lines.every(line => HASH_RE.test(line))
+    || (lines.length > 1 && !TEXT_ASSET.test(name))) {
+    throw new Error(`Malformed demo asset digest: ${digestRecordPath(name)}`);
+  }
+  return record;
 }
+
+const digestRecordPath = name => `${name}.sha256`;
 
 function digestRecordAsset(rel) {
   if (!rel.endsWith('.sha256')) return null;
-  const stem = rel.slice(0, -'.sha256'.length);
-  const separator = stem.lastIndexOf('/');
-  const asset = stem.slice(0, separator);
-  if (HASH_KEYED_ASSETS.has(asset) && HASH_RE.test(stem.slice(separator + 1))) return asset;
-  return ASSET_FILE_SET.has(stem) && !HASH_KEYED_ASSETS.has(stem) ? stem : null;
-}
-
-function parseDigestRecord(text, rel, name) {
-  const hash = parseDigest(text, rel);
-  if (rel !== digestRecordPath(name, hash)) throw new Error(`Malformed demo asset digest: ${rel}`);
-  return hash;
+  const name = rel.slice(0, -'.sha256'.length);
+  return ASSET_FILE_SET.has(name) ? name : null;
 }
 
 function listDigestFiles(dir) {
@@ -110,9 +107,8 @@ function loadApprovedAssets(dir = DIGESTS_DIR) {
   for (const rel of files) {
     const name = digestRecordAsset(rel);
     if (!name) throw new Error(`Unexpected demo digest file: ${rel}`);
-    if (approved.has(name)) throw new Error(`Multiple demo asset digests: ${name}`);
     const text = fs.readFileSync(path.join(dir, rel), 'utf8');
-    approved.set(name, parseDigestRecord(text, rel, name));
+    approved.set(name, parseRecord(text, name));
   }
   for (const name of ASSET_FILES) {
     if (!approved.has(name)) throw new Error(`Missing demo asset digest: ${name}`);
@@ -128,7 +124,7 @@ function getApprovedAssets() {
 
 function verifyAsset(name, body, approved = getApprovedAssets()) {
   const expected = approved.get(name);
-  if (!expected || assetDigest(body) !== expected) {
+  if (!expected || assetRecord(name, body) !== expected) {
     throw new Error(`Unexpected demo asset contents: ${name}`);
   }
 }
@@ -241,7 +237,7 @@ function start(environment) {
 
 module.exports = {
   start, ASSETS, ASSET_FILES, FIXTURE_PATH, DIGESTS_REL, DIGESTS_DIR, TEXT_ASSET,
-  DEMO_SCRIPT_MARKER, assetDigest, formatDigest, parseDigest, listDigestFiles,
-  digestRecordPath, digestRecordAsset, parseDigestRecord,
+  DEMO_SCRIPT_MARKER, assetRecord, parseRecord, listDigestFiles,
+  digestRecordPath, digestRecordAsset,
   loadApprovedAssets, verifyAsset,
 };
