@@ -1136,9 +1136,30 @@ try {
 
   function render(d, periods, history, unchangedFrom) {
     if (failed) return;
+    const before = state.ready ? { ...state } : null;
     try { prepare(d, periods, unchangedFrom); } catch (error) { fallBack(error); return; }
+    // An open list belongs to the period it was opened in. If the page moves on to another one, it does so when the list is closed.
+    arrived = null;
+    if (before && listOpen() && before.selectedPeriodKey !== state.selectedPeriodKey) {
+      arrived = { now: { ...state }, d };
+      Object.assign(state, before);
+      return;
+    }
+    drawNew(d);
+  }
+  let arrived = null;
+  const listOpen = () => !!root?.classList?.contains('stack-sheet-open');
+  function drawNew(d) {
+    if (typeof periodDrawn === 'function') periodDrawn(views().find(v => keyOf(v) === currentKey())?.end, d);
     renderAll();
   }
+  if (root && typeof MutationObserver === 'function') new MutationObserver(() => {
+    if (!arrived || listOpen()) return;
+    const { now, d } = arrived;
+    arrived = null;
+    Object.assign(state, now);
+    drawNew(d);
+  }).observe(root, { attributes: true, attributeFilter: ['class'] });
   function prepare(d, periods, unchangedFrom) {
     const wasFollowingNow = !!state.selectedPeriodKey && state.selectedPeriodKey === currentKey();
     // Never publish a retained picture that cannot be dated (#1439).

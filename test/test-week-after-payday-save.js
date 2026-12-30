@@ -8,7 +8,7 @@ const Auto = require('../scripts/period-history-auto-capture');
 const Capture = require('../scripts/period-history-refresh-capture');
 const History = require('../scripts/private-period-history');
 const { project } = require('../scripts/private-period-history-postgres');
-const { inventedReading, servedReading, memoryArchive, scheduled } = require('./ledger-simulator/previous-day-period-close');
+const { inventedReading, servedReading, memoryArchive, projected, scheduled } = require('./ledger-simulator/previous-day-period-close');
 const Forecast = require('../public/forecast');
 
 const SAME_DAY = 'appended', DAY_OLD = 'history-reading-refused';
@@ -95,16 +95,16 @@ test('payday on Friday, Jan 1, and no new balance until Monday, Jan 4: the finis
   // The page. While the period runs, the saved start changes nothing on it.
   const view = (day, records) => Forecast.recommend(monday.input.data.plan, day, { debts: [], periods: [], periodHistory: records })
     .payPeriodViews.find(row => row.start === '2027-01-01');
-  assert.deepEqual(view('2027-01-04', [project(start)]), view('2027-01-04', []));
+  assert.deepEqual(view('2027-01-04', [projected(start)]), view('2027-01-04', []));
   // Finished without a close: at most an estimate that carries Monday's date. It is not a saved close and nothing says Jan 1.
-  const unsaved = view('2027-01-18', [project(start)]);
+  const unsaved = view('2027-01-18', [projected(start)]);
   assert.equal(unsaved.capturedClose, undefined);
   assert.deepEqual([unsaved.stackSummary.surplus.basis, unsaved.stackSummary.surplus.asOf, unsaved.stackSummary.surplus.trust],
     ['last-recorded-snapshot', '2027-01-04', 'estimated']);
   // Finished with a close: the close's own figures, and the start only as an earlier capture with Monday's time.
   const after = january('2027-01-18T19:04:00.000Z', '2027-01-18T17:30:00.000Z');
   const next = History.captureClosing(after.input, { now: after.now });
-  const saved = view('2027-01-18', [project(start), project(next)]);
+  const saved = view('2027-01-18', [projected(start), project(next)]);
   assert.deepEqual([saved.capturedClose.kind, saved.capturedClose.asOf, saved.capturedClose.earlierCapturedAt],
     ['closing', '2027-01-18', '2027-01-04T19:05:00.000Z']);
   assert.equal(saved.periodBillLoad, next.content.publication.periodBillLoad);

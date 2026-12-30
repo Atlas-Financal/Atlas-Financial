@@ -14,7 +14,9 @@ const Read = require('../scripts/period-history-read');
 const [A, B] = PAYDAYS, SPEND = [['2026-10-12', 50], ['2026-10-25', 80]], same = assert.deepEqual;
 const good = (day, more = {}) => household({ day, spend: SPEND, ...more });
 const plan350 = { tweak: w => { w.budget[0].plannedPayday = 350; } }, late5 = { spend: [...SPEND, ['2026-10-14', 5]] };
-const reseal = ({ schema, capturedAt, content }) => ({ schema, capturedAt, content, captureId: History.contract.digest({ schema, capturedAt, content }) });
+// A copy has no receipt for its engine commit, so it gets one no invented id is a piece of.
+const reseal = ({ schema, capturedAt, content: { ...content } }) => { content.engine = { ...content.engine, commit: 'f'.repeat(40) };
+  return { schema, capturedAt, content, captureId: History.contract.digest({ schema, capturedAt, content }) }; };
 const closeOf = (input, start = A) => History.capture({ ...structuredClone(input), kind: 'closing', periodStart: start }, { now: clockOf(input) });
 const edited = (candidate, edit) => { const copy = structuredClone(candidate); edit(copy.content.publication, copy.content); return reseal(copy); };
 const older = (input, edit = () => {}) => edited(closeOf(input), (p, c) => { delete p.closeStackSurplus; edit(p, c); });
