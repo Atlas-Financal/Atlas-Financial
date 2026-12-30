@@ -489,16 +489,16 @@
   }
   function pullMove(event) {
     if (!pull) return;
-    const finger = event.touches[0], dy = finger.clientY - pull.y;
+    const finger = event.touches[0], dy = finger.clientY - pull.y, dx = finger.clientX - pull.x;
     if (event.touches.length !== 1 || !pull.sheet.isConnected) { settle(false); return; }
     // The first movement decides: up or sideways is the page's own scrolling, and stays so for this finger.
     if (!pull.moving) {
-      if (dy <= 0 || Math.abs(finger.clientX - pull.x) > dy || !event.cancelable) { pull = null; return; }
+      if (dy <= 0 || dx > dy || dx < -dy || !event.cancelable) { pull = null; return; }
       pull.moving = true;
       pull.sheet.style.transition = 'none';
     }
     event.preventDefault();
-    const by = Math.max(0, dy), ms = event.timeStamp - pull.last;
+    const by = dy > 0 ? dy : 0, ms = event.timeStamp - pull.last;
     if (ms > 0) pull.speed = (by - pull.by) / ms;
     pull.by = by; pull.last = event.timeStamp;
     pull.sheet.style.transform = by ? `translateY(${by}px)` : '';

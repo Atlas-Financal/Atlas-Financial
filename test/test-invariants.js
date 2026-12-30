@@ -847,7 +847,7 @@ ok(neverRaw(/Insurance and children's sports show \$0/).length === 0,
     ok(/const VISIT_KEY = 'atlas\.stackVisit\.v1';/.test(shell) && visit.every(use => use.test(shell))
       && (shell.match(/\bsessionStorage\b/g) || []).length === visit.length
       && (shell.match(/\bvisit\(/g) || []).length === 4
-      && /visit\(\{ period: chip && key !== currentKey\(\) \? key : undefined \}\)/.test(shell)
+      && /visit\(\{ period: key !== currentKey\(\) \|\| state\.savedBudgetClose \? key : undefined \}\)/.test(shell)
       && /visit\(\{ draft: event\.target\.value\.trim\(\) \? event\.target\.value : undefined \}\)/.test(shell)
       && /visit\(\{ draft: undefined \}\)/.test(shell),
     'the Stack shell keeps for this tab one key: the chosen period, its day and the unsent message, never a figure');

@@ -581,7 +581,8 @@ try {
       // "now" control goes back to following today.
       state.chose = !!chip;
       returnTo = null;
-      visit({ period: chip && key !== currentKey() ? key : undefined });
+      // Kept for a reload unless the page opens there by itself: the current period is a choice too while a saved close is shown.
+      visit({ period: key !== currentKey() || state.savedBudgetClose ? key : undefined });
       if (key !== state.selectedPeriodKey) state.selectedPeriodKey = key;
       renderAll();
       const pressed = el.querySelector(`[data-stack-period="${CSS.escape(key)}"]`);
@@ -1300,7 +1301,7 @@ try {
     // After a reload on the same day the page comes back to the period the household had chosen.
     if (returnTo && views().some(v => keyOf(v) === returnTo)) {
       state.selectedPeriodKey = returnTo;
-      state.chose = true;
+      state.chose = returnTo !== currentKey(); // back on the current period the page follows today again
       returnTo = null;
     }
     state.ready = true;

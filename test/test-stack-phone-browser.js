@@ -12,6 +12,8 @@ const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const { createApplication } = require('../server.js');
 const fx = require('./fixtures/budget-surface-data');
+const Forecast = require('../public/forecast');
+const { input, START, END, NEXT } = require('./fixtures/private-period-history-input');
 
 const key = () => crypto.randomBytes(24).toString('base64url');
 const PASS = key();
@@ -31,11 +33,12 @@ const until = async (test, label, ms = 8000) => { const end = Date.now() + ms; w
   const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH || undefined, args: ['--no-sandbox'] });
   const sheet = '.stack-sheet', groceries = '[data-stack-sheet="budget:groceries"]';
   // Opened from a page before it, as from a link or the sign-in: Back has somewhere to go.
-  async function open(options = {}) {
+  async function open(options = {}, data = null) {
     const context = await browser.newContext({ viewport: { width: 390, height: 797 }, isMobile: true, hasTouch: true, reducedMotion: 'reduce', ...options });
     const page = await context.newPage(), cdp = await context.newCDPSession(page), errors = [];
     page.on('pageerror', e => errors.push(e.message));
     await context.request.post(base + '/login', { form: { password: PASS } });
+    if (data) await page.route(/\/data\.json/, route => route.fulfill({ json: data }));
     await page.goto(base + '/robots.txt'); await page.goto(base + '/');
     const ready = () => page.locator('#money-bot').waitFor(); await ready();
     const on = selector => page.locator(selector).count().then(n => n > 0);
@@ -108,6 +111,23 @@ const until = async (test, label, ms = 8000) => { const end = Date.now() + ms; w
       await page.locator('[data-stack-period]').nth(3).tap(); await page.locator('[data-stack-now]').tap(); assert.equal(await kept(), null, 'Now forgets it');
       await done(s);
     });
+    await check('while a saved close stands in for the current period, choosing the current one survives a reload', async () => {
+      // As in test-follow-today-after-shell.js: today's income is held, so the page opens on the last saved close.
+      const held = input({ day: NEXT }).data, asOf = held.meta.asOf;
+      held.plan.opening = { ...held.plan.opening, asOf, incomeReconciliation: { status: 'unavailable', asOf, issues: [{ id: 'payroll', date: Forecast.addDays(asOf, 1), reason: 'posted-income-occurrence-unresolved' }] } };
+      held.liveOverlay = { applied: true, effectiveAsOf: asOf, operatingPlan: 'unavailable', operatingPlanNote: Forecast.incomeReconciliationState(held.plan, asOf).reason, currentPeriodActuals: { transactionCoverage: 'complete' } };
+      held.periodHistory = [{ schema: 'atlas-private-period-history-projection/v1', capturedAt: NEXT + 'T18:00:00Z', content: { kind: 'closing', closingState: 'complete-at-capture', asOf: END, period: { start: START, end: END, timezone: 'America/Vancouver' },
+        publication: { incomeTotal: 3000, available: 3000, incomeTrust: 'calculated', income: [], otherIncome: { amount: 0 }, budgetHold: 0, balanceAfterDeductions: 3000 } } }];
+      for (const [what, press] of [['Now', '[data-stack-now]'], ['the chip of the current period', '[data-stack-period="' + NEXT + '"]']]) {
+        const s = await open({}, held), { page } = s, shown = () => page.locator('[data-stack-period][aria-pressed="true"]').getAttribute('data-stack-period');
+        assert.equal(await shown(), START, 'positive control: by itself it opens on the saved close');
+        await page.locator(press).tap(); assert.equal(await shown(), NEXT);
+        await page.reload(); await s.ready(); assert.equal(await shown(), NEXT, what + ' survives');
+        await page.locator('[data-stack-period="' + START + '"]').tap(); await page.reload(); await s.ready(); assert.equal(await shown(), START, 'and so does the way back');
+        await done(s);
+      }
+    });
+
     await check('a sheet is swiped down to close: from its head, and from its list at the top', async () => {
       for (const reducedMotion of ['reduce', 'no-preference']) {
         const s = await open({ reducedMotion }), { page } = s;
