@@ -2015,7 +2015,8 @@
             - sortedPayments.reduce((sum, pair) => sum + (savingsLegOf(pair.cash.tx)
               // A proved, posted ordinary payment from Savings clears the issuer's liability even though it is not a Bills payment.
               // Keep goal-matched allocations separate: their purchase is already excluded by goalRepaid.
-              ? (savingsPart(pair) && posted(pair) ? effective.get(pair) : 0) : sent(pair)), 0));
+              // Nor a payment that repaid a gift (#2608): the gift is off already, and what Savings rounded it up by repays no purchase the Budget counted.
+              ? (savingsPart(pair) && posted(pair) && !savingsUsed.has(pair) ? effective.get(pair) : 0) : sent(pair)), 0));
           // Its own statement line settled this minimum before the period opened, and nothing sent since names it: the bill holds nothing.
           const settledBefore = minimum => { const own = minimumPayments.filter(p => minimum && p.occurrenceKey === minimum.id + '@' + minimum.scheduledDate);
             return start === currentPeriodStart && own.length > 0 && satisfied.has(own[0].occurrenceKey) && own.every(p => p.cashSentOn < start)
