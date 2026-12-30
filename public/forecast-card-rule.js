@@ -151,7 +151,7 @@
     }
     const billTx = new Set([...chargedAt.values()].flat().map(row => row.tx).filter(Boolean));
     // A pending present for the cents of a posted purchase beside it may be that purchase, before its tag arrived: it repays nothing.
-    const copied = tx => tx.pending === true && txs.some(row => row !== tx && row.pending === false && row.amount === tx.amount && accountOf(row) === accountOf(tx)
+    const copied = tx => tx.pending === true && txs.some(row => row !== tx && !billTx.has(row.id) && row.pending === false && row.amount === tx.amount && accountOf(row) === accountOf(tx)
       && row.date >= addDays(tx.date, -5) && row.date <= addDays(tx.date, 5));
     const isGoal = tx => !!tx && !copied(tx) && classifyCurrentPeriodTransaction(tx, plan, { ...opts, packet, currentPeriodActuals: packet })?.tagged === true;
     // The minimum's own category names the card when nothing else on the row does and nothing disagrees.
