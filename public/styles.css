@@ -411,6 +411,10 @@ html.stack-view .page-day-notice { color:var(--stack-ink, #f4f3ef); }
   align-items:center; justify-content:center; gap:14px; text-align:center;
   font-size:.95rem; color:var(--text-secondary);
   background:radial-gradient(340px 340px at 50% 42%, rgba(86,80,224,.16), rgba(86,80,224,0) 70%), var(--plane); }
+/* Once the page has started, refresh status is polite AT text only. True startup/loading and error surfaces stay visible. */
+[data-boot-notice][data-said-above].note-box:not(.is-loading):not(.crit) {
+  position: absolute; inset: auto; z-index: auto; width: 1px; height: 1px; min-height: 0; margin: -1px; padding: 0; border: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; pointer-events: none;
+}
 .boot-treatment { order:-1; pointer-events:none; display:flex;
   flex-direction:column; align-items:center; gap:14px; }
 .boot-treatment-mark { width:96px; height:96px; flex:none; }

@@ -12,7 +12,7 @@
  *                   seconds while one is awaited, rarely otherwise, and never while hidden.
  *
  * Every text is set as text (textContent): no markup, no links. This device keeps a name, a corner, two switches and the
- * number of the last answer seen; never a message or a figure. */
+ * number of the last answer seen and IDs whose refresh finished; never a message or a figure. */
 (function () {
 'use strict';
 
@@ -179,18 +179,23 @@ const PEOPLE = { dale: 'Dale', amanda: 'Amanda' };
 
 /* what this device remembers: settings only, one key */
 const KEY = 'atlas.money.v1';
-const mine = { name: 'Money', side: 'right', anim: null, who: 'dale', seen: '' };
+const mine = { name: 'Money', side: 'right', anim: null, who: 'dale', seen: '', refreshedYes: [] };
+let savedSettings = false;
+const messageId = id => typeof id === 'string' && /^msg-[0-9a-f]{32}$/.test(id);
 try {
-  const kept = JSON.parse(localStorage.getItem(KEY)) || {};
+  const stored = localStorage.getItem(KEY), kept = JSON.parse(stored) || {};
+  savedSettings = !!stored;
   if (typeof kept.name === 'string' && kept.name.trim()) mine.name = kept.name.trim().slice(0, 12);
   if (kept.side === 'left') mine.side = 'left';
   if (typeof kept.anim === 'boolean') mine.anim = kept.anim;
   if (Object.hasOwn(PEOPLE, kept.who)) mine.who = kept.who;
-  if (/^msg-[0-9a-f]{32}$/.test(kept.seen)) mine.seen = kept.seen;
+  if (messageId(kept.seen)) mine.seen = kept.seen;
+  if (Array.isArray(kept.refreshedYes)) mine.refreshedYes = kept.refreshedYes.filter(messageId).slice(-120);
 } catch { /* blocked or unreadable: the defaults */ }
 const keep = () => {
-  const { name, side, anim, who, seen } = mine;
-  try { localStorage.setItem(KEY, JSON.stringify({ name, side, anim, who, seen })); } catch { /* this visit only */ }
+  const { name, side, anim, who, seen, refreshedYes } = mine;
+  try { localStorage.setItem(KEY, JSON.stringify({ name, side, anim, who, seen, ...(refreshedYes.length ? { refreshedYes } : {}) })); return true; }
+  catch { return false; /* this visit only */ }
 };
 const moving = () => mine.anim ?? !calm.matches;
 
@@ -592,16 +597,31 @@ function say(text, question = null) {
 // button. Never twice within two minutes: a change in between is shown by the refresh after them.
 const AGAIN_MS = 2 * 60 * 1000;
 let refreshed = -Infinity, refreshing = 0;
+const awaitingRefresh = new Set();
 function pressRefresh() {
   clearTimeout(refreshing);
+  for (const id of awaitingRefresh) if (mine.refreshedYes.includes(id)) awaitingRefresh.delete(id);
+  if (!awaitingRefresh.size) return;
+  // A quiet status follower is still following an earlier refresh. A manual
+  // click would merely wake it and lose this decision's own completion.
   const left = refreshed + AGAIN_MS - Date.now(), button = document.querySelector('[data-manual-refresh]');
   if (!button) return;
-  if (left > 0 || button.disabled || document.hidden) { refreshing = setTimeout(pressRefresh, Math.max(left, 5000)); return; }
-  refreshed = Date.now(); button.click();
+  if (left > 0 || button.disabled || document.hidden || button.moneyRefreshBusy?.() || root.getAttribute('data-refresh-says') === 'updating') { refreshing = setTimeout(pressRefresh, Math.max(left, 5000)); return; }
+  refreshed = Date.now();
+  const included = [...awaitingRefresh]; awaitingRefresh.clear();
+  // The ordinary button captures this callback for this particular attempt.
+  // A failed or interrupted refresh leaves the IDs unrecorded.
+  button.moneyRefreshFinished = () => {
+    mine.refreshedYes = [...new Set([...mine.refreshedYes, ...included])].slice(-120);
+    keep();
+  };
+  try { button.click(); } finally { delete button.moneyRefreshFinished; }
 }
 function afterYes(m) {
   const yes = m.to && chat.find(x => x.id === m.to);
   if (!yes || !yes.decides || /^n/i.test(yes.text)) return;
+  if (mine.refreshedYes.includes(yes.id)) return;
+  awaitingRefresh.add(yes.id);
   if (chat.findLast(x => x.who !== 'money') === yes) { picks = []; mark(); } // not what is picked for a newer message meanwhile
   clearTimeout(refreshing); refreshing = setTimeout(pressRefresh, 1500); // the answer can be read first
 }
@@ -705,7 +725,15 @@ function take({ mark: now, messages }) {
   if (another) for (const m of chat) if (open(m) && !m.going && !messages.some(x => x.id === m.id)) m.state = 'gone';
   for (const m of chat) if (m.who === 'money' && m.id) m.past = !messages.some(x => x.id === m.id);
   if (first && fresh.length) {
-    chat = [...fresh, ...chat]; ui.unseen = !ui.comp && !!fresh.findLast(m => m.who === 'money') && fresh.findLast(m => m.who === 'money').id !== mine.seen;
+    chat = [...fresh, ...chat];
+    // A recent answer may have arrived just before a reload. Only recover
+    // one such decision, and only on a device that can preserve the receipt.
+    const answered = messages.findLast(m => m.who === 'money' && messageId(m.to)
+      && messages.some(yes => yes.id === m.to && yes.state === 'answered' && yes.decides
+        && !/^n/i.test(yes.text)));
+    if (savedSettings && answered && Number.isFinite(answered.ago) && answered.ago >= 0
+      && answered.ago < 10 * 60 * 1000 && !mine.refreshedYes.includes(answered.to) && keep()) afterYes(answered);
+    ui.unseen = !ui.comp && !!fresh.findLast(m => m.who === 'money') && fresh.findLast(m => m.who === 'money').id !== mine.seen;
     if (ui.comp) { ui.box = true; seen(); }
     el.log.replaceChildren(); drawComp(true);
   } else {

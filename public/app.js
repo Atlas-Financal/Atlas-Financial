@@ -1023,21 +1023,15 @@ const App = (() => {
         mount.append(controls);
       }
     }
-    // Beside figures a refresh covers nothing: the top line says it (sayRefresh), and this sentence is for a screen reader only
-    // (stack.css). A page without figures has nothing to cover; there it can be read, with its button.
-    function showRefreshNotice(message, says = 'failed', again = null) {
+    // A page that has started never needs a refresh box, even while figures are still unavailable.
+    // The top line and its arrow say it; the polite status is for a screen reader only. The boot/loading and true error
+    // surfaces below are separate and still have their own Cancel/Retry buttons.
+    function showRefreshNotice(message, says = 'failed') {
       if (wrap && !notice.isConnected) wrap.prepend(notice);
-      const figures = DATA?.liveOverlay?.applied === true && DATA.liveOverlay.operatingPlan !== 'unavailable';
       notice.className = 'note-box';
-      if (figures) notice.setAttribute('data-said-above', ''); else notice.removeAttribute('data-said-above');
+      notice.setAttribute('data-said-above', '');
       notice.textContent = message + ' ';
       sayRefresh(says);
-      if (figures) return;
-      const check = document.createElement('button');
-      check.type = 'button';
-      check.textContent = again ? 'Retry' : 'Check for updated data';
-      check.addEventListener('click', again || (() => location.reload()));
-      notice.append(check);
     }
     let follow = null;
     function cancelFollow() {
@@ -1117,7 +1111,7 @@ const App = (() => {
       } catch { nothing(); /* No connection: the page stays marked, and asks when somebody comes back again. */ }
       finally { clearTimeout(timer); comingBack = false; if (!follow) awaitPeriods(); }
     }
-    function followRefresh(previous, failed = showRefreshNotice) {
+    function followRefresh(previous, failed = showRefreshNotice, completed = null) {
       cancelFollow();
       const controller = new AbortController();
       const active = { controller, timer: null };
@@ -1319,6 +1313,7 @@ const App = (() => {
                 try { console.debug('atlas-refresh-install', installed ? 'installed' : 'not-installed'); }
                 catch (_) { /* Diagnostics only. */ }
               }
+              if (installed && !displayOnly) completed?.();
               finish(installed ? undefined : statusUnavailable); // not installed: the arrow must not go on turning
               return;
             }
@@ -1345,8 +1340,9 @@ const App = (() => {
       }
       later();
     }
-    refresh.addEventListener('click', () => load(true));
-    function load(forceRefresh = false) {
+    refresh.moneyRefreshBusy = () => loading || !!follow || comingBack;
+    refresh.addEventListener('click', () => load(true, refresh.moneyRefreshFinished));
+    function load(forceRefresh = false, completed = null) {
       if (publicationFailed) { location.reload(); return; }
       if (loading) return;
       if (forceRefresh && follow?.quiet) { follow.wake(); return; }
@@ -1356,7 +1352,7 @@ const App = (() => {
       isolateShell();
       refresh.disabled = true;
       const controller = new AbortController();
-      let publicationStarted = false, backgroundRefresh = false, ordinary = false;
+      let publicationStarted = false, backgroundRefresh = false, ordinary = false, legacyCompleted = false;
       const attempt = { signal: controller.signal,
         current: () => activeLoad === attempt && !cancelled && DATA === null && !publicationStarted };
       activeLoad = attempt;
@@ -1365,6 +1361,7 @@ const App = (() => {
       const disconnected = () => controller.abort();
       if (forceRefresh) globalThis.addEventListener?.('offline', disconnected);
       notice.className = 'note-box is-loading';
+      notice.removeAttribute('data-said-above'); // a genuine boot or unresolved settlement still owns the surface
       if (forceRefresh) notice.setAttribute('data-force-refresh', '');
       else notice.removeAttribute('data-force-refresh');
       notice.textContent = forceRefresh
@@ -1386,13 +1383,10 @@ const App = (() => {
       // after a settlement outcome, is a fresh request, and an unused early request is cancelled.
       const wants = [SettlementSave.initialData(ordinaryRead => {
         ordinary = ordinaryRead?.early === true;
-        // Only after the settlement reader has confirmed an ordinary
-        // read, let the already displayed, dated Budget remain navigable
-        // while the manual request is awaiting its response. This never
-        // installs or qualifies any new data.
-        if (forceRefresh && ordinaryRead?.early === true && DATA?.liveOverlay?.applied === true
-            && DATA.liveOverlay.operatingPlan === 'live' && DATA.meta?.asOf
-            && DATA.liveOverlay.observedAt && document.documentElement?.classList?.contains('stack-view')) {
+        // Only after the settlement reader has confirmed an ordinary read, let the already started Budget
+        // stay navigable while this request waits, with dated figures or with none. This never installs or qualifies new data.
+        if (forceRefresh && ordinaryRead?.early === true && DATA !== null
+            && document.documentElement?.classList?.contains('stack-view')) {
           restoreShell();
           showRefreshNotice('Refreshing…', 'updating');
         }
@@ -1413,6 +1407,8 @@ const App = (() => {
           if (!r.ok) throw new Error('data unavailable');
           backgroundRefresh = r.headers?.get('X-Atlas-Refresh-State') === 'running'
             || forceRefresh && r.status === 202;
+          legacyCompleted = !backgroundRefresh && r.headers?.get('X-Atlas-Observation-Qualified') !== 'false'
+            && r.headers?.get('X-Atlas-Refresh-State') !== 'display-only';
           const json = await r.json();
           timing?.fetchEnd();
           return json;
@@ -1466,7 +1462,7 @@ const App = (() => {
           return;
         }
         // Legacy completed responses still rebuild the once-wired views.
-        if (forceRefresh && !backgroundRefresh) { location.reload(); return; }
+        if (forceRefresh && !backgroundRefresh) { if (legacyCompleted) completed?.(); location.reload(); return; }
         await SettlementSave.publishInitial(attempt, d, () => {
           publicationStarted = initializing = true;
           DATA = d; PERIODS = p || null; HISTORY = h || null;
@@ -1507,13 +1503,14 @@ const App = (() => {
         if (forceRefresh && ordinary && DATA !== null && !publicationStarted) {
           controller.abort();
           restoreShell();
-          showRefreshNotice((cancelled ? 'Refresh cancelled.' : failed) + ' This page has not been updated. ' + formatSiteAsOfChip(DATA, PERIODS) + '.', 'failed', () => load(true));
+          showRefreshNotice((cancelled ? 'Refresh cancelled.' : failed) + ' This page has not been updated. ' + formatSiteAsOfChip(DATA, PERIODS) + '.', 'failed');
           return;
         }
         isolateShell();
         controller.abort();
         sayRefresh(null);
         notice.className = 'note-box crit';
+        notice.removeAttribute('data-said-above');
         notice.textContent = publicationFailed
           ? 'Page initialization failed. Figures remain unavailable. Reload the page to continue. '
           : err.message === 'settlement-reconciliation'
@@ -1539,7 +1536,7 @@ const App = (() => {
         refresh.disabled = publicationFailed;
         clearTimeout(timer);
         if (forceRefresh) globalThis.removeEventListener?.('offline', disconnected);
-        if (follows && !publicationFailed && DATA === follows) followRefresh(follows);
+        if (follows && !publicationFailed && DATA === follows) followRefresh(follows, undefined, completed);
         else awaitPeriods();
       });
     }
