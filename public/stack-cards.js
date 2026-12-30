@@ -562,12 +562,12 @@
   function txMoney(v, signed) {
     return isNum(v) ? root.StackBlocks.money(v, { cents: true, signed: !!signed }) : null;
   }
-  // The card a payment went to, where the ledger's note or category says it: its label, from the served row. Display only.
+  // The card a payment went to, where the ledger's note or category says it: its name as its row under Credit has it. Display only.
   function paidTo(item) {
     var tx = (get(buildCtx, ['data', 'liveOverlay', 'currentPeriodActuals', 'transactions']) || []).filter(function (row) { return row && row.id === item.id; });
     if (tx.length !== 1) return '';
     var id = [tx[0].cardPaymentNoteDestination, tx[0].cardPaymentDestination, tx[0].minimumCategoryDebt].filter(function (v) { return v && v !== 'unknown'; })[0];
-    var card = (get(buildCtx, ['data', 'debts']) || []).filter(function (row) { return row && row.id === id; })[0];
+    var card = (get(estView, ['stackSummary', 'credit', 'lines']) || []).concat(get(buildCtx, ['data', 'debts']) || []).filter(function (row) { return row && row.id === id; })[0];
     return card && typeof card.label === 'string' ? card.label.trim() : '';
   }
   function accountRow(item) {
