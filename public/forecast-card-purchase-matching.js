@@ -18,7 +18,7 @@
     isTdRewardsRedemptionCredit, linkedCategoryRefund, normalizeCategoryLabel,
     obligationOccurrences, pendingHoldReleaseLeg, pendingPostedDuplicateIdSet, savingsCents,
     savingsDate, skipSplitParent, spendingCycle, statementPaymentsReflectedThrough,
-    transactionPendingState, payingSidePayment, recommendationCardAnswers, representedEventEffectiveBy, cardStatementDateForDue,
+    transactionPendingState, payingSidePayment, recommendationCardAnswers, representedEventEffectiveBy,
 }) {
   // A Bills payment debit and its card-side credit post within this many
   // calendar days of each other. Pairing also needs equal cents, both legs'
@@ -26,6 +26,21 @@
   const CARD_PAYMENT_PAIR_DAYS = 3;
   // An issuer return is tied to a payment posted at most one pay period before it. An older one is never guessed at.
   const PAYMENT_RETURN_REACH_DAYS = 14;
+
+  // CORE1-r4 R31 (CC1): the statement date of a card minimum due on `due`, by the observer's own rule (scripts/provider-observe.js
+  // statementCloseDateForDue): the debt's statementCloseDay in the due month (clamped to the month) when at least 7 days before the
+  // due date, else in the previous month. Null when the debt or its close day is unknown (nothing is then settled early).
+  function cardStatementDateForDue(debts, debtId, due) {
+    const debt = (Array.isArray(debts) ? debts : []).find(d => d && String(d.id) === String(debtId));
+    const day = Number(debt?.statementCloseDay);
+    if (!savingsDate(due) || !Number.isInteger(day) || day < 1 || day > 31) return null;
+    const on = (y, m) => { const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
+      return `${y}-${String(m).padStart(2, '0')}-${String(Math.min(day, last)).padStart(2, '0')}`; };
+    const [y, m] = due.split('-').map(Number);
+    const here = on(y, m);
+    if (here <= due && diffDays(here, due) >= 7) return here;
+    return m === 1 ? on(y - 1, 12) : on(y, m - 1);
+  }
 
   // A current opening and a unique matching bank reading prove the Bills
   // balance, even when that balance cannot fund the card reserve.
@@ -3748,6 +3763,7 @@
   };
   reconcileCardPurchases.payerEvidence = payerEvidence;
   reconcileCardPurchases.cardMinimumPaidFrom = cardMinimumPaidFrom;
+  reconcileCardPurchases.cardStatementDateForDue = cardStatementDateForDue;
   reconcileCardPurchases.payDownCardInterest = payDownCardInterest;
   return reconcileCardPurchases;
 });

@@ -257,7 +257,7 @@ function assertSavingsLinks(mapDoc) {
     && Object.keys(row).every(key => allowed.includes(key));
   const identity = value => typeof value === 'string' && value.length > 0 && value === value.trim()
     || typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
-  if (!keys(block, ['version', 'anchorRevision', 'links'])
+  if (!keys(block, ['version', 'anchorRevision', 'links', 'paidByUsTagId'])
       || !Number.isSafeInteger(block.version) || block.version < 1
       || !Number.isSafeInteger(block.anchorRevision) || block.anchorRevision < 1
       || !Array.isArray(block.links)) fail('savings-links-invalid');
@@ -275,6 +275,10 @@ function assertSavingsLinks(mapDoc) {
   const fromPay = block.links.filter(link => Object.hasOwn(link, 'fromPayTagId'));
   if (fromPay.length > 1 || fromPay.some(link => !identity(link.fromPayTagId) || link.goalRef.kind !== 'commitment' || !Object.hasOwn(link, 'tagId')
       || block.links.some(other => Object.hasOwn(other, 'tagId') && String(other.tagId) === String(link.fromPayTagId)))) fail('savings-links-invalid');
+  // #2836: the shared marker is distinct from every item's own and legacy from-pay tag. It never names a goal itself.
+  if (Object.hasOwn(block, 'paidByUsTagId') && (!identity(block.paidByUsTagId)
+      || block.links.some(link => Object.hasOwn(link, 'tagId') && String(link.tagId) === String(block.paidByUsTagId)
+        || Object.hasOwn(link, 'fromPayTagId') && String(link.fromPayTagId) === String(block.paidByUsTagId)))) fail('savings-links-invalid');
 }
 
 function parseAccountMapJson(raw) {
@@ -10321,7 +10325,7 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
       effectiveThrough: link.effectiveThrough })), evidence: [] } : null;
   const linkHits = new Map();
   // #2755: the from-pay tag wins over every goal link. The row stays ordinary spending of its pay period and never is Savings evidence.
-  const fromPayLink = privateLinks.find(link => Object.hasOwn(link, 'fromPayTagId')), paidFromPay = new Set();
+  const fromPayLink = privateLinks.find(link => Object.hasOwn(link, 'fromPayTagId')), paidFromPay = new Map();
   const localByProvider = new Map();
   let localSeq = 0;
   const localIdFor = providerId => {
@@ -10669,8 +10673,22 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
       && tx.date <= link.effectiveThrough && tx.date <= asOf
       && (Object.hasOwn(link, 'categoryId') ? tx.categoryId === String(link.categoryId)
         : (tx.tagIds || []).includes(String(link.tagId)))));
-    if (fromPayLink && (tx.tagIds || []).includes(String(fromPayLink.fromPayTagId))) {
-      paidFromPay.add(localId);
+    const tags = tx.tagIds || [];
+    const legacyPay = fromPayLink && tags.includes(String(fromPayLink.fromPayTagId)) ? fromPayLink : null;
+    let payGoal = legacyPay;
+    // The global tag supplies payment source, never item identity. Only the exact item tag, in its own window, may name it.
+    // A category is not an item tag. Multiple candidate item links (including a conflicting legacy identity) stay with the ordinary
+    // link ambiguity gate; do not put this purchase in any from-pay tally.
+    if (linkBlock?.paidByUsTagId != null && tags.includes(String(linkBlock.paidByUsTagId))) {
+      const hits = linkHits.get(localId) || [], itemTags = hits.filter(link => Object.hasOwn(link, 'tagId'));
+      if (itemTags.length) {
+        const candidates = [...new Set([...itemTags, ...(legacyPay ? [legacyPay] : [])])];
+        payGoal = candidates.length === 1 ? candidates[0] : null;
+        if (!payGoal) linkHits.set(localId, [...new Set([...hits, ...candidates])]);
+      }
+    }
+    if (payGoal) {
+      paidFromPay.set(localId, payGoal);
       linkHits.set(localId, []);
     }
     // Bounded display-only note, computed before the raw note is stripped.
@@ -11393,10 +11411,10 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
   const taggedGroupLines = new Set(), plainName = text => typeof text === 'string' ? text.trim().replace(/\s+/g, ' ').toUpperCase() : '';
   const billNames = new Set([].concat(opts.plan?.bills || [], opts.plan?.obligations || []).flatMap(bill => [plainName(bill?.payee), plainName(bill?.label)]).filter(Boolean));
   const paidToBill = (...names) => names.some(name => billNames.has(plainName(name)));
-  // Nor does what the from-pay tag marks (#2755): that tag wins over every goal link, and so over the group's.
-  const childPaidFromPay = ids => !!fromPayLink && (ids || []).includes(String(fromPayLink.fromPayTagId));
+  // Nor does what the from-pay tag marks (#2755), or the one for every item (#2836): that tag wins over every goal link, and so over the group's.
+  const payTags = [fromPayLink?.fromPayTagId, linkBlock?.paidByUsTagId].filter(id => id != null).map(String), childPaidFromPay = ids => (ids || []).some(id => payTags.includes(String(id)));
   const goalMovement = row => {
-    if (paidFromPay.has(row.id) || paidToBill(row.displayedPayee, row.originalMerchant)) return false;
+    if (paidFromPay.has(row.id) || childPaidFromPay(providerRowOfEmitted.get(row)?.tagIds) || paidToBill(row.displayedPayee, row.originalMerchant)) return false;
     const cls = Forecast.classifyCurrentPeriodTransaction(row, opts.plan, { packet: classifyPacket, currentPeriodActuals: classifyPacket });
     return row.isIncome !== true && row.currency === 'cad' && !row.excludeFromTotals && !row.excludeFromBudget && !row.representedBill
       && cls.kind !== 'unmapped' && cls.kind !== 'external' && (row.amount > 0 ? cls.householdSpending || cls.kind === 'savings-paid'
@@ -11543,7 +11561,7 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
     const hits = row.provedPayerReceipt ? [] : (linkHits.get(row.id) || []);
     // Same date bound as the link hits above: Forecast refuses the whole
     // link publication for evidence dated after the observation.
-    const ownPay = paidFromPay.has(row.id);
+    const ownPay = paidFromPay.get(row.id);
     const unlinkedRefundRefs = !hits.length && !ownPay && savingsLinkDate(row.date) && row.date <= asOf
       && !isSplitParent(row) && !isReplacedPending(row) && row.amount < 0 && !row.kindHint && row.isIncome !== true
       && row.excludeFromTotals !== true && !['transfer', 'internal-movement', 'card-payment', 'income'].includes(cls.kind)
@@ -11564,6 +11582,12 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
     // household's own pendingPostedDuplicate pairing) is not evidence; the
     // successor counts once. Ambiguous pairs and childless groups stay
     // unresolved, so their item stays Unknown.
+    // JOB43: a skipped, tagged group header cannot supply settlement or Spent,
+    // but it can identify a competing occurrence for a Savings cash movement.
+    // Preserve only local refs for that ambiguity check, not a second charge.
+    if (savingsLinks && hits.length && row.amount > 0 && isSplitParent(row) && !isReplacedPending(row)) {
+      (savingsLinks.routeClaims ||= []).push({ transactionRef: row.id, date: row.date, linkRefs: hits.map(link => link.ref) });
+    }
     if ((hits.length || ownPay) && !isSplitParent(row) && !isReplacedPending(row)) {
       // One resolution authority; category and tag agreeing is one link.
       const resolution = Forecast.savingsLinkTarget.resolve(hits.map(link => ({
@@ -11584,7 +11608,7 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
       // No creation-date or anchor cutoff: a pre-item purchase in the
       // covered history is evidence (blueprint section 3).
       // A from-pay row stands beside that evidence, never in it: only the goal's displayed Spent and list read it (Forecast, displaySpend).
-      if (ownPay) (savingsLinks.fromPay ||= []).push({ transactionRef: row.id, date: row.date, linkRef: fromPayLink.ref,
+      if (ownPay) (savingsLinks.fromPay ||= []).push({ transactionRef: row.id, date: row.date, linkRef: ownPay.ref,
         state: postingReason ? 'unresolved' : row.savingsPostingEvidence });
       else savingsLinks.evidence.push({ transactionRef: row.id, date: row.date,
         linkRefs: hits.map(link => link.ref), direction: row.amount < 0 ? 'refund' : 'charge',

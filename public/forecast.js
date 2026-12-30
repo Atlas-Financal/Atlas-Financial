@@ -490,7 +490,7 @@
     get prepaidJointCashOutflow() { return prepaidJointCashOutflow; },
     get projectedDalePayroll() { return projectedDalePayroll; },
     get readPayrollPlanningAssumptions() { return readPayrollPlanningAssumptions; },
-    get representedEventEffectiveBy() { return representedEventEffectiveBy; }, get cardStatementDateForDue() { return cardStatementDateForDue; },
+    get representedEventEffectiveBy() { return representedEventEffectiveBy; },
     get representedOccurrence() { return representedOccurrence; },
     get resolveActions() { return resolveActions; },
     get resolveFundingSources() { return resolveFundingSources; },
@@ -13069,20 +13069,6 @@
     }
     return worst;
   }
-  // CORE1-r4 R31 (CC1): the statement date of a card minimum due on `due`, by the observer's own rule (scripts/provider-observe.js
-  // statementCloseDateForDue): the debt's statementCloseDay in the due month (clamped to the month) when at least 7 days before the
-  // due date, else in the previous month. Null when the debt or its close day is unknown (nothing is then settled early).
-  function cardStatementDateForDue(debts, debtId, due) {
-    const debt = (Array.isArray(debts) ? debts : []).find(d => d && String(d.id) === String(debtId));
-    const day = Number(debt?.statementCloseDay);
-    if (!savingsDate(due) || !Number.isInteger(day) || day < 1 || day > 31) return null;
-    const on = (y, m) => { const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
-      return `${y}-${String(m).padStart(2, '0')}-${String(Math.min(day, last)).padStart(2, '0')}`; };
-    const [y, m] = due.split('-').map(Number);
-    const here = on(y, m);
-    if (here <= due && diffDays(here, due) >= 7) return here;
-    return m === 1 ? on(y - 1, 12) : on(y, m - 1);
-  }
   function periodCardCredit(plan, debts, asOf, window, opts, cardMinimums, splitTrust, beyondMinimum, otherCardCharges, unconfirmedCards, displayMinimums) {
     // A harness without the Card module publishes no card target.
     if (!CardPeriodMovement || !Array.isArray(debts) || !window) return null;
@@ -14183,7 +14169,7 @@
   // Give the card purchase matcher the incumbent Forecast helpers and policy constants.
   const reconcileCardPurchases = registry.useModule(typeof module !== 'undefined' && module.exports && typeof require === 'function'
     ? require('./forecast-card-purchase-matching') : root.ForecastCardPurchaseMatching);
-  registry.provide({ cardMinimumPaidFrom: reconcileCardPurchases.cardMinimumPaidFrom });
+  registry.provide({ cardMinimumPaidFrom: reconcileCardPurchases.cardMinimumPaidFrom, cardStatementDateForDue: reconcileCardPurchases.cardStatementDateForDue });
   classifyCurrentPeriodTransaction.payDownCardInterest = reconcileCardPurchases.payDownCardInterest;
 
   // The planned close's reason for each basis.
@@ -15364,9 +15350,10 @@
       return;
     }
     const BASELINE_KINDS = ['original', 'first-observed', 'reconstructed', 'plan-amendment'], byCapture = (a, b) => String(a.capturedAt).localeCompare(String(b.capturedAt));
+    const byPeriod = indexSavedPeriods(records);
     for (const view of views) {
       if (!view || !(view.timelineRole === 'past' || view.lookback === true)) continue;
-      const same = records.filter(record => record.content.period.start === view.start && record.content.period.end === view.end);
+      const same = byPeriod.get(view.start)?.get(view.end) || [];
       // A close first saved after the next period had ended too waits until nothing can rebuild this one: a finished period keeps what it showed.
       const closing = same.filter(({ content }) => content.kind === 'closing' && !(Array.isArray(view.bills) && views.some(next => next?.start > view.end && next.end < content.asOf))).sort(byCapture)[0];
       if (!closing) { markUnavailable(view); if (!unavailable) recordPeriodSnapshot(view, same, [...BASELINE_KINDS, 'closing']); continue; }
@@ -15472,8 +15459,7 @@
       if (!periods.has(start + '|' + end)) periods.set(start + '|' + end, { start, end });
     }
     const ordered = [...periods.values()].sort((a, b) => a.start.localeCompare(b.start) || a.end.localeCompare(b.end));
-    const kept = ordered.filter((period, i) => !ordered.some((other, j) => j !== i
-      && other.start <= period.end && period.start <= other.end));
+    const kept = nonOverlappingSavedPeriods(ordered);
     if (!kept.length) return;
     const extra = kept.map(period => {
       const rangeLabel = formatSpendingCycleRange(period.start, period.end);
@@ -19082,7 +19068,7 @@
 
   const {
     billPaidState, cardDisplaySnapshot, heldCardLineCoversPayerGap, publishBillHistory, publishBillPaidStates, publishUnconfirmedBillPayments, recordPeriodSnapshot,
-    publishReconMatchesSpent, publishStackSummary, stackCreditBreakdown,
+    publishReconMatchesSpent, publishStackSummary, stackCreditBreakdown, indexSavedPeriods, nonOverlappingSavedPeriods,
   } = registry.useModule(typeof module !== 'undefined' && module.exports && typeof require === 'function'
     ? require('./forecast-page-publication') : root.ForecastPagePublication);
 

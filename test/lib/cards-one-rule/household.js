@@ -21,13 +21,14 @@ const CASH = { [KEPT]: 1004, [BILLS]: 1001, [WEEKLY]: 1002, [SAVINGS]: 1003 },
   [P, D, C, M] = [...require('../../../scripts/reconcile').CARD_IDS], CARDS = { [D]: 2002, [M]: 2003, [C]: 2005, [P]: 2006 }, LOC = 'heloc', LOAN = { [LOC]: 2007 }; // the line of credit
 const CATS = { Groceries: 501, Restaurants: 502, Payroll: 507, Transfer: 508, Fees: 509, Hobby: 519, Toys: 520, Phone: 513, Excluded: 521, 'Credit Card Payment': 522 };
 const TRIP = 801, GIFTS = 802, TO = '2027-03-01';
-driver.setMap({ schema: 'atlas-provider-account-map/v1', provider: 'lunchmoney', scope: 'live',
+const accountMap = { schema: 'atlas-provider-account-map/v1', provider: 'lunchmoney', scope: 'live',
   savingsLinks: { version: 1, anchorRevision: 1, links: [[TRIP, 'trip', '2027-02-20'], [GIFTS, 'gifts', '2027-02-25']].map(([tagId, id, occurrenceDate]) => ({ tagId, goalRef: { kind: 'commitment', id }, occurrenceDate, effectiveFrom: START, effectiveThrough: TO })) },
   mappings: [...Object.entries(CASH).map(([id, n]) => ({ providerAccountId: String(n), canonical: { collection: 'cash', id }, atlasRole: id.startsWith('savings') ? 'household-reserve' : 'household-cash' })),
-    ...Object.entries({ ...CARDS, ...LOAN }).map(([id, n]) => ({ providerAccountId: String(n), canonical: { collection: 'debts', id }, atlasRole: id === LOC ? 'heloc' : 'revolving-credit' }))] });
+    ...Object.entries({ ...CARDS, ...LOAN }).map(([id, n]) => ({ providerAccountId: String(n), canonical: { collection: 'debts', id }, atlasRole: id === LOC ? 'heloc' : 'revolving-credit' }))] };
+driver.setMap(accountMap);
 const OPEN = { [KEPT]: 700, [BILLS]: 5000, [WEEKLY]: 3000, [SAVINGS]: 3000 };
 const category = (id, label, plannedPayday) => ({ id, label, class: 'essential', plannedPayday, confidence: 'confirmed', from: [label] });
-const household = ({ minimums = [], income = [], bills = [], plan = [200, 60] } = {}) => ({ meta: { asOf: START, title: 'Invented household' }, accounts: [], revolvingExtra: [],
+const household = ({ minimums = [], income = [], bills = [], plan = [200, 60], external = false } = {}) => ({ meta: { asOf: START, title: 'Invented household' }, accounts: [], revolvingExtra: [],
   debts: Object.keys({ ...CARDS, ...LOAN }).map(id => ({ id, label: id === LOC ? 'HELOC' : 'Invented ' + id, structure: id === LOC ? 'Interest-only revolving' : 'Revolving', secured: id === LOC, balance: 500, pending: 0, rate: 0, limit: 8000, statementCloseDay: 8, evidenceDate: START })),
   plan: { opening: { asOf: START, representedEvents: [] }, windowDays: 28, defaults: { targetBuffer: 0, extraDebtMonthly: 0 },
     startingCash: { breakdown: Object.keys(CASH).filter(id => id !== KEPT).map(id => ({ id, label: 'Invented ' + id, value: OPEN[id], evidenceDate: START, confidence: 'confirmed' })), heldElsewhere: [{ id: KEPT, value: OPEN[KEPT], class: 'purpose-reserve' }] },
@@ -41,7 +42,7 @@ const household = ({ minimums = [], income = [], bills = [], plan = [200, 60] } 
     savingsPoolObservation: { asOf: START, accounts: [SAVINGS, KEPT].map(accountId => ({ accountId, value: OPEN[accountId], currency: 'CAD', source: 'provider-observe:lunchmoney',
       evidenceDate: START, pendingState: 'clear' })) },
     cardPurchaseCoverage: { rule: 'aggregate-per-card-per-pay-period', payDownOnly: [P], opening: { asOf: START, confirmed: true, currency: 'cad', fundingAccountId: BILLS, purchases: [] } },
-    budget: { categories: [category('groceries', 'Groceries', plan[0]), category('restaurants', 'Restaurants', plan[1])] } } });
+    budget: { categories: [category('groceries', 'Groceries', plan[0]), category('restaurants', 'Restaurants', plan[1])], ...(external ? { excluded: [{ from: 'Excluded' }] } : {}) } } });
 const PAYS = ['2026-11-06', '2026-11-20', '2026-12-04', '2026-12-18', '2027-01-01', '2027-01-15'].map(date => ({ acct: BILLS, date, amount: -1000, payee: 'Invented Employer', cat: 'Payroll' }));
 const FOOD = ['2026-11-09', '2026-11-23', '2026-12-07', '2026-12-21', '2027-01-04'].map(date => ({ acct: WEEKLY, date, amount: 200, payee: 'Invented Grocer', cat: 'Groceries' }));
 const at = (day, hour) => new Date(Date.parse(day + 'T00:00:00Z') + (hour + 8) * 3600000);
@@ -54,7 +55,7 @@ function snapshot(rows, day, hour, { form, groupDay } = {}) {
   const named = id => ({ name: 'Invented ' + id, display_name: 'Invented ' + id });
   // Lunch Money stamps when it first listed the row; `created` says otherwise.
   const entry = r => ({ id: r.id, created_at: new Date(at(full(r.created || r.from || r.date), 9) - 600000).toISOString(), date: full(r.date), amount: r.amount.toFixed(4), currency: 'cad', payee: r.payee, original_name: r.bank || r.payee, notes: r.notes || null, category_id: r.cat ? CATS[r.cat] : null,
-    plaid_account_id: CASH[r.acct] || CARDS[r.acct] || LOAN[r.acct], is_pending: r.pending === true, group_parent_id: r.group ? 700000 + r.group : null, status: 'reviewed', tag_ids: r.tag ? [r.tag] : [], recurring_id: null, plaid_metadata: null });
+    plaid_account_id: CASH[r.acct] || CARDS[r.acct] || LOAN[r.acct] || (r.acct === 'outside' ? 3001 : undefined), is_pending: r.pending === true, group_parent_id: r.group ? 700000 + r.group : null, status: 'reviewed', tag_ids: r.tag ? [r.tag] : [], recurring_id: null, plaid_metadata: null });
   const parents = [];
   for (const g of new Set(seen.filter(r => r.group).map(r => r.group))) {
     const m = seen.filter(r => r.group === g), e = m.map(entry);
@@ -66,7 +67,7 @@ function snapshot(rows, day, hour, { form, groupDay } = {}) {
   if (form === 'line') list = list.filter(r => !r.group_parent_id);
   return { tags: [{ id: TRIP, name: 'Invented trip' }, { id: GIFTS, name: 'Invented gifts' }], recurring: [], categories: Object.entries(CATS).map(([name, id]) => ({ id, name, is_income: name === 'Payroll', exclude_from_totals: name === 'Transfer' || name === 'Credit Card Payment' || name === 'Excluded',
     exclude_from_budget: false, archived: false, is_group: false })),
-  accounts: [...Object.entries(CASH).map(([id, n]) => ({ id: n, ...named(id), type: 'depository', subtype: 'checking', balance: (OPEN[id] - moved(id)).toFixed(2), limit: null, ...stamp })),
+  accounts: [...(seen.some(r => r.acct === 'outside') ? [{ id: 3001, ...named('outside'), type: 'depository', subtype: 'checking', balance: (900 - moved('outside')).toFixed(2), limit: null, ...stamp }] : []), ...Object.entries(CASH).map(([id, n]) => ({ id: n, ...named(id), type: 'depository', subtype: 'checking', balance: (OPEN[id] - moved(id)).toFixed(2), limit: null, ...stamp })),
     ...Object.entries({ ...CARDS, ...LOAN }).map(([id, n]) => ({ id: n, ...named(id), type: 'credit', subtype: id === LOC ? 'checking' : 'credit card', balance: (500 + moved(id)).toFixed(2), limit: 8000, ...stamp }))],
   transactions: list };
 }
@@ -115,4 +116,4 @@ async function prove(cases) {
 }
 // A card's own note is "card payment: " and its name; card D's name is in the code's list of minimum payment categories.
 const NOTE_D = 'card payment: ' + Object.entries(require('../../../scripts/card-minimum-category').CATEGORIES).find(([, id]) => id === D)[0].replace(/^Minimum payment - /, '');
-module.exports = { playLight, TRIP, cards: { C, M, P, D, LOC, NOTE_D }, play, prove, driver, household };
+module.exports = { accountMap, playLight, TRIP, cards: { C, M, P, D, LOC, NOTE_D }, play, prove, driver, household };

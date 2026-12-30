@@ -9,8 +9,8 @@
   else root.ForecastCardRule = factory;
 })(typeof window !== 'undefined' ? window : globalThis, function createForecastCardRule({
   BILLS_ACCOUNT_ID, CardPeriodMovement, DESIGNATED_RESERVE_ID, addDays, billAssignedAmount, calendarBillSections, calendarHouseholdBudget, capitalisingCashMinimumOccurrences, cardPeriodMovements, cardStatementDateForDue,
-  classifyCurrentPeriodTransaction, currentPeriodActualsPacket, householdCashLocationId, isRevolvingCardAccount, normalizeCategoryLabel, obligationOccurrences, payingSidePayment, recommendationCardAnswers,
-  savingsCents, savingsDate, spendingCycle, statementPaymentsReflectedThrough, TRANSFER_CATEGORY_LABELS, utilisation,
+  cardMoneyCents, cardPaymentNoteEvidence, classifyCurrentPeriodTransaction, currentPeriodActualsPacket, householdCashLocationId, isRevolvingCardAccount, normalizeCategoryLabel, obligationOccurrences, payingSidePayment, recommendationCardAnswers,
+  savingsCents, savingsDate, skipSplitParent, spendingCycle, statementPaymentsReflectedThrough, TRANSFER_CATEGORY_LABELS, utilisation,
 }) {
   // Four questions that stand open for the owner. Each is answered here and nowhere else (test/lib/cards-one-rule/RULE.md).
   const QUESTIONS = Object.freeze({
@@ -48,6 +48,18 @@
       // A charge the Budget or Bills counts stands on the list; one that neither counts comes off here as well.
       for (const row of period.charges) { const card = book(row.card); card.now += row.cents; if (row.uncharged) card.expected += row.cents; }
       for (const row of period.uncounted) { book(row.card).now += row.cents; of(row.card).off += row.cents; }
+      // Exact excluded purchases have their own chronological open list.
+      // An earlier payment cannot repay them, nor can later external money
+      // repay a purchase already covered by household cash.
+      const excluded = (period.excluded || []).map(row => ({ ...row, left: row.cents }));
+      for (const row of excluded) of(row.card).off += row.cents;
+      const takeExcluded = (pay, amount, external = false) => {
+        let left = amount;
+        for (const row of excluded) if (row.card === pay.card && row.date <= pay.date && (!external || row.proved)) {
+          const part = Math.min(left, row.left); row.left -= part; left -= part;
+        }
+        return amount - left;
+      };
       for (const row of period.goals) book(row.card).goal += row.cents;
       const lower = (card, cents) => { let left = cents; for (const key of ['now', 'old']) { const part = Math.min(left, card[key]); card[key] -= part; left -= part; } return cents - left; };
       for (const row of period.returns) {
@@ -63,7 +75,10 @@
         card.goal -= part;
         goalPart.set(pay, (goalPart.get(pay) || 0) + part);
       }
-      for (const pay of period.payments) {
+      for (const pay of [...period.payments, ...(period.external || [])].sort((a,b) => a.date.localeCompare(b.date) || Number(!!a.external) - Number(!!b.external))) {
+        // No minimum, purchase outside this category, Savings or cash
+        // benefit from the excess. No external money enters the payer walk.
+        if (pay.external) { of(pay.card).off -= takeExcluded(pay, pay.cents, true); continue; }
         let left = pay.cents - (goalPart.get(pay) || 0);
         if (!pay.card) { if (!pay.savings) unnamed += left; continue; }
         const card = book(pay.card), line = of(pay.card);
@@ -103,7 +118,7 @@
           card.now -= overlap; rest -= overlap;
         }
         if (!pay.savings) {
-          if (!older) { if (repays) take('now'); line.off += take('away'); }
+          if (!older) { if (repays) { take('now'); left -= takeExcluded(pay, left); } line.off += take('away'); }
           if (currentDue) {
             rest = Math.min(left, Math.max(0, asked(meets) - (pay.cents - left)));
             left -= rest;
@@ -134,6 +149,7 @@
           sent = Math.max(0, sent - most);
         }
       }
+      for (const row of excluded) book(row.card).now += row.left;
       for (const id of new Set(open.map(row => row.card))) {
         const card = book(id), most = asked(open.filter(row => row.card === id && row.due <= period.end));
         const line = of(id);
@@ -268,7 +284,7 @@
       const movement = cardPeriodMovements(plan, debts, asOf, { start: cycle.start, end: cycle.end }, { currentPeriodActuals: opts.currentPeriodActuals,
         cardPeriodBalanceEvidence: opts.cardPeriodBalanceEvidence || null, liveOverlay: opts.cardLiveOverlay || null });
       const spentCash = new Set((budget?.items || []).filter(item => Number.isFinite(item.hold)).flatMap(item => item.recon || []).filter(row => !isCard(row.account) && row.amount > 0).map(row => row.id)), spent = [];
-      const charges = (chargedAt.get(cycle.start) || []).filter(row => row.cents > 0), uncounted = [], goals = [], returns = [], unclear = new Map(), covers = new Map(), doubled = new Map();
+      const charges = (chargedAt.get(cycle.start) || []).filter(row => row.cents > 0), uncounted = [], excluded = [], goals = [], returns = [], unclear = new Map(), covers = new Map(), doubled = new Map();
       // A pending purchase that a posted one may be the settlement of is spending, but no sure debt: it stands on no list.
       const shop = tx => String(tx?.displayedPayee || tx?.originalMerchant || '').trim().toLowerCase();
       for (const card of movement?.cards || []) for (const row of ended ? [] : card.pending || []) {
@@ -291,11 +307,23 @@
         if (row.amount > 0) charges.push({ card: String(row.account), cents: cents(row.amount) });
         else returns.push({ card: String(row.account), cents: -cents(row.amount) });
       }
+      const excludedLabel = tx => !!tx?.categoryLabel && (plan.budget?.excluded || []).some(row => normalizeCategoryLabel(row?.from || row?.label) === normalizeCategoryLabel(tx.categoryLabel));
+      const clean = tx => tx.pending === false && tx.savingsPostingEvidence === 'posted'
+        && !!tx.coverageRef && txs.filter(other => other.coverageRef === tx.coverageRef).length === 1
+        && !skipSplitParent(tx, packet) && tx.isGroup !== true && tx.parentId == null
+        && tx.contradictoryEvidence !== true && tx.pendingPostedAmbiguous !== true && tx.pendingPostedDuplicate !== true
+        && tx.savingsSpendReviewUncertain !== true && cardMoneyCents(tx) !== null;
       for (const card of movement?.cards || []) for (const row of [...(card.posted || []), ...(ended ? [] : card.pending || [])]) {
         if (counted.has(row.id) || billTx.has(row.id)) continue;
         if (CardPeriodMovement.unclearCredit(row)) unclear.set(card.id, (unclear.get(card.id) || 0) - cents(row.amount));
         const tx = byId.get(row.id), goal = isGoal(tx);
         if (goal) (row.amount > 0 ? goals : returns).push({ card: card.id, cents: Math.abs(cents(row.amount)), goal: true });
+        else if (row.amount > 0 && card.id !== 'heloc' && excludedLabel(tx)
+          && row.kind === 'movement-unconfirmed' && !CardPeriodMovement.returnedPayment(row)
+          && tx.isIncome !== true && tx.cardPaymentIdentity !== true && tx.internalTransferIdentity !== true
+          && !['transfer','internal-transfer','refund','income','payment','card-payment','bill-payment','interest'].includes(tx.kindHint)) {
+          excluded.push({ card: card.id, date: row.date, cents: cents(row.amount), proved: clean(tx) });
+        }
         else if (row.amount > 0 && (row.kind === 'interest' ? !INTEREST_WHEN_PAID[kind(card.id)] : kind(card.id) !== 'heloc' && bought(row, tx))) uncounted.push({ card: card.id, cents: cents(row.amount) });
       }
       // The page of a finished period lists nothing pending, but a present still on its way is a present there too.
@@ -358,7 +386,15 @@
         if (own) Object.assign(own, { card: record.card, recorded: true });
         else payments.push({ id: 'recorded ' + record.card + ' ' + record.date, card: record.card, date: record.date, cents: record.cents, savings: false, weekly: false, payDown: payDown.has(record.card), recorded: true });
       }
-      return { start: cycle.start, end: cycle.end, ended, charges, uncounted, goals, returns, payments, spent, unclear, covers, over, crossPeriodReturns };
+      // Read only the same proof as the card drawer's outside-account lane.
+      // A reversal or contradictory leg leaves the original purchase held.
+      const externalRows = txs.filter(tx => tx.accountRole === 'household-external' && tx.internalTransferIdentity === true
+        && tx.date >= cycle.start && tx.date <= cycle.end && isCard(cardPaymentNoteEvidence(tx)?.destination));
+      const external = externalRows.filter(tx => clean(tx) && cardMoneyCents(tx) > 0 && cardPaymentNoteEvidence(tx)?.byAmount === false
+        && !externalRows.some(other => other.amount < 0 && cardPaymentNoteEvidence(other)?.destination === cardPaymentNoteEvidence(tx)?.destination)
+        && [tx.cardPaymentDestination,tx.minimumCategoryDebt].every(id => !id || id === cardPaymentNoteEvidence(tx)?.destination))
+        .map(tx => ({ card: cardPaymentNoteEvidence(tx).destination, date: tx.date, cents: cardMoneyCents(tx), external: true }));
+      return { start: cycle.start, end: cycle.end, ended, charges, uncounted, excluded, external, goals, returns, payments, spent, unclear, covers, over, crossPeriodReturns };
     });
     // The periods still to come: the minimums that fall due in them, against what the cards will still be owed.
     for (let i = 0, end = cycles.at(-1).end; i < PERIODS_BACK; i++) {

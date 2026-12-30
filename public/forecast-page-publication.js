@@ -3328,9 +3328,34 @@
       ? { start: window.start, end: window.end, receipts, categories } : null;
   }
 
+  function indexSavedPeriods(records) {
+    // Index once, retaining input order (including equal capture dates) and both exact period boundaries.
+    const byPeriod = new Map();
+    for (const record of records) {
+      const { start, end } = record.content.period;
+      if (!byPeriod.has(start)) byPeriod.set(start, new Map());
+      const ends = byPeriod.get(start);
+      if (!ends.has(end)) ends.set(end, []);
+      ends.get(end).push(record);
+    }
+    return byPeriod;
+  }
+
+  function nonOverlappingSavedPeriods(ordered) {
+    // In start order, an overlap with any earlier period is determined by the largest earlier end;
+    // an overlap with any later period is determined by the very next start. Reject both sides, including nesting.
+    let maxEarlierEnd = '';
+    const kept = ordered.filter((period, i) => {
+      const overlaps = maxEarlierEnd >= period.start || (i + 1 < ordered.length && ordered[i + 1].start <= period.end);
+      if (period.end > maxEarlierEnd) maxEarlierEnd = period.end;
+      return !overlaps;
+    });
+    return kept;
+  }
+
   return {
     paydayPairs, billPaidState, paydayTransferSurplus, unidentifiedPaymentCents, payDownUnidentifiedCents, budgetSettlementIndependentFacts, cardDisplaySnapshot, heldCardLineCoversPayerGap, otherIncomeReceiptScope, publishBillHistory, publishBillPaidStates, publishUnconfirmedBillPayments,
     publishReconMatchesSpent, publishStackSummary, recordPeriodSnapshot, stackCreditBreakdown, cashAssessmentByPeriod, laggedPeriodTerms,
-    planTermsUnderHold,
+    planTermsUnderHold, indexSavedPeriods, nonOverlappingSavedPeriods,
   };
 });
