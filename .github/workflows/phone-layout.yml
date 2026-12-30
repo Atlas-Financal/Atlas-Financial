@@ -89,6 +89,7 @@ jobs:
                 browser-stack-last-card-full-height
                 browser-stack-sheet-scroll
                 browser-stack-reorder
+                browser-open-list-stays
                 browser-stack-card-motion
                 browser-stack-refresh-feedback
                 browser-routes-render
