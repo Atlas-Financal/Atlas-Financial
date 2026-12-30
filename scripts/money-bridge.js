@@ -127,6 +127,8 @@ const HOLD_MS = 5 * 60 * 1000;
 const WAITS = new Set(['sending', 'sent', 'maybe']);
 const WORD = /^(?:y|yes|yep|yeah|yup|ok|okay|sure|do it|go ahead|please do|no|nope|nah)[\s.!]*$/i;
 const STOP = /^(?:no|nope|nah|not that one|stop|cancel|leave it|wait|hold on|dont|don['\u2019]t)\b/i; // a typed no after a yes is meant to overtake it
+// How a typed yes or no begins (the page's SAYS): it closes the one question that is open, whatever follows.
+const SAYS = /^(?:y|yes|yep|yeah|yup|ok|okay|sure|do it|go ahead|please do)\b/i;
 const ASKS = /(?:^|\s)OK\?$/;
 function createConversation(clock) {
   const run = crypto.randomBytes(8).toString('hex'); // another run is another conversation: the page then stops waiting
@@ -142,29 +144,37 @@ function createConversation(clock) {
     : { id: m.id, who: m.who, text: m.text, picks: m.picks.map(pick => pick.name), line: m.line, decides: m.decides, state: m.state, nonce: m.nonce, ago: clock() - m.sentAt });
   const again = m => AGAIN.has(m.state) || (m.decides && m.state === 'sent' && clock() - m.sentAt >= ASK_AGAIN_MS);
   const undecided = except => list.some(m => m !== except && m.decides && WAITS.has(m.state) && clock() - m.sentAt < HOLD_MS);
+  // Money's questions without an answer: its newest line on a message, and nobody said yes or no to it (line: named, closes: meant).
+  const answers = (m, id) => (m.line === id || m.closes === id) && m.state !== 'failed';
+  const unanswered = () => list.filter(m => m.who === 'money' && ASKS.test(m.text) && list.findLast(x => x.to === m.to) === m && !list.some(x => answers(x, m.id)));
   const lineOf = id => list.find(m => m.id === id && m.who === 'money');
   return {
     // The one place that decides whether a tapped Yes or No still counts, for every phone: the line has to be here, it has to be
     // Money's newest word on that message, and no other answer to it may be delivered, perhaps delivered or on its way. Only one
     // that surely failed does not count.
     // Nothing is awaited between this and say(), so of two answers at once exactly one passes.
-    outdated({ line, nonce }) {
-      if (line === null) return false;
+    outdated({ line: named, nonce, text }) {
       prune();
-      const sent = list.find(m => m.nonce === nonce);
+      const sent = list.find(m => m.nonce === nonce), line = named ?? sent?.line ?? (sent && WORD.test(sent.text) ? sent.closes : null); // a bare ok sent again, too
+      // A typed yes when the only question already has its yes or no, and Money is still at it: the second one, like a second tap.
+      if (!sent && line === null && WORD.test(text) && !STOP.test(text) && !unanswered().length && undecided()) return true;
+      if (line === null) return false;
       if (sent && !again(sent) && sent.state !== 'held') return false; // the same tap once more: say() hands back what became of it
       const asked = lineOf(line);
-      return !asked || list.findLast(m => m.to === asked.to) !== asked || list.some(m => m !== sent && m.line === line && m.state !== 'failed');
+      return !asked || list.findLast(m => m.to === asked.to) !== asked || list.some(m => m !== sent && answers(m, line));
     },
     say({ who, text, picks, nonce, line }) {
       prune();
       // The same message sent again (a phone that lost the reply): the one that is here, never a second one.
       const known = list.find(m => m.nonce === nonce);
       if (known) return { message: known, known: true };
-      // A typed "yes" decides something when a question of Money's is open: the newest line on its message, and no answer to it yet.
-      const asks = m => m.who === 'money' && ASKS.test(m.text) && list.findLast(x => x.to === m.to) === m && !list.some(x => x.line === m.id && x.state !== 'failed');
-      const decides = line !== null || (WORD.test(text) && list.some(asks));
-      return { message: add({ id: id(), who, text, picks, nonce, line, decides, sentAt: clock(), asked: line && { to: lineOf(line).to, text: lineOf(line).text }, state: 'sending', at: clock() }), known: false };
+      // Only the page names the question a yes or no answers (line), for only the page knows what its writer had in sight: an "ok" can be
+      // meant for something this server never heard of. Without a name a typed one is an ordinary message; it does close the one
+      // question that is open, so that a yes from the other phone comes second.
+      const asked = unanswered(), only = asked.length === 1 ? asked[0] : null, word = WORD.test(text);
+      const closes = line === null && only && (word || STOP.test(text) || SAYS.test(text)) ? only.id : null;
+      const decides = line !== null || (word && asked.length > 0);
+      return { message: add({ id: id(), who, text, picks, nonce, line, closes, decides, sentAt: clock(), asked: line && { to: lineOf(line).to, text: lineOf(line).text }, state: 'sending', at: clock() }), known: false };
     },
     again,
     // Has this new message to wait? Behind a yes or no without an answer, and behind everything that waits already.
