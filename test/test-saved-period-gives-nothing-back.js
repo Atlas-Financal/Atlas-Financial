@@ -60,8 +60,16 @@ const FIRST = ['2027-01-01', 12], SAVE = ['2027-01-02', 1], EARLY = ['2026-12-28
   // Filed so before any read after the save. The refresh saved from a read of the server, which had it. The timer reads for itself: no read of the
   // server proves that its save had it, so the page is 100 too low, as before. Never too high.
   ['money back filed otherwise before the first read after the save', { back: NEXT, record: 1380, lessByTimer: 100 }],
+  // Split in Lunch Money on January 1 at 14:00 and 40 of it named a card payment: 60 stay spending, and the 40 come off as sent beyond the purchases.
+  // After the save the split is undone and the whole 100 named so. One part was in the save, so the purchase stays in full: 40 too low, not 30 too high.
+  ...[0, 1].map(order => [`split before the save and put together after it, the payment as part ${order + 1}`, { split: order, read: ['2027-01-01', 19], record: 1180, less: 40 }]),
   ['the older version saved it', { seen: EARLY, off: EARLY, known: ['2027-01-03', 0], record: 1180 }],
 ];
+function splitRows(order) {
+  const whole = more => ({ id: 8500, acct: 'chequing-a', date: '2026-12-28', cents: 10000, cat: null, payee: 'Invented other', ...more }), split = at('2027-01-01', 14), undone = at(...NEXT);
+  const named = { cat: 'Transfer', payee: 'AB777 TFR-TO C/C', notes: 'card payment: Travel Visa' }, parts = [{ cents: 6000 }, { cents: 4000, ...named }];
+  return [whole({ from: at(...EARLY), until: split }), ...(order ? parts : parts.reverse()).map((part, i) => whole({ ...part, id: 8501 + i, raw: { split_parent_id: 8500 }, from: split, until: undone })), whole({ ...named, from: undone })];
+}
 function moneyBack(filed, from) {
   const own = { id: 8300, acct: 'chequing-b', date: '2026-12-29', cents: -10000, payee: 'Invented Grocer' };
   return [{ ...own, cat: 'Groceries', from, until: filed }, { ...own, cat: 'Transfer', from: filed }];
@@ -80,7 +88,7 @@ function moneyBack(filed, from) {
         ...['2026-11-24', '2026-12-24'].map(date => row('chequing-a', date, 12000, { cat: 'Utilities', payee: 'Invented Waste Collection', raw: { recurring_id: 7001 } })),
         row('chequing-b', '2026-12-20', 54000), row('travelvisa', '2026-12-22', 6000), ...toCard(6000, '2026-12-31'),
         row('chequing-b', '2026-12-29', 3000, { cat: null, payee: 'Invented late shop', from: at('2027-01-05', 8) })].map((item, i) => ({ id: 7000 + i, cat: 'Groceries', payee: 'Invented Grocer', ...item }))
-        .concat(play.back ? moneyBack(at(...play.back), at(...(play.seen || EVENING))) : [side(8100, 'chequing-b', 10000, 'PTS TO: 0045612' + MASK.savings, at(...play.seen)), side(8101, 'savings', -10000, 'PTS FRM: 0045612' + MASK['chequing-b'], at(...play.off))]);
+        .concat(Number.isInteger(play.split) ? splitRows(play.split) : play.back ? moneyBack(at(...play.back), at(...(play.seen || EVENING))) : [side(8100, 'chequing-b', 10000, 'PTS TO: 0045612' + MASK.savings, at(...play.seen)), side(8101, 'savings', -10000, 'PTS FRM: 0045612' + MASK['chequing-b'], at(...play.off))]);
       const read = time => { const own = bank(rows, time - 60000); if (play.known && time < at(...play.known)) for (const account of own.accounts) delete account.mask; return own; };
       const look = async (when, save) => { const time = at(...when), { data } = await session.refresh(december(), H.iso(time), read(time), 'ok', save); return data; };
       await look(FIRST, false);
@@ -91,7 +99,7 @@ function moneyBack(filed, from) {
       for (const [when, late] of [[['2027-01-03', 12], 0], [['2027-01-06', 12], 30]]) {
         const { view } = await shown(await look(when, true), B);
         assert.deepEqual(closes(session, B), [play.record], when[0] + ', the record');
-        assert.equal(view.stackSummary.surplus.amount, play.record - (saver === 'the timer' && play.lessByTimer || 0) - late, when[0] + ', the page');
+        assert.equal(view.stackSummary.surplus.amount, play.record - (play.less || 0) - (saver === 'the timer' && play.lessByTimer || 0) - late, when[0] + ', the page');
       }
       log('ok - ' + title);
     } catch (error) { failed++; log('NOT OK - ' + title + '\n  ' + String(error.message).replace(/\n/g, '\n  ')); }

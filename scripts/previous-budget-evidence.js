@@ -169,7 +169,12 @@ function regrouped(prior, there) {
   for (const [ref, place] of gone) {
     const { gone: since, ...row } = prior.get(ref);
     out.delete(ref);
-    for (const [other, , cents] of place) if (!prior.has(other)) out.set(other, { ...row, cents });
+    for (const [other, , cents] of place) {
+      if (prior.has(other)) continue;
+      // Put together again, it had stopped being spending only where every part had, and with the last of them (finishedReads).
+      const { stopped, ...part } = row, twin = out.get(other), since = !twin ? stopped : twin.stopped && stopped && (twin.stopped > stopped ? twin.stopped : stopped);
+      out.set(other, { ...part, cents, ...(since ? { stopped: since } : {}) });
+    }
   }
   return out;
 }
