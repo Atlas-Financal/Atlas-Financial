@@ -92,6 +92,22 @@ const tests = {
       assert.deepEqual(saved(s), [FINISHED], name);
     }
   },
+  async 'an outage for hours and days, over the payday and over a restart: the same picture and the same end as when the rows are out'() {
+    const DAYS = [['2026-10-20', 14], ['2026-10-20', 22], ['2026-10-21', 9], ['2026-10-22', 9], ['2026-10-26', 9], [NEXT, 9], ['2026-11-02', 9], ['2026-11-14', 9]];
+    for (const restart of [false, true]) {
+      const readings = await sameAsRows('nolist', async mode => {
+        const s = driver.session(), out = [];
+        await s.refresh(...feed('2026-10-20', 10));
+        for (const moment of DAYS) { if (restart) s.restart(); out.push(await s.refresh(...feed(...moment), mode)); }
+        return out;
+      });
+      // Never blank, never another time than that of the last complete reading.
+      for (const [i, r] of readings.entries()) {
+        const live = r.data.liveOverlay, when = DAYS[i].join(' ') + (restart ? ', restarted' : '');
+        assert.deepEqual([live.applied, live.retainedRefresh?.observedAt, surplus(r.data)], [true, H.iso(at('2026-10-20', 10)), RIGHT], when);
+      }
+    }
+  },
   async 'the same through genuine worker threads'() {
     const child = spawn(process.execPath, ['--require', path.join(LIB, 'preload.js'), path.join(LIB, 'workers.js'), 'plannedList'],
       { env: { ...KEEP, SIM_ROOT: path.join(__dirname, '..'), SIM_IDENTITY: JSON.stringify(identity) } });

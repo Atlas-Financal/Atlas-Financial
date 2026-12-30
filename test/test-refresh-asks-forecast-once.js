@@ -82,7 +82,9 @@ if (!threads.isMainThread) {
       assert.equal(!!got.cardActivity, true, 'the displays are there');
       assert.deepEqual(got.transferPeriods.map(row => row.amount), transfers);
       assert.equal(got.data.liveOverlay.scopedCardRefresh === true, before === 3, 'only the held card is scoped');
-      assert.deepEqual({ ...got, asked: 0 }, { ...reference, asked: 0 }, 'everything handed to the server is what asking again gives');
+      // Every source was read whole, so both readings carry the key an unchanged one is known by. It names its own server, another address each time.
+      assert.ok(got.liveKey && reference.liveKey);
+      assert.deepEqual({ ...got, asked: 0, liveKey: 0 }, { ...reference, asked: 0, liveKey: 0 }, 'everything handed to the server is what asking again gives');
     });
   }
 

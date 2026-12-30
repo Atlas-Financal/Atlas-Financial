@@ -386,7 +386,8 @@ async function controllerProof() {
     // bounds (set by when Atlas asked) differ, and the view stays dated.
     const windowFree = actuals => { const a = structuredClone(actuals); delete a.coverageStart;
       if (a.transactionWindow) delete a.transactionWindow.startDate;
-      if (a.savingsFetchCoverage) delete a.savingsFetchCoverage.startDate; return a; };
+      if (a.savingsFetchCoverage) delete a.savingsFetchCoverage.startDate;
+      if (a.lunchMoneyRecurring) delete a.lunchMoneyRecurring.window; return a; };
     const sameEvidence = (actual, warm, label) => {
       eq(actual.data.plan, warm.data.plan, label + ': whole complete plan');
       eq(actual.data.debts, warm.data.debts, label + ': whole debt/pending cohort');

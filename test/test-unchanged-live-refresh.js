@@ -135,12 +135,8 @@ if (threads.isMainThread) {
       delete account.status;
       await refresh('healthy again');
       await refresh('healthy unchanged', { hit: true });
-      delete payload.recurringItems;
-      await refresh('recurring read missing');
-      await refresh('repeated incomplete reading');
-      payload.recurringItems = [];
-      await refresh('all reads restored');
-      for (const mode of ['incomplete', 'postedIncomplete', 'laterFailure']) {
+      // 'noList': without the list of planned bills it is no reading at all, like one without its rows (#2793).
+      for (const mode of ['incomplete', 'postedIncomplete', 'laterFailure', 'noList']) {
         server.mode(mode);
         await refresh(mode, { failed: true });
         server.mode('ok');
