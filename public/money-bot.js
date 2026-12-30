@@ -224,8 +224,12 @@ el.live = h('div', { id: 'money-live', role: 'status', 'aria-live': 'polite' });
 const ui = { comp: false, box: false, used: false, answering: 0, set: false, unseen: false, signedOut: false };
 let chat = [], picks = [];
 const WAIT_MS = 5 * 60 * 1000;
-const open = m => m.remote && (m.state === 'sending' || m.state === 'sent');
+const open = m => m.remote && ['sending', 'sent', 'held'].includes(m.state);
 const waiting = () => chat.some(m => (open(m) || m.remote && m.state === 'maybe') && Date.now() - m.since < WAIT_MS);
+// The yes or no Money has not answered yet: what is written after it waits on the server (state 'held') until it has.
+const LATE_MS = 90 * 1000;
+const late = () => chat.findLast((m, i) => m.remote && m.decides && ['sent', 'maybe'].includes(m.state) && Date.now() - m.since >= LATE_MS
+  && !chat.slice(i + 1).some(x => x.remote && x.who !== 'money' && !x.line && SAYS.test(x.text))); // not once something else was typed to it
 const busy = () => ui.answering > 0 || waiting();
 
 /* ---------------------------------------------------------------- what can be pointed at: what the page shows, read from the page */
@@ -345,13 +349,13 @@ function carefully(b, act) {
 const asksYes = m => !!m && m.who === 'money' && /(?:^|\s)OK\?$/.test(m.text.trim());
 // Money's questions that still wait for a yes or a no. A tapped answer closes the one it names. A typed yes or no
 // closes a question only when it is the only one: with two open, Money asks which one is meant. Any other message closes none.
-const SAYS = /^(?:y|yes|yep|yeah|yup|ok|okay|sure|no|nope|nah|do it|go ahead|please do|cancel|stop|leave it)\b/i;
+const SAYS = /^(?:y|yes|yep|yeah|yup|ok|okay|sure|no|nope|nah|do it|go ahead|please do|cancel|stop|leave it|wait|dont|don['\u2019]t)\b/i;
 function questions(upTo = chat, without = null) {
   let list = [];
   for (const m of upTo) {
     if (m === without) continue;
     if (m.who === 'money') { if (m.to) list = list.filter(q => q.to !== m.to); if (m.to && !m.past && asksYes(m)) list.push(m); }
-    else if (m.remote && ['sending', 'sent', 'maybe', 'answered', 'gone'].includes(m.state)) list = m.line ? list.filter(q => q.id !== m.line) : list.length === 1 && SAYS.test(m.text) ? [] : list;
+    else if (m.remote && ['sending', 'sent', 'held', 'maybe', 'answered', 'gone'].includes(m.state)) list = m.line ? list.filter(q => q.id !== m.line) : list.length === 1 && SAYS.test(m.text) ? [] : list;
   }
   return list;
 }
@@ -383,8 +387,8 @@ function hint() {
 }
 setInterval(() => { if (!ui.comp || document.hidden || el.msg.value) return; hintAt++; el.msg.placeholder = hint(); }, 3400);
 
-const NOTE = { failed: 'Not delivered.', maybe: 'Maybe not delivered.', busy: 'Too many at once. Try again in a few minutes.', out: 'You are signed out. Reload the page and sign in.', refused: 'This could not be sent.', gone: 'No answer came. Please ask again.', changed: 'This question has changed. Please look again.' };
-const noteOf = m => (!m.remote || m.who === 'money' ? '' : NOTE[open(m) && Date.now() - m.since >= WAIT_MS ? 'gone' : m.state] || '');
+const NOTE = { held: 'Sent after the answer.', failed: 'Not delivered.', maybe: 'Maybe not delivered.', busy: 'Too many at once. Try again in a few minutes.', out: 'You are signed out. Reload the page and sign in.', refused: 'This could not be sent.', gone: 'No answer came. Please ask again.', changed: 'This question has changed. Please look again.' };
+const noteOf = m => (!m.remote || m.who === 'money' ? '' : NOTE[open(m) && !m.decides && m.state !== 'held' && Date.now() - m.since >= WAIT_MS ? 'gone' : m.state] || '');
 function draw(m, before) {
   const me = m.who !== 'money', last = me ? before.findLast(x => x.who !== 'money') : null;
   const about = m.picks && m.picks.length ? m.picks.join(', ') : '';
@@ -403,6 +407,7 @@ function drawNote(m) {
   if (note) m.node.append(h('div', { class: 'money-note' }, h('span', {}, note),
     canAgain(m) && carefully(h('button', { type: 'button' }, 'Send again'), () => { if (!canAgain(m)) return; m.state = 'sending'; m.going = true; m.since = Date.now(); deliver(m); drawComp(); })));
 }
+let lateShown = null;
 function drawComp(jump) {
   if (!ui.comp) return Bot.mood();
   const h0 = el.comp.offsetHeight, log = el.log, box = ui.box && chat.length > 0;
@@ -411,7 +416,7 @@ function drawComp(jump) {
   log.hidden = !box; log.setAttribute('aria-label', 'Conversation with ' + mine.name);
   const asked = questions();
   // The buttons of a question stay the same ones as long as it is open, so that a redraw does not take one from under a finger.
-  log.querySelectorAll('.money-wait, .money-quick').forEach(e => { if (!asked.some(q => q.chips === e)) e.remove(); });
+  log.querySelectorAll('.money-wait, .money-late, .money-quick').forEach(e => { if (!asked.some(q => q.chips === e)) e.remove(); });
   log.querySelectorAll('.money-line').forEach(e => { if (!chat.some(m => m.node === e)) e.remove(); });
   chat.forEach((m, i) => { if (!m.node?.isConnected) { log.append(draw(m, chat.slice(0, i))); if (!jump) m.node.classList.add('money-new'); } drawNote(m); });
   for (const q of asked) {
@@ -421,6 +426,10 @@ function drawComp(jump) {
     if (q.node.nextSibling !== q.chips) q.node.after(q.chips);
   }
   if (busy()) log.append(h('li', { class: 'money-line money-it money-wait', 'aria-hidden': 'true' }, h('span', { class: 'money-dots' }, h('i'), h('i'), h('i'))));
+  // At the bottom, where it is seen, and not at the old message. The same yes goes out again, under the same number.
+  const slow = late(); lateShown = slow || null;
+  if (slow) log.append(h('li', { class: 'money-line money-it money-late' }, h('span', {}, 'No answer to your ' + (/^n/i.test(slow.text) ? 'No' : 'Yes') + ' yet.'),
+    carefully(h('button', { type: 'button' }, 'Ask again'), () => { if (late() !== slow) return; slow.going = true; slow.since = Date.now(); deliver(slow); drawComp(); })));
   const quick = suggestions().map(t => h('button', { type: 'button', on: () => say(t) }, t));
   if (box && quick.length) log.append(h('li', { class: 'money-quick', role: 'group', 'aria-label': 'Suggestions' }, quick));
   el.hints.hidden = box || !quick.length; el.hints.replaceChildren(...(box ? [] : quick));
@@ -524,10 +533,10 @@ function deliver(m) {
       else if (r.status === 429) state = 'busy';
       else if (r.status === 409) state = 'changed';
       else if (r.status === 400 || r.status === 403 || r.status === 404) state = 'refused';
-      else if (r.ok) { const { message } = await r.json(); m.id = message.id; state = message.state; }
+      else if (r.ok) { const { message } = await r.json(); m.id = message.id; m.decides = message.decides; state = message.state; }
     } catch { /* no connection: not delivered */ }
     // An answer that came while this was on its way has already closed it.
-    if (m.state === 'sending') m.state = state;
+    if (m.state !== 'answered' && !(state === 'failed' && m.state === 'sent')) m.state = state;
     m.going = false;
     // The server knows better: this page's question is over. What it has, the newer question or the other answer, comes at once.
     if (m.state === 'changed') { const q = chat.find(x => x.id === m.line); if (q) q.past = true; await refresh(); }
@@ -548,7 +557,7 @@ async function ask(soon) {
     else if (r.status === 200) take(await r.json());
   } catch { /* the next time */ }
   asking = false; plan(); Bot.mood();
-  if (el.comp.querySelector('.money-wait') && !busy() || chat.some(m => m.node && signOf(m) !== m.note)) drawComp();
+  if (el.comp.querySelector('.money-wait') && !busy() || chat.some(m => m.node && signOf(m) !== m.note) || (late() || null) !== lateShown) drawComp();
 }
 function take({ mark: now, messages }) {
   const first = !seenMark, another = !first && now.split('.')[0] !== seenMark.split('.')[0];
@@ -556,8 +565,8 @@ function take({ mark: now, messages }) {
   const fresh = [];
   for (const m of messages) {
     const have = chat.find(x => x.id === m.id || (m.nonce && x.nonce === m.nonce));
-    if (have) { have.id = m.id; if (m.state && (!have.going && have.state !== 'changed' || m.state === 'answered')) have.state = m.state; continue; }
-    fresh.push({ id: m.id, who: m.who, text: m.text, picks: m.picks, ...(m.who === 'money' ? { to: m.to } : { line: m.line, remote: true, state: m.state, nonce: m.nonce, about: null, since: Date.now() - m.ago }) });
+    if (have) { have.id = m.id; if (m.who !== 'money') have.decides = m.decides; if (m.state && (!have.going && have.state !== 'changed' || m.state === 'answered')) have.state = m.state; continue; }
+    fresh.push({ id: m.id, who: m.who, text: m.text, picks: m.picks, ...(m.who === 'money' ? { to: m.to } : { line: m.line, decides: m.decides, remote: true, state: m.state, nonce: m.nonce, about: null, since: Date.now() - m.ago }) });
   }
   // The server began anew and no longer knows what was asked: no answer to it can come.
   if (another) for (const m of chat) if (open(m) && !m.going && !messages.some(x => x.id === m.id)) m.state = 'gone';

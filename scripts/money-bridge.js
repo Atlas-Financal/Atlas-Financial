@@ -119,6 +119,15 @@ function readAnswer(body) {
 
 // ------------------------------------------------------------ the conversation, in memory
 const AGAIN = new Set(['failed', 'maybe']); // what may be sent once more, as the same message with the same id
+const ASK_AGAIN_MS = 60 * 1000;  // so may a delivered yes or no that has had no answer for this long
+// Money works on one message at a time and lets go of a yes when the next message comes in (seen live, 2026-12-29). So while a
+// yes or a no is unanswered, what is written after it, on any phone, waits here and goes out in its order when the answer has come,
+// when the yes surely failed, or after HOLD_MS.
+const HOLD_MS = 5 * 60 * 1000;
+const WAITS = new Set(['sending', 'sent', 'maybe']);
+const WORD = /^(?:y|yes|yep|yeah|yup|ok|okay|sure|do it|go ahead|please do|no|nope|nah)[\s.!]*$/i;
+const STOP = /^(?:no|nope|nah|stop|cancel|wait|dont|don['\u2019]t)\b/i; // a typed no after a yes is meant to overtake it
+const ASKS = /(?:^|\s)OK\?$/;
 function createConversation(clock) {
   const run = crypto.randomBytes(8).toString('hex'); // another run is another conversation: the page then stops waiting
   let list = [], version = 0;
@@ -130,7 +139,9 @@ function createConversation(clock) {
   const add = message => { list.push(message); version += 1; prune(); return message; };
   const id = () => 'msg-' + crypto.randomBytes(16).toString('hex');
   const shown = m => (m.who === 'money' ? { id: m.id, who: m.who, to: m.to, text: m.text, ago: clock() - m.at }
-    : { id: m.id, who: m.who, text: m.text, picks: m.picks.map(pick => pick.name), line: m.line, state: m.state, nonce: m.nonce, ago: clock() - m.at });
+    : { id: m.id, who: m.who, text: m.text, picks: m.picks.map(pick => pick.name), line: m.line, decides: m.decides, state: m.state, nonce: m.nonce, ago: clock() - m.sentAt });
+  const again = m => AGAIN.has(m.state) || (m.decides && m.state === 'sent' && clock() - m.sentAt >= ASK_AGAIN_MS);
+  const undecided = except => list.some(m => m !== except && m.decides && WAITS.has(m.state) && clock() - m.sentAt < HOLD_MS);
   const lineOf = id => list.find(m => m.id === id && m.who === 'money');
   return {
     // The one place that decides whether a tapped Yes or No still counts, for every phone: the line has to be here, it has to be
@@ -141,7 +152,7 @@ function createConversation(clock) {
       if (line === null) return false;
       prune();
       const sent = list.find(m => m.nonce === nonce);
-      if (sent && !AGAIN.has(sent.state)) return false; // the same tap once more: say() hands back what became of it
+      if (sent && !again(sent) && sent.state !== 'held') return false; // the same tap once more: say() hands back what became of it
       const asked = lineOf(line);
       return !asked || list.findLast(m => m.to === asked.to) !== asked || list.some(m => m !== sent && m.line === line && m.state !== 'failed');
     },
@@ -150,8 +161,15 @@ function createConversation(clock) {
       // The same message sent again (a phone that lost the reply): the one that is here, never a second one.
       const known = list.find(m => m.nonce === nonce);
       if (known) return { message: known, known: true };
-      return { message: add({ id: id(), who, text, picks, nonce, line, asked: line && { to: lineOf(line).to, text: lineOf(line).text }, state: 'sending', at: clock() }), known: false };
+      const last = list.findLast(m => m.who === 'money'), decides = line !== null || (WORD.test(text) && !!last && ASKS.test(last.text));
+      return { message: add({ id: id(), who, text, picks, nonce, line, decides, sentAt: clock(), asked: line && { to: lineOf(line).to, text: lineOf(line).text }, state: 'sending', at: clock() }), known: false };
     },
+    again,
+    // Has this new message to wait? Behind a yes or no without an answer, and behind everything that waits already.
+    behind: message => undecided(message) || list.some(m => m !== message && m.state === 'held'),
+    sending(message) { message.sentAt = clock(); this.settle(message, 'sending'); },
+    // The first message that waits, once nothing stands before it any more.
+    nextHeld() { prune(); return undecided() ? undefined : list.find(m => m.state === 'held'); },
     settle(message, state) {
       if (message.state === 'answered') return;
       message.state = state;
@@ -203,6 +221,27 @@ function create({ env, clock = Date.now } = {}) {
   const on = settings.status === 'on';
   if (settings.status === 'unusable') console.error('money chat is off: its settings are not usable');
   const conversation = on ? createConversation(clock) : null;
+  // One message to Money and what became of it. A worse outcome of a second try says nothing about the first one.
+  async function go(message) {
+    const before = message.state;
+    conversation.sending(message);
+    let state = await send(settings, message);
+    if (state !== 'sent') { try { console.log(JSON.stringify({ type: 'money-chat', outcome: 'not-delivered', surely: state === 'failed' })); } catch { /* diagnostics only */ } }
+    if (before === 'sent' || (before === 'maybe' && state === 'failed')) state = before;
+    conversation.settle(message, state);
+    if (message.decides) { if (state === 'failed') void release(); else setTimeout(release, HOLD_MS + 50).unref(); }
+  }
+  // What waited goes out one after the other, up to the next yes or no. A held yes whose question has changed meanwhile stays here.
+  let releasing = false;
+  async function release() {
+    if (releasing) return; // the one that runs looks again after each message
+    releasing = true;
+    try {
+      for (let next = conversation.nextHeld(); next; next = conversation.nextHeld()) {
+        if (conversation.outdated(next)) conversation.settle(next, 'changed'); else await go(next);
+      }
+    } finally { releasing = false; }
+  }
   const refuse = res => res.status(400).json({ status: 'refused' });
   const json = express.json({ limit: BODY_LIMIT, type: 'application/json', inflate: false, strict: true });
   // The body, or null for anything that is not a small JSON object sent as JSON.
@@ -222,6 +261,7 @@ function create({ env, clock = Date.now } = {}) {
       return withBody(req, res, body => {
         const answer = readAnswer(body);
         if (!answer || !conversation.answer(answer)) return refuse(res);
+        void release();
         return res.json({ status: 'ok' });
       });
     });
@@ -252,15 +292,8 @@ function create({ env, clock = Date.now } = {}) {
       if (conversation.outdated(input)) return res.status(409).json({ status: 'outdated' });
       if (!allowSend(actor(req)) || !allowAll('all')) return res.status(429).json({ status: 'refused' });
       const { message, known } = conversation.say(input);
-      if (!known || AGAIN.has(message.state)) {
-        const before = message.state;
-        conversation.settle(message, 'sending');
-        let state = await send(settings, message);
-        if (state !== 'sent') { try { console.log(JSON.stringify({ type: 'money-chat', outcome: 'not-delivered', surely: state === 'failed' })); } catch { /* diagnostics only */ } }
-        // A refusal of the second try says nothing about the first one.
-        if (state === 'failed' && before === 'maybe') state = 'maybe';
-        conversation.settle(message, state);
-      }
+      if (!known && (message.line !== null || !STOP.test(message.text)) && conversation.behind(message)) conversation.settle(message, 'held');
+      else if (!known || conversation.again(message)) await go(message);
       if (!res.destroyed) res.json({ message: conversation.shown(message) });
     }));
   }
@@ -272,4 +305,4 @@ function create({ env, clock = Date.now } = {}) {
 }
 
 module.exports = { create, readSettings, readMessage, readAnswer, NAMES, ANSWER_PATH, MESSAGES_PATH, SCRIPT_LINE, ON_MARK,
-  MAX_MESSAGES, MAX_AGE_MS, MAX_TEXT, MAX_ANSWER, MAX_ANSWERS_EACH, MAX_PICKS, SEND_TIMEOUT_MS };
+  MAX_MESSAGES, MAX_AGE_MS, MAX_TEXT, MAX_ANSWER, MAX_ANSWERS_EACH, MAX_PICKS, SEND_TIMEOUT_MS, ASK_AGAIN_MS, HOLD_MS };
