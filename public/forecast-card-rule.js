@@ -150,6 +150,7 @@
       chargedAt.get(at).push({ card, cents: cents(billAssignedAmount(row)), tx: charge?.id });
     }
     const billTx = new Set([...chargedAt.values()].flat().map(row => row.tx).filter(Boolean));
+    const isGoal = tx => !!tx && classifyCurrentPeriodTransaction(tx, plan, { ...opts, packet, currentPeriodActuals: packet })?.tagged === true;
     // The minimum's own category names the card when nothing else on the row does and nothing disagrees.
     const categoryCard = tx => (tx.pending === false && packet.cardMinimumOwnership === 'available' && !tx.cardMinimumUnknown && !tx.cardMinimumDisagreement
       && (fromSavings(tx) || tx.cardMinimumOwned === true) && isCard(tx.minimumCategoryDebt)
@@ -165,15 +166,17 @@
         if (row.amount > 0) charges.push({ card: String(row.account), cents: cents(row.amount) });
         else returns.push({ card: String(row.account), cents: -cents(row.amount) });
       }
-      for (const card of movement?.cards || []) for (const row of [...(card.posted || []), ...(card.pending || [])]) {
+      for (const card of movement?.cards || []) for (const row of [...(card.posted || []), ...(ended ? [] : card.pending || [])]) {
         // A pending purchase that looks like a posted one may be the same: it is spending, but no sure cover for the minimum.
         if (CardPeriodMovement.lookalikeRow(row) && row.amount > 0) unclear.set(card.id, (unclear.get(card.id) || 0) + cents(row.amount));
         if (counted.has(row.id) || billTx.has(row.id)) continue;
         if (CardPeriodMovement.unclearCredit(row)) unclear.set(card.id, (unclear.get(card.id) || 0) - cents(row.amount));
-        const tx = byId.get(row.id), goal = tx && classifyCurrentPeriodTransaction(tx, plan, { ...opts, packet, currentPeriodActuals: packet })?.tagged === true;
+        const tx = byId.get(row.id), goal = isGoal(tx);
         if (goal) (row.amount > 0 ? goals : returns).push({ card: card.id, cents: Math.abs(cents(row.amount)), goal: true });
-        else if (row.amount > 0 && !(ended && row.pending) && (row.kind === 'interest' ? !INTEREST_WHEN_PAID[kind(card.id)] : kind(card.id) !== 'heloc' && bought(row, tx))) uncounted.push({ card: card.id, cents: cents(row.amount) });
+        else if (row.amount > 0 && (row.kind === 'interest' ? !INTEREST_WHEN_PAID[kind(card.id)] : kind(card.id) !== 'heloc' && bought(row, tx))) uncounted.push({ card: card.id, cents: cents(row.amount) });
       }
+      // The page of a finished period lists nothing pending, but a present still on its way is a present there too.
+      if (ended) for (const tx of txs) if (tx.pending === true && tx.amount > 0 && tx.pendingPostedDuplicate !== true && isCard(accountOf(tx)) && tx.date >= cycle.start && tx.date <= cycle.end && isGoal(tx)) goals.push({ card: String(accountOf(tx)), cents: cents(tx.amount) });
       // Payments: who paid is the paying account's to say. One whose card only Forecast found (OD-044) stands in the card's own list of payments.
       const spare = (movement?.cards || []).flatMap(card => (card.payerActivity?.posted || []).map(row => ({ card: card.id, date: row.date, cents: cents(row.amount) })));
       const claim = (tx, id) => { const at = spare.findIndex(row => row.date === tx.date && row.cents === cents(tx.amount) && (!id || row.card === id)); return at < 0 ? null : spare.splice(at, 1)[0].card; };
