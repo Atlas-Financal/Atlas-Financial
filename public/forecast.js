@@ -35,11 +35,16 @@
       const scope = recommendationReads;
       return scope && scope.packet === packet ? scope.duplicateReads : null;
     },
-    // Bills can reuse its last payer reading only within this plain-data
+    // Bills can reuse its payer readings only within this plain-data
     // recommendation, for the same original plan and observation.
     recommendationPayerReads(plan, packet) {
       const scope = recommendationReads;
-      return scope && scope.plan === plan && scope.packet === packet ? scope.payerReads : null;
+      return scope && scope.packet === packet ? scope.plans.get(plan)?.payerReads || null : null;
+    },
+    get withPacketReads() { return withPacketReads; },
+    // With the owner's Savings policy recommend() works on its own copy of the plan. That copy keeps its own answers.
+    recommendationPlan(plan, own) {
+      if (recommendationReads?.plans.has(plan)) recommendationReads.plans.set(own, planReads());
     },
     get actualsCoverageState() { return actualsCoverageState; },
     get additionalCashRequiredPacket() { return additionalCashRequiredPacket; },
@@ -7721,18 +7726,18 @@
     // Reprints of one observation classify the very same row repeatedly.
     // The classifier reads the plan and these two packet options. Only index
     // the original caller rows; synthetic adjusted rows take the ordinary path.
-    const scope = recommendationReads;
-    if (!scope || !tx || plan !== scope.plan || opts?.currentPeriodActuals !== scope.packet
-        || (opts.packet && opts.packet !== scope.packet) || !scope.classifications.has(tx)) {
+    const scope = recommendationReads, classifications = scope?.plans.get(plan)?.classifications;
+    if (!classifications || !scope.rows.has(tx) || opts?.currentPeriodActuals !== scope.packet
+        || (opts.packet && opts.packet !== scope.packet)) {
       return withMerchantKeyMemo(classifyTransaction, tx, plan, opts);
     }
-    const known = scope.classifications.get(tx);
+    const known = classifications.get(tx);
     if (known) return { ...known };
     const cls = withMerchantKeyMemo(classifyTransaction, tx, plan, opts);
     // Keep independent return objects. A rare nested diagnostic can continue
     // to build its fresh children on each call.
     if (Object.values(cls).every(value => value == null || typeof value !== 'object')) {
-      scope.classifications.set(tx, { ...cls });
+      classifications.set(tx, { ...cls });
     }
     return cls;
   }
@@ -8250,7 +8255,10 @@
     if (!id) {
       return txs.some(child => child && child !== tx && child.parentId);
     }
-    return txs.some(child => child && child.parentId != null && String(child.parentId) === id);
+    const scope = recommendationReads;
+    if (packet !== scope?.packet) return txs.some(child => child && child.parentId != null && String(child.parentId) === id);
+    scope.parentIds ||= new Set(txs.filter(child => child && child.parentId != null).map(child => String(child.parentId)));
+    return scope.parentIds.has(id);
   }
 
   // G3a: the named household category a refund reverses, or null. The
@@ -11524,12 +11532,19 @@
     const packet = opts && Object.getOwnPropertyDescriptor(opts, 'currentPeriodActuals')?.value;
     if (!packet || typeof structuredClone !== 'function' || !plainRecommendationInputs(plan, asOf, opts)
         || !Array.isArray(packet.transactions)) return null;
-    const classifications = new WeakMap();
-    for (const tx of packet.transactions) {
-      if (tx && typeof tx === 'object') classifications.set(tx, null);
-    }
-    return { plan, packet, classifications, cardAnswers: [], payerReads: { last: null }, duplicateReads: { index: null } };
+    return { packet, rows: new Set(packet.transactions.filter(tx => tx && typeof tx === 'object')),
+      plans: new Map([[plan, planReads()]]), cardAnswers: [], duplicateReads: { index: null } };
   }
+  // One question over a packet that nothing changes meanwhile shares its row answers as a recommend does, only while it is asked.
+  // Asked inside a run it is that run's question, answered from that run's memory.
+  function withPacketReads(plan, packet, ask) {
+    if (recommendationReads) return ask();
+    try {
+      recommendationReads = openRecommendationReads(plan, null, { currentPeriodActuals: packet });
+      return ask();
+    } finally { recommendationReads = null; }
+  }
+  const planReads = () => ({ classifications: new Map(), payerReads: [] });
   // The exported recommend(): opens the scope above around one recommend()
   // call and drops it when the outermost call returns or throws.
   function recommendWithIncomeTxFacts(plan, asOf, opts) {
@@ -12590,7 +12605,7 @@
     // target absorbs it.
     const calendarWithoutRow = id => !!id && CALENDAR_PERIOD_BUDGET_IDS.indexOf(id) >= 0
       && !visibleCategories.has(id);
-    const result = [];
+    const result = [], creditShares = new Map();
     const { unposted: unpostedGroupRows, add: addSupportingRow } = budgetSupportingRowSink(packet, opts, result);
     for (const tx of packet.transactions) {
       if (!tx || !tx.date || tx.date < windowStart || (through && tx.date > through)
@@ -12606,7 +12621,7 @@
         const share = groupedRefundShare(tx, packet, plan, classifyOpts), shown = share ? -share.matched : amount, linked = linkedCategoryRefund(tx, cls, plan, classifyOpts), refundCat = share && share.matched <= 0 ? null : linked; if (linked && share && share.excess > 0) opts.recordBudgetGroupToConfirm?.(share.parent, visibleCategories.has(linked) ? { atlasRow: linked } : confirmationResult('no-row-category-refund'), tx, false); // unmatched part: existing To confirm
         // CORE1-r4 R23 (M1): an unlinked posted merchant credit of one named category joins it, up to its posted spend, as a
         // ledger-linked refund does. Any excess stays out (listed on its own by the waterfall).
-        const ownerCredit = !linked && !share ? ownerCategoryCreditShare(tx, packet, plan, opts, windowStart, through) : null;
+        const ownerCredit = !linked && !share ? ownerCategoryCreditShare(tx, packet, plan, opts, windowStart, through, creditShares) : null;
         if (ownerCredit && ownerCredit.matched > 0) {
           addSupportingRow(tx, visibleCategories.has(ownerCredit.category)
             ? Object.assign(spendResult(ownerCredit.category, 'category-refund'), { direction: 'refund' })
@@ -14009,7 +14024,7 @@
   // reads this once to qualify a noted debit as minimum-payment evidence; the
   // pairing itself stays card coverage's (one authority).
   function cardNotePaymentReceipts(transactions, opts) {
-    return reconcileCardPurchases(transactions, opts).notedCreditPairs || [];
+    return withPacketReads(opts?.plan, opts?.packet, () => reconcileCardPurchases(transactions, opts).notedCreditPairs || []);
   }
 
   // The private identity bridge never leaves Forecast. No merchant, amount,

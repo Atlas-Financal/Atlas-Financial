@@ -340,23 +340,23 @@
     if (!holder.helocPaid.has(cycle.start)) {
       // Each simulation owns a new coverage holder. The payer question
       // depends only on these inputs, never the simulated removal amount.
-      // Keep one completed reading for identical questions in this call.
+      // Keep each completed reading for identical questions in this call.
       const packet = opts.currentPeriodActuals;
       const reads = recommendationPayerReads(plan, packet);
       const { start, end } = cycle;
       const debts = opts.debts;
       const balance = opts.cardPeriodBalanceEvidence || null;
       const overlay = opts.cardLiveOverlay || null;
-      let answer = reads?.last;
-      if (!answer || answer.debts !== debts || answer.asOf !== asOf || answer.start !== start
-          || answer.end !== end || answer.balance !== balance || answer.overlay !== overlay) {
+      let answer = reads?.find(row => row.debts === debts && row.asOf === asOf && row.start === start
+        && row.end === end && row.balance === balance && row.overlay === overlay);
+      if (!answer) {
         let debits = [];
         const publication = cardPeriodMovements(plan, debts, asOf, { start, end }, {
           currentPeriodActuals: packet, cardPeriodBalanceEvidence: balance, liveOverlay: overlay,
         }, rows => { debits = rows; });
         const cards = Array.isArray(publication?.cards) ? publication.cards.filter(row => row) : [];
         answer = { debts, asOf, start, end, balance, overlay, cards, debits };
-        if (reads) reads.last = answer;
+        reads?.push(answer);
       }
       const { cards, debits } = answer;
       const card = cards.filter(row => row.id === 'heloc');

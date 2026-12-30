@@ -55,6 +55,21 @@
    "kind": "lines",
    "count": 10,
    "reason": "Faster refresh (#2772): wiring only. Forecast.js owns the scope of one recommend(), and hands the bills and ledger-reading modules the payer and duplicate reads kept in it."
+  },
+  {
+   "kind": "functions",
+   "count": 1,
+   "reason": "Refresh with less work (#2288): wiring only. Forecast.js owns the scope of one recommend(); its own plan copy and a question over a still packet get that scope too, and the parents of a packet are read once in it."
+  },
+  {
+   "kind": "arrows",
+   "count": 5,
+   "reason": "Refresh with less work (#2288): wiring only. Forecast.js owns the scope of one recommend(); its own plan copy and a question over a still packet get that scope too, and the parents of a packet are read once in it."
+  },
+  {
+   "kind": "lines",
+   "count": 15,
+   "reason": "Refresh with less work (#2288): wiring only. Forecast.js owns the scope of one recommend(); its own plan copy and a question over a still packet get that scope too, and the parents of a packet are read once in it."
   }
  ]
 }
