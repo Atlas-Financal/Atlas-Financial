@@ -170,7 +170,7 @@ c('grouped, 5 more back than bought', [diner(C, '19', 100, { group: 1 }), diner(
 c('goal gift at one shop, a credit of no known shop in the line', [air(C, '19', 90, trip), diner(C, '20', 100), diner(C, '22', -50, { payee: 'CR 8812' })], { running: 700, finished: 700, trip: 90 });
 c('dearer than bought: 120 back on 100, the line has 100 more elsewhere', [diner(C, '19', 100), diner(M, '19', 100, { payee: 'Invented Bistro' }), diner(C, '22', -120)], { finished: 700, running: 700 });
 c('a selling site pays out what was sold there', [hobby(W, '19', 100), hobby(W, '22', -80, { cat: null, bank: 'INVENTED HOBBIES PAYOUT' })], { running: 700, finished: 700 });
-asks([2, 6], { finished: 800 }, 'later return, the card minimum paid', [diner(D, '10', 100), row(B, '27', 25, 'TV123 TFR-TO C/C', 'Transfer', { notes: NOTE_D }), row(D, '27', -25, 'PAYMENT - THANK YOU', 'Transfer'),
+asks([2, 6], { running: 740, finished: 800 }, 'later return, the card minimum paid', [diner(D, '10', 100), row(B, '27', 25, 'TV123 TFR-TO C/C', 'Transfer', { notes: NOTE_D }), row(D, '27', -25, 'PAYMENT - THANK YOU', 'Transfer'),
   diner(C, '22', -100)], { before: 700, running: 715, finished: 875 }, { minimums: [[D, 28, 25]] });
 c('bought and returned on the last day', [diner(C, '31', 100), diner(C, '31', -100)], {});
 asks([2, 6], { later: 800 }, 'returned on payday', [diner(C, '31', 100), diner(M, J('01'), -100)], { running: 700, finished: 700, later: 900 });
