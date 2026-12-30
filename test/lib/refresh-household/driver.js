@@ -35,7 +35,10 @@ module.exports=function createDriver(root,{identity}){
     if(e==='manual_accounts')return send(200,{manual_accounts:state.manual||[]});
     if(e==='categories')return send(200,{categories:state.categories});
     if(e==='tags')return send(200,{tags:state.tags});
-    if(e==='recurring_items')return send(200,{recurring_items:state.recurring||[]});
+    // Only the list of planned bills: not answered, answered with something else, or announced as one page of several.
+    if(e==='recurring_items'&&mode==='nolist')return send(503,{});
+    if(e==='recurring_items'&&mode==='badlist')return send(200,{});
+    if(e==='recurring_items')return send(200,{recurring_items:state.recurring||[],...(mode==='halflist'?{has_more:true}:{})});
     if(e==='budgets/settings')return send(200,{budget_period_granularity:'month',budget_period_quantity:1,budget_period_anchor_date:'2026-01-01'});
     if(e==='summary')return send(200,{aligned:false,categories:[]});
     if(e==='transactions'){ if(mode==='empty')return send(200,{transactions:[],has_more:false});
@@ -96,7 +99,7 @@ module.exports=function createDriver(root,{identity}){
       const adm=data.__adm;delete data.__adm;const doCap=capture&&saving;const cap=doCap?await drainCapture():(capt.length=0,await Promise.all(savePending.splice(0)),[]);if(doCap){now+=700000;data=await history(data);now-=700000;}
       return {data,check,cap,adm,logs:logs.slice()};}
     // The timed save: its own reading in its own window, over what the server holds. Real rule, real reading, same archive.
-    async function timed(canonical,t,st,period){ now=RealDate.parse(t);state=st;mode='ok';process.env.ATLAS_LIVE_OVERLAY='live';process.env.ATLAS_LIVE_OVERLAY_NOW=t;
+    async function timed(canonical,t,st,period,m='ok'){ now=RealDate.parse(t);state=st;mode=m;process.env.ATLAS_LIVE_OVERLAY='live';process.env.ATLAS_LIVE_OVERLAY_NOW=t;
       const known=mem.closeKnown(ctrl.displayKey(canonical,env()),period.end);
       const said=await Auto.runOnce({canonical,env:{...env(),ATLAS_LIVE_OVERLAY_NOW:t},period,windowStart:t,known,readShared,now:()=>new Date(now+60000),
         openStore:async()=>({...await open(),onLoss:()=>()=>{},claimWindow:async()=>true})});
