@@ -114,6 +114,7 @@
   function cardRuleBooks(plan, asOf, debts, opts = {}) {
     const packet = currentPeriodActualsPacket(opts);
     if (!CardPeriodMovement || !packet || !Array.isArray(debts)) return null; // a harness without the Card module
+    if (packet.transactionCoverage === 'incomplete') return null; // rows are missing: nothing can be said about what the cards took
     const run = recommendationCardAnswers(), mine = run && walked.get(run) || [];
     const same = mine.find(one => one.packet === packet && one.plan === plan && one.asOf === asOf && one.debts === debts);
     if (same) return same.books;
