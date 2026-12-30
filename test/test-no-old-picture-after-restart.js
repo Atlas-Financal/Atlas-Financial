@@ -78,6 +78,7 @@ async function opened(server) {
 // One server's complete reading of `input`, kept; then that server is gone.
 async function keptFrom(input, store) {
   const server = await started(input, store);
+  store.writes = 0;
   try { await (await server.ask('/data.json')).arrayBuffer(); await until(() => store.writes > 0); } finally { await server.close(); }
 }
 // The bank has said whose household it is, and nothing else yet: from here on the server may show a kept picture.
@@ -116,12 +117,14 @@ const CASES = {
   },
   async 'the bank is late over January 1: the picture of December 31 stays, with its time, until the first good reading'(store) {
     await keptFrom(EVE, store);
+    const eve = store.record;
     for (const [day, shown] of [['2027-01-01', true], ['2027-01-04', true], ['2027-01-05', false]]) {
+      store.record = eve; // the good reading at the end of a round may have been kept in its place
       const server = await restarted(reading(day, WINTER), store), it = await opened(server);
       try {
         await (shown ? until(it.surplus) : it.looked());
         assert.deepEqual([...new Set(it.seen)].filter(Boolean), shown ? ['+$1,060'] : [], day);
-        assert.equal(it.says(), shown ? DATED : COLD, day);
+        await until(() => it.says() === (shown ? DATED : COLD));
         if (shown) assert.equal(it.app.data.liveOverlay.retainedRefresh.observedAt, EVE.payload.fetchedAt, day);
         server.bank.release();
         await until(() => it.surplus() === '+$1,100');
@@ -145,7 +148,7 @@ const CASES = {
     try {
       await until(it.surplus);
       assert.equal(it.surplus(), EARLIER);
-      assert.equal(it.says(), DATED);
+      await until(() => it.says() === DATED);
       server.bank.release();
       await until(() => it.surplus() === RIGHT);
     } finally { await server.close(); }
