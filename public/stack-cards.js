@@ -2,7 +2,7 @@
  *
  * Presentation only. Every printed amount is a value Forecast published,
  * printed as given (lesson L-001): no sums, differences or percentages of
- * money here. A figure that is not published (null, missing, not a finite
+ * money here (what a tap on a head's amounts shows is the shell's: StackBlocks.headAmounts). A figure that is not published (null, missing, not a finite
  * number) prints nothing, never $0. A bar width may use a ratio computed only
  * for drawing; it is never printed.
  *
@@ -113,11 +113,13 @@
     return (Array.isArray(view.bills) ? view.bills : []).filter(function (r) { return r && r.stackBillPart === 'other'; });
   }
 
-  function strip(kind, title, sub, figure, figureOf, width, body, sep, tail, est, dash, srSub, noBar, marker) {
+  function strip(kind, title, sub, figure, figureOf, width, body, sep, tail, est, dash, srSub, noBar, marker, tap) {
     var f = figure == null && figureOf == null
       ? (dash ? '<span class="sc-f">' + DASH + '</span>' : '')
       : '<span class="sc-f' + estCls(est) + '">' + (figure == null ? DASH : esc(figure))
         + (figureOf == null ? '' : (kind === 'billsacct' ? '<i data-stack-current-label>' : '<i>') + (sep || ' / ') + esc(figureOf) + (tail || '') + '</i>') + '</span>';
+    // Two amounts, or the dash that stands for them, switch to what is left on a tap; one amount alone has nothing to switch to.
+    if (tap && f && (figure == null || figureOf != null) && root.StackBlocks.headAmounts) f = root.StackBlocks.headAmounts(kind, f, Object.assign({ name: title }, tap));
     // The bar sits in the head (always visible, closed or open), full width under the title and figure; an unpublished
     // figure draws an empty track, never a guessed fill.
     var bar = noBar ? '' : '<span class="sc-bar' + (figure == null ? '' : estCls(est)) + '" aria-hidden="true"><i style="width:' + width + '%"></i></span>';
@@ -251,7 +253,7 @@
       var subtitle = state === 'complete-at-capture' ? 'At close' : '';
       return strip('bills', 'Bills', subtitle, recordedPaid, recordedTotal, 0,
         '<ul class="sc-list" data-bills-at-close>' + (saved || (archived?.listed ? '' : '<li class="sc-row">Details unavailable</li>')) + '</ul>',
-        null, null, isEst(archived?.trust), true, null, true);
+        null, null, isEst(archived?.trust), true, null, true, null, { part: archived?.paid, whole: archived?.total, did: 'paid' });
     }
     var rows = split.minimumGapDisplay ? split.minimumGapDisplay.rows : stackBillRows(view);
     // Dale (2026-11-20): "bills needs the paid/owed". The head is Forecast's paid (stackSummary.bills.paid, the
@@ -270,7 +272,7 @@
     // pre-review 7074755817; every figure stays tagged).
     var countedPending = rows.some(function (r) { return r.stackBillPaid === true && billPaymentMark(r) === 'pending'; });
     return strip('bills', 'Bills', /* CORE1-r4 R30 (M1): no "Includes pending" */ '', paid, total, paid == null ? 0 : fill(split.paid, split.other), rows.length || annual ? body : '', ' / ', null,
-      isEst(split.paidTrust, display ? display.trust : split.trust), true);
+      isEst(split.paidTrust, display ? display.trust : split.trust), true, null, false, null, { part: paidFigure, whole: totalFigure, did: 'paid' });
   }
 
   function budgetCard(view) {
@@ -351,19 +353,21 @@
           + (targetText == null ? '' : '<i' + estAttr(est.planned) + '> / ' + esc(targetText) + '</i>') + '</span>') + (tgt ? RCV : '') + '</li>';
     }).join('') + '</ul>';
     var head = money(spent);
+    // Forecast's own difference (budgetProgress.household.delta) leaves out the unsorted debits this head counts, so it is not the head's.
+    function tap(part, whole, partial) { return { part: part, whole: whole, partial: partial, did: 'spent', over: true }; }
     var subtotal = get(hh, ['actual', 'subtotal', 'amount']);
     if (!isNum(subtotal)) subtotal = get(hh, ['knownSubtotal', 'amount']);
     if (isNum(subtotal) && isNum(unsorted)) subtotal = Math.round((subtotal + unsorted) * 100) / 100; // CORE1-r4 R14 (B2b)
     if (!isNum(spent) && isNum(subtotal) && view.role === 'active' && !view.capturedClose)
-      return strip('budget', 'Budget', 'Subtotal', pairMoney(subtotal, planned), pairMoney(planned, subtotal), 0, body, ' / ', null, true, true, 'known spending / budget', true);
+      return strip('budget', 'Budget', 'Subtotal', pairMoney(subtotal, planned), pairMoney(planned, subtotal), 0, body, ' / ', null, true, true, 'known spending / budget', true, null, tap(subtotal, planned, true));
     // SEAM1-r2 D5 (Manual p.8): a category with no target from any source leaves the plan total unresolved, so the
     // head is a labelled Subtotal with a dash for the plan; the category rows keep their own figures.
     if (view.role === 'active' && !view.capturedClose && !isNum(planned) && cats.some(function (c) { return c.targetMissing === true; }))
-      return strip('budget', 'Budget', 'Subtotal', head, DASH, 0, body, ' / ', null, hhEst, true, 'spent / budget subtotal', true);
+      return strip('budget', 'Budget', 'Subtotal', head, DASH, 0, body, ' / ', null, hhEst, true, 'spent / budget subtotal', true, null, tap(spent, null));
     var planText = pairMoney(planned, spent);
     // No visible descriptor under the name (Dale, 2026-11-20); the words stay for a screen reader only.
-    if (adjusted) return strip('budget', 'Budget', 'Spent / set aside', pairMoney(spent, reserveFigure), reserve == null ? reserve : pairMoney(reserveFigure, spent), fill(spent, reserveFigure), body, ' / ', null, hhEst, true);
-    return strip('budget', 'Budget', '', pairMoney(spent, planned), planText, fill(spent, planned), cats.length ? body : '', ' / ', null, hhEst, true, 'spent / budget');
+    if (adjusted) return strip('budget', 'Budget', 'Spent / set aside', pairMoney(spent, reserveFigure), reserve == null ? reserve : pairMoney(reserveFigure, spent), fill(spent, reserveFigure), body, ' / ', null, hhEst, true, null, false, null, tap(spent, reserve == null ? null : reserveFigure));
+    return strip('budget', 'Budget', '', pairMoney(spent, planned), planText, fill(spent, planned), cats.length ? body : '', ' / ', null, hhEst, true, 'spent / budget', false, null, tap(spent, planned));
   }
 
   // Savings (owner rule, Dale 2026-11-20): the savings balance poured into the goals, nearest due first. Forecast
@@ -538,14 +542,17 @@
     // CORE1-r4 R10b (S3, owner decision): the big number is the actual dated Savings balance (the Balance figure below), over the
     // goals still to be covered: Forecast's published totals.needed (each goal of the roster less what its spending has met; a dash
     // when withheld). The bar is that ratio, capped at 100% (full when nothing is left to cover). Rows, badges, Over goal, Spent and Still to fund are unchanged.
+    // What is still to go is Forecast's own totals.stillToFund (the goals' cost less what each has, as the rows below print it): part of
+    // the balance can belong to purchases already made, and then the two amounts alone would say too little.
     if (headGrossKnown) return strip('savings', 'Savings', balanceLabel, pairMoney(t.balance, t.needed), needed != null ? pairMoney(t.needed, t.balance) : DASH,
       isNum(t.balance) && isNum(t.needed) ? (t.needed > 0 ? fill(t.balance, t.needed) : 100) : 0, detailLine + body, ' / ', null,
-      isEst(t.trust), true);
+      isEst(t.trust), true, null, false, null, { part: t.balance, whole: t.needed, still: t.stillToFund, did: 'saved', word: 'to go' });
     if (headGrossKnown) return strip('savings', 'Savings', balanceLabel, fundedGross, goalTotal,
       fundedGross != null && goalTotal != null ? fill(t.fundedGross, t.goal) : 0, detailLine + body, ' / ', null, headEst, true);
     if (!known && isNum(t.balance)) return strip('savings', 'Savings', balanceLabel || 'Balance', money(t.balance), null, 0, detailLine + body, null, null, headEst, true);
     return strip('savings', 'Savings', balanceLabel, known ? saved : null, known ? needed : null,
-      known ? fill(t.saved, t.needed) : 0, detailLine + body, ' / ', null, headEst, true);
+      known ? fill(t.saved, t.needed) : 0, detailLine + body, ' / ', null, headEst, true, null, false, null,
+      { part: known ? t.saved : null, whole: known ? t.needed : null, still: t.stillToFund, did: 'saved', word: 'to go' });
   }
 
   // Bills account (Dale's decision recorded on #821; lead brief #1620 7181064255): the Bills bank account, read from

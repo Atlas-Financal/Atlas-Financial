@@ -14,8 +14,9 @@
  *     ctx = { data, plan, recommendation, selectedPeriodKey, Forecast };
  *   - the title, the quiet "Last updated" line, and the timeline chips.
  *
- * L-001: this file prints what Forecast publishes and does no arithmetic on money. A chip prints its period's
- * published stackSummary.surplus amount, or nothing when Forecast has not published one (F8: never $0).
+ * L-001: this file prints what Forecast publishes and does no arithmetic on money, with one exception: what is left of a
+ * card's two amounts (StackBlocks.leftOf). A chip prints its period's published stackSummary.surplus amount, or nothing
+ * when Forecast has not published one (F8: never $0).
  */
 // Fail-safe, start-up: a throw anywhere in the shell's set-up is caught here, so the page shows its retry state (never
 // blank) and no uncaught error escapes.
@@ -69,6 +70,8 @@ try {
   const CENTS = new Intl.NumberFormat('en-CA', { style: 'currency', currency: 'CAD', currencyDisplay: 'narrowSymbol',
     minimumFractionDigits: 2, maximumFractionDigits: 2, roundingMode: 'halfExpand', signDisplay: 'never' });
   const ZERO = WHOLE.format(0), ZERO_CENTS = CENTS.format(0);
+  const esc = value => String(value == null ? '' : value).replace(/[&<>"']/g,
+    c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const StackBlocks = {
     register(name, renderFn) {
       if (typeof name !== 'string' || typeof renderFn !== 'function') return;
@@ -138,6 +141,34 @@ try {
       const alike = typeof beside === 'number' && this.money(value) === this.money(beside);
       return this.money(value, { cents: alike && this.money(value, { cents: true }) !== this.money(beside, { cents: true }) });
     },
+    // What is left of a card head's two amounts (owner, Dale, 2026-12-30), the ONE difference of money the page takes: from the
+    // unrounded amounts, in cents, and null where either is not published. `still` is Forecast's own figure for what is left,
+    // where it has one; it goes first. More than the whole is nothing left, or with `over` the amount above it.
+    leftOf({ part, whole, still, word = 'left', over = false }) {
+      const known = value => typeof value === 'number' && Number.isFinite(value);
+      if (!known(part) || !known(whole)) return null;
+      const cents = Math.round((known(still) ? still : whole) * 100) - (known(still) ? 0 : Math.round(part * 100));
+      return over && cents < 0 ? { amount: -cents / 100, word: 'over' } : { amount: Math.max(0, cents) / 100, word };
+    },
+    // A card head's amounts with the button that lies over them: a tap switches them to what is left and back (turnAmounts).
+    // `html` is the figure's own element, unchanged until the first tap. While what is left shows, the two amounts keep their
+    // place unseen, so nothing in the head moves. `did` is the first amount's word for a screen reader; a `partial` first
+    // amount leaves what is left unknown: a dash.
+    headAmounts(card, html, tap) {
+      const said = (value, beside) => StackBlocks.pairMoney(value, beside) || 'not available';
+      const open = html.indexOf('>'), pair = html.slice(open + 1, html.lastIndexOf('</'));
+      const left = tap.partial ? null : StackBlocks.leftOf(tap);
+      const printed = left ? StackBlocks.pairMoney(left.amount, 0) : '\u2014';
+      const face = {
+        pair, left: `<span>${printed}${left ? `<i> ${esc(left.word)}</i>` : ''}</span><span class="stack-unseen" aria-hidden="true">${pair}</span>`,
+        pairName: `${tap.name}: ${said(tap.part, tap.whole)} of ${said(tap.whole, tap.part)} ${tap.did}. Show what is left`,
+        leftName: `${tap.name}: ${left ? printed + ' ' + left.word : 'not available'}. Show ${tap.did} and total`,
+      };
+      faces.set(card, face);
+      const on = turned.has(card);
+      return '<span class="stack-amounts">' + (on ? html.slice(0, open) + ' data-stack-turned>' + face.left + '</span>' : html)
+        + `<button type="button" class="stack-turn" data-stack-turn="${esc(card)}" aria-label="${esc(on ? face.leftName : face.pairName)}"></button></span>`;
+    },
     // A credit line's name (owner decision, Dale, 2026-11-20; Grok Bot, rule 17: the ledger is the one home for
     // names): the name its Lunch Money account shows (debt.ledgerName, which the live overlay attaches by provider
     // account id, never by name), else the block's own label. A label only: nothing is matched or derived from it.
@@ -167,6 +198,18 @@ try {
       };
     },
   };
+  // The cards that show what is left, and both faces of each as last drawn. In this page's memory only: a refresh and another
+  // pay period keep the choice, a reload forgets it, and it is neither stored nor sent.
+  const turned = new Set(), faces = new Map();
+  function turnAmounts(button) {
+    const card = button.getAttribute('data-stack-turn'), face = faces.get(card), figure = button.previousElementSibling;
+    if (!face || !figure) return;
+    const on = !turned.has(card);
+    if (on) turned.add(card); else turned.delete(card);
+    figure.toggleAttribute('data-stack-turned', on);
+    figure.innerHTML = on ? face.left : face.pair;
+    button.setAttribute('aria-label', on ? face.leftName : face.pairName);
+  }
   // The selected period's range (the header and the sheets' kicker read the same label).
   const rangeDate = new Intl.DateTimeFormat('en-CA', { month: 'short', day: 'numeric', timeZone: 'UTC' });
   function rangeLabel(view) {
@@ -224,8 +267,6 @@ try {
   // Start-up fail-safe: the class and the stylesheets are applied only after every formatter and helper below is
   // set up (applyChrome, just before the App hook), so a throw during set-up shows the retry state.
 
-  const esc = value => String(value == null ? '' : value).replace(/[&<>"']/g,
-    c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const shortDate = new Intl.DateTimeFormat('en-CA', { month: 'short', day: 'numeric', timeZone: 'UTC' });
   const dayLabel = iso => (typeof iso === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(iso)
     ? shortDate.format(new Date(iso + 'T12:00:00Z')) : '');
@@ -522,6 +563,9 @@ try {
         if (manual && !manual.disabled) manual.click();
         return;
       }
+      // The amounts in a card's head. The head around them must not take the same tap as its own.
+      const turn = event.target.closest('[data-stack-turn]');
+      if (turn) { event.preventDefault(); turnAmounts(turn); return; }
       const chip = event.target.closest('[data-stack-period]');
       const now = event.target.closest('[data-stack-now]');
       const key = chip ? chip.getAttribute('data-stack-period') : now ? currentKey() : null;
@@ -641,6 +685,7 @@ try {
     return line && { x: line.left - own.left, y: line.top - own.top, size: line.height };
   }
   function slideCard(event) {
+    if (event.target.closest('[data-stack-turn]')) return;
     const card = event.target.closest('.sc-card > summary, .stack-credit-head')?.parentElement;
     if (!card || !mayMove(card)) return;
     const running = slides.get(card), rows = [...card.children].filter(node => node.matches('.stack-credit-exp, .sc-card > :not(summary)'));

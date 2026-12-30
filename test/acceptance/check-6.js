@@ -15,7 +15,7 @@ const assert = require('node:assert/strict');
 async function openStackCard(p, kind) {
   const card = p.page.locator('#stack-root [data-stack-card="' + kind + '"]');
   assert.ok(await card.isVisible(), 'the selected period shows its ' + kind + ' card');
-  if (!await card.evaluate(node => node.open)) await card.locator('summary').click();
+  if (!await card.evaluate(node => node.open)) await card.locator('summary .sc-go').click();
   return card;
 }
 

@@ -355,15 +355,25 @@
     const paidClass = 'stack-credit-x' + (covered && !useCombined ? ' is-good' : '');
     // The bar shows the ratio its heading prints (OD-052): the sum of the rows where the heading is that sum.
     const [barPaid, barTotal] = t.rowTotals ? [t.rowTotals.paid, t.rowTotals.total] : [applied, target];
+    // The amounts switch to what is left on a tap (StackBlocks.headAmounts). A subtotal, or one side alone, leaves that unknown: a dash.
+    // Forecast's creditBreakdown.stillToPayBack counts earlier purchases too, so it is not what is left of these two amounts.
+    const tap = (part, whole, partial) => figure => (window.StackBlocks.headAmounts
+      ? window.StackBlocks.headAmounts('credit', figure, { name: 'Credit', part, whole, partial, did: 'paid back' }) : figure);
+    const subtotal = !t.rowTotals && headPaid == null && headSpent == null && subNote && !quietOnly;
+    const amounts = t.rowTotals ? tap(t.rowTotals.paid, t.rowTotals.total)
+      : headPaid != null || headSpent != null ? tap(headPaid, headSpent, !!combinedNote)
+      : subtotal ? tap(subPaid, subTarget, true) : tap(null, observed ? observed.charged : pair ? pair.spent.amount : null);
+    // The button that opens the card lies over the whole head, under the one on the amounts: a button cannot hold another.
     return `<section class="stack-credit${open ? ' is-open' : ''}" data-stack-credit>`
-      + `<button class="stack-credit-head" type="button" data-stack-credit-toggle aria-expanded="${open}">`
+      + `<div class="stack-credit-head"><button class="stack-credit-toggle" type="button" data-stack-credit-toggle aria-expanded="${open}"`
+      + ' aria-label="Credit paid back / spent this pay period"></button>'
       + '<span class="stack-credit-hd"><span class="stack-credit-title">Credit</span>'
       + '<span class="stack-credit-sr">paid back / spent this pay period</span>'
-      + (t.rowTotals ? rowTotalsHtml(t.rowTotals) : headPaid != null || headSpent != null
+      + amounts(t.rowTotals ? rowTotalsHtml(t.rowTotals) : headPaid != null || headSpent != null
         ? `<span class="stack-credit-figure stack-n" data-stack-credit-total>${headPaid != null ? `<span class="${paidClass}">${esc(pairMoney(headPaid, headSpent))}</span>` : dash}`
           + (headSpent != null ? `<i> / ${esc(pairMoney(headSpent, headPaid))}</i>` : `<i> / ${dash}</i>`) + combinedNote + unassignedNote + '</span>'
-        : subNote && !quietOnly
-          ? `<span class="stack-credit-figure stack-n" data-stack-credit-total data-stack-credit-partial><span class="stack-credit-x">${esc(pairMoney(subPaid, subTarget))}</span><i> / ${esc(pairMoney(subTarget, subPaid))}</i> <small>Subtotal</small></span>` + unassignedNote
+        : subtotal
+          ? `<span class="stack-credit-figure stack-n" data-stack-credit-total data-stack-credit-partial><span class="stack-credit-x">${esc(pairMoney(subPaid, subTarget))}</span><i> / ${esc(pairMoney(subTarget, subPaid))}</i> <small>Subtotal</small></span>`
           : observed ? '<span class="stack-credit-figure stack-n" data-stack-credit-total data-stack-credit-observed>'
             + dash + '<i> / ' + esc(pairMoney(observed.charged))
             + '</i><small>charges · subtotal</small>' + unassignedNote + '</span>'
@@ -371,7 +381,7 @@
             + dash + '<i> / ' + esc(pairMoney(pair.spent.amount))
             + '</i><small>' + esc(pair.label) + ' · subtotal</small>' + unassignedNote + '</span>'
           : '<span class="stack-credit-figure stack-n" data-stack-credit-total data-unpublished>— / —</span>')
-      + '</span><span class="stack-credit-go">' + CHEV + '</span></button>'
+      + (subtotal ? unassignedNote : '') + '</span><span class="stack-credit-go">' + CHEV + '</span></div>'
       // A bar with no ratio to draw (a side withheld, or nothing to pay back) is an empty track, never a guessed fill.
       + (bar(barPaid, barTotal, 'stack-credit-bar')
         || '<span class="stack-credit-bar" aria-hidden="true"><i style="width:0%"></i></span>')

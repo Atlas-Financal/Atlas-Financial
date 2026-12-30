@@ -55,7 +55,7 @@ async function run() {
   world.dataPatch = data => { data.liveOverlay.savingsItemOpenings = openings; };
   await H.withBudget(world, async ({ page }) => {
     const card = page.locator('#stack-root [data-stack-card="savings"]');
-    await card.locator(':scope > summary').click();
+    await card.locator(':scope > summary .sc-go').click();
     const row = id => card.locator('[data-stack-sheet="savings:commitment:' + id + '"]');
     const paid = row('settled'), funded = row('funded');
     const completed = card.locator('summary').filter({ hasText: /^COMPLETED$/ });

@@ -81,6 +81,7 @@ const slots = page => page.$$eval('#stack-root [data-stack-pile] > [data-stack-s
 // Every printed figure on the page, in document order, sorted: the same set whatever the order.
 const figures = page => page.evaluate(() => [...document.querySelectorAll('#stack-root .n, #stack-root .sc-f, #stack-root .sc-a, #stack-root .stack-credit-fig, #stack-root [class*="stack-credit"] .stack-n')]
   .map(e => e.textContent.trim()).filter(Boolean).sort());
+const beside = { position: { x: 10, y: 20 } }; // the amounts in a head take a tap of their own
 const headOf = (page, id) => page.locator(`[data-stack-slot="${id}"] > details > summary, [data-stack-slot="${id}"] [data-stack-credit-toggle]`).first();
 
 // A touch press held for ms, then moved to the target's centre in steps, then released (CDP touch events, as a finger).
@@ -156,14 +157,14 @@ async function holdAndDrag(page, from, toY, { holdMs = 650 } = {}) {
       const id = order1[0];
       const head = headOf(page, id);
       await head.scrollIntoViewIfNeeded();
-      await head.tap();
+      await head.tap(beside);
       await page.waitForTimeout(150);
       const opened = id === 'credit'
         ? await page.$('[data-stack-credit-toggle][aria-expanded="true"]')
         : await page.$(`[data-stack-slot="${id}"] > details[open]`);
       ok(!!opened, `a tap opens the ${id} card`);
       ok(JSON.stringify(await slots(page)) === JSON.stringify(order1), 'the tap moved nothing');
-      await head.tap();
+      await head.tap(beside);
       await page.waitForTimeout(100);
       await page.evaluate(() => window.scrollTo(0, 0));
       const before = await page.evaluate(() => window.scrollY);
@@ -210,7 +211,7 @@ async function holdAndDrag(page, from, toY, { holdMs = 650 } = {}) {
       await page.waitForSelector('#stack-root [data-stack-slot]');
       const s = await slots(page);
       ok(JSON.stringify(s) === JSON.stringify(customOrder), 'the saved order is applied to every card', JSON.stringify(s));
-      const hidden = await page.evaluate(() => [...document.querySelectorAll('#stack-root [data-stack-slot] > details > summary, #stack-root [data-stack-credit-toggle]')]
+      const hidden = await page.evaluate(() => [...document.querySelectorAll('#stack-root [data-stack-slot] > details > summary, #stack-root .stack-credit-head')]
         .map(el => {
           el.scrollIntoView({ block: 'center' });
           const r = el.getBoundingClientRect(), cx = (r.left + r.right) / 2, cy = (r.top + r.bottom) / 2;
@@ -233,7 +234,7 @@ async function holdAndDrag(page, from, toY, { holdMs = 650 } = {}) {
       // Open the Budget card, so the pile below the first card is taller than the screen.
       const budget = headOf(page, 'budget');
       await budget.scrollIntoViewIfNeeded();
-      await budget.tap();
+      await budget.tap(beside);
       await page.waitForTimeout(150);
       const first = headOf(page, start[0]);
       await first.evaluate(el => el.scrollIntoView({ block: 'start' }));
