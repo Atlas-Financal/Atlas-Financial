@@ -11066,12 +11066,20 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
     return !!cycle && cycle.end < asOf && bill.date >= cycle.start && bill.date <= cycle.end && bill.pendingOnlyOccurrence !== true
       && (plan.bills || []).some(row => row?.id === bill.id);
   };
+  // A pending debit that no bill counts yet, but whose own Lunch Money item or item note belongs to a planned bill's rule: that bill's, whenever
+  // it is due. The ledger's tie only, never a name or an amount.
+  const planned = new Set(['bills', 'obligations'].flatMap(key => (Array.isArray(opts.plan?.[key]) ? opts.plan[key] : []).map(row => row?.id)));
+  const planRules = (Array.isArray(opts.identityRules) ? opts.identityRules : []).filter(rule => rule?.direction === 'debit' && planned.has(rule.eventId));
+  const pendingBillLinks = new Set(collapsed.filter(tx => tx?.pending === true && tx.amount > 0 && planRules.some(rule =>
+    (tx.recurringId != null && ruleLunchMoneyRecurringIds(rule).includes(String(tx.recurringId).trim()))
+    || noteItemNames(tx.notes).some(name => ruleLunchMoneyItemNames(rule).includes(name)))).map(tx => existingLocalId(tx.providerTransactionId)));
   for (const tx of txs) {
     if (tx && linkedLocalIds.has(tx.id)) tx.representedBill = true;
     else if (tx) tx.representedBill = false;
     if (tx && !tx.billReturnMate && tx.representedBill !== true && nearDueBills.has(tx.id) && !heldNoLonger(tx, nearDueBills.get(tx.id))) {
       tx.nearDueBillCandidate = { ...nearDueBills.get(tx.id) };
     }
+    if (tx && tx.pending === true && tx.representedBill !== true && pendingBillLinks.has(tx.id)) tx.pendingBillLink = true;
     if (tx && tx.pending === true && pendingBillCopies.has(tx.id)) {
       tx.pendingPostedDuplicate = true;
       tx.pendingBillCopy = true;
