@@ -1090,7 +1090,7 @@ const App = (() => {
       } catch { nothing(); /* No connection: the page stays marked, and asks when somebody comes back again. */ }
       finally { clearTimeout(timer); comingBack = false; if (!follow) awaitPeriods(); }
     }
-    function followRefresh(previous, failed = showRefreshNotice) {
+    function followRefresh(previous, failed = showRefreshNotice, completed = null) {
       cancelFollow();
       const controller = new AbortController();
       const active = { controller, timer: null };
@@ -1253,6 +1253,7 @@ const App = (() => {
                 try { console.debug('atlas-refresh-install', installed ? 'installed' : 'not-installed'); }
                 catch (_) { /* Diagnostics only. */ }
               }
+              if (installed && !displayOnly) completed?.();
               finish(installed ? undefined : statusUnavailable); // not installed: the arrow must not go on turning
               return;
             }
@@ -1276,8 +1277,9 @@ const App = (() => {
       }
       later();
     }
-    refresh.addEventListener('click', () => load(true));
-    function load(forceRefresh = false) {
+    refresh.moneyRefreshBusy = () => loading || !!follow || comingBack;
+    refresh.addEventListener('click', () => load(true, refresh.moneyRefreshFinished));
+    function load(forceRefresh = false, completed = null) {
       if (publicationFailed) { location.reload(); return; }
       if (loading) return;
       cancelFollow();
@@ -1286,7 +1288,7 @@ const App = (() => {
       isolateShell();
       refresh.disabled = true;
       const controller = new AbortController();
-      let publicationStarted = false, backgroundRefresh = false, ordinary = false;
+      let publicationStarted = false, backgroundRefresh = false, ordinary = false, legacyCompleted = false;
       const attempt = { signal: controller.signal,
         current: () => activeLoad === attempt && !cancelled && DATA === null && !publicationStarted };
       activeLoad = attempt;
@@ -1341,6 +1343,8 @@ const App = (() => {
           if (!r.ok) throw new Error('data unavailable');
           backgroundRefresh = r.headers?.get('X-Atlas-Refresh-State') === 'running'
             || forceRefresh && r.status === 202;
+          legacyCompleted = !backgroundRefresh && r.headers?.get('X-Atlas-Observation-Qualified') !== 'false'
+            && r.headers?.get('X-Atlas-Refresh-State') !== 'display-only';
           const json = await r.json();
           timing?.fetchEnd();
           return json;
@@ -1394,7 +1398,7 @@ const App = (() => {
           return;
         }
         // Legacy completed responses still rebuild the once-wired views.
-        if (forceRefresh && !backgroundRefresh) { location.reload(); return; }
+        if (forceRefresh && !backgroundRefresh) { if (legacyCompleted) completed?.(); location.reload(); return; }
         await SettlementSave.publishInitial(attempt, d, () => {
           publicationStarted = initializing = true;
           DATA = d; PERIODS = p || null; HISTORY = h || null;
@@ -1466,7 +1470,7 @@ const App = (() => {
         loading = false;
         refresh.disabled = publicationFailed;
         clearTimeout(timer);
-        if (follows && !publicationFailed && DATA === follows) followRefresh(follows);
+        if (follows && !publicationFailed && DATA === follows) followRefresh(follows, undefined, completed);
         else awaitPeriods();
       });
     }
