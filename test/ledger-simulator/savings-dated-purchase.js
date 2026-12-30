@@ -106,8 +106,8 @@ async function acquire(w, livePending, pendingHasMore = false, acquiredAt) {
     '/v2/categories': { categories: input.categories },
     '/v2/tags': { tags: input.tags },
     '/v2/recurring_items': { recurring_items: [] },
-    '/v2/budgets/settings': {},
-    '/v2/summary': {},
+    '/v2/budgets/settings': require('../lib/ledger-without-budgets').settings,
+    '/v2/summary': require('../lib/ledger-without-budgets').summary,
   };
   let datedResponseSent = false;
   let ordered = false;

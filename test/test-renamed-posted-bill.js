@@ -1,6 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const { budgetsAnswer } = require('./lib/ledger-without-budgets');
 const fs = require('node:fs');
 const http = require('node:http');
 const path = require('node:path');
@@ -267,7 +268,7 @@ async function refreshCases() {
       '/v2/tags': { tags: [] },
       '/v2/recurring_items': { recurring_items: [] },
       '/v2/transactions': { transactions: rows.filter(tx => !pending || tx.is_pending), has_more: false },
-    }[url.pathname];
+    }[url.pathname] || budgetsAnswer(url.pathname);
     res.writeHead(body ? 200 : 404, { 'content-type': 'application/json' });
     res.end(JSON.stringify(body || {}));
   });
