@@ -47,9 +47,10 @@ threads.Worker = class extends RealWorker {
 };
 const Packet = require('../scripts/assistant-packet'), buildPacket = Packet.buildPacket;
 Packet.buildPacket = (...args) => { packetBegins(); return buildPacket(...args); };
-// The bound on waiting, 45 seconds, is half a second here.
+// The bound on waiting, 45 seconds, is half a second in the two cases that wait it out.
 const timer = setTimeout;
-global.setTimeout = (run, ms, ...args) => timer(run, ms === 45000 ? 500 : ms, ...args);
+let bound = 45000;
+global.setTimeout = (run, ms, ...args) => timer(run, ms === 45000 ? bound : ms, ...args);
 // The household file is answered from memory, never read.
 const household = path.join(ROOT, 'data.json'), bytes = JSON.stringify(Fixture.canonical()), read = fs.readFileSync, stat = fs.statSync;
 fs.readFileSync = function (file, ...args) { return file === household ? (args[0] ? bytes : Buffer.from(bytes)) : read.call(this, file, ...args); };
@@ -147,6 +148,7 @@ const CASES = {
     await w.refresh(LATE, 800); // a newer reading, which no packet has yet
     Object.assign(packets, { begun: 0, beside: 0 });
     let stopped = 0;
+    bound = 500;
     const end = w.gate.tryAcquire(() => { stopped++; }), asked = w.bank.calls.length;
     for (const packet of await Promise.all(Array.from({ length: 8 }, () => w.assistant()))) {
       assert.deepEqual(told(packet), [EARLY, 'dated-opening', EARLY, false], 'the last packet, dated');
@@ -155,6 +157,7 @@ const CASES = {
     }
     assert.deepEqual([packets.begun, stopped, w.bank.calls.length], [0, 0, asked], 'no packet beside the save, which was not stopped');
     end();
+    bound = 45000;
     const after = await Promise.all(Array.from({ length: 8 }, () => w.assistant()));
     for (const packet of after) assert.deepEqual(told(packet).slice(0, 2), [LATE, 'live']);
     for (let i = 0; i < 8; i++) await w.assistant();
@@ -189,7 +192,9 @@ const CASES = {
   async 'right after a restart'(w) {
     Object.assign(packets, { begun: 0, beside: 0 });
     w.set(EARLY, 900);
+    bound = 500;
     const end = w.gate.saveStarted(), answers = await Promise.all([w.ask(), w.ask()]);
+    bound = 45000;
     assert.deepEqual(answers.map(answer => [answer.status, answer.body.error, answer.retry]), Array(2).fill([503, 'assistant unavailable', '60']));
     end();
     for (const packet of await Promise.all([w.assistant(), w.assistant()])) assert.deepEqual(told(packet).slice(0, 2), [EARLY, 'live']);
