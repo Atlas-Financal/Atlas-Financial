@@ -5,7 +5,7 @@
 // directories. Authorization, identity mappings, independent pin and backups
 // are deterministic fixtures; none is a production identity implementation.
 // Registered through the shared manifest; no production controller consumer.
-const test = require('node:test');
+const test = require('./lib/case-share').nodeTest(require('node:test'));
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
