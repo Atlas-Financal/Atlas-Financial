@@ -592,6 +592,8 @@ function normalizeLunchMoneyTransaction(raw, categoriesById, tagsById, opts) {
     providerTransactionId: String(raw.id),
     providerAccountId: accountId != null ? String(accountId) : null,
     date: raw.date || null,
+    // When Lunch Money first listed the row. Internal; the served row carries it only after its pay period (firstListedAt).
+    ...(typeof raw.created_at === 'string' && Number.isFinite(Date.parse(raw.created_at)) ? { createdAt: new Date(raw.created_at).toISOString() } : {}),
     amount: lunchMoneyDebitAmount(raw.amount),
     currency: typeof raw.currency === 'string' ? raw.currency.trim().toLowerCase() : null,
     payee: raw.payee || null,
@@ -9382,6 +9384,14 @@ function linkAnnualFeeCredits(packet, source, localId, plan) {
   }
 }
 
+// Money that left a cash account in a pay period, or came back to it, and that the ledger listed only after that period had ended: the time it was listed.
+// The period may have been saved without it. Every other row keeps its shape.
+function firstListedAt(tx, amount, mapping, plan) {
+  if (!tx.createdAt || tx.pending !== false || !amount || atlasAccountRole(mapping) !== 'household-cash') return {};
+  const day = Forecast.financialDate(tx.createdAt), end = day > tx.date && Forecast.spendingCycle(plan, tx.date)?.end;
+  return end && day > end ? { firstListedAt: tx.createdAt } : {};
+}
+
 function cardCoverageReference(tx, excess = false) {
   if (!tx || !tx.providerAccountId || !tx.providerTransactionId) return null;
   const native = plaidPendingTransactionIdOf(tx) || plaidTransactionIdOf(tx);
@@ -10661,6 +10671,7 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
       coverageRef: cardCoverageReference(tx),
       date: tx.date,
       amount,
+      ...firstListedAt(tx, amount, mapping, opts.plan),
       currency: tx.currency || null,
       coverageCurrencyConflict: tx.coverageCurrencyConflict === true,
       pending: tx.pending === true,

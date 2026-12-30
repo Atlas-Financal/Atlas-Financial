@@ -199,6 +199,8 @@ function transaction(row, fetchedAt) {
   for (const field of ['tags', 'tag_ids', 'tagIds']) if (Object.hasOwn(row, field)) {
     out[field] = row[field] === null ? null : row[field].map(tag);
   }
+  // When Lunch Money first listed the row: a period saved before that cannot hold it (provider-observe firstListedAt).
+  Object.assign(out, pick(row, ['created_at']));
   // Preserve only the settlement source IDs the incumbent observer consumes.
   // Never retain arbitrary provider metadata (including unexpected secrets).
   for (const field of ['plaid_metadata', 'plaidMetadata']) if (Object.hasOwn(row, field)) {
