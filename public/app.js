@@ -1061,6 +1061,7 @@ const App = (() => {
             DATA = data;
             const asof = $('asof');
             if (asof) asof.textContent = formatSiteAsOfChip(DATA, PERIODS);
+            notice.remove(); // what an earlier refresh said is over
             rerender();
           });
         }

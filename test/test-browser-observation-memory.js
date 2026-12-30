@@ -29,16 +29,16 @@ fs.mkdirSync(output, { recursive: true });
     const separator = app.cookie.indexOf('=');
     await context.addCookies([{ name: app.cookie.slice(0, separator), value: app.cookie.slice(separator + 1), url: app.base }]);
     await context.addInitScript(() => {
-      window.__syntheticRenderCycles = []; let seen = false, pending = false;
+      // One cycle for each opening of the page: from its data to its first drawn pay periods. The refresh notice may stay longer.
+      window.__syntheticRenderCycles = []; let drawn = false;
       new MutationObserver(() => {
-        if (document.querySelector('[data-boot-notice]')) { seen = true; return; }
-        if (!seen || pending) return; seen = false; pending = true;
+        if (drawn || !document.querySelector('[data-stack-period]')) return; drawn = true;
         requestAnimationFrame(() => requestAnimationFrame(() => {
           const response = performance.getEntriesByType('resource')
             .filter(entry => new URL(entry.name).pathname === '/data.json').at(-1);
           window.__syntheticRenderCycles.push({ responseMs: response?.duration,
             responseEnd: response?.responseEnd, renderComplete: performance.now(),
-            renderAfterResponseMs: performance.now() - response?.responseEnd }); pending = false;
+            renderAfterResponseMs: performance.now() - response?.responseEnd });
         }));
       }).observe(document, { childList: true, subtree: true });
     });
