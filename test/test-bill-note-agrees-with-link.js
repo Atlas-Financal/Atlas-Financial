@@ -67,7 +67,7 @@ const tests = [
 ];
 (async () => {
   await driver.ready;
-  await play(() => null); // the first use loads every module
+  await play(() => null).catch(() => {}); // the first use loads every module, and that reading is dropped
   let failed = 0;
   for (const [name, run] of tests) {
     if (process.argv[2] && !name.includes(process.argv[2])) continue;
