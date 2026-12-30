@@ -53,10 +53,10 @@ const drawn = page => ['waterfall', 'cards', 'credit'].map(name => page.blockHtm
     assert.equal(drawn(page), before, name + ': every figure as it was');
     assert.equal(page.document.__root.querySelector('[data-stack-updated]').textContent, updated, name + ': its date does not move');
     assert.equal(buttonOf(page).disabled, false, name + ': refresh can be pressed again');
-    const retry = buttons().filter(el => el.textContent === 'Retry');
-    assert.equal(retry.length, 1, name + ': one Retry');
-    await press(retry[0]);
-    assert.equal(site.reads, 2, name + ': Retry asks for the manual refresh again');
+    assert.equal(page.document.__root.querySelector('[data-stack-said]').textContent, 'Not updated \u00b7', name + ': and the top line says so beside it');
+    assert.equal(buttons().filter(el => el.textContent === 'Retry').length, 0, name + ': nothing to tap lies over the page');
+    await press(buttonOf(page));
+    assert.equal(site.reads, 2, name + ': the arrow asks for the manual refresh again');
     assert.equal(drawn(page), before, name + ': and a second failure keeps the figures too');
   }
 

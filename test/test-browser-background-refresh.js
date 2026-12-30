@@ -173,8 +173,10 @@ async function main() {
     const manual = page.document.created.find(node => node.hasAttribute('data-manual-refresh'));
     assert.ok(manual?.listeners.click?.length, 'real App refresh handler is attached');
     manual.listeners.click.forEach(fn => fn());
-    await until(() => page.document.created.some(node => node.textContent === 'Check for updated data'),
-      'accepted refresh offers a later check');
+    // What the top line says beside the time (owner, Dale, 2026-12-29: no bar over the page): the time is that of the figures shown.
+    const said = () => page.document.__root.querySelector('[data-stack-said]').textContent, shownTime = page.document.__root.querySelector('[data-stack-updated]').textContent;
+    await until(() => /^Updating/.test(said()) && page.document.created.some(node => node.textContent.includes('Refresh running in the background')),
+      'accepted refresh is said in the top line');
     assert.equal(reloads, 0, 'no reload before the background result');
     assert.equal(page.status(), 'rendered', 'the old page remains mounted');
     const notice = page.document.created.find(node => node.textContent.includes('Refresh running in the background'));
@@ -186,14 +188,18 @@ async function main() {
       json: async () => ({ liveOverlay: { applied: false } }) });
     await until(() => /Refresh withheld/.test(notice.textContent), 'a terminal unqualified result replaces the running notice');
     assert.doesNotMatch(notice.textContent, /running/);
+    assert.match(said(), /^Not updated/, 'the old picture is not called current');
+    assert.equal(page.document.__root.querySelector('[data-stack-updated]').textContent, shownTime, 'and keeps its own time');
+    assert.equal(page.document.created.filter(node => node.textContent === 'Check for updated data').length, 0, 'nothing to tap lies over the page');
     assert.equal(manualApp.data, installed, 'the terminal status cannot overwrite or redate the installed Budget');
     assert.equal(page.status(), 'rendered');
     await new Promise(resolve => setTimeout(resolve, 100));
     assert.equal(manualStatusReads, 1, 'terminal failure stops status polling');
     assert.equal(forceReads, 1, 'terminal failure never starts another provider refresh');
     assert.equal(reloads, 0, 'terminal failure does not reload the page');
-    page.document.created.filter(node => node.textContent === 'Check for updated data').at(-1).listeners.click.forEach(fn => fn());
-    assert.equal(reloads, 1, 'the household can still explicitly reopen');
+    manual.listeners.click.forEach(fn => fn());
+    await until(() => forceReads === 2 && /^Updating/.test(said()), 'the arrow tries again');
+    assert.equal(reloads, 0);
     // A source-qualified but incomplete result must not masquerade as a
     // whole-display hold or make the retained picture a new observation.
     const incomplete = { ...Fixture.payload(), tags: [] };
