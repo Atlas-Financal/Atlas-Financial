@@ -1285,6 +1285,8 @@
     const fits = start ? packet.transactions.filter(buy => buy && buy.id != null && ids.has(String(buy.id)) && moneyBackFits(tx, buy, start)) : [];
     return fits.length === 1 || fits.length > 1 && MONEY_BACK_QUESTIONS.severalPurchases;
   }
+  // What the ledger files as a payment or a transfer is neither a purchase nor its return, whatever name it carries. The observer asks the same.
+  const filedAsPayment = row => /^(payments?|transfers?|payments?, transfers?|credit card payments?|cc payments?)$/i.test(String(row.categoryLabel || '').trim());
   const moneyBackReadings = new WeakMap();
   function moneyBackReading(packet, plan, opts, from, to) {
     const txs = packet && Array.isArray(packet.transactions) ? packet.transactions : [];
@@ -1304,7 +1306,7 @@
     // Not the mark of a credit that MAY be a goal's (linkedItemRefundUnresolved): that one is held out below unless its own purchase is proved.
     const savingsLinked = new Set((packet && packet.savingsLinks && Array.isArray(packet.savingsLinks.evidence) ? packet.savingsLinks.evidence : [])
       .map(item => item && item.transactionRef).filter(ref => ref != null).map(String));
-    const payment = row => row.tdCardPaymentCredit === true || row.cardPaymentIdentity === true || row.tdCardPaymentIdentity === true
+    const payment = row => filedAsPayment(row) || row.tdCardPaymentCredit === true || row.cardPaymentIdentity === true || row.tdCardPaymentIdentity === true
       || row.cardPaymentCreditPair === true || !!row.provedPayerReceipt || row.payingSideCardPaymentKind === true
       || ['cardPaymentNoteDestination', 'cardPaymentDestination', 'minimumCategoryDebt'].some(key => typeof row[key] === 'string' && row[key] !== '')
       || ['card-payment', 'payment', 'transfer', 'internal-transfer', 'bill-payment'].includes(normalizeCategoryLabel(row.kindHint || ''))
@@ -1316,7 +1318,7 @@
       || (row.id != null && row.linkedItemRefundUnresolved !== true && savingsLinked.has(String(row.id)))
       || !!savingsItemMember(row, plan, classifyOpts) || !!savingsItemMember(row, plan, classifyOpts, true);
     // The pay period a row belongs to: the window asked for, or its own spending cycle for an earlier one.
-    const periodOf = date => (!from || date >= from) ? { start: from || '', end: to || '9999-12-31' } : spendingCycle(plan, date);
+    const periodOf = date => (!from || date >= from) ? { start: from || '', end: to || '9999-12-31' } : spendingCycle(plan, date) || { start: '' };
     const purchases = [], credits = [], seen = new Set(), groups = new Map(), lines = new Map();
     // What a line spent in a period, and what already came back on it there.
     const lineIn = (category, start) => { const key = category + ' ' + start; if (!lines.has(key)) lines.set(key, { spent: 0, back: 0 }); return lines.get(key); };
@@ -1327,7 +1329,6 @@
       if (!isFinite(amount) || amount === 0) continue;
       // An earlier row matters only where some credit names its shop, or to a credit of its own period.
       const cls = classifyCurrentPeriodTransaction(row, plan, classifyOpts), period = periodOf(row.date);
-      if (!period) continue;
       if (amount > 0) {
         const goal = cls.kind === 'savings-item' && cls.tagged === true;
         if (!goal && cls.householdSpending !== true) continue;
@@ -1398,7 +1399,9 @@
     };
     // Period by period, so that a later credit never changes what an earlier period already gave back.
     for (const start of [...new Set(credits.map(credit => credit.period.start))].sort()) {
-      const single = credits.filter(credit => credit.period.start === start).sort(inOrder).filter(credit => !tied(credit)), byLine = [];
+      // In a group, a credit on the line of one of its purchases comes before one that is filed elsewhere.
+      const elsewhere = ({ row }) => (row.parentId != null && !purchases.some(buy => inGroup(row, buy.row) && lineOf(buy.row) === lineOf(row)) ? 1 : 0);
+      const single = credits.filter(credit => credit.period.start === start).sort((a, b) => elsewhere(a) - elsewhere(b) || inOrder(a, b)).filter(credit => !tied(credit)), byLine = [];
       // 2. The shop.
       for (const credit of single) {
         const { row, due } = credit, shop = shopBuys(row);
@@ -2150,6 +2153,6 @@
   return {
     ownTransferName, unassignedDebitKind, otherIncomeReceiptEligible, heldOutflowCycleSpend, postedUnassignedCashIds, pendingPostedDuplicateIdSet, pendingHoldReleases, heldOutflowReader,
     budgetSupportingRowSink, classifyCurrentPeriodTransactionCore, sumCategoryActuals, pairHouseholdInternalMovements, repeatBillPaymentIds, householdRowSpent, ownerAllowanceListing, provenPendingSavingsMoves,
-    moneyBackShare, moneyBackExpected, MONEY_BACK_QUESTIONS, lineOfCreditPayments, paidFromPayCategory,
+    moneyBackShare, moneyBackExpected, filedAsPayment, MONEY_BACK_QUESTIONS, lineOfCreditPayments, paidFromPayCategory,
   };
 });

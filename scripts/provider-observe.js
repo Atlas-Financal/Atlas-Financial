@@ -11203,8 +11203,7 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
   const PLAIN_WORDS = new Set(['POINT', 'SALE', 'PURCHASE', 'CARD', 'TRANSACTION', 'VISA', 'MASTERCARD', 'DEBIT', 'CREDIT', 'INTERAC', 'RETAIL', 'POS', 'REFUND', 'REFUNDS', 'RETURN', 'RETURNS',
     'RETURNED', 'ONLINE', 'WEB', 'THE']);
   const NO_SHOP = /\b(E ?-?(?:TRANSFER|TFR|TRF)S?|TFR|TRANSFERS?|DEPOSIT|PAYROLL|SALARY|WAGES|PAYOUT|NSF|STATEMENT CREDIT|CASH ?BACK)\b/, BANK_WORD = /\b(REWARDS?|REDEMPTION|PAYMENTS?|INTEREST)\b|^[^\p{L}\p{N}]*THANK YOU[^\p{L}\p{N}]*$/u;
-  // What the ledger files as a payment or a transfer is neither a purchase nor its return, whatever name it carries.
-  const filedPayment = row => /^(payments?|transfers?|payments?, transfers?|credit card payments?|cc payments?)$/i.test(String(row.categoryLabel || '').trim());
+  const filedPayment = Forecast.classifyCurrentPeriodTransaction.filedAsPayment;
   const shopWords = text => text.replace(/[^\p{L}\p{N}]+/gu, ' ').split(' ').filter(word => word.length > 2 && !/\d/.test(word) && !PLAIN_WORDS.has(word));
   const shopOf = row => {
     const texts = [row.displayedPayee, bankDescriptions.get(row.id) || row.originalMerchant].map(text => typeof text === 'string' ? text.normalize('NFD').replace(/\p{M}/gu, '').toUpperCase() : '');

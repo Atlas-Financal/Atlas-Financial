@@ -185,6 +185,7 @@ c('91 days later', [diner(C, '2026-09-20', 100), diner(C, '22', -100)], {});
 const back = (acct, date, amount, n) => row(acct, date, amount, 'RETOUR 88' + n, 'Restaurants', { group: 1 }), bistro = (acct, date, amount) => diner(acct, date, amount, { payee: 'Invented Bistro' });
 c('a group credited twice, beside another dinner', [diner(C, '19', 100, { group: 1 }), bistro(M, '20', 100), back(C, '22', -100, 1), back(C, '23', -100, 2)], { running: 700, finished: 700 });
 c('two in a group, more back than they cost, beside another dinner', [diner(C, '18', 30, { group: 1 }), diner(C, '19', 20, { group: 1 }), bistro(M, '20', 100), back(C, '22', -90, 1)], { running: 700, finished: 700 });
+c('a transfer in the group of a dinner is no return of it', [diner(C, '19', 100, { group: 1 }), row(C, '22', -100, 'RETOUR 883', 'Transfer', { group: 1 })], { running: 700, finished: 700 });
 // 40 and 60 bought, 25 back: 75 is owed and Bills pays it on the 28th. The 25 it sends in January is for old debt and comes off then: 740 and 800 less 25.
 const pair = more => [diner(C, '19', 40, more), diner(C, '20', 60, more), diner(C, '22', -25, more)], paid = sent(B, 75, '28'), older = sent(B, 25, J('08'));
 c('two in a group and part of it back, the card paid', [...pair({ group: 1 }), ...paid], { running: 725, finished: 725 });
