@@ -166,6 +166,8 @@
         else returns.push({ card: String(row.account), cents: -cents(row.amount) });
       }
       for (const card of movement?.cards || []) for (const row of [...(card.posted || []), ...(card.pending || [])]) {
+        // A pending purchase that looks like a posted one may be the same: it is spending, but no sure cover for the minimum.
+        if (CardPeriodMovement.lookalikeRow(row) && row.amount > 0) unclear.set(card.id, (unclear.get(card.id) || 0) + cents(row.amount));
         if (counted.has(row.id) || billTx.has(row.id)) continue;
         if (CardPeriodMovement.unclearCredit(row)) unclear.set(card.id, (unclear.get(card.id) || 0) - cents(row.amount));
         const tx = byId.get(row.id), goal = tx && classifyCurrentPeriodTransaction(tx, plan, { ...opts, packet, currentPeriodActuals: packet })?.tagged === true;
