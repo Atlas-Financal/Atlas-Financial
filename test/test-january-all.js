@@ -5,6 +5,8 @@
  * hand = [December running, December finished, January running, January finished, [the period after, running and finished]], worked out before it was
  * played; null = the page of December then says something else than its record, named beside it. Both savers, a new start in between.
  *   sides  what goes wrong when one of the three is taken away
+ * Known and not cured (accepted for this version): 100 bought and given back in December, the return filed as a transfer after the save, and 40 paid to
+ * that card late. By hand January is 760; it shows 800, so 40 too high. #2824 alone shows the same.
  * `node test/test-january-all.js` */
 const { pay, buy, BILLS, WEEKLY, SAVINGS, CARD: C, CARD2: D } = require('./lib/late-card-payment/household');
 const { otherAccountOrLine } = require('../public/forecast').classifyCurrentPeriodTransaction.MONEY_BACK_QUESTIONS;
