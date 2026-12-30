@@ -16,7 +16,7 @@ const OPEN = { [BILLS]: 5000, [WEEKLY]: 3000, [SAVINGS]: 3000, [KEPT]: 700, [LOC
 const PERIODS = [{ start: '2026-12-04', end: '2026-12-17' }, { start: '2026-12-18', end: '2026-12-31' }, { start: '2027-01-01', end: '2027-01-14' }, { start: '2027-01-15', end: '2027-01-28' }];
 const map = { schema: 'atlas-provider-account-map/v1', provider: 'lunchmoney', scope: 'live', mappings: Object.entries(ID).map(([id, n]) => ({ providerAccountId: String(n),
   canonical: { collection: isCash(id) ? 'cash' : 'debts', id }, atlasRole: id === LOC ? 'heloc' : CARDS.includes(id) ? 'revolving-credit' : id.startsWith('savings') ? 'household-reserve' : 'household-cash' })) };
-const household = ({ minimums = [], bills = [] } = {}) => ({ meta: { asOf: START, title: 'Invented household' }, accounts: [], revolvingExtra: [],
+const household = ({ minimums = [], bills = [], since = START } = {}) => (START => ({ meta: { asOf: START, title: 'Invented household' }, accounts: [], revolvingExtra: [],
   debts: [...CARDS, LOC].map(id => ({ id, label: NAMES[id], structure: id === LOC ? 'Interest-only revolving' : 'Revolving', secured: id === LOC, balance: OPEN[id] || 500, pending: 0, rate: 0,
     limit: 20000, statementCloseDay: 8, evidenceDate: START })),
   plan: { opening: { asOf: START, representedEvents: [] }, windowDays: 28, defaults: { targetBuffer: 0, extraDebtMonthly: 0 },
@@ -30,7 +30,8 @@ const household = ({ minimums = [], bills = [] } = {}) => ({ meta: { asOf: START
         { id: 'reserve', accountId: KEPT, label: 'Invented reserve', role: 'purpose-reserve', purpose: 'Invented reserve', reconciledOn: START, goalRefs: [] }] },
     savingsPoolObservation: { asOf: START, accounts: [SAVINGS, KEPT].map(accountId => ({ accountId, value: OPEN[accountId], currency: 'CAD', source: 'provider-observe:lunchmoney', evidenceDate: START, pendingState: 'clear' })) },
     cardPurchaseCoverage: { rule: 'aggregate-per-card-per-pay-period', payDownOnly: [PAY_DOWN], opening: { asOf: START, confirmed: true, currency: 'cad', fundingAccountId: BILLS, purchases: [] } },
-    budget: { categories: [{ id: 'groceries', label: 'Groceries', class: 'essential', plannedPayday: 200, confidence: 'confirmed', from: ['Groceries'] }] } } });
+    budget: { categories: [{ id: 'groceries', label: 'Groceries', class: 'essential', plannedPayday: 200, confidence: 'confirmed', from: ['Groceries'] }] } } }))(since);
+const next = (day, n) => new Date(Date.parse(day) + n * 864e5).toISOString().slice(0, 10);
 const every = (first, count, row) => Array.from({ length: count }, (_, i) => ({ ...row, date: new Date(Date.parse(first) + i * 14 * 864e5).toISOString().slice(0, 10) }));
 const ALWAYS = [...every('2026-11-06', 7, { acct: BILLS, amount: -1000, payee: 'Invented Employer', cat: 'Payroll' }), ...every('2026-11-09', 6, { acct: WEEKLY, amount: 200, payee: 'Invented Grocer', cat: 'Groceries' })];
 const at = (day, hour) => new Date(Date.parse(day + 'T00:00:00Z') + (hour + 8) * 36e5);
@@ -58,7 +59,9 @@ require('../../../scripts/scoped-card-admission');
 const driver = require('../refresh-household/driver')(ROOT, { identity });
 driver.setMap(map);
 async function play(rows, o = {}) {
-  const all = [...ALWAYS, ...rows], step = (day, hour) => [household(o), at(day, hour).toISOString(), snapshot(all, day, hour, o)];
+  // `since`: the history opens earlier. `closes`: older periods, by their first day, saved on the payday after them; `then` ends the play sooner.
+  const older = o.since ? every(o.since, Math.round((Date.parse(START) - Date.parse(o.since)) / 12096e5), {}).map(row => row.date) : [];
+  const all = [...ALWAYS, ...older.flatMap(date => [{ ...ALWAYS[0], date }, { ...ALWAYS[7], date: next(date, 3) }]), ...rows], step = (day, hour) => [household(o), at(day, hour).toISOString(), snapshot(all, day, hour, o)];
   const pressed = driver.session(), timed = driver.session(), both = [pressed, timed];
   const surplus = (data, p) => driver.advise(data).payPeriodViews.find(v => v.start === PERIODS[p].start)?.stackSummary?.surplus?.amount ?? null;
   const saved = p => both.map(s => s.rows.map(r => JSON.parse(r.record).content).filter(c => c.kind === 'closing' && c.period.start === PERIODS[p].start).at(-1)?.publication.closeStackSurplus?.amount ?? 'not saved');
@@ -67,6 +70,10 @@ async function play(rows, o = {}) {
   const read = async (day, ...ps) => { await timed.refresh(...step(day, 12), 'ok', false); const { data } = await pressed.refresh(...step(day, 12)); return ps.map(p => surplus(data, p)); };
   const save = async (day, p) => { await pressed.refresh(...step(day, 1)); await timed.timed(...step(day, 0), PERIODS[p]); };
   const restart = () => both.forEach(s => s.restart());
+  for (const start of o.closes || []) {
+    const day = next(start, 14), period = { start, end: next(start, 13) };
+    await pressed.refresh(...step(next(start, 13), 12)); await pressed.refresh(...step(day, 1)); await timed.timed(...step(day, 0), period);
+  }
   await read('2026-12-17', 0); await save('2026-12-18', 0);
   const [ending] = await read('2026-12-31', 1);
   for (const day of o.saves || ['2027-01-01']) await save(day, 1);
