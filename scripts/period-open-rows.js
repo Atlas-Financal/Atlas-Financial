@@ -64,7 +64,7 @@ function join(left, right) {
   const rows = new Map(left.rows.map(row => [row.ref, row])), ends = { ...left.ends };
   for (const row of right.rows) rows.set(row.ref, rows.has(row.ref) ? joinRow(rows.get(row.ref), row) : row);
   for (const [account, end] of Object.entries(right.ends)) ends[account] = joinEnd(ends[account], end);
-  return { end: left.end, at: left.at > right.at ? left.at : right.at, ...(left.read || right.read ? { read: true } : {}), ends, rows: [...rows.values()] };
+  return { end: left.end, first: least([left.first, right.first]), at: left.at > right.at ? left.at : right.at, ...(left.read || right.read ? { read: true } : {}), ends, rows: [...rows.values()] };
 }
 
 /* The list after one more reading (server-observation-memory closeReading). `whole`: the bank's list reaches back to the period's first day with
@@ -76,7 +76,7 @@ function advance(list, reading, period) {
   const open = reading.rows.filter(row => row.ref && inside(row.date, period)), here = new Set(open.map(row => row.ref));
   const learn = row => rows.set(row.ref, rows.has(row.ref) ? joinRow(rows.get(row.ref), row) : row);
   for (const row of open) learn({ ...row, listed: at });
-  const next = { end: period.end, at: list?.at > at ? list.at : at, ...(list?.read ? { read: true } : {}), ends: { ...list?.ends } };
+  const next = { end: period.end, first: list?.first < at ? list.first : at, at: list?.at > at ? list.at : at, ...(list?.read ? { read: true } : {}), ends: { ...list?.ends } };
   if (reading.listStart && reading.listStart <= period.start) {
     for (const { ref, account, date, amount, listed: last, gone } of [...rows.values()]) {
       const day = reading.synced.get(account), row = { ref, account, date, amount, listed: last };
@@ -100,8 +100,8 @@ function judge(list, reading, period) {
   const gone = list?.final ? [] : (list?.rows || []).filter(row => !row.done && !here.has(row.ref)), past = row => row.days?.length >= LIMIT_DAYS;
   // Where no account has a sync of its own, a reading on the last day or payday is all there is.
   const ends = Object.values(list?.ends || {}), unseen = !list?.final && (ends.length ? ends.some(item => !item.seen && !past(item)) : !list?.read);
-  const waitsForMissing = gone.some(row => !past(row)), silent = ends.some(item => !item.seen && !item.since); // nothing since the period's end
-  return { waits: pending.length > 0 || unseen || waitsForMissing, waitsForMissing, unseen,
+  const waitsForMissing = gone.some(row => !past(row)), silent = !list?.final && ends.some(item => !item.seen && !item.since); // nothing since the period's end
+  return { waits: pending.length > 0 || unseen || waitsForMissing, waitsForMissing, unseen, silent,
     overdue: !list?.final && (pending.length > 0 || waitsForMissing || silent) && Forecast.financialDate(reading.checkedAt) > Forecast.addDays(period.end, OVERDUE_DAYS),
     without: gone.filter(past).map(row => row.ref) };
 }

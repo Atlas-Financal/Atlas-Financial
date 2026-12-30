@@ -65,7 +65,8 @@ const mayHaveWritten = outcome => !outcome || outcome.wrote === true || [outcome
   .some(word => ['appended', YIELDED, 'history-capture-timeout', 'history-commit-uncertain'].includes(word));
 function samePeriod(row, period) { return row.period.start === period.start && row.period.end === period.end; }
 
-// Must a close wait (server-observation-memory closeGap)? 'lost': the reading lacks a purchase the ended period had shown.
+// Must a close wait (server-observation-memory closeGap)? 'lost': the reading lacks a purchase the ended period had shown, or an account has
+// not shown that period's end.
 // 'unseen': nobody can say what it had shown; only an archive that never held a row has nothing to lose by going on.
 function mustWait(closeWaits, rows) { return !!closeWaits && (closeWaits !== 'unseen' || rows.length > 0); }
 

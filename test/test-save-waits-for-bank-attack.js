@@ -100,6 +100,18 @@ it('9. one card has not delivered the last day: that reading is no reading of th
   await saves([], [1700, 1700], '2027-01-01', { days });
 });
 
+// The third attack (DOT, comment 8223210472): the same with an archive that holds nothing yet. That nobody saved before is no reason to pass over a card
+// that has not delivered. (The household here pays its first save on January 1: the archive begins empty on December 30.)
+it('10. the same card, and an archive that never held a record: it waits all the same', async () => {
+  const days = DAYS.filter(day => day > DAY || day === '2026-12-30'), charge = posts(DAY, 80, '2027-01-05', {}, 'travelvisa');
+  const silent = date => (date > '2026-12-30' && date < '2027-01-02' ? { travelvisa: at('2026-12-30', 20) } : {});
+  await saves([charge], [1620, 1700], addDays('2027-01-02', LIMIT), { days, accounts: silent, unsaved: '2027-01-01' });
+  // Never seen before by anybody, and one card behind: it waits too. Every account there: nothing to wait for, as always.
+  const cold = days.filter(day => day > DAY);
+  await saves([charge], [1620, 1700], addDays('2027-01-02', LIMIT), { days: cold, accounts: silent, unsaved: '2027-01-01' });
+  await saves([], [1700, 1700], '2027-01-01', { days: cold, unsaved: '2027-01-01' });
+});
+
 // The list itself. A reading: the account's own sync day, and what it lists.
 const reading = (checked, day, refs = [], more = {}) => ({ checkedAt: checked + 'Z', listStart: DEC.start, asOf: checked.slice(0, 10), synced: new Map([['a', day], ['b', checked.slice(0, 10)]]), present: new Set(),
   rows: refs.map(ref => ({ ref, account: 'a', date: DAY, amount: 60 })), ...more });
@@ -138,8 +150,9 @@ it('a row that only the other server knew counts the days of this one too, and a
   assert.deepEqual([both.rows[0].since, days(both)], ['2027-01-01', ['2027-01-02']]);
   assert.deepEqual(Open.advance(both, own, DEC), both);
   // An older reading that still lists it, or lacks it, takes nothing back.
-  assert.deepEqual(Open.advance(both, reading('2026-12-31T19:00:00', DAY, ['x']), DEC), both);
-  assert.deepEqual(Open.advance(both, reading('2026-12-31T19:00:00', DAY), DEC), both);
+  const first = '2026-12-31T19:00:00Z';
+  assert.deepEqual(Open.advance(both, reading('2026-12-31T19:00:00', DAY, ['x']), DEC), { ...both, first });
+  assert.deepEqual(Open.advance(both, reading('2026-12-31T19:00:00', DAY), DEC), { ...both, first });
 });
 
 it('the end of the period is seen account by account, and only the sync of the account itself says so', () => {

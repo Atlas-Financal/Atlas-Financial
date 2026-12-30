@@ -580,15 +580,19 @@ function closeGap(known, current, stored) {
   if (postedLacks(known.period, posted, current)) return 'lost';
   const open = known.period && current ? openJudged(known, current, stored, known.scope) : null;
   if (open?.waitsForMissing) return 'lost';
-  return gap ? gap.refs.length || unread ? 'lost' : 'unseen' : open?.unseen ? unread ? 'lost' : 'unseen' : false;
+  // An account that has not shown the period's end is waited for whatever the archive holds. Only where nobody ever read that period before, and
+  // every account has delivered since, is there nothing to say what it had shown ('unseen').
+  if (open?.unseen && (unread || open.known || open.silent)) return 'lost';
+  return gap ? gap.refs.length || unread ? 'lost' : 'unseen' : open?.unseen ? 'unseen' : false;
 }
 // What the save of known.period must know of the rows the bank has not decided, with the list as this reading leaves it.
 function openJudged({ period, openRows }, current, stored, scope) {
   const pictures = stored?.data && (!scope || inCloseScope(stored, scope)) ? [stored] : [];
-  const list = OpenRows.advance(openList(period, pictures, openRows), current, period);
+  const before = openList(period, pictures, openRows), list = OpenRows.advance(before, current, period);
   // A shared picture that cannot be read: what another server saw is not known, so nobody can say that nothing went unseen.
   const unread = stored && !stored.data;
-  return { ...OpenRows.judge(unread && list && !list.final ? { ...list, ends: { unread: {} } } : list, current, period), list };
+  return { ...OpenRows.judge(unread && list && !list.final ? { ...list, ends: { unread: {} } } : list, current, period), list,
+    known: before?.first < current.checkedAt }; // read before this reading, which can be in the shared picture already
 }
 
 function olderCloseGap({ older, current, known }, stored) {

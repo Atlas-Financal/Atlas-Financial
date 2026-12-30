@@ -29,8 +29,8 @@ const saved = session => PERIODS.map(period => {
 /* Plays `rows` over `days`. Each day the household's page is refreshed at noon (`visits`: which days; the timer's server too), and just after midnight the
  * timer tries the period that ended last. Returns for both savers what December and January are saved with, the day December was first saved,
  * the page's own December figure per day, what the timer's log said, and the notes of both logs per day. `restart`: days on which both servers start anew.
- * `accounts`: accounts that stopped delivering. `mode`: how the bank answers the refresh of a day (test/lib/refresh-household/driver.js). */
-async function play(rows, { days, visits = () => true, timerVisits = visits, restart = [], synced, accounts, mode = () => 'ok' } = {}) {
+ * `accounts`: accounts that stopped delivering. `unsaved`: no save before that day, so the archive is empty until then. `mode`: how the bank answers the refresh of a day (test/lib/refresh-household/driver.js). */
+async function play(rows, { days, visits = () => true, timerVisits = visits, restart = [], synced, accounts, mode = () => 'ok', unsaved } = {}) {
   const all = rowsFor({ rows: () => [...PAY, ...rows], drop: () => true }), refreshed = driver.session(), timed = driver.session();
   const step = (date, hour) => {
     const now = at(date, hour), bank = H.snapshot(all, synced ? Math.min(now - 60000, synced(date, hour)) : now - 60000);
@@ -47,11 +47,11 @@ async function play(rows, { days, visits = () => true, timerVisits = visits, res
   for (const date of days) {
     if (restart.includes(date)) { refreshed.restart(); timed.restart(); }
     const ended = PERIODS.filter(period => period.end < date).at(-1);
-    if (ended) { said[date] = await timed.timed(...step(date, 0.1), ended); notes.timer[date] = timed.notes.at(-1); }
+    if (ended && !(date < unsaved)) { said[date] = await timed.timed(...step(date, 0.1), ended); notes.timer[date] = timed.notes.at(-1); }
     note('timer', timed, date);
     if (timerVisits(date)) await timed.refresh(...step(date, 12), mode(date), false);
     if (visits(date)) {
-      const { data, cap } = await refreshed.refresh(...step(date, 12), mode(date), true);
+      const { data, cap } = await refreshed.refresh(...step(date, 12), mode(date), !(date < unsaved));
       notes.refresh[date] = cap.at(-1)?.note || null;
       page[date] = driver.advise(data).payPeriodViews.find(view => view.start === DEC.start)?.stackSummary?.surplus?.amount ?? null;
     }
@@ -62,4 +62,6 @@ async function play(rows, { days, visits = () => true, timerVisits = visits, res
 const span = (from, to) => { const out = []; for (let day = from; day <= to; day = addDays(day, 1)) out.push(day); return out; };
 // A first throwaway reading loads the engine.
 const ready = async () => { await driver.ready; await driver.session().refresh(canonical(), H.iso(at('2026-12-05', 9)), H.snapshot(rowsFor({ rows: () => PAY, drop: () => true }), at('2026-12-05', 8)), 'ok', false); };
-module.exports = { H, at, row, play, span, ready, close: () => driver.close(), DEC, JAN, addDays };
+// The household and its bank at one moment, for a test that leads its own server.
+const step = (rows, date, hour) => { const now = at(date, hour); return [canonical(), H.iso(now), H.snapshot(rowsFor({ rows: () => [...PAY, ...rows], drop: () => true }), now - 60000)]; };
+module.exports = { session: shared => driver.session(shared), step, H, at, row, play, span, ready, close: () => driver.close(), DEC, JAN, addDays };
