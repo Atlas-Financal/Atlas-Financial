@@ -53,7 +53,7 @@ async function open(browser, width, theme = 'light', { fontDelayMs = 0 } = {}) {
 // Opens a disclosure and proves it opened: a missing toggle, or one that does not open, throws (never a silent pass).
 async function openToggle(page, toggle, opened) {
   if (!(await page.$(toggle))) throw new Error(`toggle not found: ${toggle}`);
-  await page.click(toggle);
+  await page.click(toggle, { position: { x: 10, y: 20 } }); // clear of the amounts in a card's head, which take a tap of their own
   await page.waitForTimeout(100);
   if (!(await page.evaluate(sel => !!document.querySelector(sel), opened))) throw new Error(`did not open: ${opened}`);
 }
@@ -113,8 +113,7 @@ const slabFit = (page, texts) => page.evaluate(values => {
 // Each strip: its rectangle, and whether the strip itself is what sits at its corners and centre (nothing covers it).
 const strips = page => page.evaluate(() => {
   // A card's strip is its head (the summary row): the pile lets the next card cover a card's bottom padding, never its head.
-  // Credit's is its head button.
-  const els = [...document.querySelectorAll('#stack-root [data-stack-card] > summary'), document.querySelector('#stack-root [data-stack-credit-toggle]')]
+  const els = [...document.querySelectorAll('#stack-root [data-stack-card] > summary'), document.querySelector('#stack-root .stack-credit-head')]
     .filter(Boolean);
   return els.map(el => {
     el.scrollIntoView({ block: 'center' });

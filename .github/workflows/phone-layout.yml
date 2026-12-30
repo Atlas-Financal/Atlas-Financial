@@ -88,6 +88,7 @@ jobs:
               suites=(
                 browser-stack-shell
                 browser-stack-layout
+                browser-stack-amounts-left
                 browser-stack-last-card-full-height
                 browser-stack-sheet-scroll
                 browser-stack-reorder

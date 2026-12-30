@@ -365,16 +365,17 @@ const stop = s => new Promise(resolve => { s.close(resolve); s.closeAllConnectio
       for (const row of ['credit', 'other']) await page.locator('.wf-line[data-row="' + row + '"] > .wf-toggle').tap();
       const card = (await page.locator('.wf-line[data-row="credit"] .wf-card .wf-name b').first().textContent()).trim(); assert.ok(card && card !== 'Credit', 'positive control: the line is open and lists a card');
       await page.locator('#money-bot').tap();
-      const tapOn = async at => { await at.evaluate(e => { e.scrollIntoView({ block: 'start' }); window.scrollBy(0, -80); }); await wait(60); await at.tap(); return names(); };
+      const tapOn = async (at, spot) => { await at.evaluate(e => { e.scrollIntoView({ block: 'start' }); window.scrollBy(0, -80); }); await wait(60); await at.tap(spot); return names(); };
       for (const [row, name] of Object.entries({ dale: 'Dale’s income', amanda: 'Amanda’s income', other: 'Other income', total: 'Total income', bills: 'Bills', budget: 'Budget', mortgage: 'Mortgage', credit: 'Credit' })) {
         assert.deepEqual(await tapOn(page.locator('.wf-line[data-row="' + row + '"] .lab').first()), [name], row);
       }
       assert.deepEqual(await tapOn(page.locator('.wf-line[data-row="credit"] .wf-card').first()), [card], 'and the card by its own');
       const surplus = (await page.locator('.wf-slab .sl').first().textContent()).replace('=', '').trim(); assert.deepEqual(await tapOn(page.locator('.wf-slab .sl').first()), [surplus]);
-      for (const head of await page.locator('#stack-root [data-stack-card] > summary .sc-t, #stack-root .stack-credit-title').all()) {
-        const name = (await head.textContent()).trim(); assert.deepEqual(await tapOn(head), [name]);
-        await tapOn(head); assert.deepEqual(await names(), [name], 'open, it has the same name'); // the second tap opened it
-        await page.locator('.money-pk button').tap(); assert.deepEqual(await tapOn(head), [name]);
+      for (const head of await page.locator('#stack-root [data-stack-card] > summary .sc-t, #stack-root [data-stack-credit-toggle]').all()) {
+        // Credit's title lies under the button that opens the card, which has no text; the tap is on the title's place.
+        const name = (await head.textContent()).trim() || 'Credit', spot = { position: { x: 10, y: 14 } }; assert.deepEqual(await tapOn(head, spot), [name]);
+        await tapOn(head, spot); assert.deepEqual(await names(), [name], 'open, it has the same name'); // the second tap opened it
+        await page.locator('.money-pk button').tap(); assert.deepEqual(await tapOn(head, spot), [name]);
       }
       await s.context.close();
     });
@@ -479,7 +480,8 @@ const stop = s => new Promise(resolve => { s.close(resolve); s.closeAllConnectio
       await ask(1, 'one'); trouble = 'reply lost'; await chips.tap(); await sentAfter(2, 'Money has the Yes'); trouble = null; await wait(1500);
       assert.deepEqual([await note.count(), await chips.count(), inbox.length], [0, 0, 2]); assert.ok(!(await page.evaluate(() => [...notes])).includes('Not delivered.'), 'it never said so');
       await post(inbox[1].id, 'Done.'); await page.locator('.money-it p', { hasText: 'Done.' }).waitFor();
-      await ask(3, 'two'); trouble = 'never sent'; await chips.tap(); await note.locator('span', { hasText: /^Not delivered\.$/ }).waitFor(); assert.deepEqual([await chips.count(), inbox.length], [1, 3], 'the server never heard of it: the question is open again');
+      await ask(3, 'two'); trouble = 'never sent'; await chips.tap(); await note.locator('span', { hasText: /^Maybe not delivered\.$/ }).waitFor(); assert.deepEqual([await chips.count(), inbox.length], [0, 3], 'the server has not heard of it yet; its fate is unknown');
+      await note.locator('button', { hasText: 'Send again' }).waitFor();
       trouble = null; accept = 500; await wait(1200); await note.locator('button').tap(); await note.locator('span', { hasText: 'Maybe not delivered.' }).waitFor(); await sentAfter(4, 'Money can have it'); assert.equal(await chips.count(), 0); await wait(3500); await saw();
       trouble = 'offline'; await note.locator('button').tap(); await wait(1000); const maybe = async () => assert.deepEqual([await note.locator('span').allTextContents(), await chips.count(), inbox.length], [['Maybe not delivered.'], 0, 4]);
       await maybe(); trouble = null; await wait(4000); await maybe(); assert.ok(!(await page.evaluate(() => [...notes])).includes('Not delivered.'));

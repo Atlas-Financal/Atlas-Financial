@@ -122,15 +122,18 @@ function readPick(value) {
   return pick;
 }
 function readMessage(body) {
-  if (!record(body) || !onlyKeys(body, ['who', 'text', 'picks', 'nonce', 'line'])) return null;
+  if (!record(body) || !onlyKeys(body, ['who', 'text', 'picks', 'nonce', 'line', 'retryMark', 'retryId'])) return null;
   if (!Object.hasOwn(PEOPLE, body.who) || typeof body.nonce !== 'string' || !/^[0-9a-f]{32}$/.test(body.nonce)) return null;
   const text = plain(body.text);
   if (!text || text.length > MAX_TEXT) return null;
   if (!Array.isArray(body.picks) || body.picks.length > MAX_PICKS) return null;
   const line = body.line ?? null; // Money's own line a tapped Yes or No stands under
   if (line !== null && (typeof line !== 'string' || !MESSAGE_ID.test(line))) return null;
+  const retryMark = body.retryMark ?? null, retryId = body.retryId ?? null;
+  if (retryMark !== null && (typeof retryMark !== 'string' || !/^[0-9a-f]{16}\.\d{1,15}(?:\.\d{1,15})?$/.test(retryMark))) return null;
+  if (retryId !== null && (!retryMark || typeof retryId !== 'string' || !MESSAGE_ID.test(retryId))) return null;
   const picks = body.picks.map(readPick);
-  return picks.includes(null) ? null : { who: body.who, text, picks, nonce: body.nonce, line };
+  return picks.includes(null) ? null : { who: body.who, text, picks, nonce: body.nonce, line, retryMark, retryId };
 }
 function readAnswer(body) {
   if (!record(body) || Object.keys(body).length !== 2 || typeof body.id !== 'string') return null;
@@ -153,14 +156,14 @@ const SAYS = /^(?:y|yes|yep|yeah|yup|ok|okay|sure|do it|go ahead|please do)\b/i;
 const ASKS = /(?:^|\s)OK\?$/;
 function createConversation(clock, standIn = false) {
   const run = crypto.randomBytes(8).toString('hex'); // another run is another conversation: the page then stops waiting
-  let list = [], version = 0;
+  let list = [], version = 0, pruned = 0;
   let silentUntil = -Infinity, heard = -Infinity; // Money: how long it counts as silent, and when it last said anything
   const prune = () => {
     if (standIn) look();
     const oldest = clock() - MAX_AGE_MS;
     // A yes without an answer is not forgotten for the number of messages after it: over() needs it.
     const kept = list.filter(message => message.at > oldest).filter((m, i, all) => i >= all.length - MAX_MESSAGES || (standIn && m.yes && WAITS.has(m.state)));
-    if (kept.length !== list.length) { list = kept; version += 1; }
+    if (kept.length !== list.length) { list = kept; version += 1; pruned += 1; }
   };
   const add = message => { list.push(message); version += 1; prune(); return message; };
   const id = () => 'msg-' + crypto.randomBytes(16).toString('hex');
@@ -221,6 +224,18 @@ function createConversation(clock, standIn = false) {
     }
   }
   return {
+    mark() { prune(); return run + '.' + version + '.' + pruned; },
+    // A retained nonce always identifies the same message. If it has not
+    // appeared yet, only this same, unpruned conversation can admit it safely.
+    retryValid({ retryMark, retryId, nonce }) {
+      if (retryMark === null) return true; // a first send
+      this.mark();
+      const [priorRun, priorVersion, priorPruned] = retryMark.split('.');
+      if (priorRun !== run || Number(priorVersion) > version) return false;
+      const known = list.find(m => m.nonce === nonce);
+      if (retryId !== null) return known?.id === retryId;
+      return !!known || priorPruned !== undefined && Number(priorPruned) === pruned;
+    },
     // The one place that decides whether a tapped Yes or No still counts, for every phone: the line has to be here, it has to be
     // Money's newest word on that message, and no other answer to it may be delivered, perhaps delivered or on its way. Only one
     // that surely failed does not count.
@@ -306,7 +321,7 @@ function createConversation(clock, standIn = false) {
     },
     read(seen) {
       prune();
-      const mark = run + '.' + version;
+      const mark = run + '.' + version + '.' + pruned;
       return seen === mark ? null : { mark, messages: list.map(shown) };
     },
     shown,
@@ -429,6 +444,7 @@ function create({ env, clock = Date.now } = {}) {
     app.post(MESSAGES_PATH, guard, (req, res) => withBody(req, res, async body => {
       const input = readMessage(body);
       if (!input) return refuse(res);
+      if (!conversation.retryValid(input)) return res.status(409).json({ status: 'unknown' });
       if (conversation.outdated(input)) return res.status(409).json({ status: 'outdated' });
       if (!allowSend(actor(req)) || !allowAll('all')) return res.status(429).json({ status: 'refused' });
       const { message, known } = conversation.say(input);
@@ -438,7 +454,7 @@ function create({ env, clock = Date.now } = {}) {
         conversation.settle(message, 'held');
       }
       else if (!known || conversation.again(message)) await go(message);
-      if (!res.destroyed) res.json({ message: conversation.shown(message) });
+      if (!res.destroyed) res.json({ message: conversation.shown(message), mark: conversation.mark() });
     }));
   }
 
