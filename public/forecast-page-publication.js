@@ -107,6 +107,11 @@
       deduction: line.deduction, activityObservedAt: observedAt };
     // Yesterday's spending may stand; what was paid is today's to say, whichever other card is unread. No payment seen counts as
     // an estimated zero, as on any line. Only a paying account nobody read today (the payer gap) leaves yesterday's payment.
+    if (line.activity && shown.activity) {
+      // The payments from other own accounts are today's too: they do not wait for the card.
+      if (line.activity.otherAccounts) shown.activity.otherAccounts = line.activity.otherAccounts;
+      else delete shown.activity.otherAccounts;
+    }
     const unproved = unprovedZeroOnly(line.paidBack);
     const paidToday = unproved ? 0 : heldCents(line.paidBack);
     const own = keys => { for (const key of keys) { if (Object.hasOwn(line, key)) shown[key] = line[key]; else delete shown[key]; } };
