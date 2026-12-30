@@ -11348,12 +11348,13 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
         && (unassignedCashIds.has(row.id) || (cls.kind === 'spend' && cls.householdSpending === true) || ['bill', 'savings-item'].includes(cls.kind))) {
         redacted.displayedNote = displayedNote;
       }
-      // Money back that Budget lists in a category says who sent it: its item text, else the ledger's payee. Display only, in a
+      // Money back that Budget lists, in a category or from a shop with purchases before it (moneyBackFrom), says who sent it: its item
+      // text, else the ledger's payee. Display only, in a
       // field no classifier reads. A group header without its members stays without a name (#2459, below).
       const refundName = cls.kind === 'refund' && Number(row.amount) < 0
         && !(row.isGroup === true && !groupParentsWithMemberRows.has(String(row.id)))
-        && Forecast.classifyCurrentPeriodTransaction.identifiedCategoryRefund(row, cls, opts.plan,
-          { packet: classifyPacket, currentPeriodActuals: classifyPacket })
+        && (row.moneyBackFrom || Forecast.classifyCurrentPeriodTransaction.identifiedCategoryRefund(row, cls, opts.plan,
+          { packet: classifyPacket, currentPeriodActuals: classifyPacket }))
         ? displayedNote || boundedDisplayText(typeof displayedPayee === 'string' ? displayedPayee.replace(/\s+/g, ' ').trim() : '') : '';
       if (refundName) redacted.refundName = refundName;
       // Only the exact authorized ledger note may supply this closed label.
