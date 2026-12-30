@@ -1997,7 +1997,7 @@ restate a narrower or wider version.
 
 **Two kinds of secret, and the rule differs.** A **configured secret** is one
 Atlas is given and holds: `SITE_PASSWORD`, `SESSION_SECRET`,
-`ATLAS_ASSISTANT_TOKEN`, and — only if the
+`ATLAS_ASSISTANT_TOKEN`, the three settings of the chat with Money, and — only if the
 connectivity gate is ever passed — a provider, API or OAuth credential. A
 **session credential** is one the server *issues* to a browser after a successful
 sign-in: today the signed, expiring `hfd_session` token. Everything below about
@@ -2032,6 +2032,9 @@ A configured secret lives in exactly one of:
   instead uses non-secret configured endpoint identifiers
   (`ATLAS_MCP_RESOURCE_URL`, `ATLAS_OAUTH_ISSUER`, `ATLAS_OAUTH_JWKS_URI`) and
   validates transient incoming access tokens; it stores no OAuth token.
+  The chat with Money has three settings here: `MONEY_WEBHOOK_URL`,
+  `MONEY_WEBHOOK_KEY` and `MONEY_REPLY_KEY`. Dale sets both keys himself.
+  The address is treated like a key: it is never written down in the repository.
   Unattended canonical writes remain not authorised;
 - **local development** — an environment variable in the developer's own shell.
   That is how `SITE_PASSWORD`, `SESSION_SECRET` and `ATLAS_ASSISTANT_TOKEN`
@@ -2081,6 +2084,43 @@ second banned "browser storage" outright and outlawed the session cookie that sa
 page sets. The defect each time was writing a prohibition before saying which kind
 of secret it governs, which is why the distinction now comes first.
 
+
+### The chat with Money — owner decision 2026-12-29
+
+Dale approved building it
+([#821 8200343426](https://github.com/Atlas-Financal/Atlas-Financial/issues/821#issuecomment-8200343426))
+and putting it live
+([#821 8204107715](https://github.com/Atlas-Financal/Atlas-Financial/issues/821#issuecomment-8204107715)).
+The work is recorded on #2746. The code is `scripts/money-bridge.js` on the server
+and `public/money-bot.js` on the page.
+
+There are two connections:
+
+- **Out.** The signed-in page gives a message to the Atlas server. The server
+  sends it to Money's webhook with the webhook key. The page never talks to
+  Money itself.
+- **Back.** Money posts its answer to one address of the Atlas server, with a
+  reply key of its own. That key only lets Money answer a message the server
+  still knows. It reads nothing and opens nothing else. The page then fetches
+  the answer from the server, behind the normal sign-in.
+
+What goes out: the message, who writes it (Dale or Amanda), and what the page
+shows of the picked things: name, date, amount and budget row, with the page's
+own reference for the row. A tapped Yes or No also carries Money's question. No balances and no passwords go out. Money
+runs in Grok, so this is what Grok receives.
+
+The three settings live only where **Where a secret may live** says. If one is
+missing, the chat does not exist.
+
+Atlas holds the conversation in the server's memory only. Atlas never saves it,
+and it is gone after a restart. An unsent draft stays in the browser tab.
+
+**The page and the Atlas server change nothing in Lunch Money through this
+chat.** Money makes the change itself, after a clear yes from Dale or Amanda in
+the chat to one named edit
+([#821 8201251504](https://github.com/Atlas-Financal/Atlas-Financial/issues/821#issuecomment-8201251504)).
+Money cannot move money. The Lunch Money grants of Atlas recorded elsewhere in
+this file are unchanged, and the chat does not use them.
 
 ### Owner addendum — direct Lunch Money ChatGPT access (2026-10-02)
 
