@@ -5,6 +5,8 @@
 #   test/browser-stack-long-bill-name.js       a long bill name wraps, no sideways scroll
 #   test/browser-page-day-notice-contrast.js   the page-day notice is readable on the dark page
 #   test/test-money-chat-browser.js            the chat with Money, every case (a part of its own: it takes minutes)
+# and, in the other parts, every browser suite no job started before 2026-12-30: the page as a whole (page-*) and the
+# figures on it (figures-*). They are listed below.
 #
 # `npm test` has no browser, and a suite registered there skips itself without one. Here every suite is started by
 # scripts/run-browser-suite.js: no Playwright, or no browser opened, is a failure, never a silent green.
@@ -42,7 +44,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [layout, chat]
+        part: [layout, chat, page-1, page-2, figures-1, figures-2]
     steps:
       - uses: actions/checkout@v4
 
@@ -63,6 +65,7 @@ jobs:
       - name: Run the phone layout browser tests
         env:
           PART: ${{ matrix.part }}
+          ATLAS_RELEASE_ENGINE: chromium # the only engine installed above
         run: |
           set -uo pipefail
           case "${PART}" in
@@ -75,6 +78,62 @@ jobs:
             chat)
               suites=(
                 test-money-chat-browser
+              ) ;;
+            page-1)
+              suites=(
+                browser-stack-shell
+                browser-stack-layout
+                browser-stack-last-card-full-height
+                browser-stack-sheet-scroll
+                browser-stack-reorder
+                browser-stack-card-motion
+                browser-stack-refresh-feedback
+                browser-routes-render
+                browser-stale-evidence-never-now
+                test-stack-phone-browser
+                test-browser-stack-page-day-labels
+              ) ;;
+            page-2)
+              suites=(
+                browser-app-release-resume
+                browser-boot-treatment
+                browser-startup-feedback
+                browser-early-data-fetch
+                browser-phone-calculates-once
+                browser-demo-mode
+                test-running-build
+                test-client-timing-browser
+                test-browser-observation-memory
+                test-acceptance-harness-views
+                test-timeline-every-saved-close
+              ) ;;
+            figures-1)
+              suites=(
+                browser-budget-detail-payee
+                browser-credit-phone-layout
+                browser-stack-bills-account
+                browser-stack-credit
+                browser-stack-credit-partial-head
+                browser-stack-debt-amount-admission
+                browser-stack-retain-summary-totals
+                browser-stack-savings-paid
+                browser-stack-savings-phone-totals
+                test-bills-card-dated-word
+                test-payday-answer-stays-hidden
+              ) ;;
+            figures-2)
+              suites=(
+                test-bill-above-range-tie
+                test-browser-savings-tagged-withheld
+                test-budget-attention-face-flags
+                test-budget-split-extra-terms
+                test-held-outflow-not-consumption
+                test-linked-bill-misfit-named
+                test-opening-gate-no-seed-outside-walk
+                test-pending-card-bill-exact-amount
+                test-savings-retail-display
+                test-savings-tagged-spend-tally
+                test-unplanned-bill-label-counted
               ) ;;
             *)
               echo "unknown part"

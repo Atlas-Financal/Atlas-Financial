@@ -78,7 +78,7 @@ const OLD = '1111111', NEW = '2222222';
             localStorage.setItem('synthetic-saved-answer', 'kept');
             const input = document.createElement('textarea');
             input.id = 'synthetic-draft'; input.value = 'Unsent household question';
-            document.querySelector('.wrap').append(input); input.focus();
+            document.body.append(input); input.focus(); // not in .wrap: the Stack page hides what is not its own there
             window.syntheticPending = true;
           });
           await resume(page); await waitCheck(page);

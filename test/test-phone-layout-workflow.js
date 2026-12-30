@@ -25,6 +25,29 @@ const ROOT = path.join(__dirname, '..');
 const PARTS = {
   layout: ['browser-stack-credit-phone-head', 'browser-stack-long-bill-name', 'browser-page-day-notice-contrast'],
   chat: ['test-money-chat-browser'],
+  'page-1': [
+    'browser-stack-shell', 'browser-stack-layout', 'browser-stack-last-card-full-height',
+    'browser-stack-sheet-scroll', 'browser-stack-reorder', 'browser-stack-card-motion',
+    'browser-stack-refresh-feedback', 'browser-routes-render', 'browser-stale-evidence-never-now',
+    'test-stack-phone-browser', 'test-browser-stack-page-day-labels',
+  ],
+  'page-2': [
+    'browser-app-release-resume', 'browser-boot-treatment', 'browser-startup-feedback', 'browser-early-data-fetch',
+    'browser-phone-calculates-once', 'browser-demo-mode', 'test-running-build', 'test-client-timing-browser',
+    'test-browser-observation-memory', 'test-acceptance-harness-views', 'test-timeline-every-saved-close',
+  ],
+  'figures-1': [
+    'browser-budget-detail-payee', 'browser-credit-phone-layout', 'browser-stack-bills-account',
+    'browser-stack-credit', 'browser-stack-credit-partial-head', 'browser-stack-debt-amount-admission',
+    'browser-stack-retain-summary-totals', 'browser-stack-savings-paid', 'browser-stack-savings-phone-totals',
+    'test-bills-card-dated-word', 'test-payday-answer-stays-hidden',
+  ],
+  'figures-2': [
+    'test-bill-above-range-tie', 'test-browser-savings-tagged-withheld', 'test-budget-attention-face-flags',
+    'test-budget-split-extra-terms', 'test-held-outflow-not-consumption', 'test-linked-bill-misfit-named',
+    'test-opening-gate-no-seed-outside-walk', 'test-pending-card-bill-exact-amount', 'test-savings-retail-display',
+    'test-savings-tagged-spend-tally', 'test-unplanned-bill-label-counted',
+  ],
 };
 const TESTS = Object.values(PARTS).flat();
 // What stands in for each browser test: it opens the invented Playwright's browser, as the real ones do.
@@ -78,7 +101,9 @@ check('each part runs its tests once each and publishes a record for each', () =
 });
 
 check('no Playwright, or a test that skips itself or ends without a browser, is a failure', () => {
-  for (const [part, tests] of Object.entries(PARTS)) for (const how of [{ playwright: false }, { body: 'process.exit(0);\n' }, { body: '' }]) {
+  // The runner is the same for every part: the two short ones prove it.
+  for (const part of ['layout', 'chat']) for (const how of [{ playwright: false }, { body: 'process.exit(0);\n' }, { body: '' }]) {
+    const tests = PARTS[part];
     const run = runStep(part, how);
     assert.notEqual(run.status, 0, part);
     assert.deepEqual(run.records.map(r => [r.identity, r.status]), tests.map(name => [name, 'fail']));
@@ -86,7 +111,8 @@ check('no Playwright, or a test that skips itself or ends without a browser, is 
 });
 
 check('any one failing test fails the step, and the others still run', () => {
-  for (const [part, tests] of Object.entries(PARTS)) for (const failing of tests) {
+  // Every test of the short parts, one in the middle of each long one: the loop is the same.
+  for (const [part, tests] of Object.entries(PARTS)) for (const failing of tests.length > 3 ? [tests[5]] : tests) {
     const run = runStep(part, { failing });
     assert.notEqual(run.status, 0, failing);
     assert.deepEqual(run.ran, tests, failing);
