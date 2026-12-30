@@ -135,8 +135,17 @@ ok(byId['linden-birthday'] && byId['linden-birthday'].amount === 500
     && !Object.prototype.hasOwnProperty.call(byId['linden-birthday'], 'payingAccount'),
   'Linden birthday is a $500 ordinary commitment on 2026-12-09 with no payingAccount');
 ok(rows.filter(r => r.id === 'linden-birthday').length === 1
-    && rows.filter(r => /linden birthday/i.test(`${r.id} ${r.label}`)).length === 1,
-  'exactly one Linden birthday commitment row');
+    && rows.filter(r => /linden birthday/i.test(`${r.id} ${r.label}`) && r.date < '2027').length === 1,
+  'exactly one Linden birthday commitment row in 2026');
+// Next fall's items (owner, 2026-12-30): out of sight until June 1, 2027. Eight, by hand 4,500 + 895 + 405.75 + 340 + 1,500 + 1,500 + 650 + 5,500 = 15,290.75.
+const nextFall = rows.filter(r => r.savingsFrom);
+const NEXT_FALL = ['fusion-season-2027|2027-09-10|4500', 'warriors-2027|2027-09-23|895', 'burrards-logan-team-fee-2027|2027-10-16|405.75',
+  'burrards-linden-team-fee-2027|2027-10-20|340', 'seattle-nov-2027|2027-11-15|1500', 'seattle-dec-2027|2027-12-04|1500',
+  'linden-birthday-2027|2027-12-09|650', 'christmas-2027|2027-12-25|5500'];
+ok(nextFall.map(r => [r.id, r.date, r.amount].join('|')).sort().join() === NEXT_FALL.slice().sort().join()
+    && nextFall.every(r => r.savingsFrom === '2027-06-01' && r.sinkingFund === true)
+    && Math.round(nextFall.reduce((sum, r) => sum + r.amount * 100, 0)) === 1529075,
+  'next fall: each of the eight items with its own day and amount, $15,290.75, all first shown on June 1, 2027');
 ok(byId['seattle-dec'] && byId['linden-birthday']
     && byId['seattle-dec'].id !== byId['linden-birthday'].id
     && byId['seattle-dec'].amount !== byId['linden-birthday'].amount,

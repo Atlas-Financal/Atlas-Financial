@@ -47,7 +47,7 @@
   resolveViewDays, roundCent, rowIsSettledBill, runningLeftoverFromAlloc, savingsCents, savingsClosingProjection,
   savingsCombinedPolicy, savingsDailyBackingContexts, savingsDailyFunding, savingsDailyReserveContexts, savingsDate,
   savingsEarmarksEnabled, savingsInventory, savingsInventoryWithCommitmentCost, savingsItemMember,
-  savingsPlannedRequirements, savingsPolicyBacking, savingsProjectedTopUp, savingsReliefIndex,
+  savingsPlannedRequirements, savingsPolicyBacking, savingsProjectedTopUp, savingsReliefIndex, savingsPlanAt,
   savingsScheduleAgreesWithTopUp, savingsScheduleWithheld, savingsStillToFund, scheduledAmountState,
   scheduledInputState, seaspanPayroll, simulateModel, simulationCashFloor, skipSplitParent, spendingCycle,
   staleCardBalanceList, statementOccurrenceIdentity, sumCategoryActuals, suppliedConfidence, thisPaydayDate,
@@ -4497,7 +4497,7 @@
     const incomeMonths = Number(data.incomeCaptureMonths);
     const incomeWindow = incomeMonths > 0 && isFinite(incomeMonths) ? incomeMonths : null;
     const asOf = data.meta && data.meta.asOf || null;
-    const commitmentRows = ((data.plan && data.plan.commitments) || [])
+    const commitmentRows = (savingsPlanAt(data.plan, asOf || data.plan?.opening?.asOf, data.liveOverlay)?.commitments || [])
       .filter(c => !commitmentSettledBy(c, asOf));
     const commitmentsTotal = commitmentRows
       .reduce((s, item) => s + (item.amount || 0), 0);
