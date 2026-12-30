@@ -28,7 +28,7 @@ const at = (day, time) => day + 'T' + time + '.000Z', EARLY = '2026-08-20', LATE
 let now = helpers.CLOCK, memory = null, offered = 0;
 const RealWorker = threads.Worker, exits = [];
 // Packets that were worked out, in a worker or on the server's own thread, and how many of them began beside a save or a refresh.
-const packets = { begun: 0, beside: 0, running: 0 };
+const packets = { begun: 0, beside: 0, running: 0, whenBegun: null };
 function packetBegins() {
   const gate = require('../scripts/period-history-session-gate').shared;
   packets.begun++;
@@ -43,6 +43,7 @@ threads.Worker = class extends RealWorker {
     packetBegins();
     packets.running++;
     this.once('exit', () => { packets.running--; });
+    setImmediate(() => { packets.whenBegun?.(); packets.whenBegun = null; });
   }
 };
 const Packet = require('../scripts/assistant-packet'), buildPacket = Packet.buildPacket;
@@ -167,9 +168,8 @@ const CASES = {
   async 'a save begins while a packet is worked out'(w) {
     await w.refresh(LATE, 800);
     Object.assign(packets, { begun: 0, beside: 0 });
-    const asking = w.assistant();
-    await helpers.until(() => packets.running, 'the packet begins');
-    const end = w.gate.tryAcquire(() => {});
+    const save = new Promise(resolve => { packets.whenBegun = () => resolve(w.gate.tryAcquire(() => {})); });
+    const asking = w.assistant(), end = await save; // at once: such a small packet is soon ready
     await helpers.until(() => !packets.running, 'its worker ends');
     end();
     assert.deepEqual(told(await asking).slice(0, 2), [LATE, 'live'], 'begun again after the save');
