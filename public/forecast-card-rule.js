@@ -175,8 +175,21 @@
   // Destination uncertainty is about what cash repaid, not just whether
   // an issuer acknowledgment matches. Keep the incumbent close hold.
   const PAYMENT_DOUBTS = new Set(['coverage-payment-pair-ambiguous']);
-  const cardPaymentDoubtOnly = coverage => coverage?.status === 'unavailable' && Array.isArray(coverage.issues) && coverage.issues.length > 0
-    && coverage.issues.every(issue => PAYMENT_DOUBTS.has(issue?.code));
+  const cardPaymentDoubtOnly = (coverage, packet, window, namedRefs) => {
+    if (coverage?.status !== 'unavailable' || !Array.isArray(coverage.issues) || !coverage.issues.length
+      || !coverage.issues.every(issue => PAYMENT_DOUBTS.has(issue?.code)) || !Array.isArray(packet?.transactions)) return false;
+    const payers = packet.transactions.filter(tx => tx?.amount > 0 && tx.pending === false && tx.date >= window.start && tx.date <= window.end
+      && ['household-cash', 'household-reserve'].includes(tx.accountRole) && !!payingSidePayment(tx));
+    // If Weekly is among equal/competing payments, its old-debt part has no
+    // proved deduction. The owner retained that rule, so the same-period
+    // close must wait. A named Bills/Savings debit also needs actual rule
+    // coverage of its exact reference, never amount-only destination proof.
+    return payers.length > 0 && payers.every(tx => {
+      const own = payingSidePayment(tx);
+      return (householdCashLocationId(tx) === BILLS_ACCOUNT_ID || tx.accountRole === 'household-reserve')
+        && !!own?.cardId && own.reason !== 'card-payment-destination-conflict' && !!tx.coverageRef && namedRefs?.has(tx.coverageRef);
+    });
+  };
   // One period's answer beside what its waterfall already took: `minimums` in the bills, `held` as unexplained cash.
   function cardRuleTerm(books, start, minimumCents, heldRows, actualBudget) {
     const period = books?.find(one => one.start === start);

@@ -328,6 +328,9 @@
     const pendingUnsortedCards = new Set();
     // Cards whose only doubt is which of their equal payments has no name yet: their purchases and every other card stay known.
     const pairDoubts = new Map();
+    // Unproved Weekly repayment has no safe above-minimum deduction. Its
+    // close belongs to the payer's date, not a later issuer receipt date.
+    const weeklyAmbiguousClosePeriods = new Set();
     // SEAM1-r3 fix 4 (Manual p.17): the payer of a card payment is any account the plan maps as household cash or reserve,
     // read by its own mapped id; the fixed chequing list only names which cash account moves for the rules that need it.
     const mappedPayerId = tx => householdCashLocationId(tx)
@@ -1033,6 +1036,11 @@
               continue;
             }
             issue('coverage-payment-pair-ambiguous', leg.tx.coverageRef);
+            for (const candidate of cash) {
+              if (candidate.tx.pending !== false || householdCashLocationId(candidate.tx) !== WEEKLY_ACCOUNT_ID) continue;
+              const start = periodOf(candidate.tx.date);
+              if (start) weeklyAmbiguousClosePeriods.add(start);
+            }
             // A first-proof note can be allocated even when nearby payer
             // candidates compete. That ambiguity still vetoes a closed
             // minimum remainder for the affected card and period.
@@ -3462,7 +3470,7 @@
     }
     // A payday observation can still contain unresolved movements from
     // the preceding cycle. Keep evidence dates local to their own cycle.
-    const affected = new Set();
+    const affected = new Set(weeklyAmbiguousClosePeriods);
     for (const issue of issues) {
       const tx = byRef.get(issue.ref);
       // An unresolved pending copy can change the period's actual

@@ -697,10 +697,22 @@
         && (currentPeriodActualsPacket(opts)?.transactions || []).some(tx => tx.pending === true && tx.amount > 0
           && tx.date >= view.start && tx.date <= view.end && ['household-cash', 'household-reserve'].includes(tx.accountRole)
           && tx.pendingTreatment !== 'confirmed-settled' && !!lookup.payingSidePayment(tx));
-      if (!view.capturedClose && view.role === 'lookback' && (unresolvedPendingPayer
-        || closeCardHold(result?.cardPurchaseCoverage, view.start) && !lookup.cardPaymentDoubtOnly(result.cardPurchaseCoverage))) {
+      // Pair-only uncertainty is scoped by the matcher's own card/period
+      // table. Its closed-period hold excludes some receipt ambiguity, but
+      // Weekly excess has no proved deduction: never save an estimate for
+      // that affected period while the group competes.
+      const weeklyPairHold = !view.capturedClose && view.role === 'lookback' && result?.cardPurchaseCoverage?.status === 'unavailable'
+        && (result.cardPurchaseCoverage.holdAffectedCards || []).some(card => card.pairOnly === true && card.periods?.includes(view.start)
+          && (currentPeriodActualsPacket(opts)?.transactions || []).some(tx => {
+            if (!(tx.amount > 0) || tx.accountRole !== 'household-cash' || lookup.householdCashLocationId(tx) === BILLS_ACCOUNT_ID
+              || tx.date < view.start || tx.date > view.end) return false;
+            const own = lookup.payingSidePayment(tx);
+            return !!own && (!own.cardId || own.cardId === card.cardId);
+          }));
+      if (!view.capturedClose && view.role === 'lookback' && (unresolvedPendingPayer || weeklyPairHold
+        || closeCardHold(result?.cardPurchaseCoverage, view.start) && !lookup.cardPaymentDoubtOnly(result.cardPurchaseCoverage, currentPeriodActualsPacket(opts), view, periodCardCreditByPeriod.get(view)?.namedRefs))) {
         surplus.cardCloseHeld = true;
-        if (unresolvedPendingPayer || !actual && surplus.basis !== 'last-recorded-snapshot') {
+        if (unresolvedPendingPayer || weeklyPairHold || !actual && surplus.basis !== 'last-recorded-snapshot') {
           surplus.amount = null;
           surplus.terms = null;
           surplus.trust = 'unavailable';
