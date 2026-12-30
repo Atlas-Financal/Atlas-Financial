@@ -72,7 +72,7 @@ const OLD = '1111111', NEW = '2222222';
           await page.goto(base + '/');
           await page.locator('#stack-root [data-stack-block="waterfall"] > *').first().waitFor({ state: 'attached' });
           assert.equal(await page.locator('.running-build').innerText(), `Running commit ${OLD}`);
-          const figures = await page.locator('#stack-root').innerText();
+          const figures = await page.locator('#stack-root [data-stack-pile]').innerText();
           const initialData = requests.filter(r => r.startsWith('/data.json')).length;
           await page.evaluate(() => {
             localStorage.setItem('synthetic-saved-answer', 'kept');
@@ -112,7 +112,7 @@ const OLD = '1111111', NEW = '2222222';
           assert.equal(requests.filter(r => r.startsWith('/data.json')).length, dataBeforeResume);
           assert.equal(requests.some(r => r.includes('refresh=force')), false);
           assert.equal(await page.locator('[data-stack-refresh]').getAttribute('aria-label'), 'Load the new version of Atlas');
-          assert.equal(await page.locator('#stack-root').innerText(), figures, 'update detection leaves financial rendering unchanged');
+          assert.equal(await page.locator('#stack-root [data-stack-pile]').innerText(), figures, 'update detection leaves financial rendering unchanged');
           assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
           if (process.env.ATLAS_RELEASE_SCREENSHOTS) {
             fs.mkdirSync(process.env.ATLAS_RELEASE_SCREENSHOTS, { recursive: true });

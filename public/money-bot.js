@@ -612,8 +612,9 @@ function seen() {
 /* the server: this page's own address, with the session cookie, and a header no other site can add */
 const HEADERS = { 'X-Atlas-Money': 'same-origin' };
 const talk = options => fetch('/money/messages' + (options.seen ? '?seen=' + options.seen : ''), { redirect: 'manual', cache: 'no-store', ...options, headers: { ...HEADERS, ...options.headers } });
-// What was sent here and has not reached the server: this page alone has it (app.js asks before it loads a newer Atlas).
-window.AtlasMoneyUnsent = () => chat.filter(m => m.remote && !m.id && (m.going || ['maybe', 'out', 'busy'].includes(m.state))).map(m => m.text);
+// A message or a tapped answer that is not settled, whatever became of it: app.js asks before it loads a newer Atlas. Nothing of it is
+// ever put back into the field: a Yes sent a second time could confirm another question.
+window.AtlasMoneyUnsettled = () => chat.some(m => m.remote && m.who !== 'money' && m.state !== 'answered' && m.state !== 'changed');
 let line = Promise.resolve(); // one after the other, in the order they were written
 function deliver(m) {
   line = line.then(async () => {

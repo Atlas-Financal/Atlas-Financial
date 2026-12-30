@@ -189,14 +189,14 @@ async function newer(browser) {
   assert.deepEqual(await dot(), ['9px', 'rgb(34, 212, 92)'], 'a small green dot');
   assert.equal(moved(before, await places(page)), 0);
   assert.deepEqual(await everywhere(page), free, 'a newer Atlas lies over nothing');
-  const label = (await top(page)).label;
-  assert.equal(label, 'Load the new version of Atlas');
+  const now = await top(page);
+  assert.deepEqual([now.label, now.said, now.saidSeen], ['Load the new version of Atlas', 'New version \u00b7', true], 'and a word beside the time');
   // Half a message: it asks, and No keeps everything.
   const type = text => page.evaluate(text => { const field = document.getElementById('money-msg'); field.value = text; field.dispatchEvent(new Event('input', { bubbles: true })); }, text);
   await type('half a mess');
   await page.locator('[data-stack-refresh]').click();
   assert.equal(site.dialogs.length, 1);
-  assert.match(site.dialogs[0], /Your message to Money is not sent yet\. It will be back/);
+  assert.match(site.dialogs[0], /^What you are writing to Money stays in the chat\./);
   assert.deepEqual([site.loads, await page.inputValue('#money-msg')], [1, 'half a mess']);
   // An open list asks too.
   await type('');
@@ -207,14 +207,13 @@ async function newer(browser) {
   assert.equal(await page.locator('.stack-sheet-close').count(), 1);
   await page.locator('.stack-sheet-close').click();
   await page.locator('.stack-sheet-close').waitFor({ state: 'detached' });
-  // Yes: also what was sent and has not arrived comes back as unsent text.
+  // Yes: what stands in the field is kept. The chat's own open messages: test-money-chat-browser.js.
   await type('half a mess');
-  await page.evaluate(() => { window.AtlasMoneyUnsent = () => ['sent, not arrived']; });
   site.accept = true;
   await Promise.all([page.waitForNavigation(), page.locator('[data-stack-refresh]').click()]);
   await page.waitForSelector('#stack-root [data-stack-period]');
   assert.equal(site.loads, 2);
-  assert.match(await page.evaluate(() => JSON.stringify({ ...sessionStorage })), /sent, not arrived\\+nhalf a mess/, 'the text is kept over the reload');
+  assert.match(await page.evaluate(() => JSON.stringify({ ...sessionStorage })), /half a mess/, 'the text is kept over the reload');
   assert.deepEqual([await dot(), await page.locator('[data-app-release]').count()], [null, 0]);
   // Nothing typed and nothing open: no question.
   await page.evaluate(() => sessionStorage.clear());

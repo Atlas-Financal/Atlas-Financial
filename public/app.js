@@ -598,16 +598,12 @@ function sayRefresh(says) {
 let newerWaits = false;
 function loadNewerAtlas() {
   if (!newerWaits) return false;
-  const field = document.getElementById('money-msg'), typed = field?.value?.trim() || '';
-  // A message that has not reached the server is on this page only.
-  const unsent = (window.AtlasMoneyUnsent?.() || []).join('\n');
-  const asks = typed || unsent ? 'Load the new version of Atlas now? Your message to Money is not sent yet. It will be back in the chat for you to send.'
-    : document.documentElement.classList.contains('stack-sheet-open') ? 'Load the new version of Atlas now? The open list will close.' : '';
-  if (asks && !confirm(asks)) return true;
-  if (unsent && field) { // the unsent text is put back after the reload (stack-shell.js keepDraft)
-    field.value = [unsent, typed].filter(Boolean).join('\n');
-    field.dispatchEvent(new Event('input', { bubbles: true }));
-  }
+  // Only what stands in the message field is kept over the reload (stack-shell.js keepDraft); nothing that was sent or tapped is.
+  const typed = document.getElementById('money-msg')?.value?.trim();
+  const asks = [window.AtlasMoneyUnsettled?.() && 'Money has not answered every message yet, and one that did not arrive would have to be written again.',
+    typed && 'What you are writing to Money stays in the chat.',
+    document.documentElement.classList.contains('stack-sheet-open') && 'The open list will close.'].filter(Boolean);
+  if (asks.length && !confirm(asks.join(' ') + ' Load the new version of Atlas now?')) return true;
   location.reload();
   return true;
 }
@@ -1215,7 +1211,7 @@ const App = (() => {
                 try { console.debug('atlas-refresh-install', installed ? 'installed' : 'not-installed'); }
                 catch (_) { /* Diagnostics only. */ }
               }
-              finish();
+              finish(installed ? undefined : statusUnavailable); // not installed: the arrow must not go on turning
               return;
             }
           }

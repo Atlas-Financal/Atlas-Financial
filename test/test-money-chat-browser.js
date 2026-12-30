@@ -551,6 +551,40 @@ const stop = s => new Promise(resolve => { s.close(resolve); s.closeAllConnectio
       }
     });
 
+    // A newer Atlas waits (app.js loadNewerAtlas): the arrow loads it, and with it goes what only this page has. Not faked: the real chat, the
+    // real server and its list. Only "a newer one waits" is set here; how the page finds that out is in browser-refresh-no-page-jump.js.
+    const newer = async () => {
+      await anew(); const s = await open(phone), { page } = s, asked = []; let yes = false; page.removeAllListeners('dialog'); page.on('dialog', d => { asked.push(d.message()); return yes ? d.accept() : d.dismiss(); });
+      await page.locator('#money-bot').tap();
+      const tap = async accept => { yes = accept === true; await page.evaluate(() => { window.stayed = true; newerWaits = true; refreshTold(); }); await page.locator('[data-stack-refresh]').tap(); await wait(900);
+        await page.locator('#money-msg').waitFor({ state: 'attached' }); return page.evaluate(() => window.stayed === true); };
+      const note = text => page.locator('.money-note', { hasText: text }).first().waitFor();
+      const ask = async (n, text) => { await s.write(text); await until(() => inbox.length === n, text); await post(inbox.at(-1).id, 'Move ' + text + '. OK?'); await page.locator('.money-it p', { hasText: 'Move ' + text }).waitFor(); await wait(1200); };
+      return { ...s, asked, tap, note, ask, field: () => page.inputValue('#money-msg') };
+    };
+    const OPEN = /^Money has not answered every message yet/;
+    await check('a newer Atlas asks first while a message is not delivered, and keeps only what stands in the field', async () => {
+      const s = await newer(); accept = 404; await s.write('Anyone there?'); await s.note('Not delivered.');
+      assert.equal(await s.tap(), true, 'No: the page stays'); assert.equal(s.asked.length, 1); assert.match(s.asked[0], OPEN); assert.deepEqual(await s.lines('me'), ['Anyone there?']);
+      await s.page.fill('#money-msg', 'half a mess'); assert.equal(await s.tap(), true); assert.match(s.asked[1], OPEN); assert.match(s.asked[1], /What you are writing to Money stays/);
+      assert.equal(await s.tap(true), false, 'Yes: it is loaded'); await until(async () => await s.field() === 'half a mess', 'the typed text is back, and nothing else'); assert.equal(inbox.length, 1); await s.context.close();
+    });
+    await check('a tapped Yes that may have arrived never comes back as text that could confirm another question', async () => {
+      const s = await newer(), to = u => u.pathname === '/money/messages'; await s.ask(1, 'one'); await s.context.route(to, r => r.abort('internetdisconnected')); // the line breaks: this page cannot know
+      await s.page.locator('.money-yes').tap(); await s.note('Maybe not delivered.'); assert.equal(await s.tap(), true); await s.context.unroute(to); assert.equal(await s.tap(true), false);
+      await post(inbox[0].id, 'Move something else. OK?'); await s.page.locator('#money-bot').tap(); await s.page.locator('.money-it p', { hasText: 'Move something else' }).waitFor(); await wait(1200);
+      assert.equal(await s.field(), '', 'the field is empty'); await s.page.press('#money-msg', 'Enter'); await wait(600); assert.equal(inbox.length, 1, 'and nothing can be sent from it'); assert.equal(s.asked.length, 2); for (const words of s.asked) assert.match(words, OPEN); await s.context.close();
+    });
+    await check('a newer Atlas asks first while a message is sent, waits behind a Yes, or is gone after a restart', async () => {
+      const s = await newer(); await s.ask(1, 'one'); await s.page.locator('.money-yes').tap(); await sentAfter(2, 'Yes'); await wait(600); assert.equal(await s.tap(), true, 'sent'); assert.match(s.asked[0], OPEN);
+      await s.write('And the garage'); await wait(900); assert.equal(inbox.length, 2, 'it waits behind the Yes'); assert.equal(await s.tap(), true, 'held'); assert.equal(s.asked.length, 2);
+      const at = server.address().port; await stop(server); server = await listen(app(ENV), at); await s.note('No answer came.'); assert.equal(await s.tap(), true, 'gone'); assert.equal(s.asked.length, 3); await s.context.close();
+    });
+    await check('a newer Atlas asks nothing when everything is answered', async () => {
+      const s = await newer(); reply = () => 'Noted.'; await s.write('The bakery was a gift'); await s.page.locator('.money-it p', { hasText: 'Noted.' }).waitFor(); await wait(500);
+      assert.equal(await s.tap(), false, 'one tap loads it'); assert.deepEqual(s.asked, []); assert.equal(await s.field(), ''); await s.context.close();
+    });
+
     await check('signed out: the chat offers the way to the sign-in, not a button an app has not got', async () => {
       await anew(); const s = await open(phone), { page } = s; await page.locator('#money-bot').tap(); await s.context.clearCookies(); await s.write('Hello');
       await page.locator('.money-note', { hasText: 'You are signed out.' }).waitFor(); await page.locator('.money-note button', { hasText: 'Sign in' }).tap(); await page.waitForURL('**/login'); await s.context.close();

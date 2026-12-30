@@ -531,10 +531,10 @@ try {
     if (line && line.textContent !== text) line.textContent = text;
     // The same line says that a refresh is under way, or that it brought nothing: then the time is that of older figures.
     const says = typeof refreshSays === 'undefined' ? null : refreshSays, said = el.querySelector('[data-stack-said]');
-    const word = says === 'failed' ? 'Not updated' : says ? 'Updating' : '', words = word && text ? word + ' \u00b7' : word;
+    const newer = typeof newerWaits !== 'undefined' && newerWaits, word = says === 'failed' ? 'Not updated' : says ? 'Updating' : newer ? 'New version' : '', words = word && text ? word + ' \u00b7' : word;
     if (said && said.textContent !== words) said.textContent = words;
     if (said) said.className = says === 'updating' && text ? 'stack-said is-turning' : 'stack-said'; // the turning arrow says it too
-    const newer = typeof newerWaits !== 'undefined' && newerWaits, arrow = el.querySelector('[data-stack-refresh]');
+    const arrow = el.querySelector('[data-stack-refresh]');
     if (arrow) {
       arrow.className = newer ? 'stack-refresh has-newer' : 'stack-refresh';
       arrow.setAttribute('aria-label', newer ? 'Load the new version of Atlas' : 'Refresh');

@@ -38,7 +38,7 @@ function harness(label = 'Running commit 1111111') {
     setLabel: value => { response = { ok: true, headers: { get: () => 'text/html' }, text: async () => value }; },
     setResponse: value => { response = value; }, confirm: () => { confirmed = true; },
     get reloads() { return reloads; },
-    type: text => { field.value = text; }, list: open => { listOpen = open; },
+    unsettled: is => { context.AtlasMoneyUnsettled = () => is; }, type: text => { field.value = text; }, list: open => { listOpen = open; },
     tap: () => vm.runInContext('loadNewerAtlas()', context), // what a tap on the refresh arrow asks first (stack-shell.js)
   };
 }
@@ -64,7 +64,8 @@ const flush = () => new Promise(resolve => setImmediate(resolve));
   h.type('half a mess'); assert.equal(h.tap(), true); assert.equal(h.reloads, 0, 'cancelling protects a half-typed message');
   h.type(''); h.list(true); assert.equal(h.tap(), true); assert.equal(h.reloads, 0, 'and an open list');
   h.list(false); assert.equal(h.tap(), true); assert.equal(h.reloads, 1, 'with neither, one tap loads it');
-  h.type('half a mess'); h.confirm(); h.tap(); assert.equal(h.reloads, 2, 'confirmed, it loads too');
+  h.unsettled(true); assert.equal(h.tap(), true); assert.equal(h.reloads, 1, 'and a message Money has not answered');
+  h.unsettled(false); h.type('half a mess'); h.confirm(); h.tap(); assert.equal(h.reloads, 2, 'confirmed, it loads too');
   h.advance(); h.resume(); await flush(); assert.equal(h.notices.length, 1, 'repeat events never duplicate notice');
   h.setLabel('Running commit 1111111'); h.advance(); h.resume(); await flush();
   assert.equal(h.notices.length, 0, 'rollback to loaded release removes obsolete notice');
