@@ -98,7 +98,7 @@ function household(transactions) {
     //   claim = goal 100 - Spent 80 = 20; pool = Savings 1,000 - the 80 moved to Bills = 920; no earlier goal; tagged-card
     //   reserve 0 (the purchase is a Bills-account debit, not a card); net share = min(20, 920 - 0) = 20;
     //   Funded = min(goal 100, net 20 + Spent 80) = 100; Remaining = max(Funded 100 - Spent 80, 0) = 20 (unchanged).
-    eq(tagged.sheet, 'Savings Invented tagged goal Due Nov 12, 2026 Goal $100 Funded $100 Spent $80 Remaining $20 Oct 12 Invented shop $80', 'and its sheet lists it');
+    eq(tagged.sheet, 'Savings Invented tagged goal Nov 12, 2026 Goal $100 Funded $100 Spent $80 Remaining $20 Oct 12 Invented shop $80', 'and its sheet lists it');
 
     console.log('3. A tagged refund nets within the pot');
     const netted = await serve([pay, fromSavings, intoBills, ...grouped([buy(true), refund])]);

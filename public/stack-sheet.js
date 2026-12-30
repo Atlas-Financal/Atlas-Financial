@@ -70,7 +70,7 @@
   // The day by which an open Savings item has to be funded (Dale, December 30, 2026): the date the plan holds, under the item's name in its row
   // and in its sheet. A finished or paid item has none, and an item without a date says nothing.
   const dueText = item => (item && !item.completed && !item.ownerPaid && !item.linkedPaid && /^\d{4}-\d{2}-\d{2}$/.test(item.dueOn || '')
-    ? 'Due ' + dueDay.format(new Date(`${item.dueOn}T12:00:00Z`)) : '');
+    ? dueDay.format(new Date(`${item.dueOn}T12:00:00Z`)) : '');
   const plain = (value, cls = '') => (value ? `<p class="stack-sheet-plain${cls}">${esc(value)}</p>` : '');
   const DASH = '<span role="img" aria-label="not available">\u2014</span>';
   const CHECK = '<span class="stack-sheet-check" role="img" aria-label="Paid">\u2713</span>';
