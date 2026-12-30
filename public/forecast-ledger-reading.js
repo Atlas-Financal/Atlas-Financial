@@ -3,7 +3,7 @@
    transfer pairing and current-period classification. Moved from public/forecast.js unchanged; Forecast supplies
    the helpers they use through its registry. */
 (function (root, factory) {
-  factory.publicExports = ['pendingHoldReleases', 'provenPendingSavingsMoves', 'otherIncomeReceiptEligible'];
+  factory.publicExports = ['pendingHoldReleases', 'provenPendingSavingsMoves', 'otherIncomeReceiptEligible', 'bankHoliday', 'householdBankHoliday'];
   if (typeof module !== 'undefined' && module.exports && typeof require === 'function') module.exports = factory;
   else root.ForecastLedgerReading = factory;
 })(typeof window !== 'undefined' ? window : globalThis, function createForecastLedgerReading(lookup) {
@@ -1743,6 +1743,16 @@
     return addDays(year + '-03-22', late - 2) === date;
   }
 
+  // Household waiting and proved bill posting only. Never use provincial closures
+  // to infer a transfer or recognize a payroll deposit. Exact observed 2027 dates:
+  // https://www.payments.ca/system-closure-schedule (Lynx/ACSS federal closures)
+  // https://www.bankofcanada.ca/press/upcoming-events/bank-of-canada-holiday-schedule/ (BC Family/Civic Day)
+  const HOUSEHOLD_BANK_HOLIDAYS = new Set([
+    '2027-01-01', '2027-02-15', '2027-03-26', '2027-05-24', '2027-07-01', '2027-08-02',
+    '2027-09-06', '2027-09-30', '2027-10-11', '2027-11-11', '2027-12-27', '2027-12-28',
+  ]);
+  function householdBankHoliday(date) { return HOUSEHOLD_BANK_HOLIDAYS.has(date); }
+
   // Close: no business day lies between the two dates (businessDaysAfter: Monday to Friday), nor one `isHoliday` does not excuse.
   function transferSidesClose(a, b, isHoliday = () => false) {
     const [first, second] = [a, b].sort();
@@ -2102,6 +2112,6 @@
   return {
     ownTransferName, unassignedDebitKind, otherIncomeReceiptEligible, heldOutflowCycleSpend, postedUnassignedCashIds, pendingPostedDuplicateIdSet, pendingHoldReleases, heldOutflowReader,
     budgetSupportingRowSink, classifyCurrentPeriodTransactionCore, sumCategoryActuals, groupedRefundShare, pairHouseholdInternalMovements, repeatBillPaymentIds, householdRowSpent, ownerAllowanceListing, provenPendingSavingsMoves,
-    ownerCategoryCreditShare, lineOfCreditPayments, paidFromPayCategory,
+    ownerCategoryCreditShare, lineOfCreditPayments, paidFromPayCategory, bankHoliday, householdBankHoliday,
   };
 });

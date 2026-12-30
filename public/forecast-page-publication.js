@@ -8,7 +8,7 @@
 })(typeof window !== 'undefined' ? window : globalThis, function createPagePublication(lookup) {
   const {
     addDays, aggregateCommitmentCost, BILLS_ACCOUNT_ID, CardPeriodMovement, DESIGNATED_RESERVE_ID, billScheduleDisplayTrust, billsAccountReadingByPublication,
-    businessDaysAfter, MISSING_DEPOSIT_BUSINESS_DAYS, incomeReceivedAmount,
+    missingPayBusinessDaysAfter, MISSING_DEPOSIT_BUSINESS_DAYS, incomeReceivedAmount,
     billsAccountTransactionsByPublication, calendarIncomeContribution, currentPeriodActualsPacket, historicalIncomeRowUnproven,
     expandEvents, financialDate, periodBillLoadPartsByPeriod, periodCardCredit, periodCardCreditByPeriod, periodWaterfallTotalTrust,
     householdInternalMovements, householdRowSpent, independentCardPlan, closeCardHold, roundCent, savingsCommitmentId, savingsDate, savingsLinkTarget, savingsOccurrenceCutoff, skipSplitParent,
@@ -2193,7 +2193,7 @@
       if (!separate && Array.isArray(pub.income) && pub.income.some(row => row?.id === 'payroll'
           && row.settlement === 'relied-upon' && row.actual == null && savingsDate(row.date)
           && row.date >= view.start && row.date <= view.end && savingsDate(day)
-          && businessDaysAfter(row.date, day) >= MISSING_DEPOSIT_BUSINESS_DAYS)) continue;
+          && missingPayBusinessDaysAfter(row.date, day) >= MISSING_DEPOSIT_BUSINESS_DAYS)) continue;
       const balanceOnly = !separate && pub.predictedEndingBalanceTerms?.manualCardPaymentBeyondMinimum > 0;
       const amount = separate ? surplus.amount : pub.balanceAfterDeductions;
       const kept = separate ? surplus.trust : pub.balanceAfterDeductionsTrust;

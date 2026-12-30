@@ -149,3 +149,22 @@ console.log('\n=== Other income is outside the rule ===');
 
 if (failures) { console.log(`\n${failures} CHECK(S) FAILED`); process.exit(1); }
 console.log('\nALL CHECKS PASSED');
+// #2568: Friday February 12 payday, Monday Family Day closure. Tuesday
+// is one day late, Wednesday two. Recognition's weekday counter must stay
+// as before, and so must ordinary weekend waits and transfer holidays.
+{
+  const tuesday = world('2027-02-16', '2027-02-12');
+  const wednesday = world('2027-02-17', '2027-02-12');
+  assert.equal(tuesday.pay.depositStatus, undefined);
+  assert.equal(tuesday.period.incomeTrust, 'calculated');
+  assert.equal(wednesday.pay.depositStatus, 'to-confirm');
+  assert.equal(wednesday.pay.businessDaysLate, 2);
+  assert.equal(F.businessDaysAfter('2027-02-12', '2027-02-16'), 2);
+  assert.equal(F.bankHoliday('2027-02-15'), false);
+  assert.equal(F.bankHoliday('2027-08-02'), false);
+  const closed2027 = ['01-01', '02-15', '03-26', '05-24', '07-01', '08-02', '09-06', '09-30', '10-11', '11-11', '12-27', '12-28'];
+  for (let date = '2027-01-01'; date < '2028-01-01'; date = F.addDays(date, 1)) {
+    assert.equal(F.householdBankHoliday(date), closed2027.includes(date.slice(5)), date);
+  }
+  console.log('  PASS #2568: 2027 household wait, all observed closure dates and incumbent recognition/transfer dates');
+}

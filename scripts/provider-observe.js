@@ -2960,6 +2960,28 @@ function scheduledDatesForPosting(postingDate, rule) {
     && postingDateRelation(date, posted, rule));
 }
 
+// Only the new household calendar's additional reopening dates. Today's main
+// keeps its incumbent weekend and national rules: do not import the January
+// branch's merchant-based federal reopening allocator.
+const HOUSEHOLD_REOPENING_RELATION = 'household-bank-holiday-next-business-day';
+function reopeningDueDates(posted, household = false) {
+  const closed = date => [0, 6].includes(new Date(`${date}T12:00:00Z`).getUTCDay()) || Forecast.bankHoliday(date)
+    || (household && Forecast.householdBankHoliday(date));
+  const dates = [];
+  if (!parseIsoDate(posted) || closed(posted)) return dates;
+  for (let due = Forecast.addDays(posted, -1); closed(due); due = Forecast.addDays(due, -1)) dates.push(due);
+  return dates;
+}
+function householdOnlyReopeningDate(due, posted) {
+  return !reopeningDueDates(posted).includes(due) && reopeningDueDates(posted, true).includes(due);
+}
+function householdReopeningBillProof(tx, rule, plan) {
+  if (billPaidTie(tx, [rule])) return true;
+  const names = billPaidNoteNames(tx?.notes || tx?.note);
+  const bill = [...(plan?.bills || []), ...(plan?.obligations || [])].find(row => row?.id === rule.eventId);
+  return names.length === 1 && !!bill && [bill.id, bill.label].filter(Boolean).map(normalizeItemName).includes(names[0]);
+}
+
 function schedulePlan(plan) {
   return {
     income: (plan && plan.income) || [],
@@ -5993,6 +6015,35 @@ function billHistoryTransactionsFor(payload, normalized) {
   return normalizeLunchMoneyPayload({ transactions: history.transactions, categories: payload.categories || [],
     tags: payload.tags || [] }, normalized.fetchedAt).transactions.filter(tx => hasPostedReceipt(tx));
 }
+// Proved new-day hits may use only an occurrence and debit left free by the
+// incumbent allocator. This narrow fallback never replaces an old-day match.
+function householdReopeningSettlements(plan, candidates, ordinary, ambiguous, nameOnly, retained, opening) {
+  const reservedIds = new Set(ordinary.concat(ambiguous.flatMap(group => group.hits), nameOnly)
+    .flatMap(candidateTransactionIds).map(String));
+  for (const [id] of retained) reservedIds.add(id);
+  const keyOf = hit => hit.id + '@' + hit.date;
+  const reservedKeys = new Set([...opening, ...ordinary.concat(nameOnly).map(keyOf),
+    ...ambiguous.flatMap(group => group.hits.map(keyOf).concat(group.key))]);
+  const eligible = new Map(), claims = new Map();
+  for (const [key, hits] of candidates) {
+    if (reservedKeys.has(key)) continue;
+    const free = hits.filter(hit => !reservedIds.has(String(hit.providerTransactionId)));
+    eligible.set(key, free);
+    for (const hit of free) {
+      const id = String(hit.providerTransactionId);
+      claims.set(id, (claims.get(id) || 0) + 1);
+    }
+  }
+  const settlements = [];
+  for (const [key, hits] of eligible) {
+    if (!hits.length || hits.some(hit => claims.get(String(hit.providerTransactionId)) !== 1)) continue;
+    const [event] = scheduledOccurrence(plan, hits[0].id, hits[0].date);
+    const { unique } = classifyOccurrenceHits(key, hits, event?.amount);
+    if (unique) settlements.push(unique);
+  }
+  return settlements;
+}
+
 function representedEventHitGroups(input) {
   const diagnostic = input.salaryDiagnostic;
   const empty = { unique: [], ambiguous: [], postedBillReceipts: [], retainedBillOverlaps: [], nameOnlyBillPayments: [] };
@@ -6034,6 +6085,7 @@ function representedEventHitGroups(input) {
   function matchBillsAndIncome() {
   const receiptByHit = new WeakMap();
   const eventHits = new Map();
+  const householdReopeningHits = new Map();
   const nameOnlyByTx = new Map();
   const counterpartAmbiguous = new Map();
   const retainedBillHits = new Map();
@@ -6148,16 +6200,24 @@ function representedEventHitGroups(input) {
         if (near.length === 1) ownerCoverDate = near[0].date;
       }
       if (ownerCoverDate && !dates.includes(ownerCoverDate)) dates = [ownerCoverDate];
-      for (const scheduledDate of dates) {
+      const fallbackDates = !subscription && !input.pendingToo && hasPostedReceipt(tx) && !LM_MATCHED.has(tx) && uniquePosted && rule.direction === 'debit'
+        && rule.postingDateRule === WEEKEND_NEXT_BUSINESS_DAY && isBillOrObligationEvent(input.plan, rule.eventId)
+        && !overlap && !reuse && !rule.transactionKind && !tx.pendingReplacementHit && !tx.pendingPostedAmbiguous
+        && !tx.isGroup && !tx.isLedgerGroup && tx.parentId == null && !tx.splitIdentity && !billTieWithdrawn(tx)
+        && householdReopeningBillProof(tx, rule, input.plan) && offDueBillDebit(tx, mapping, amount, input.plan)
+        ? reopeningDueDates(tx.date, true).filter(date => !dates.includes(date) && householdOnlyReopeningDate(date, tx.date)) : [];
+      for (const scheduledDate of dates.concat(fallbackDates)) {
         if (reuse && scheduledDate !== carry.date) continue;
         const scheduled = scheduledOccurrence(input.plan, rule.eventId, scheduledDate);
         if (scheduled.length !== 1) continue;
         // A native Lunch Money group header is not itself a receipt: it cannot name an income occurrence as received.
         // Bills, card payments and transfers keep their own rules.
         if (tx.isLedgerGroup === true && rule.direction === 'credit' && scheduled[0].kind === 'income') continue;
-        const relation = subscription ? OFF_DUE_BILL_RELATION : markedPayday ? EARLY_PAYROLL_NOTE_RELATION
+        const ordinaryRelation = subscription ? OFF_DUE_BILL_RELATION : markedPayday ? EARLY_PAYROLL_NOTE_RELATION
           : (ownerCoverDate && scheduledDate === ownerCoverDate) ? OFF_DUE_BILL_RELATION
           : postingDateRelation(scheduledDate, tx.date, rule, tx);
+        const reopening = !ordinaryRelation && fallbackDates.includes(scheduledDate);
+        const relation = reopening ? HOUSEHOLD_REOPENING_RELATION : ordinaryRelation;
         if (!relation || (rule.earlyPayrollNote === true && rule.eventId === 'payroll' && scheduledDate > tx.date
           && relation !== EARLY_PAYROLL_NOTE_RELATION && relation !== LM_MATCHED_RELATION)) continue;
         // The normal due-day matcher runs before the R46 fallback. Require the same affirmative identity
@@ -6186,6 +6246,7 @@ function representedEventHitGroups(input) {
         const admission = overlap ? undefined : { tx, plan: input.plan, mapping,
           native: uniquePosted && (rule.settlementFrom !== SETTLEMENT_FROM_LM_MATCHED || relation === LM_MATCHED_RELATION) };
         const recentPaid = billRecentPaidIfShort(input, rules, rule, tx, amount, scheduled[0].amount, scheduledDate);
+        if (reopening && !billPieceLinked(rule, tx) && !billDebitWithinRange(rule, amount, scheduled[0].amount, recentPaid)) continue;
         const tiedShort = admission && withKeptNo(input, NOT_TIED, rule.eventId, tx, scheduledDate, from => shortBillTie(rule, tx, amount, scheduled[0], recentPaid, from));
         if (!tiedShort && !billDebitAmountConsistent(rule, amount, scheduled[0].amount, admission, recentPaid)) continue;
         const onceOutsideWindow = onceNameOnly && Math.abs(Forecast.diffDays(tx.date, scheduledDate)) > OFF_DUE_BILL_DAYS;
@@ -6194,6 +6255,7 @@ function representedEventHitGroups(input) {
             !billCandidateConflicts(from, rules, billIds, rule, tx, amount, scheduledDate, scheduled[0].amount, recentPaid))) continue;
           if (labelNoteOnly || onceOutsideWindow
             || !(tiedShort || qualifyingBillPaymentHistory(input, rules, rule, tx, scheduled[0].amount, scheduledDate))) {
+            if (reopening) continue;
             // Owner rule 2 stands: this name-only debit does not settle the bill. It is remembered (below) as that
             // occurrence's name-only payment, so its dollars are counted once, not as the bill and again as spending.
             // Surplus may be low but never high: only a payment of at most the plan is remembered. Anything above the plan
@@ -6239,7 +6301,8 @@ function representedEventHitGroups(input) {
           retainedBillHits.set(id, candidates);
           continue;
         }
-        const list = eventHits.get(key) || [];
+        const byOccurrence = reopening ? householdReopeningHits : eventHits;
+        const list = byOccurrence.get(key) || [];
         // The stronger salary packet and its legacy same-day transfer are
         // one credit, not two compatible receipts for the same occurrence.
         const sameTx = list.find(hit => String(hit.providerTransactionId) === String(tx.providerTransactionId));
@@ -6282,7 +6345,7 @@ function representedEventHitGroups(input) {
           if (key) receiptByHit.set(hit, { receipt: key, id: hit.id, date: hit.date });
         }
         list.push(hit);
-        eventHits.set(key, list);
+        byOccurrence.set(key, list);
       }
     }
   }
@@ -6548,6 +6611,15 @@ function representedEventHitGroups(input) {
   for (const [id, mate] of returnsIn(uniqueOnce)) billReturns.set(id, mate);
   const surviving = billReturns.size
     ? uniqueOnce.filter(hit => !billReturns.has(hit.providerTransactionId)) : uniqueOnce;
+  if (householdReopeningHits.size) {
+    const fallback = householdReopeningSettlements(input.plan, householdReopeningHits, uniqueOnce, ambiguous,
+      nameOnlyBillPayments, retainedBillOverlaps, settledByOpening).filter(hit =>
+      !unsupportedAnnualFee(hit, candidateTransactionIds(hit).map(String), txById, input, rules, householdReopeningHits));
+    const returned = returnsIn(fallback);
+    for (const hit of fallback) if (!returned.has(hit.providerTransactionId)) surviving.push(hit);
+    for (const [id, mate] of returned) if (!billReturns.has(id)) billReturns.set(id, mate);
+  }
+
   // The claims that settled nothing (neither their payment nor their due date is settled by another one), where the window alone would not make them.
   const keysOf = hit => [hit.id + '@' + hit.date, ...candidateTransactionIds(hit).map(String)], settledBy = new Set(surviving.flatMap(keysOf));
   const openAnswers = [...eventHits.values()].flat().flatMap(hit => {
@@ -10816,6 +10888,16 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
   for (const answer of stored?.values() || []) if (openAnswerKind(answer) === NEAR) {
     const tx = collapsed.find(row => String(row.providerTransactionId) === answer.ids[0]);
     nearDueBills.set(existingLocalId(answer.ids[0]), { id: answer.billId.slice(NEAR.length), date: answer.date, offsetDays: Forecast.diffDays(answer.date, tx.date) });
+  }
+  // A newly admitted holiday date is not evidence to hold an unidentified debit
+  // against a due bill. Apply the same proof gate to the near-due display/hold.
+  const householdBillsPlan = opts.planForIdentity || opts.plan;
+  for (const [localId, held] of nearDueBills) {
+    const row = collapsed.find(tx => existingLocalId(tx.providerTransactionId) === localId);
+    if (!row || !householdOnlyReopeningDate(held.date, row.date)) continue;
+    const rules = (opts.identityRules || []).filter(rule => rule?.eventId === held.id
+      && rule.postingDateRule === WEEKEND_NEXT_BUSINESS_DAY);
+    if (rules.length && !rules.some(rule => householdReopeningBillProof(row, rule, householdBillsPlan))) nearDueBills.delete(localId);
   }
   const pendingBillCopies = pendingBillCopyIds(collapsed, {
     transactionWindow: window,
