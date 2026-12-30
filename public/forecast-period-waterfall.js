@@ -1367,7 +1367,7 @@
     // A payment of this window that repaid older debt met this much of its minimum: an earlier period took it off as well.
     const met = (coverage?.olderMetMinimum || []).filter(row => row.start === window.start);
     if (!terms || !rows.length && !met.length) return terms;
-    const cents = value => savingsCents(value, true) || 0, room = new Map(), earlyPaid = new Map();
+    const cents = value => savingsCents(value, true) || 0, room = new Map(), earlyPaid = new Map(), tookOf = new Map();
     for (const row of rows) {
       const cycle = spendingCycle(plan, row.date);
       if (!cycle) return terms;
@@ -1383,12 +1383,13 @@
           if (pub?.originalClose) pub = { ...pub, ...pub.originalClose }; // before a later transfer correction: what the close itself took off
           if (!Number.isFinite(pub?.closeStackSurplus?.amount) || !Number.isFinite(pub.balanceAfterDeductions)) return 0;
           const took = cents(pub.predictedEndingBalanceTerms?.manualCardPaymentBeyondMinimum) + Math.round((pub.balanceAfterDeductions - pub.closeStackSurplus.amount) * 100);
+          tookOf.set(cycle.start, Math.min(took, tookOf.get(cycle.start) ?? took));
           return Math.max(0, inCycle(coverage.payDownEarlyMinimum) - Math.max(0, owed - took));
         })));
       }
       const counted = row.savings ? cents(row.amount) : Math.min(cents(row.amount) - cents(row.repaid || 0), room.get(cycle.start));
       if (!row.savings) room.set(cycle.start, room.get(cycle.start) - counted);
-      earlyPaid.set(String(row.account), (earlyPaid.get(String(row.account)) || []).concat({ date: row.date, due: row.due, cents: cents(row.amount), counted, ref: row.ref, untaken: row.savings ? 0 : Math.max(0, cents(row.amount) - cents(row.repaid || 0) - counted),
+      earlyPaid.set(String(row.account), (earlyPaid.get(String(row.account)) || []).concat({ date: row.date, due: row.due, cents: cents(row.amount), counted, ref: row.ref, start: cycle.start, took: tookOf.get(cycle.start) ?? 0, untaken: row.savings ? 0 : Math.max(0, cents(row.amount) - cents(row.repaid || 0) - counted),
         ...(row.settlesNothing ? { settlesNothing: true } : {}) }));
     }
     for (const row of met) earlyPaid.set(String(row.account), (earlyPaid.get(String(row.account)) || []).concat({ date: row.date, due: row.due, cents: 0, counted: cents(row.amount) }));
@@ -2360,9 +2361,12 @@
           { ...opts, periodWindows: completedPayPeriodWindows(plan, asOf, 6).filter(past => past.start === period.start) }).calendarPeriods[0]);
         // A close of an older build may not have taken an early payment of a minimum due here: then the minimum still stands. Its card term says so.
         const listedLate = new Set((currentPeriodActualsPacket(opts)?.transactions || []).filter(tx => tx.firstListedAt).map(tx => tx.coverageRef));
-        for (const [id, rows] of beyondTerms?.earlyPaid || []) {
-          const untaken = rows.reduce((sum, row) => sum + (listedLate.has(row.ref) ? 0 : row.untaken || 0), 0);
-          if (untaken > 0) late.set(id, (late.get(id) || 0) + untaken);
+        const books = lookup.cardRuleBooks(plan, asOf, debts, opts), lacks = new Map();
+        for (const [id, rows] of beyondTerms?.earlyPaid || []) for (const row of rows) if (row.untaken > 0 && !listedLate.has(row.ref)) {
+          if (!lacks.has(row.start)) { const past = books.find(one => one.start === row.start); lacks.set(row.start, past ? Math.max(0, past.off - past.dueHere - row.took) : 0); }
+          const part = Math.min(row.untaken, lacks.get(row.start));
+          lacks.set(row.start, lacks.get(row.start) - part);
+          if (part > 0) late.set(id, (late.get(id) || 0) + part);
         }
         for (const [id, cents] of late) { rule.cents += cents; rule.adjustment += cents; rule.byCard.set(id, (rule.byCard.get(id) || 0) + cents); }
         // Each card's own line says its part. One whose figure is withheld stays withheld.

@@ -29,7 +29,7 @@
     const cards = new Map(), book = id => { if (!cards.has(id)) cards.set(id, { old: 0, now: 0, away: 0, goal: 0 }); return cards.get(id); };
     const open = minimums.map(row => ({ ...row, left: row.cents }));
     return periods.map(period => {
-      const out = new Map(), of = id => { if (!out.has(id)) out.set(id, { off: 0, held: 0, paidBack: 0, beyond: 0 }); return out.get(id); };
+      const out = new Map(), of = id => { if (!out.has(id)) out.set(id, { off: 0, held: 0, paidBack: 0, beyond: 0, dueHere: 0 }); return out.get(id); };
       let unnamed = 0;
       for (const card of cards.values()) { card.old += card.now; card.now = 0; }
       // A charge the Budget or Bills counts stands on the list; one that neither counts comes off here as well.
@@ -69,7 +69,7 @@
         }
         const most = Math.max(0, ...meets.map(row => row.left)), rest = Math.min(left, Math.max(0, most - (pay.cents - left)));
         left -= rest;
-        if (!pay.savings) { line.off += rest; take('goal'); if (!pay.weekly || ask.weeklyBeyondComesOff) { line.off += left; line.beyond += left; } }
+        if (!pay.savings) { line.off += rest; if (meets.some(row => row.due <= period.end)) line.dueHere += rest; take('goal'); if (!pay.weekly || ask.weeklyBeyondComesOff) { line.off += left; line.beyond += left; } }
         // What the issuer had already counted when it read the minimum settles nothing of it.
         for (const row of meets) if (!(row.read && pay.date <= row.read)) row.left = Math.max(0, row.left - pay.cents);
       }
@@ -86,7 +86,7 @@
       if (period.ended && !ask.partPaidPlannedMinimumRolls) for (const row of open) if (row.planned && row.left < row.cents && row.due <= period.end) row.left = 0;
       for (const [id, card] of cards) Object.assign(of(id), { owed: card.old + card.now });
       const sum = key => [...out.values()].reduce((total, line) => total + line[key], 0);
-      return { start: period.start, end: period.end, ended: period.ended, paymentCards: new Map(period.payments.map(pay => [pay.id, pay.card])), cards: out, unnamed, off: sum('off') + unnamed, held: sum('held') };
+      return { start: period.start, end: period.end, ended: period.ended, paymentCards: new Map(period.payments.map(pay => [pay.id, pay.card])), cards: out, unnamed, off: sum('off') + unnamed, held: sum('held'), dueHere: sum('dueHere') };
     });
   }
 
