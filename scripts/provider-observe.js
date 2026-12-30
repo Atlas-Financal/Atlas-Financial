@@ -259,7 +259,7 @@ function assertSavingsLinks(mapDoc) {
       || !Number.isSafeInteger(block.anchorRevision) || block.anchorRevision < 1
       || !Array.isArray(block.links)) fail('savings-links-invalid');
   for (const link of block.links) {
-    if (!keys(link, ['categoryId', 'tagId', 'goalRef', 'occurrenceDate', 'effectiveFrom', 'effectiveThrough'])
+    if (!keys(link, ['categoryId', 'tagId', 'fromPayTagId', 'goalRef', 'occurrenceDate', 'effectiveFrom', 'effectiveThrough'])
         || Object.hasOwn(link, 'categoryId') === Object.hasOwn(link, 'tagId')
         || !identity(link.categoryId ?? link.tagId)
         || !keys(link.goalRef, ['kind', 'id'])
@@ -268,6 +268,10 @@ function assertSavingsLinks(mapDoc) {
         || !savingsLinkDate(link.occurrenceDate) || !savingsLinkDate(link.effectiveFrom) || !savingsLinkDate(link.effectiveThrough)
         || link.effectiveThrough < link.effectiveFrom) fail('savings-links-invalid');
   }
+  // #2755: one planned goal (Christmas) may name a second tag beside its own, for its purchases that were paid from pay.
+  const fromPay = block.links.filter(link => Object.hasOwn(link, 'fromPayTagId'));
+  if (fromPay.length > 1 || fromPay.some(link => !identity(link.fromPayTagId) || link.goalRef.kind !== 'commitment' || !Object.hasOwn(link, 'tagId')
+      || block.links.some(other => Object.hasOwn(other, 'tagId') && String(other.tagId) === String(link.fromPayTagId)))) fail('savings-links-invalid');
 }
 
 function parseAccountMapJson(raw) {
@@ -9994,6 +9998,8 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
       ...(!link.target.goalRef && Object.hasOwn(link, 'tagId') ? { tagGoalRef: { ...link.goalRef } } : {}),
       effectiveThrough: link.effectiveThrough })), evidence: [] } : null;
   const linkHits = new Map();
+  // #2755: the from-pay tag wins over every goal link. The row stays ordinary spending of its pay period and never is Savings evidence.
+  const fromPayLink = privateLinks.find(link => Object.hasOwn(link, 'fromPayTagId')), paidFromPay = new Set();
   const localByProvider = new Map();
   let localSeq = 0;
   const localIdFor = providerId => {
@@ -10341,6 +10347,10 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
       && tx.date <= link.effectiveThrough && tx.date <= asOf
       && (Object.hasOwn(link, 'categoryId') ? tx.categoryId === String(link.categoryId)
         : (tx.tagIds || []).includes(String(link.tagId)))));
+    if (fromPayLink && (tx.tagIds || []).includes(String(fromPayLink.fromPayTagId))) {
+      paidFromPay.add(localId);
+      linkHits.set(localId, []);
+    }
     // Bounded display-only note, computed before the raw note is stripped.
     const displayedNote = displayedItemNote(tx.notes || tx.note);
     if ((tx.notes || tx.note) === 'ATM Cash Withdrawal') atmNoteIds.add(localId);
@@ -10504,6 +10514,8 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
     // CORE1-r4 R16 (C7): a note naming a card the fixed table does not know; its provenance, for the cautious pair rule below.
     if (emittedRow.cardPaymentNoteDestination === 'unknown') unknownCardNoteRows.set(emittedRow,
       /(s*bys+amounts*)/i.test(String(tx.notes ?? tx.note ?? '')));
+    // #2755: the ledger says that this money was paid from pay, so its posted refund is linked as a grouped one is (Forecast, linkedCategoryRefund).
+    if (paidFromPay.has(localId) && amount < 0 && savingsPostingEvidence === 'posted' && !emittedRow.isGroup) emittedRow.refundPaidFromPay = true;
     txs.push(emittedRow);
     providerRowOfEmitted.set(emittedRow, tx);
     if (nativeCardMember.has(tx)) emittedNativeCardRows.set(tx, emittedRow);
@@ -11112,7 +11124,8 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
     const hits = row.provedPayerReceipt ? [] : (linkHits.get(row.id) || []);
     // Same date bound as the link hits above: Forecast refuses the whole
     // link publication for evidence dated after the observation.
-    const unlinkedRefundRefs = !hits.length && savingsLinkDate(row.date) && row.date <= asOf
+    const ownPay = paidFromPay.has(row.id);
+    const unlinkedRefundRefs = !hits.length && !ownPay && savingsLinkDate(row.date) && row.date <= asOf
       && !isSplitParent(row) && !isReplacedPending(row) && row.amount < 0 && !row.kindHint && row.isIncome !== true
       && row.excludeFromTotals !== true && !['transfer', 'internal-movement', 'card-payment', 'income'].includes(cls.kind)
       ? linkedChargeRefs.get(linkedChargeKey(row)) : null;
@@ -11129,7 +11142,7 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
     // household's own pendingPostedDuplicate pairing) is not evidence; the
     // successor counts once. Ambiguous pairs and childless groups stay
     // unresolved, so their item stays Unknown.
-    if (hits.length && !isSplitParent(row) && !isReplacedPending(row)) {
+    if ((hits.length || ownPay) && !isSplitParent(row) && !isReplacedPending(row)) {
       // One resolution authority; category and tag agreeing is one link.
       const resolution = Forecast.savingsLinkTarget.resolve(hits.map(link => ({
         type: Object.hasOwn(link, 'categoryId') ? 'category' : 'tag', ...link.target })));
@@ -11148,7 +11161,10 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
       const reason = resolution.status === 'linked' ? postingReason : 'conflicting-links';
       // No creation-date or anchor cutoff: a pre-item purchase in the
       // covered history is evidence (blueprint section 3).
-      savingsLinks.evidence.push({ transactionRef: row.id, date: row.date,
+      // A from-pay row stands beside that evidence, never in it: only the goal's displayed Spent and list read it (Forecast, displaySpend).
+      if (ownPay) (savingsLinks.fromPay ||= []).push({ transactionRef: row.id, date: row.date, linkRef: fromPayLink.ref,
+        state: postingReason ? 'unresolved' : row.savingsPostingEvidence });
+      else savingsLinks.evidence.push({ transactionRef: row.id, date: row.date,
         linkRefs: hits.map(link => link.ref), direction: row.amount < 0 ? 'refund' : 'charge',
         state: reason ? 'unresolved' : row.savingsPostingEvidence,
         reason, occurrenceKey: reason ? null : resolution.occurrenceKey,
