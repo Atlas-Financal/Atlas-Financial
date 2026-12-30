@@ -217,6 +217,28 @@ const face = async r => ({ status: r.status, headers: Object.fromEntries([...r.h
     await answer(other, { id: plain.id, text: 'Move it? OK?' }); assert.equal((await (await post(other, null, message({ text: 'ok.' }))).json()).message.decides, true); assert.equal((await (await post(other, null, message({ text: 'next' }))).json()).message.state, 'held');
   });
 
+  await check('nothing overtakes a message that is being released: what is written meanwhile, on any phone, goes out after it', async () => {
+    const own = await serve(ENV, () => 1e12), say = (body, who = 'session-a') => post(own, null, message(body), { 'x-test-actor': who }), json = async r => (await r).json(), list = async () => (await json(read(own, null))).messages;
+    const told = () => inbox.map(m => JSON.parse(m.body).text), until = async (is, what) => { for (let i = 0; i < 400; i++) { if (is()) return; await new Promise(resolve => setTimeout(resolve, 5)); } throw new Error('deadline: ' + what); };
+    const ask = async text => { const { id } = (await json(say({ text }))).message; await answer(own, { id, text: text + '? OK?' }); return (await list()).at(-1).id; };
+    let go; const slowly = () => { behave = (_req, res) => new Promise(resolve => { go = () => { res.end('accepted'); resolve(); }; }); }, atOnce = () => { behave = (_req, res) => res.end('accepted'); };
+    const other = await ask('Other'), line = await ask('Move it'), yes = (await json(say({ text: 'Yes', line }))).message; let n = inbox.length;
+    assert.equal((await json(say({ text: 'Waited' }))).message.state, 'held');
+    slowly(); await answer(own, { id: yes.id, text: 'Done.' }); await until(() => inbox.length === n + 1, 'the release'); const release = go; atOnce();
+    // Money has not taken "Waited" yet. Three more, from two phones, one of them a yes to another question, one a typed no.
+    assert.equal((await json(say({ text: 'Written next' }, 'session-b'))).message.state, 'held');
+    const second = (await json(say({ text: 'Yes', line: other }))).message; assert.equal(second.state, 'held');
+    assert.equal((await json(say({ text: 'And then' }))).message.state, 'held'); assert.deepEqual(told().slice(n), ['Waited'], 'in flight, and nothing beside it');
+    assert.equal((await json(say({ text: 'No, stop' }))).message.state, 'sent', 'a typed no is still meant to overtake');
+    release(); await until(() => told().slice(n).length === 4, 'the next two'); assert.deepEqual(told().slice(n), ['Waited', 'No, stop', 'Written next', 'Yes']);
+    await answer(own, { id: second.id, text: 'Done.' }); await until(() => told().slice(n).length === 5, 'the last'); assert.equal(told().at(-1), 'And then');
+    assert.equal((await json(say({ text: 'Free again' }))).message.state, 'sent');
+    // A message that failed and is sent again is written now, as far as Money is concerned: behind an open yes it waits like a new one.
+    behave = (_req, res) => { res.writeHead(404); res.end(); }; const lost = message({ text: 'Lost once' }); assert.equal((await json(post(own, null, lost))).message.state, 'failed'); atOnce();
+    const last = (await json(say({ text: 'Yes', line: await ask('Third') }))).message; n = inbox.length; assert.equal((await json(post(own, null, lost))).message.state, 'held'); assert.equal(inbox.length, n);
+    await answer(own, { id: last.id, text: 'Done.' }); await until(() => inbox.length === n + 1, 'after the yes'); assert.equal(told().at(-1), 'Lost once');
+  });
+
   await check('a late answer to an old yes changes nothing about the newer question', async () => {
     const own = await serve(ENV, () => 1e12), say = async body => (await post(own, null, message(body))).json(), list = async () => (await (await read(own, null)).json()).messages;
     const a = (await say({ text: 'The bakery' })).message; await answer(own, { id: a.id, text: 'Move the bakery. OK?' }); const yesA = (await say({ text: 'Yes', line: (await list()).at(-1).id })).message;

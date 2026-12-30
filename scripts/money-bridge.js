@@ -294,7 +294,11 @@ function create({ env, clock = Date.now } = {}) {
       if (conversation.outdated(input)) return res.status(409).json({ status: 'outdated' });
       if (!allowSend(actor(req)) || !allowAll('all')) return res.status(429).json({ status: 'refused' });
       const { message, known } = conversation.say(input);
-      if (!known && (message.line !== null || !STOP.test(message.text)) && conversation.behind(message)) conversation.settle(message, 'held');
+      // While what waited is on its way, a new message waits as well: it would reach Money before the one it was written after.
+      // A message that surely failed is, sent again, a new one in this.
+      if ((!known || message.state === 'failed') && (message.line !== null || !STOP.test(message.text)) && (releasing || conversation.behind(message))) {
+        conversation.settle(message, 'held');
+      }
       else if (!known || conversation.again(message)) await go(message);
       if (!res.destroyed) res.json({ message: conversation.shown(message) });
     }));
