@@ -28,7 +28,7 @@ const PARTS = {
   chat: ['test-money-chat-browser'],
   'page-1': [
     'browser-stack-shell', 'browser-stack-layout', 'browser-stack-last-card-full-height',
-    'browser-stack-sheet-scroll', 'browser-stack-reorder', 'browser-stack-card-motion',
+    'browser-stack-sheet-scroll', 'browser-stack-reorder', 'browser-open-list-stays', 'browser-stack-card-motion',
     'browser-stack-refresh-feedback', 'browser-routes-render', 'browser-stale-evidence-never-now',
     'test-stack-phone-browser', 'test-browser-stack-page-day-labels',
   ],

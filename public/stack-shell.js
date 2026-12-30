@@ -748,6 +748,9 @@ try {
   function drawAll() {
     const el = mount();
     for (const card of el.querySelectorAll('.is-sliding')) slides.get(card)?.stop();
+    const pile = el.querySelector('[data-stack-pile]');
+    let keepPlace = () => {};
+    try { keepPlace = holdPlace(pile); } catch (error) { /* Only the place is lost: the page is drawn all the same. */ }
     const saved = savedShown();
     drawTime(el);
     const overlay = state.data?.liveOverlay;
@@ -795,7 +798,7 @@ try {
     markerEl.removeAttribute('data-shortfall-unavailable');
     if (fallback) markerEl.setAttribute(fallback.kind === 'reported' ? 'data-shortfall-reported' : 'data-shortfall-unavailable', '');
     // Display order only: a failure here leaves the blocks where they were drawn (the default order).
-    try { arrangePile(el); } catch (error) {
+    try { arrangePile(el); keepPlace(); } catch (error) {
       if (typeof console !== 'undefined') console.warn('stack order failed; default order kept', error);
     }
   }
@@ -842,16 +845,50 @@ try {
     const head = slot.querySelector('.sc-t, .stack-credit-title');
     return head ? head.textContent.trim() : slot.getAttribute('data-stack-slot');
   };
+  const samePeriod = pile => !!state.selectedPeriodKey && pile.__drawnPeriod === state.selectedPeriodKey;
+  const listName = list => list.getAttribute('data-stack-card') || list.className;
+  // The line under the finger stays under it when a refresh redraws the cards, also when a line above it comes or goes. Where no
+  // finger has been, it is the line at the top of the screen. If the line itself is gone, the next one that is left. Places
+  // on the screen, not figures.
+  const LINES = 'summary, .sc-list li, .stack-credit-head, .stack-credit-line';
+  let fingerAt = 0;
+  for (const type of ['touchstart', 'touchmove', 'pointerdown']) {
+    window.addEventListener?.(type, event => { fingerAt = (event.touches?.[0] || event).clientY; }, { passive: true, capture: true });
+  }
+  function linesOf(pile) {
+    const lines = new Map();
+    for (const line of pile.querySelectorAll(LINES)) {
+      const slot = line.closest('[data-stack-slot]')?.getAttribute('data-stack-slot');
+      const name = slot + ' ' + (line.matches('summary, .stack-credit-head') ? line.parentElement.className.split(' ')[0]
+        : line.getAttribute('data-stack-sheet') || line.textContent);
+      let key = name;
+      for (let again = 2; lines.has(key); again++) key = name + ' ' + again;
+      lines.set(key, line);
+    }
+    return lines;
+  }
+  function holdPlace(pile) {
+    // Behind an open sheet the page stands still, and the sheet itself puts it back (stack-sheet.js).
+    if (!pile || !samePeriod(pile) || root.classList.contains('stack-sheet-open')) return () => {};
+    const lines = [...linesOf(pile)].map(([key, line]) => ({ key, box: line.getBoundingClientRect() })).filter(line => line.box.height);
+    const under = y => lines.findLastIndex(line => line.box.top <= y && line.box.bottom > y);
+    const at = under(fingerAt) >= 0 ? under(fingerAt) : under(0);
+    return () => {
+      if (at < 0) return;
+      const now = linesOf(pile), kept = [...lines.slice(at), ...lines.slice(0, at).reverse()].find(line => now.has(line.key));
+      const moved = kept ? now.get(kept.key).getBoundingClientRect().top - kept.box.top : 0;
+      if (moved) window.scrollBy({ top: moved, left: 0, behavior: 'instant' });
+    };
+  }
   function arrangePile(el) {
     const pile = el.querySelector('[data-stack-pile]');
     const cards = el.querySelector('[data-stack-block="cards"]');
     const credit = el.querySelector('[data-stack-block="credit"]');
     if (!pile || !cards || !credit) return;
-    // Refresh redraws the Budget card. Preserve an open disclosure only
-    // for the same selected period, and never reuse its previous figures.
-    const keepBudgetOpen = state.selectedPeriodKey && pile.__budgetPeriod === state.selectedPeriodKey
-      && pile.querySelector('[data-stack-slot-card] details[data-stack-card="budget"][open]');
-    pile.__budgetPeriod = state.selectedPeriodKey;
+    // A refresh redraws the cards. A list that is open stays open, only for the same selected period and never with its
+    // previous figures.
+    const open = samePeriod(pile) ? new Set([...pile.querySelectorAll('[data-stack-slot-card] details[open]')].map(listName)) : new Set();
+    pile.__drawnPeriod = state.selectedPeriodKey;
     for (const old of pile.querySelectorAll('[data-stack-slot-card]')) old.remove();
     const slots = [];
     for (const card of [...cards.querySelectorAll('[data-stack-card]')]) {
@@ -859,9 +896,10 @@ try {
       slot.className = 'stack-block stack-bare sc-cards stack-slot';
       slot.setAttribute('data-stack-slot', card.getAttribute('data-stack-card'));
       slot.setAttribute('data-stack-slot-card', '');
-      if (keepBudgetOpen && card.getAttribute('data-stack-card') === 'budget') {
-        card.open = true;
-        card.querySelector('summary')?.setAttribute('aria-expanded', 'true');
+      for (const list of [card, ...card.querySelectorAll('details')]) {
+        if (!open.has(listName(list))) continue;
+        list.open = true;
+        if (list === card) card.querySelector('summary')?.setAttribute('aria-expanded', 'true');
       }
       slot.appendChild(card);
       slots.push(slot);
