@@ -124,7 +124,7 @@ async function proveFallbackBillSheet() {
     });
     assert.equal(served, 'estimated');
     const row = page.locator('[data-stack-sheet="bill:studio@2026-10-20"]').first();
-    if (!await row.isVisible()) await row.locator('xpath=ancestor::details[1]/summary').click();
+    if (!await row.isVisible()) await row.locator('xpath=ancestor::details[1]/summary//*[@class="sc-go"]').click();
     await row.click();
     await page.locator('.stack-sheet-big').first().waitFor({ state: 'visible' });
     const lines = await page.locator('.stack-sheet-plain:visible').allInnerTexts();

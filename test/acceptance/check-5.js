@@ -45,7 +45,7 @@ async function stackGroceries(p, periodKey) {
     await p.selectPeriod(periodKey);
   }
   const budget = p.page.locator('#stack-root [data-stack-card="budget"]');
-  if (!await budget.evaluate(node => node.open)) await budget.locator('summary').click();
+  if (!await budget.evaluate(node => node.open)) await budget.locator('summary .sc-go').click();
   const target = budget.locator('[data-stack-sheet="budget:groceries"]');
   assert.ok(await target.isVisible(), 'the selected period has a visible Groceries row');
   await target.click();

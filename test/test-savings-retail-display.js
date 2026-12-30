@@ -164,7 +164,7 @@ async function browser({ first, reloaded }, paid, grouped, complete, partial) {
     const { page } = app;
     const target = key => page.locator('[data-stack-sheet="savings:' + key + '"]');
     const open = async (key = GOAL) => {
-      await page.locator('[data-stack-card="savings"] > summary').click();
+      await page.locator('[data-stack-card="savings"] > summary .sc-go').click();
       // A paid item stands folded under Completed (test/browser-stack-savings-paid.js).
       if (!await target(key).isVisible()) await page.locator('[data-stack-card="savings"] .sc-completed > summary').click();
       await target(key).click();
