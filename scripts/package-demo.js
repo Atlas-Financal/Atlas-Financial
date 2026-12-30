@@ -121,7 +121,7 @@ function packageDemo(destination, sourceRoot = root) {
   }
   const files = [
     'server.js', 'package.json', 'package-lock.json', 'scripts/demo-server.js',
-    ...assetFiles.map(name => `${DIGESTS_REL}/${digestRecordPath(name, approved.get(name))}`),
+    ...assetFiles.map(name => `${DIGESTS_REL}/${digestRecordPath(name)}`),
   ];
   fs.mkdirSync(destination);
   for (const name of files) {

@@ -5,19 +5,22 @@ This assembles the Budget assets and the `stack-card-summary` figures fixture.
 The fixture shows one invented household, dated August 20, 2026.
 The packager removes household payroll evidence, exact transaction matches,
 and household display exceptions from the browser assets. It uses Atlas's
-privacy fingerprints and checks the approved SHA-256 digests for the prepared
-assets and fixture. Startup verifies those digests before opening the port.
+privacy fingerprints and checks the approved SHA-256 records for the prepared
+assets and fixture. Startup verifies those records before opening the port.
 
-Each asset has one approved whole-file SHA-256 digest under
-`scripts/demo-asset-digests/`. Most records use `<asset-path>.sha256`.
-Forecast and Plan use `public/forecast.js/<sha256>.sha256` and
-`public/plan.js/<sha256>.sha256`. The hash in each filename must match the file
-contents. Branches that make compatible source changes to the same asset
-can merge in Git with both branches' digest records intact. The digest check,
-packager, and demo startup refuse the two records. Review the combined
-prepared asset and explicitly refresh its whole-file digest before the
-combined revision can pass. Missing, stray, symlinked, multi-line, or
-malformed digest files fail closed at packaging and startup.
+Each asset has one approved record, `scripts/demo-asset-digests/<asset-path>.sha256`.
+A text asset's record is the ordered list of its line hashes, byte for byte; an
+image or font has one whole-file hash. A changed, added, removed, reordered or
+repeated line is refused by the check, the packager and demo startup, and so is a
+missing, stray, symlinked or malformed record.
+
+Two branches that change different lines of one asset merge in Git together with
+their records, and the combined asset passes with no new approval. Each of its
+lines was approved on one of the two branches, and the privacy guard, which
+judges an asset one line at a time, runs on the combined asset again. If
+preparing the combined asset gives a line that neither branch approved (every
+date in a file is replaced in date order, for example), the check refuses it
+until it is reviewed and refreshed.
 
 When a shared asset changes, review the prepared asset before updating its
 digest:
@@ -25,12 +28,12 @@ digest:
   output differs from `scripts/demo-asset-digests/` (read-only; exits 1 on diff).
 - `node scripts/demo-asset-digests.js --write` checks privacy on every prepared
   asset, prints the exact assets that changed, and updates only their `.sha256`
-  records. For Forecast and Plan it writes the new approval and removes
-  obsolete records. Review the prepared demo asset before committing. CI never
-  runs `--write`.
-- If a branch still edits `public/plan.js.sha256` after catching up, review
-  the combined prepared Plan and run `--write`. The writer replaces the
-  flat file with the matching approval record.
+  records. A record of a retired name or asset is removed. Review the prepared
+  demo asset before committing. CI never runs `--write`.
+- A branch that still carries one-hash records resolves them once: merge `main`,
+  take `main`'s copy of the conflicted records
+  (`git checkout --theirs -- scripts/demo-asset-digests`), run `--write` and
+  review the asset diff.
 - A branch created before the directory layout that still carries the retired
   `scripts/demo-asset-digests.json` resolves the rename once after merging
   `main` with `git rm -f scripts/demo-asset-digests.json` and then running

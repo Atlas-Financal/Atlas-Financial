@@ -77,7 +77,7 @@ Who may fill each role is set by [`CLAUDE.md`](../CLAUDE.md), "Roles" and "Revie
 ## 6. Lessons from the first big push (2026-11-29/30), *observed*
 
 - A stale Merge line held up merges for 30 to 60 minutes more than once.
-- Generated records (the demo asset digests, the pinned-function guard records under `test/fixtures/savings-consumer-manifest/`) clash between parallel PRs. Regenerate them with the tool, never by hand (rule A1 in the landing decision).
+- Generated records (the demo asset digests, the pinned-function guard records under `test/fixtures/savings-consumer-manifest/`) clashed between parallel PRs. They are now stored line by line, so they merge where the source merges and clash only where it does. Regenerate them with the tool, never by hand (rule A1 in the landing decision).
 - A queued PR whose generated records clash with the PR ahead of it is ejected. Queue a PR that shares a file only when its head contains the latest merge to that file.
 - The automated pre-review sometimes returns `INCOMPLETE`. That does not satisfy the gate (B1): get an ordinary review.
 - A GitHub comment cannot wake another agent's session (CLAUDE.md, "When the review is requested"). Keep a watcher, and ask for a one-line acknowledgement of important orders.
