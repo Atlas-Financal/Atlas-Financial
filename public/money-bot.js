@@ -18,19 +18,70 @@
 
 /* ---------------------------------------------------------------- quick answers (no page access, so a test can run it) */
 const Quick = (() => {
+  const set = text => new Set(text.split(' '));
   const words = text => String(text).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/['\u2019`\u00b4]/g, '')
     .replace(/[^a-z0-9]+/g, ' ').trim().split(' ').filter(Boolean);
-  const set = text => new Set(text.split(' '));
-  const PERIOD = /\b(?:(?:in |for )?this (?:pay )?period|right now|so far|at the moment|please)\b/g;
-  const LEFT = set('how much is are there do does we i have has got still left remaining whats what the a in on for of our to spend can money budget');
-  const SPENT = set('how much did do we i you have has what whats was is the a in on at for of our spent spend spending');
-  const PAID = set('is are was has have did do we the been paid pay for our yet already bill');
-  const SURPLUS = set('what whats is the our how much surplus now');
-  const HERE = set('here it this that these those them');
-  const same = (a, b) => a === b || a + 's' === b || a === b + 's';
-  const within = (some, all) => some.every(a => all.some(b => same(a, b)));
   const isNum = v => typeof v === 'number' && Number.isFinite(v);
   const cents = v => Math.round(v * 100);
+
+  /* What the page prints, read back from its own markup (the blocks and the sheets are written as text by the page's own drawing
+   * code): a small tree of tags. Read only; nothing here goes back to the page. */
+  const SIGNS = { amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'", nbsp: ' ' };
+  const plain = text => text.replace(/&(amp|lt|gt|quot|#39|nbsp);/g, (_, name) => SIGNS[name]);
+  function tree(html) {
+    const top = { tag: '', attr: {}, kids: [] }, open = [top];
+    for (const [, end, tag, rest, text] of String(html || '').matchAll(/<(\/?)([a-z][\w-]*)((?:[^>"]|"[^"]*")*)>|([^<]+)/gi)) {
+      if (text !== undefined) { open.at(-1).kids.push(plain(text)); continue; }
+      if (end) { const at = open.findLastIndex(node => node.tag === tag); if (at > 0) open.length = at; continue; }
+      const node = { tag, attr: {}, kids: [] };
+      for (const [, name, value] of rest.matchAll(/([\w-]+)(?:="([^"]*)")?/g)) node.attr[name] = plain(value || '');
+      open.at(-1).kids.push(node);
+      if (!/\/\s*$/.test(rest) && !/^(?:br|input|img|hr)$/.test(tag)) open.push(node);
+    }
+    return top;
+  }
+  const isA = (node, cls) => (' ' + (node.attr.class || '') + ' ').includes(' ' + cls + ' ');
+  const all = (node, test) => node.kids.flatMap(kid => (typeof kid === 'string' ? [] : [...(test(kid) ? [kid] : []), ...all(kid, test)]));
+  const by = (node, cls) => (node ? all(node, kid => isA(kid, cls)) : []);
+  const print = node => {
+    const read = n => (typeof n === 'string' ? n : n.tag === 'svg' || n.attr['aria-hidden'] === 'true' ? '' : n.kids.map(read).join(''));
+    return node ? read(node).replace(/\s+/g, ' ').trim() : '';
+  };
+  const figure = text => (/^[+\u2212-]?\$[\d,]+(?:\.\d\d)?$/.test(text) ? text : null); // a printed amount; a dash is none
+  const pair = text => { const m = /^([+\u2212-]?\$[\d,.]+) ?\/ ?([+\u2212-]?\$[\d,.]+)$/.exec(text); return m && figure(m[1]) && figure(m[2]) ? [m[1], m[2]] : null; };
+
+  /* Words. Every word of a question has to be understood; a word nobody knows sends the message to Money. */
+  const PERIOD = /\b(?:(?:in |for )?this (?:pay )?period|right now|so far|at the moment|please|pls|today|currently|thanks|thank you)\b/g;
+  const ASK = 'how hows much is are whats what the a an in on for of our we i ive weve have has got do does did there theres still tell me us show';
+  const TALK = {
+    surplus: set(ASK + ' surplus my left after deductions look looks looking big'),
+    due: set(ASK + ' due when whens bill bills next my to pay paid come comes coming go goes going out up date day be payment'),
+    bills: set(ASK + ' bill bills which left remaining to come coming up upcoming due pay paid unpaid outstanding any other more all been get gets next my yet be total everything owe'),
+    left: set(ASK + ' left leftover remaining over money my to spend spending can budget budgets go pay'),
+    over: set(ASK + ' over which budget budgets line lines my any anything went'),
+    spent: set(ASK + ' spent spend spending my at budget total altogether money'),
+    paid: set(ASK + ' paid pay been get gets got yet already my bill bills payment back off card cards'),
+    owe: set(ASK + ' owe owes owed owing still to pay paid back off left remaining my card cards balance minimum payment on spent spend'),
+    goal: set(ASK + ' saved save saving savings funded need needed needs more goal to my left remaining spent money'),
+    income: set(ASK + ' income incomes expected expect expecting coming come comes came in yet get gets got paid pay pays paycheck paycheque salary total my to be'),
+    about: set(ASK + ' about looking doing going it this that these those my budget bill card'),
+  };
+  const HERE = set('here it this that these those them');
+  // "I paid hydro" tells something, "did I pay hydro" asks: a sentence with a verb has to begin like a question or end with its mark.
+  const OPENS = set('how hows what whats which when whens is are was has have did do does can any tell show spent left owed saved');
+  const VERBS = set('is are was has have weve ive got did does do paid pay spent spend owe owes need needs');
+  const TRIGGERS = 'surplus due left remaining over spent spend spending paid pay owe owed owing saved funded need needed income expected balance minimum bills bill'.split(' ');
+  // Ordinary words that are one letter from one of ours: never corrected, so a sentence with one of them goes to Money.
+  const COMMON = set('feel feels felt fell fall hear heard here there where were wear year your you care cart cars core came camp cash case pair said lift lent loft over ever send spin fill full till will well wall past part want went when then than them they need feed seed been bean seen dues duel wait paint point about above money honey month move moved make made more most must next text left lest list last late later water wafer gift gifts food good fool pool fuel bill bull ball deal dead good gold goal goat coal test rest best trip trim tire tired fire fires home hope house horse mouse saved shaved share short shirt sport spoke spare space store stone stole start state');
+  const one = (a, b) => { // one letter wrong, missing, too many, or two swapped
+    if (a === b || Math.abs(a.length - b.length) > 1) return false;
+    let i = 0; while (i < a.length && a[i] === b[i]) i++;
+    return a.slice(i + 1) === b.slice(i + 1) || a.slice(i) === b.slice(i + 1) || a.slice(i + 1) === b.slice(i)
+      || (a[i] === b[i + 1] && a[i + 1] === b[i] && a.slice(i + 2) === b.slice(i + 2));
+  };
+  const stem = w => w.replace(/(?:ies|ys)$/, 'y').replace(/([^s])s$/, '$1'); // bills and bill, groceries and grocerys
+  const same = (a, b) => a === b || stem(a) === stem(b);
+  const within = (some, every) => some.every(a => every.some(b => same(a, b)));
 
   // The one thing the leftover words name, or null: its whole name, else a part of a name that only one thing has.
   function named(rest, things) {
@@ -44,106 +95,249 @@ const Quick = (() => {
     return part.length === 1 ? part[0] : null;
   }
 
-  // What the page shows for the pay period on screen, as Forecast published it. Null when that is not a current reading:
-  // another period, a saved close, a plan without a reading.
-  function reading({ ctx, savedClose, stale }) {
-    const view = !savedClose && ctx && ctx.recommendation && Array.isArray(ctx.recommendation.payPeriodViews)
-      ? ctx.recommendation.payPeriodViews.find(v => v && v.start === ctx.selectedPeriodKey) : null;
-    if (!view || view.role !== 'active' || view.capturedClose || view.lookback) return null;
-    const list = (view.stackSummary && view.stackSummary.budgetRows) || view.householdBudget;
-    const rows = (Array.isArray(list) ? list : []).filter(row => row && row.id != null && row.label && !row.informational);
-    const overlay = ctx.data && ctx.data.liveOverlay;
-    return { view, rows, asOf: stale || !overlay || overlay.applied !== true || overlay.retainedRefresh ? ctx.data.meta.asOf : null };
-  }
-  const known = row => isNum(row.spent) && !row.withheldReason && row.projected !== true && !/subtotal/i.test(row.label);
   const DAY = new Intl.DateTimeFormat('en-CA', { month: 'short', day: 'numeric', timeZone: 'UTC' });
   const day = iso => (/^\d{4}-\d{2}-\d{2}$/.test(iso || '') ? DAY.format(new Date(iso + 'T12:00:00Z')) : null);
 
-  /* text: what was typed. picks: [{ kind, ref, name }], what is pointed at. money: the page's money format.
-   * billName: the page's printed bill name. when: the date line the page prints for a bill, or ''.
-   * Returns the answer, or null: the message is for Money. */
-  function answerTo(text, { ctx, savedClose = false, stale = false, picks = [], money, billName = x => x, when = () => '' }) {
-    if (String(text).length > 120) return null;
-    const now = reading({ ctx, savedClose, stale });
-    if (!now) return null;
-    const { view, rows } = now, print = v => money(v, { cents: true });
-    const asked = words(words(text).join(' ').replace(PERIOD, ' '));
-    const has = (...list) => list.some(w => asked.includes(w));
-    const rest = allowed => asked.filter(w => !allowed.has(w));
-    // "here", "it", "these": what is pointed at. Without such a word the question has to name nothing either.
-    const pointed = (left, kind) => (left.every(w => HERE.has(w)) && picks.length && picks.every(p => p.kind === kind) ? picks : null);
-    const say = lines => (lines.length && lines.every(Boolean)
-      ? (now.asOf ? 'As of ' + (day(now.asOf) || now.asOf) + ': ' : '') + lines.join('\n') : null);
-    const rowOf = pick => rows.find(row => pick.ref === 'budget:' + row.id);
-    const rowThings = rows.map(row => ({ group: row.id, name: row.label, row }));
+  // The pay period on screen: what Forecast published for it (view) and what the page prints of it (html, sheet).
+  function reading({ ctx, html, sheet, savedClose, stale, billName }) {
+    const views = !savedClose && ctx && ctx.recommendation && Array.isArray(ctx.recommendation.payPeriodViews) ? ctx.recommendation.payPeriodViews : [];
+    const view = views.find(v => v && v.start === ctx.selectedPeriodKey);
+    if (!view) return null;
+    const page = tree(html), list = (view.stackSummary && view.stackSummary.budgetRows) || view.householdBudget, overlay = ctx.data && ctx.data.liveOverlay;
+    const rows = (Array.isArray(list) ? list : []).filter(row => row && row.id != null && row.label && !row.informational);
+    const printed = kind => all(page, node => (node.attr['data-stack-sheet'] || '').startsWith(kind + ':'));
+    const opened = (key, start) => tree(sheet(key, start));
+    const facts = key => Object.fromEntries(all(opened(key), node => node.tag === 'dl').flatMap(dl => dl.kids.filter(kid => kid.tag === 'div'))
+      .map(div => [print(div.kids[0]), figure(print(div.kids[1]))]));
+    const line = name => all(page, node => node.attr['data-row'] === name && (isA(node, 'wf-line') || isA(node, 'wf-slab')))[0];
+    const amount = name => { const n = by(line(name), 'n')[0]; return n ? figure(print(n)) : null; };
+    const head = card => by(all(page, node => node.attr['data-stack-card'] === card)[0], 'sc-f')[0];
+    const bills = printed('bill').map(node => ({ key: node.attr['data-stack-sheet'], name: print(by(node, 'sc-n')[0]), amount: figure(print(by(node, 'sc-a')[0])),
+      when: print(by(node, 'sc-when')[0]), paid: by(node, 'sc-check').length > 0, pending: by(node, 'sc-pend').length > 0 }));
+    const published = (Array.isArray(view.bills) ? view.bills : []).filter(b => b && b.id != null && b.date && (b.stackBillPart === 'other' || b.stackBillPart === 'mortgage'));
+    for (const b of published) {
+      const of = (b.stackBillPart === 'mortgage' ? 'mortgage:' : 'bill:') + b.id + '@' + b.date, shown = bills.find(x => x.key === of);
+      if (shown) shown.row = b;
+      else if (b.stackBillPart === 'mortgage') bills.push({ key: of, name: billName(b.label), amount: amount('mortgage'), when: day(b.date) ? 'Due ' + day(b.date) : '', paid: b.stackBillPaid === true, pending: false, row: b });
+    }
+    return { ctx, views, view, page, rows, bills, printed, opened, facts, line, amount, head,
+      cards: printed('card').map(node => ({ id: node.attr['data-stack-sheet'], name: print(by(node, 'stack-credit-top')[0]), balance: figure(print(by(node, 'stack-credit-bal')[0])) })),
+      goals: printed('savings').map(node => ({ id: node.attr['data-stack-sheet'], name: print(by(node, 'sc-n')[0]) })),
+      running: view.role === 'active' && !view.capturedClose,
+      asOf: stale || !overlay || overlay.applied !== true || overlay.retainedRefresh ? ctx.data.meta.asOf : null };
+  }
 
-    if (has('surplus')) {
-      const amount = view.stackSummary && view.stackSummary.surplus && view.stackSummary.surplus.amount;
-      return !rest(SURPLUS).length && isNum(amount) ? say(['The surplus for this pay period is ' + print(amount) + '.']) : null;
+  /* text: what was typed. picks: [{ kind, ref, name }], what is pointed at. money: the page's money format. html: the blocks as the
+   * page has them. sheet(key, start): the page's own sheet of a row, in the pay period on screen or in the one that starts then.
+   * billName: the page's printed bill name. rangeLabel: the page's name of a pay period.
+   * Returns the answer, or null: the message is for Money. */
+  function answerTo(text, { ctx, html = '', sheet = () => '', savedClose = false, stale = false, picks = [], money, billName = x => x, rangeLabel = v => v.start }) {
+    if (String(text).length > 120) return null;
+    const now = reading({ ctx, html, sheet, savedClose, stale, billName });
+    if (!now) return null;
+    const { view, rows, bills, cards, goals } = now, show = v => money(v, { cents: true });
+    const known = row => isNum(row.spent) && !row.withheldReason && row.projected !== true && !/subtotal/i.test(row.label);
+
+    // The purchases Forecast counted, the ones each row's sheet lists. One row that cannot be listed whole makes the list of a shop unsure.
+    const listed = !view.capturedClose && rows.every(row => known(row) && (row.reconMatchesSpent === true || row.spent === 0));
+    const buys = !listed ? [] : rows.flatMap(row => (Array.isArray(row.recon) ? row.recon : [])
+      .filter(r => r && isNum(r.amount) && !(r.pendingPostedDuplicate === true && r.pending === true && r.pendingAmountEstimated !== true))
+      .map(r => ({ name: String(r.displayedPayee || r.originalMerchant || '').trim(), row: row.label, date: r.date, amount: r.amount })))
+      .filter(buy => buy.name).map(buy => ({ ...buy, group: 'shop:' + words(buy.name).join(' ') })).filter(buy => buy.group !== 'shop:');
+    // Bills of the pay periods to come, for "when": a bill that is not in this one has its next date there.
+    const ahead = now.views.filter(v => v && v.start > view.start && !v.capturedClose).sort((a, b) => (a.start < b.start ? -1 : 1)).flatMap(v => (Array.isArray(v.bills) ? v.bills : [])
+      .filter(b => b && b.id != null && b.date && b.label && b.stackBillPart === 'other').map(b => ({ start: v.start, key: 'bill:' + b.id + '@' + b.date, id: b.id, name: billName(b.label) })));
+    const T = { // everything a word can name
+      row: rows.map(row => ({ kind: 'row', group: 'row:' + row.id, name: row.label, it: row })),
+      bill: bills.map(bill => ({ kind: 'bill', group: 'bill:' + (bill.row ? bill.row.id : bill.name), name: bill.name, it: bill })),
+      later: ahead.map(bill => ({ kind: 'later', group: 'bill:' + bill.id, name: bill.name, it: bill })),
+      card: cards.map(card => ({ kind: 'card', group: card.id, name: card.name, it: card })), goal: goals.map(goal => ({ kind: 'goal', group: goal.id, name: goal.name, it: goal })),
+      shop: buys.map(buy => ({ kind: 'shop', group: buy.group, name: buy.name, it: buy })),
+      person: [['dale', 'Dale'], ['amanda', 'Amanda'], ['other', 'Other']].map(([id, name]) => ({ kind: 'person', group: id, name, it: id })),
+    };
+
+    // One wrong letter in a word of four or more: put right only when exactly one word of ours fits, and it begins the same.
+    const ours = new Set([...Object.values(TALK).flatMap(talk => [...talk]), ...HERE, ...Object.values(T).flat().flatMap(thing => words(thing.name))]);
+    const spell = w => {
+      if (w.length < 4 || ours.has(w) || COMMON.has(w) || [...ours].some(o => same(o, w))) return w;
+      const near = [...ours].filter(o => o.length > 3 && o[0] === w[0] && one(w, o));
+      return near.length === 1 ? near[0] : w;
+    };
+    const asked = words(words(text).join(' ').replace(/^(?:hey|hi|hello) (?:money )?/, '').replace(/\bline of credit\b/g, 'heloc').replace(PERIOD, ' ')).map(spell);
+    const has = (...list) => list.some(w => asked.includes(w));
+    const rest = talk => asked.filter(w => !TALK[talk].has(w));
+    const find = (left, ...kinds) => named(left, kinds.flatMap(kind => T[kind]));
+    // "here", "it", "these": what is pointed at, all of one kind.
+    const KINDS = { 'budget row': 'row', bill: 'bill', mortgage: 'bill', 'credit card': 'card', 'savings goal': 'goal', line: 'line', card: 'head', purchase: 'buy' };
+    const pointed = (left, ...kinds) => {
+      if (!picks.length || !left.every(w => HERE.has(w))) return null;
+      const kind = KINDS[picks[0].kind];
+      if (!kinds.includes(kind) || !picks.every(p => KINDS[p.kind] === kind)) return null;
+      return picks.map(p => (kind === 'row' ? { kind, it: rows.find(row => p.ref === 'budget:' + row.id) } : kind === 'bill' ? { kind, it: bills.find(b => b.key === p.ref) }
+        : kind === 'card' ? { kind, it: cards.find(c => c.id === p.ref) } : kind === 'goal' ? { kind, it: goals.find(g => g.id === p.ref) } : { kind, it: p })).map(x => (x.it ? x : null));
+    };
+    // The answer names its pay period when it is not the running one, and its day when the reading is an older one.
+    const where = !now.running ? rangeLabel(view) + ': ' : now.asOf ? 'As of ' + (day(now.asOf) || now.asOf) + ': ' : '';
+    const say = lines => (lines && lines.length && lines.every(Boolean) ? where + lines.join('\n') : null);
+
+    /* one line about one thing, each from what is published or printed for it; null when a figure it needs is not there */
+    const leftOf = row => {
+      if (!known(row) || !isNum(row.planned)) return null;
+      // A check only, never printed. Forecast's "remaining" can hold back more than the page shows for the row (unsorted
+      // spending, say): then the two printed figures are the answer, and what would be left is not worked out here.
+      const agrees = (value, apart) => isNum(value) && cents(value) === apart, apart = cents(row.planned) - cents(row.spent);
+      return row.overspend > 0 && agrees(row.overspend, -apart) ? row.label + ' is ' + show(row.overspend) + ' over its ' + show(row.planned) + '.'
+        : now.running && agrees(row.remaining, apart) ? row.label + ' has ' + show(row.remaining) + ' left of ' + show(row.planned) + '.'
+          : row.label + ': ' + show(row.spent) + ' of ' + show(row.planned) + ' is spent.';
+    };
+    const spentOn = row => (known(row) ? show(row.spent) + ' spent on ' + row.label + (isNum(row.planned) ? ', of ' + show(row.planned) : '') + '.' : null);
+    // The Budget as a whole: Forecast's own difference where it belongs to the two figures on the card, else those two figures.
+    const whole = left => {
+      const house = view.budgetProgress && view.budgetProgress.household, printed = pair(print(now.head('budget')));
+      const words = by(all(now.page, node => node.attr['data-stack-card'] === 'budget')[0], 'sc-s')[0];
+      if (!printed || words) return null; // "Subtotal", "Spent / set aside": more than one plain sentence
+      const spent = house && house.actual && house.actual.amount, planned = house && house.planned && house.planned.amount, apart = house && house.delta;
+      if (left && now.running && isNum(spent) && isNum(planned) && show(Math.round(spent)) === printed[0] && show(planned) === printed[1]
+        && apart && isNum(apart.magnitude) && cents(apart.magnitude) === Math.abs(cents(planned) - cents(spent))) {
+        return spent > planned ? 'The Budget is ' + show(apart.magnitude) + ' over its ' + printed[1] + '.' : 'The Budget has ' + show(apart.magnitude) + ' left of ' + printed[1] + '.';
+      }
+      return 'The Budget: ' + printed[0] + ' of ' + printed[1] + ' is spent.';
+    };
+    // Each purchase with its own amount: what several come to is not published, so it is not said.
+    const spentAt = found => {
+      if (found.length > 8 || !found.every(buy => day(buy.date))) return null;
+      const line = buy => day(buy.date) + ', ' + show(buy.amount) + ' in ' + buy.row;
+      return found.length === 1 ? 'One purchase at ' + found[0].name + ' in the budget: ' + line(found[0]) + '.'
+        : found.length + ' purchases at ' + found[0].name + ' in the budget:\n'
+          + [...found].sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0)).map(line).join('\n');
+    };
+    // Part paid, a different amount, a payment on its way: more than a yes or a no.
+    const sure = bill => !!bill.row && !bill.pending && (bill.paid ? bill.row.stackBillPaid === true
+      : bill.row.stackBillPaid === false && bill.row.partlyPaidRemainder !== true && bill.row.stackBillPaymentEvidence === 'none');
+    const named$ = bill => bill.name + (bill.amount ? ', ' + bill.amount + ',' : '');
+    const isPaid = bill => (!sure(bill) ? null : bill.paid ? 'Yes, ' + named$(bill) + ' is paid' + (/^Paid \w+ \d+$/.test(bill.when) ? ' (' + bill.when.slice(5) + ')' : '') + '.'
+      : 'Not yet. ' + named$(bill) + ' is not marked paid' + (/^Due /.test(bill.when) ? ', due ' + bill.when.slice(4) : '') + '.');
+    const isDue = bill => (!sure(bill) ? null : bill.paid ? named$(bill) + ' is already paid' + (/^Paid \w+ \d+$/.test(bill.when) ? ' (' + bill.when.slice(5) + ')' : '') + '.'
+      : /^Due /.test(bill.when) ? named$(bill) + ' is due ' + bill.when.slice(4) + '.' : null);
+    const nextDue = found => {
+      const first = found[0].it, page = now.opened(first.key, first.start), plain$ = by(page, 'stack-sheet-plain').find(node => isA(node, 'stack-n'));
+      const due = all(page, node => node.tag === 'div' && node.kids[0] && print(node.kids[0]) === 'Due date')[0], date = due ? print(due.kids[1]) : print(plain$);
+      const amount = figure(print(by(page, 'stack-sheet-big')[0]));
+      return /^\w+\.? \d+$/.test(date) ? 'Not in this pay period. ' + first.name + (amount ? ', ' + amount + ',' : '') + ' is next due ' + date + '.' : null;
+    };
+    const allBills = () => {
+      const total = pair(print(now.head('bills')));
+      if (!total || !bills.length || !bills.every(sure)) return null;
+      const open = bills.filter(bill => !bill.paid);
+      return 'Bills: ' + total[0] + ' of ' + total[1] + ' is paid' + (open.some(b => b.key.startsWith('mortgage:')) ? ', without the mortgage' : '') + '.\n'
+        + (open.length ? 'Still to pay:\n' + open.map(bill => bill.name + (bill.amount ? ', ' + bill.amount : '') + (/^Due /.test(bill.when) ? ', due ' + bill.when.slice(4) : '')).join('\n') : 'Nothing is left to pay.');
+    };
+    const list = (facts, names) => names.filter(name => facts[name]).map(name => name.toLowerCase() + ' ' + facts[name]).join(', ');
+    const CARD = ['Minimum', 'Spent', 'Charges', 'Paid back', 'Earlier purchases to repay', 'Over the limit by', 'Payment sent'];
+    const owedOn = card => {
+      const facts = now.facts(card.id);
+      if (!facts['Still owing'] || !facts['Paid back']) return null;
+      return card.name + ': still owing ' + facts['Still owing'] + (now.running ? ' in this pay period' : '') + ' (' + list(facts, CARD) + ').' + (card.balance ? ' Last balance ' + card.balance + '.' : '');
+    };
+    const allCards = () => { const total = pair(print(by(now.page, 'stack-credit-figure')[0])); return total && !by(now.page, 'stack-credit-subtotal').length ? 'Credit: ' + total[0] + ' paid back of ' + total[1] + '.' : null; };
+    const goalOf = need => goal => {
+      const facts = now.facts(goal.id);
+      return need.every(name => facts[name]) ? goal.name + ': ' + list(facts, ['Goal', 'Funded', 'Spent', 'Remaining']) + '.' : null;
+    };
+    const incomeOf = who => {
+      const amount = now.amount(who), name = { dale: 'Dale\u2019s income', amanda: 'Amanda\u2019s income', other: 'Other income' }[who];
+      if (!amount) return null;
+      const own = (Array.isArray(view.income) ? view.income : []).filter(x => x && (x.incomeClass === who || (who === 'other' && !['dale', 'amanda'].includes(x.incomeClass))) && day(x.date));
+      const state = x => (x.status === 'received' ? 'in since ' + day(x.date) : (x.status === 'arriving' || x.status === 'planned') && x.settlement === 'upcoming' ? 'expected ' + day(x.date) : null);
+      if (now.running && !own.every(state)) return null; // late, or not clear whether it came
+      return name + ': ' + amount + (now.running && own.length ? ', ' + own.map(state).join(', ') : '') + '.';
+    };
+    const about = x => (!x ? null : x.kind === 'row' ? leftOf(x.it) || spentOn(x.it) : x.kind === 'bill' ? isDue(x.it) : x.kind === 'card' ? owedOn(x.it) : x.kind === 'goal' ? goalOf(['Goal', 'Funded'])(x.it)
+      : x.kind === 'later' ? nextDue([x]) : x.kind === 'line' ? ofLine(x.it.name) : x.kind === 'head' ? { Budget: whole(true), Bills: allBills(), Credit: allCards() }[x.it.name] || null : null);
+    const surplus = () => {
+      const amount = now.amount('surplus'), note = print(by(now.line('surplus'), 'wf-asof')[0]);
+      return amount ? 'The surplus' + (now.running ? ' for this pay period' : '') + ' is ' + amount + '.' + (note ? ' ' + note + '.' : '') : null;
+    };
+    const ofLine = name => {
+      if (/^Surplus/.test(name)) return surplus();
+      if (name === 'Credit') return allCards();
+      const line = all(now.page, node => isA(node, 'wf-line') && print(by(node, 'lab')[0]) === name)[0], amount = line && now.amount(line.attr['data-row']);
+      return amount ? name + ': ' + amount + '.' : null;
+    };
+    const each = (found, use) => say(found.map(x => (x ? use(x.it) : null)));
+
+    const asks = /\?\s*$/.test(String(text)) || (OPENS.has(asked[0]) && !(/^ha(?:s|ve)$/.test(asked[0]) && VERBS.has(asked[1])));
+    if (!asks && asked.some(w => VERBS.has(w))) return null;
+    if (!asked.length || (!asked.some(w => TRIGGERS.includes(w)) && !has('whats', 'what', 'how', 'hows', 'about', 'when', 'whens'))) return null;
+    if (has('surplus')) return !rest('surplus').length ? say([surplus()]) : null;
+
+    if (has('income', 'incomes', 'salary', 'paycheck', 'paycheque') || (has('paid', 'pay') && has('dale', 'amanda') && !rest('income').filter(w => w !== 'dale' && w !== 'amanda' && w !== 'dales' && w !== 'amandas').length)) {
+      const left = rest('income'), who = find(left, 'person');
+      if (who) return say([incomeOf(who[0].it)]);
+      return !left.length && now.amount('total') ? say([...['dale', 'amanda', 'other'].map(incomeOf), 'Total income: ' + now.amount('total') + '.']) : null;
     }
 
-    if (has('left', 'remaining') || /\b(?:can|do) (?:we|i) still spend\b|\bstill have\b/.test(asked.join(' '))) {
-      const leftOf = row => {
-        if (!row || !known(row) || !isNum(row.planned)) return null;
-        // A check only, never printed. Forecast's "remaining" can hold back more than the page shows for the row (unsorted
-        // spending, say): then the two printed figures are the answer, and what would be left is not worked out here.
-        const agrees = (figure, apart) => isNum(figure) && cents(figure) === apart, apart = cents(row.planned) - cents(row.spent);
-        return row.overspend > 0 && agrees(row.overspend, -apart) ? row.label + ' is ' + print(row.overspend) + ' over its ' + print(row.planned) + '.'
-          : agrees(row.remaining, apart) ? row.label + ' has ' + print(row.remaining) + ' left of ' + print(row.planned) + '.'
-            : row.label + ': ' + print(row.spent) + ' of ' + print(row.planned) + ' is spent.';
-      };
-      const over = rest(LEFT), here = pointed(over, 'budget row');
-      if (here) return say(here.map(pick => leftOf(rowOf(pick))));
-      const found = named(over, rowThings);
-      return found ? say([leftOf(found[0].row)]) : null;
+    if (has('due', 'when', 'whens') || (has('next') && has('bill'))) {
+      const left = rest('due'), here = pointed(left, 'bill');
+      if (here) return each(here, isDue);
+      if (!left.length) return has('bills') || has('next') ? say([allBills()]) : null;
+      const found = find(left, 'bill');
+      if (found) return each(found, isDue);
+      const later = now.running ? find(left, 'later') : null;
+      return later ? say([nextDue(later)]) : null;
+    }
+
+    if (has('bills') && !rest('bills').length) return say([allBills()]);
+
+    if (has('owe', 'owes', 'owed', 'owing', 'balance', 'minimum', 'card', 'cards') || (has('back', 'off') && has('pay', 'paid'))) {
+      const left = rest('owe'), here = pointed(left, 'card'), found = find(left, 'card');
+      const needed = card => (has('balance') && !card.balance ? null : owedOn(card));
+      if (here) return each(here, needed);
+      if (found) return each(found, needed);
+      return !left.length && has('cards') && !has('balance', 'minimum') ? say([allCards()]) : null;
+    }
+
+    if (has('over') && !has('left', 'remaining') && !rest('over').length && has('which', 'what', 'any', 'anything', 'budgets', 'lines')) {
+      const lines = rows.filter(row => isNum(row.planned)), over = lines.filter(row => row.overspend > 0);
+      return lines.length && lines.every(known) ? say(over.length ? over.map(leftOf) : ['No budget line is over.']) : null;
+    }
+
+    if (has('left', 'leftover', 'remaining', 'over') || /\b(?:can|do) (?:we|i) still spend\b|\bstill have\b/.test(asked.join(' '))) {
+      const left = rest('left'), here = pointed(left, 'row', 'goal', 'card', 'head');
+      const use = x => (!x ? null : x.kind === 'goal' ? goalOf(['Remaining'])(x.it) : x.kind === 'row' ? leftOf(x.it) : about(x));
+      if (here) return say(here.map(use));
+      if (!left.length) return has('budget', 'spend') ? say([whole(true)]) : null;
+      const found = find(left, 'row', 'goal', 'card');
+      return found ? say([use(found[0])]) : null;
     }
 
     if (has('spent', 'spend', 'spending')) {
-      const spentOn = row => (row && known(row) ? print(row.spent) + ' spent on ' + row.label + (isNum(row.planned) ? ', of ' + print(row.planned) : '') + '.' : null);
-      // The purchases Forecast counted, the ones each row's sheet lists. One row that cannot be listed whole makes the list of a shop unsure.
-      const listed = rows.every(row => known(row) && (row.reconMatchesSpent === true || row.spent === 0));
-      const buys = !listed ? [] : rows.flatMap(row => (Array.isArray(row.recon) ? row.recon : [])
-        .filter(r => r && isNum(r.amount) && !(r.pendingPostedDuplicate === true && r.pending === true && r.pendingAmountEstimated !== true))
-        .map(r => ({ name: String(r.displayedPayee || r.originalMerchant || '').trim(), row: row.label, date: r.date, amount: r.amount })))
-        .filter(buy => buy.name).map(buy => ({ ...buy, group: words(buy.name).join(' ') })).filter(buy => buy.group);
-      // Each purchase with its own amount: what several come to is not published, so it is not said.
-      const spentAt = found => {
-        if (found.length > 8 || !found.every(buy => day(buy.date))) return null;
-        const line = buy => day(buy.date) + ', ' + print(buy.amount) + ' in ' + buy.row;
-        return found.length === 1 ? 'One purchase at ' + found[0].name + ' in the budget: ' + line(found[0]) + '.'
-          : found.length + ' purchases at ' + found[0].name + ' in the budget:\n'
-            + [...found].sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0)).map(line).join('\n');
-      };
-      const over = rest(SPENT), rowsHere = pointed(over, 'budget row'), buysHere = pointed(over, 'purchase');
-      if (rowsHere) return say(rowsHere.map(pick => spentOn(rowOf(pick))));
-      if (buysHere) {
-        const names = [...new Set(buysHere.map(pick => words(pick.name).join(' ')))];
-        const found = names.length === 1 ? buys.filter(buy => buy.group === names[0]) : [];
+      const left = rest('spent'), here = pointed(left, 'row', 'goal', 'head');
+      if (here) return say(here.map(x => (!x ? null : x.kind === 'row' ? spentOn(x.it) : x.kind === 'goal' ? goalOf(['Spent'])(x.it) : x.it.name === 'Budget' ? whole(false) : null)));
+      if (pointed(left, 'buy')) {
+        const names = [...new Set(picks.map(pick => words(pick.name).join(' ')))], found = names.length === 1 ? buys.filter(buy => buy.group === 'shop:' + names[0]) : [];
         return found.length ? say([spentAt(found)]) : null;
       }
-      const row = has('at') ? null : named(over, rowThings), shop = named(over, buys);
-      return row && shop && !(within(words(row[0].name), over)) ? null
-        : row ? say([spentOn(row[0].row)]) : shop ? say([spentAt(shop)]) : null;
+      if (!left.length) return !has('at', 'on') && (has('spent') || has('how', 'what')) ? say([whole(false)]) : null;
+      const row = has('at') ? null : find(left, 'row', 'goal'), shop = find(left, 'shop');
+      if (row && shop && !within(words(row[0].name), left)) return null;
+      return row ? say([row[0].kind === 'row' ? spentOn(row[0].it) : goalOf(['Spent'])(row[0].it)]) : shop ? say([spentAt(shop.map(x => x.it))]) : null;
     }
 
     if (has('paid', 'pay')) {
-      const bills = (Array.isArray(view.bills) ? view.bills : []).filter(b => b && b.label && b.id != null
-        && (b.stackBillPart === 'other' || b.stackBillPart === 'mortgage'));
-      const state = bill => {
-        const evidence = bill.stackBillPaymentEvidence, name = billName(bill.label), line = when(bill);
-        const amount = isNum(bill.stackBillAmount) ? ', ' + print(bill.stackBillAmount) + ',' : '';
-        if (evidence === 'pending-tied') return null; // the page marks it as on its way
-        if (bill.stackBillPaid === true) return 'Yes, ' + name + amount + ' is paid' + (/^Paid /.test(line) ? ' (' + line.slice(5) + ')' : '') + '.';
-        // Part paid, a different amount, a payment still on its way: more than a yes or a no.
-        if (bill.stackBillPaid !== false || bill.partlyPaidRemainder === true || evidence !== 'none') return null;
-        return 'Not yet. ' + name + amount + ' is not marked paid' + (/^Due /.test(line) ? ', due ' + line.slice(4) : '') + '.';
-      };
-      const over = rest(PAID), here = pointed(over, 'bill') || pointed(over, 'mortgage');
-      const found = here ? here.map(pick => bills.find(b => pick.ref === (b.stackBillPart === 'mortgage' ? 'mortgage:' : 'bill:') + b.id + '@' + b.date))
-        : (named(over, bills.map(bill => ({ group: bill.id, name: billName(bill.label), bill }))) || []).map(thing => thing.bill);
-      return found.length && found.every(Boolean) ? say(found.map(state)) : null;
+      const left = rest('paid'), here = pointed(left, 'bill', 'card'), found = here || find(left, 'bill', 'card'), later = !found && now.running ? find(left, 'later') : null;
+      return later ? say([nextDue(later)]) : found ? say(found.map(x => (!x ? null : x.kind === 'bill' ? isPaid(x.it) : owedOn(x.it)))) : null;
     }
-    return null;
+
+    if (has('saved', 'save', 'funded', 'need', 'needed', 'needs', 'goal')) {
+      const left = rest('goal'), found = pointed(left, 'goal') || find(left, 'goal');
+      return found ? each(found, goalOf(['Goal', 'Funded'])) : null;
+    }
+
+    const left = rest('about'), here = picks.length && has('this', 'that', 'it', 'these', 'those') ? pointed(left, 'row', 'bill', 'card', 'goal', 'line', 'head') : null;
+    if (here) return say(here.map(about));
+    const found = has('about', 'hows', 'how', 'whats', 'what') && !has('this', 'that', 'it', 'dale', 'amanda') ? find(left, 'row', 'bill', 'card', 'goal') : null;
+    return found && found.length === 1 ? say([about(found[0])]) : null;
   }
   return { answer: answerTo };
 })();
@@ -472,9 +666,9 @@ el.bar.addEventListener('submit', e => { e.preventDefault(); const t = el.msg.va
 /* ---------------------------------------------------------------- the conversation */
 function quickAnswer(text, about) {
   try {
-    const ctx = StackBlocks.context();
-    const when = bill => printed(document.querySelector('#stack-root [data-stack-sheet="' + CSS.escape('bill:' + bill.id + '@' + bill.date) + '"] [data-bill-when]'));
-    return Quick.answer(text, { ctx, picks: about, when, money: (v, o) => StackBlocks.money(v, o), billName: label => StackBlocks.billName(label),
+    const ctx = StackBlocks.context(), pile = document.querySelector('#stack-root [data-stack-pile]');
+    return Quick.answer(text, { ctx, picks: about, html: pile && pile.outerHTML, sheet: (key, start) => StackSheet.html(start ? { ...ctx, selectedPeriodKey: start } : ctx, key),
+      money: (v, o) => StackBlocks.money(v, o), billName: label => StackBlocks.billName(label), rangeLabel: v => StackBlocks.rangeLabel(v),
       savedClose: !!document.querySelector('#stack-root [data-saved-close]'), stale: root.hasAttribute('data-page-day-passed') });
   } catch { return null; }
 }

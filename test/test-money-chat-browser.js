@@ -200,8 +200,23 @@ const stop = s => new Promise(resolve => { s.close(resolve); s.closeAllConnectio
       });
     }
 
+    const post = (id, text) => real(base + '/money/answer', { method: 'POST', headers: { authorization: 'Bearer ' + ENV.MONEY_REPLY_KEY, 'content-type': 'application/json' }, body: JSON.stringify({ id, text }) });
+    const middle = async locator => { const b = await locator.boundingBox(); return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; };
+    const anew = async () => { const at = server.address().port; await stop(server); server = await listen(app(ENV), at); inbox.length = 0; accept = 200; reply = () => null; };
+    const sentAfter = async (count, label) => { await until(() => inbox.length === count, label); return inbox.at(-1); };
+
+    await check('the page itself answers an everyday question of every kind at once, wherever its cards stand', async () => {
+      await anew(); const s = await open(phone), { page } = s; await page.locator('#money-bot').waitFor();
+      await page.evaluate(() => localStorage.setItem('atlas.stackOrder.v1', JSON.stringify(['credit', 'budget', 'bills']))); await page.reload(); await page.locator('#money-bot').tap();
+      const expected = { 'whats my surplus': 'The surplus for this pay period is +$1,655.', 'how much is left in the budget': 'The Budget has $285.51 left of $730.', 'when is hydro due': 'Hydro, $120, is due Aug 18.',
+        'which bills are left': 'Bills: $0 of $205 is paid.\nStill to pay:\nHydro, $120, due Aug 18\nInternet, $85, due Aug 24', 'did dale get paid': 'Dale\u2019s income: $2,600, in since Aug 14.', 'how much do we owe on the cards': 'Credit: $0 paid back of $60.' };
+      for (const [text, answer] of Object.entries(expected)) { const from = Date.now(); await s.write(text); await until(async () => (await s.lines('it')).at(-1) === answer, text, 3000); assert.ok(Date.now() - from < 1500, text + ': ' + (Date.now() - from) + ' ms'); }
+      assert.equal(inbox.length, 0, 'none of them went to Money'); assert.deepEqual(s.errors, []);
+      await s.context.close();
+    });
+
     await check('two open questions: each keeps its own Yes and No; a typed yes answers neither by itself', async () => {
-      reply = m => (/^Move/.test(m.text) ? m.text + '. OK?' : null);
+      await anew(); reply = m => (/^Move/.test(m.text) ? m.text + '. OK?' : null);
       const s = await open(phone), { page } = s; await page.locator('#money-bot').tap();
       const asked = async text => { await s.write(text); await page.locator('.money-it p', { hasText: text + '. OK?' }).waitFor(); return inbox.findLast(m => m.text === text).id; };
       const one = await asked('Move the first'), two = await asked('Move the second');
@@ -217,11 +232,6 @@ const stop = s => new Promise(resolve => { s.close(resolve); s.closeAllConnectio
       assert.equal(await page.locator('.money-yes').count(), 0, 'after a reload too');
       await s.context.close();
     });
-
-    const post = (id, text) => real(base + '/money/answer', { method: 'POST', headers: { authorization: 'Bearer ' + ENV.MONEY_REPLY_KEY, 'content-type': 'application/json' }, body: JSON.stringify({ id, text }) });
-    const middle = async locator => { const b = await locator.boundingBox(); return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; };
-    const anew = async () => { const at = server.address().port; await stop(server); server = await listen(app(ENV), at); inbox.length = 0; accept = 200; reply = () => null; };
-    const sentAfter = async (count, label) => { await until(() => inbox.length === count, label); return inbox.at(-1); };
 
     await check('a question that slips under the finger is not answered: a Yes counts only after it has stood still', async () => {
       await anew(); const s = await open(phone), { page } = s; await page.locator('#money-bot').tap();
