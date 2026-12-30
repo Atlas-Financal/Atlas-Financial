@@ -331,13 +331,37 @@ function evidenceStamp(data, checkedAt, cashEvidenceAt) {
 }
 // Surplus, and the Budget's spent figure, as the page reads them (Forecast recommend, active pay period); each is null
 // when Forecast withholds it, publishes only part of it, or fails.
-function readingFigures(data) {
+function readingQuestion(data) {
+  return { plan: data.plan, asOf: Forecast.budgetAsOf(data), options: Forecast.budgetRecommendInputs(data) };
+}
+function activeFigures(advice) {
+  const view = advice?.payPeriodViews?.find(row => row.role === 'active');
+  const amount = view?.stackSummary?.surplus?.amount, actual = view?.budgetProgress?.household?.actual;
+  return { surplus: Number.isFinite(amount) ? amount : null,
+    spent: actual?.completeness === 'complete' && Number.isFinite(actual.amount) ? actual.amount : null };
+}
+// Only a direct worker call on the display's own inputs can supply a reading.
+// The trust report's similar question is not interchangeable with this one.
+function recommendForDisplay(data) {
+  const input = readingQuestion(data);
+  let question;
+  try { question = structuredClone(input); } catch (_) { /* No reuse. */ }
+  const advice = Forecast.recommend(input.plan, input.asOf, input.options);
+  let reading = null;
   try {
-    const advice = Forecast.recommend(data.plan, Forecast.budgetAsOf(data), Forecast.budgetRecommendInputs(data));
-    const view = advice?.payPeriodViews?.find(row => row.role === 'active');
-    const amount = view?.stackSummary?.surplus?.amount, actual = view?.budgetProgress?.household?.actual;
-    return { surplus: Number.isFinite(amount) ? amount : null,
-      spent: actual?.completeness === 'complete' && Number.isFinite(actual.amount) ? actual.amount : null };
+    if (question && isDeepStrictEqual(question, input)) reading = { question, figures: activeFigures(advice) };
+  } catch (_) { /* Unsupported inputs take the original path. */ }
+  return { advice, reading };
+}
+function readingFigures(data, prepared) {
+  try {
+    const input = readingQuestion(data);
+    // The parent may have joined earlier rows or closed periods. Even one
+    // difference requires the normal fresh recommendation.
+    try {
+      if (prepared?.figures && isDeepStrictEqual(prepared.question, input)) return prepared.figures;
+    } catch (_) { /* Fall through to the original calculation. */ }
+    return activeFigures(Forecast.recommend(input.plan, input.asOf, input.options));
   } catch (_) { return { surplus: null, spent: null }; }
 }
 // TL D104/D107 (F1 b): a purchase missing from every complete reading for this long no longer refuses a reading.
@@ -791,8 +815,8 @@ function create() {
   // earlier; with no restored picture nothing is held, so nothing is refused (as before this clock).
   let missing = null;
   let lastKnown = null;
-  const rememberKnown = entry => {
-    const f = entry?.credentialSource === 'env' ? readingFigures(entry.data) : null, p = f && purchasesIn(entry);
+  const rememberKnown = (entry, prepared) => {
+    const f = entry?.credentialSource === 'env' ? readingFigures(entry.data, prepared) : null, p = f && purchasesIn(entry);
     if (p && [f.surplus, f.spent].every(Number.isFinite))
       lastKnown = { context: structuredClone(entry.context), householdAccountId: entry.householdAccountId,
         start: p.start, end: p.end, planFingerprint: entry.planFingerprint, ...f, count: new Set(p.refs).size };
@@ -1129,7 +1153,7 @@ function create() {
     noteAttempt(context, attempt) {
       if (slot?.display && isDeepStrictEqual(slot.display.context, context)) slot.display.attempt = structuredClone(attempt);
     },
-    publish(context, evidence, display, billContext, activity, savingsDisplay) {
+    publish(context, evidence, display, billContext, activity, savingsDisplay, prepared) {
       if (evidence?.schema !== SCHEMA) throw new Error('observation-input-invalid');
       const incompleteCandidate = display && !completeTransactionCohort(display.data);
       const retained = display && display.context != null
@@ -1216,7 +1240,10 @@ function create() {
         if (ended) retained.data.liveOverlay.closedPeriods = { ...structuredClone(ended), ...retained.data.liveOverlay.closedPeriods };
       }
       if (!nextDisplay) lastKnown = null;
-      else if (retained) { if (!lastKnown && eligible(slot?.display, retained.context, retained.householdAccountId)) rememberKnown(slot.display); rememberKnown(retained); }
+      else if (retained) {
+        if (!lastKnown && eligible(slot?.display, retained.context, retained.householdAccountId)) rememberKnown(slot.display);
+        rememberKnown(retained, prepared);
+      }
       firstReadAt ??= evidence.payload?.fetchedAt || null;
       slot = { context, evidence: { schema: SCHEMA, payload: sourceInputs(evidence.payload),
         ...(receipts ? { postedBillReceipts: receipts } : {}) }, postedBills,
@@ -1237,5 +1264,5 @@ function capturedPageInputs(payload) {
     ...(Object.hasOwn(payload, 'provedPayerReceipts')
       ? { provedPayerReceipts: provedPayerReceipts(payload.provedPayerReceipts) } : {}) };
 }
-module.exports = { SCHEMA, sourceInputs, capturedPageInputs, amountFixedDerivation, billPaymentHistory, billPieces, completeTransactionCohort,
+module.exports = { SCHEMA, recommendForDisplay, sourceInputs, capturedPageInputs, amountFixedDerivation, billPaymentHistory, billPieces, completeTransactionCohort,
   heldRowCohort, planWithheld, displayHoldCodes, displayWithheld, olderEvidence, periodPurchases, closeReading, closeGap, olderCloseGap, joinClosedPeriods, create };
