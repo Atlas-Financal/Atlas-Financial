@@ -353,6 +353,8 @@
       ? '<small>' + esc(pairMoney(unassignedAmount)) + ' unassigned</small>' : '';
     const combinedNote = useCombined && (t.combinedSpent?.partial || t.combinedRepaid?.partial) ? '<small>Subtotal</small>' : '';
     const paidClass = 'stack-credit-x' + (covered && !useCombined ? ' is-good' : '');
+    // The bar shows the ratio its heading prints (OD-052): the sum of the rows where the heading is that sum.
+    const [barPaid, barTotal] = t.rowTotals ? [t.rowTotals.paid, t.rowTotals.total] : [applied, target];
     return `<section class="stack-credit${open ? ' is-open' : ''}" data-stack-credit>`
       + `<button class="stack-credit-head" type="button" data-stack-credit-toggle aria-expanded="${open}">`
       + '<span class="stack-credit-hd"><span class="stack-credit-title">Credit</span>'
@@ -371,7 +373,7 @@
           : '<span class="stack-credit-figure stack-n" data-stack-credit-total data-unpublished>— / —</span>')
       + '</span><span class="stack-credit-go">' + CHEV + '</span></button>'
       // A bar with no ratio to draw (a side withheld, or nothing to pay back) is an empty track, never a guessed fill.
-      + ((applied != null && target != null && bar(applied, target, 'stack-credit-bar'))
+      + (bar(barPaid, barTotal, 'stack-credit-bar')
         || '<span class="stack-credit-bar" aria-hidden="true"><i style="width:0%"></i></span>')
       + `<div class="stack-credit-exp"${open ? '' : ' inert'}><div>` + (t.rowTotals ? '' : subNote)
       + '<ul class="stack-credit-list">'
