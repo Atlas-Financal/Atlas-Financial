@@ -2407,11 +2407,16 @@
       && isStackFigure(item.amount) && (item.asOf === view.end || !(item.asOf < (surplus?.asOf ?? surplus?.recordedBalance?.asOf))));
     // With no such reading, the archive's last row of the period, where it says what Budget it set aside.
     const archived = own || surplus?.basis !== 'last-recorded-snapshot' ? null : periodRecordedSnapshotByPeriod.get(view);
-    const row = own || (isStackFigure(archived?.budget) ? archived : null);
+    const reads = finishedReads(view, opts);
+    // Money that was still pending at that reading (#2781). While it is, or is waited for (`lacking`), it stays off. Then it has posted in
+    // this period, and comes off below with what is beyond the Budget, or it has not, and does not stay in this period.
+    const settled = !lacking && reads.length && Array.isArray(own?.open) && isStackFigure(own.decided?.amount) && isStackFigure(own.decided.budget)
+      && !(currentPeriodActualsPacket(opts)?.transactions || []).some(tx => tx?.pending === true && own.open.includes(tx.coverageRef));
+    const row = own ? { ...own, ...(settled ? own.decided : {}) } : isStackFigure(archived?.budget) ? archived : null;
     if (!row && !lacking) return surplus;
     // Purchases that reached the ledger after that reading can exceed the Budget it set aside: what is beyond it comes off (amendment
     // 3.12). So does a card payment nobody named that the reading did not hold yet, once.
-    const reads = finishedReads(view, opts), sum = rows => rows.reduce((total, cents) => total + cents, 0);
+    const sum = rows => rows.reduce((total, cents) => total + cents, 0);
     const spent = Math.max(sum((view.householdBudget || []).map(item => (Number.isFinite(item?.spent) ? stackCents(item.spent) : 0))),
       sum([...reads.reduce(laterSpending, new Map(reads.flatMap(read => read.rows.map(([id]) => [id, 0])))).values()]));
     const unnamed = Number.isSafeInteger(row?.unnamed) ? Math.max(0, ...reads.map(read => read.unnamed - row.unnamed)) : 0;

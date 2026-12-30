@@ -1,7 +1,8 @@
 'use strict';
 
 // What the page may show for a pay period that has ended, kept with the last clear picture (and saved with it):
-//   readings  the period's Surplus as last read while it was open, with the day of that reading, for a period with no saved close;
+//   readings  the period's Surplus as last read while it was open, with the day of that reading, for a period with no saved close. With
+//             money in it that can still post in the next period or vanish: also which (`open`), and what it was without (`decided`);
 //   reviews   the corrections to a saved close that were already proved (previous-budget-evidence.js);
 //   reads     what the whole bank reads showed of it since then, one reading per period, so that a purchase that came in late (amendment
 //             3.12) stays counted after a restart and when it drops out of the bank read. With what the cards had been paid back while a
@@ -11,6 +12,7 @@
 // itself, its figures no longer match a review's original and the page ignores the review.
 const { isDeepStrictEqual } = require('node:util');
 const Forecast = require('../public/forecast');
+const pendingCloseTransfer = require('./closing-pending-transfer');
 
 const KEPT_PERIODS = 12;
 const starting = rows => new Map((Array.isArray(rows) ? rows : []).map(row => [row.start, row]));
@@ -22,11 +24,19 @@ function lastReading(data, start) {
   try {
     const asOf = Forecast.budgetAsOf(data), period = Forecast.spendingCycle(data.plan, asOf);
     if (!period || period.start >= start) return null;
-    const surplus = Forecast.recommend(data.plan, asOf, Forecast.budgetRecommendInputs(data))
-      .payPeriodViews.find(view => view.role === 'active' && view.start === period.start)?.stackSummary?.surplus;
-    const amount = surplus?.amount, budget = surplus?.terms?.household;
-    return Number.isFinite(amount) && Number.isFinite(budget)
-      ? { start: period.start, end: period.end, amount, budget, asOf, unnamed: Math.round((surplus.unassignedPayments || 0) * 100) } : null;
+    const figures = read => {
+      const surplus = Forecast.recommend(read.plan, asOf, Forecast.budgetRecommendInputs(read))
+        .payPeriodViews.find(view => view.role === 'active' && view.start === period.start)?.stackSummary?.surplus;
+      const amount = surplus?.amount, budget = surplus?.terms?.household;
+      return Number.isFinite(amount) && Number.isFinite(budget) ? { amount, budget, unnamed: Math.round((surplus.unassignedPayments || 0) * 100) } : null;
+    };
+    const shown = figures(data), packet = data.liveOverlay.currentPeriodActuals, rows = packet?.transactions || [];
+    if (!shown) return null;
+    const open = rows.filter(row => pendingCloseTransfer(row) && row.date >= period.start && row.date <= period.end && typeof row.coverageRef === 'string');
+    const without = open.length ? figures({ ...data, liveOverlay: { ...data.liveOverlay,
+      currentPeriodActuals: { ...packet, transactions: rows.filter(row => !open.includes(row)) } } }) : null;
+    return { start: period.start, end: period.end, amount: shown.amount, budget: shown.budget, asOf, unnamed: shown.unnamed,
+      ...(without ? { open: open.map(row => row.coverageRef), decided: { amount: without.amount, budget: without.budget } } : {}) };
   } catch (_) { return null; }
 }
 

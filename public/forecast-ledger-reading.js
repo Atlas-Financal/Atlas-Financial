@@ -61,6 +61,16 @@
     return cents > 0 ? cents : null;
   }
 
+  // A loan payment no bill claims, or money taken back from income, has left the account while the bank still shows it as pending: Surplus
+  // takes it off from then on (#2781; OD-072), in full beside the Budget, as Balance After Deductions does. Only the classifier's own two
+  // held rows: a pending Transfer or Payment stays out (rank 18). One the ledger ties to a planned bill (pendingBillLink) is that bill's,
+  // which is taken off where it is due. A finished period is not saved while one is open (scripts/closing-pending-transfer.js).
+  function pendingHeldDebit(tx, cls) {
+    return tx.pending === true && tx.savingsPostingEvidence === 'pending' && tx.currency?.toLowerCase() === 'cad'
+      && !tx.pendingBillLink && !tx.pendingPostedAmbiguous && !tx.contradictoryEvidence
+      && ['mortgage-labelled-debit', 'income-category-debit'].includes(cls.reason);
+  }
+
   function postedUnassignedCashIds(plan, packet, asOf) {
     const refs = new Set();
     if (!plan) return refs;
@@ -115,8 +125,8 @@
         out.unassignedPosted.set(tx, { cents, cls });
       }
       // The residual posted cash that stays held (an own-account transfer, or a transfer a card or line of credit
-      // pairs) is still deducted once by Stack, as before D6, and is never listed under Other spending.
-      else if (postedUnassignedCashCents(tx, cls, true) != null) {
+      // pairs) is still deducted once by Stack, as before D6, and is never listed under Other spending. So is a pending held debit.
+      else if (postedUnassignedCashCents(tx, cls, true) != null || pendingHeldDebit(tx, cls)) {
         out.unexplainedPostedCashCents += cents;
         out.unexplainedPosted.push({ id: tx.id ?? null, cents }); // CORE1-r4 R14 (B2b): shown as its own Other spending row
       }
