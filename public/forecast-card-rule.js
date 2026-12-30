@@ -4,7 +4,7 @@
    repays. The rule in ten sentences, its arithmetic and its households: test/lib/cards-one-rule. Amounts are whole cents.
    Every card keeps a list of what earlier periods (`old`) and this one (`now`) counted and nobody has repaid. */
 (function (root, factory) {
-  factory.publicExports = ['cardRuleBooks'];
+  factory.publicExports = ['cardRuleBooks', 'cardPaymentDoubtOnly'];
   if (typeof module !== 'undefined' && module.exports && typeof require === 'function') module.exports = factory;
   else root.ForecastCardRule = factory;
 })(typeof window !== 'undefined' ? window : globalThis, function createForecastCardRule({
@@ -89,6 +89,11 @@
     walked.set(packet, [...mine, { plan, asOf, debts, books }]);
     return books;
   }
+  // Doubts that change no figure: which receipt a payment belongs to, or whether the card has shown it. The debit names its card itself, or it
+  // comes off whole. Anything else in doubt still holds.
+  const PAYMENT_DOUBTS = new Set(['coverage-payment-pair-ambiguous', 'coverage-payment-destination-unconfirmed']);
+  const cardPaymentDoubtOnly = coverage => coverage?.status === 'unavailable' && Array.isArray(coverage.issues) && coverage.issues.length > 0
+    && coverage.issues.every(issue => PAYMENT_DOUBTS.has(issue?.code));
   // One period's answer beside what its waterfall already took: `minimums` in the bills, `held` as unexplained cash.
   function cardRuleTerm(books, start, minimumCents, heldRows) {
     const period = books?.find(one => one.start === start);
@@ -168,5 +173,5 @@
       })).sort((a, b) => a.due.localeCompare(b.due));
     return walkCards(periods, minimums);
   }
-  return { cardRuleBooks, cardRuleTerm, walkCards, CARD_RULE_QUESTIONS: QUESTIONS };
+  return { cardRuleBooks, cardRuleTerm, cardPaymentDoubtOnly, walkCards, CARD_RULE_QUESTIONS: QUESTIONS };
 });

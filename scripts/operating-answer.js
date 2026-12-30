@@ -338,6 +338,7 @@ function projectFromAdvice(advice, data, opts, asOf) {
     limitations: {
       ...(advice?.cardPurchaseCoverage ? { cardPurchaseCoverage: {
         status: advice.cardPurchaseCoverage.status, reason: advice.cardPurchaseCoverage.reason,
+        ...(Forecast.cardPaymentDoubtOnly(advice.cardPurchaseCoverage) ? { paymentDoubtOnly: true } : {}),
       } } : {}),
       source: 'Forecast.currentPeriodAction / Forecast.paydayAllocation.risks',
       remainingClaim: planUnavailable ? 'unavailable' : remainingClaim,

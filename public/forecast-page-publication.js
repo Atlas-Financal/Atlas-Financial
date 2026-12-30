@@ -690,7 +690,8 @@
           && !Number.isFinite(line.deduction?.amount));
         if (result.scopedCardRefresh === true && surplus.terms && (result.sharedCardRefresh || heldDeductionOpen)) delete surplus.terms.credit;
       }
-      if (!view.capturedClose && view.role === 'lookback' && closeCardHold(result?.cardPurchaseCoverage, view.start)) {
+      if (!view.capturedClose && view.role === 'lookback' && closeCardHold(result?.cardPurchaseCoverage, view.start)
+        && !lookup.cardPaymentDoubtOnly(result.cardPurchaseCoverage)) {
         surplus.cardCloseHeld = true;
         if (!actual && surplus.basis !== 'last-recorded-snapshot') {
           surplus.amount = null;
