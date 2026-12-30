@@ -183,12 +183,13 @@
         if (!(row.amount > 0) || !CardPeriodMovement.returnedPayment(row)) continue;
         const value = cents(row.amount), back = cameBack.findIndex(one => one.cents === value && one.card === card.id && one.date <= row.date);
         if (back >= 0) { cameBack.splice(back, 1); continue; }
-        const one = sent.findLast(tx => tx.date <= row.date && cardOf(tx) === card.id && open(tx) === value);
-        if (!one) continue;
+        const could = sent.filter(tx => tx.date <= row.date && cardOf(tx) === card.id && open(tx) >= value).reverse();
         // The bank's own credit may not say whose payment it gives back: beside the card's return, amount and account do.
-        const credit = txs.find(tx => cents(tx.amount) === -value && accountOf(tx) === accountOf(one) && tx.pending === false && !tx.isIncome && !tx.representedBill && !credits.has(tx)
+        const creditOf = one => txs.find(tx => cents(tx.amount) === -value && accountOf(tx) === accountOf(one) && tx.pending === false && !tx.isIncome && !tx.representedBill && !credits.has(tx)
           && tx.internalTransferIdentity !== true && tx.externalCashDeposit !== true && tx.date >= one.date && tx.date <= cycle.end && !cardOf(tx)
-          && (!tx.categoryLabel || TRANSFER_CATEGORY_LABELS.has(normalizeCategoryLabel(tx.categoryLabel))));
+          && (tx.cardPaymentIdentity === true || !tx.categoryLabel || TRANSFER_CATEGORY_LABELS.has(normalizeCategoryLabel(tx.categoryLabel))));
+        const one = could.find(tx => open(tx) === value) || could.find(creditOf), credit = one && creditOf(one);
+        if (!one) continue;
         if (credit) credits.add(credit);
         add(credit ? less : bounced, one, value);
       }

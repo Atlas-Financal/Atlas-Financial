@@ -2,7 +2,7 @@
 /* #2577: the lines of a card's sheet give the Still owing it shows. Earlier purchases to repay is what was owing from before this pay
  * period, before this period's payments come off; Paid back takes them off once. By hand, for every payment:
  *   still owing = earlier + spent - paid back, never below 0; where the minimum is more than all that was bought, minimum - paid back.
- * Only the sheet moves: Forecast's published figures and Surplus are pinned beside it as they were.
+ * Forecast's own remainder is pinned beside it as it was; Surplus is what left Bills beyond the purchases already counted (test/lib/cards-one-rule).
  *
  * Invented world: see ledger-simulator/card-ended-purchase-carry.js. `node test/test-card-sheet-lines-add-up.js`
  */
@@ -34,8 +34,8 @@ const CASES = [
   ['30 paid against 5 earlier and 40 now', 100, 95, 40, 30, paid(30, NOW), 'Spent $40, Paid back $30, Earlier $5, Still owing $15', 15, 850],
   ['nothing bought now, 40 paid', 100, 45, 0, 30, paid(40, NOW), 'Minimum $30, Paid back $40, Earlier $55, Still owing $15', 55, 850],
   // Where the minimum is the larger, what is left of it is owing, as before.
-  ['80 paid of a minimum of 100, 60 bought in all', 100, 45, 5, 100, paid(80, NOW), 'Spent $5, Paid back $80, Still owing $20', 75, 800],
-  ['55 paid of a minimum of 60', 100, 45, 0, 60, paid(55, NOW), 'Minimum $60, Paid back $55, Still owing $5', 60, 835],
+  ['80 paid of a minimum of 100, 60 bought in all', 100, 45, 5, 100, paid(80, NOW), 'Spent $5, Paid back $80, Still owing $20', 75, 830], // 45 + 80 sent for 105 bought: 20 beyond
+  ['55 paid of a minimum of 60', 100, 45, 0, 60, paid(55, NOW), 'Minimum $60, Paid back $55, Still owing $5', 60, 850], // 45 + 55 sent for 100 bought
   // What an earlier period sent toward this minimum is already off the earlier purchases: it does not come off again.
   ['30 of the minimum sent before, nothing now', 100, 45, 0, 30, [], 'Minimum $30, Paid back $30, Earlier $55, Still owing $55', 85, 850],
   // Over the limit: at least that amount is owing, whatever was paid.
