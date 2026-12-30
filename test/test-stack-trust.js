@@ -494,7 +494,8 @@ console.log('6. no words, no underline');
 console.log('7. one rule, read by every block');
 {
   const shell = read('public/stack-shell.js');
-  ok(/StackBlocks\.estClass\(surplus && surplus\.trust, view\)/.test(shell), "the shell's chips read the surplus's published trust through the rule");
+  ok(/const trust = view\.stackSummary\?\.finishedPendingSurplus\?\.trust \|\| surplus\?\.trust;/.test(shell)
+    && /StackBlocks\.estClass\(trust, view\)/.test(shell), "the shell's chips read the finished-pending or ordinary surplus's published trust through the same rule");
   ok(/estClass\(\) \{ return ''; \}/.test(shell), 'the one treatment is empty (owner decision, Dale, 2026-11-23)');
   for (const f of ['waterfall', 'cards', 'credit', 'sheet']) {
     const src = read(`public/stack-${f}.js`).replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');

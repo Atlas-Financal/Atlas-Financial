@@ -83,7 +83,8 @@ const CASES = { // rows, by hand
   between: [moved2('chequing-a', 'chequing-b'), 1665], tosavings: [moved2('chequing-a', 'savings'), 1665],
   // Still pending, it left all the same, as in any category; and what came back into a category inside the totals.
   pend: [[wait(club('chequing-a', 200, day('15')))], 1465], pendw: [[wait(club('chequing-b', 200, day('15')))], 1465], pendin: [[wait(club('chequing-a', 200, day('15')))], 1465],
-  backpend: [[club('chequing-a', 200), wait(club('chequing-a', -200, day('15')))], 1465],
+  // The pending credit releases nothing in the running/finished display. The same dated refund has posted before either saver can close.
+  backpend: [[club('chequing-a', 200), wait(club('chequing-a', -200, day('15')))], [1465, 1465, 1665, 1665]],
   // Money back that has posted lowers a category with its own row in the plan, outside the totals as inside.
   rowback: [[row('chequing-a', day('09'), 200, 'Invented Grocer', FOOD), row('chequing-a', day('12'), -200, 'Invented Grocer', FOOD)], 1665], rowin: [[row('chequing-a', day('09'), 200, 'Invented Grocer', FOOD), row('chequing-a', day('12'), -200, 'Invented Grocer', FOOD)], 1665],
   hydro: [[], 1665], card: [[club('travelvisa', 200)], 1465],
@@ -100,7 +101,8 @@ const CASES = { // rows, by hand
   for (const name of names) {
     const [rows, want] = CASES[name], hydro = EVERY.find(r => r.date === day('11') && r.payee === 'Invented Hydro Co');
     leftOut = !['counted', 'pendin', 'backin', 'rowin'].includes(name); hydro.cat = name === 'hydro' ? CLUB : 'Utilities';
-    const got = await read(rows), ok = JSON.stringify(got) === JSON.stringify([want, want, want, want]);
+    const expected = Array.isArray(want) ? want : [want, want, want, want];
+    const got = await read(rows), ok = JSON.stringify(got) === JSON.stringify(expected);
     if (!ok) failed++;
     console.log(`  ${ok ? 'PASS' : 'FAIL'}  ${name}: running, finished, saved by the timer, saved by a refresh: ${got.map(x => x ?? 'a dash').join(', ')}; expected ${want}`);
   }

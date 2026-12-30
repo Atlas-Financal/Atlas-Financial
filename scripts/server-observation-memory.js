@@ -615,7 +615,7 @@ function closeGap(known, current, stored) {
   const posted = known.period && purchaseCheck(known.period, pictures, known.purchaseCheck);
   if (postedLacks(known.period, posted, current)) return 'lost';
   const open = known.period && current ? openJudged(known, current, stored, known.scope) : null;
-  if (open?.waitsForMissing) return 'lost';
+  if (open?.stillListed || open?.waitsForMissing) return 'lost';
   // An account that has not shown the period's end is waited for whatever the archive holds. Only where nobody ever read that period before, and
   // every account has delivered since, is there nothing to say what it had shown ('unseen').
   if (open?.unseen && (unread || open.known || open.silent)) return 'lost';
@@ -639,8 +639,8 @@ function olderCloseGap({ older, current, known }, stored) {
   const check = purchaseCheck(older.period, pictures, older.purchaseCheck), open = openJudged(older, current, stored, known.scope);
   // An account that had not shown this period's end when somebody last looked is waited for here too.
   const unseen = !!older.openRows && open.unseen;
-  if (!check?.posted?.length && !OpenRows.undecided(open.list) && !unseen) return undefined;
-  return (stored && !stored.data) || (check?.posted?.length && postedLacks(older.period, check, current)) || open.waitsForMissing || unseen ? 'lost' : false;
+  if (!check?.posted?.length && !OpenRows.undecided(open.list) && !open.stillListed && !unseen) return undefined;
+  return (stored && !stored.data) || (check?.posted?.length && postedLacks(older.period, check, current)) || open.stillListed || open.waitsForMissing || unseen ? 'lost' : false;
 }
 // May the period of this row (closeWaits) be saved for good, as far as the rows the bank has not decided go? Only with an answer: a period
 // without a list, or one whose list this reading cannot complete, waits.

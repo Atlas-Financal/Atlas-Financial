@@ -195,7 +195,9 @@ function judge(list, reading, period) {
   // Where no account has a sync of its own, a reading on the last day or payday is all there is.
   const ends = Object.values(list?.ends || {}), unseen = !list?.final && (ends.length ? ends.some(item => !item.seen && !past(item)) : !list?.read);
   const waitsForMissing = gone.some(row => !past(row)), silent = !list?.final && ends.some(item => !item.seen && !item.since); // nothing since the period's end
-  return { waits: pending.length > 0 || unseen || waitsForMissing, waitsForMissing, unseen, silent,
+  // A tracked reference can still be pending after the bank moves its date; it is not a missing row.
+  const stillListed = pending.length > 0 || (!list?.final && (list?.rows || []).some(row => !row.done && reading.pending?.has(row.ref)));
+  return { waits: pending.length > 0 || unseen || waitsForMissing, stillListed, waitsForMissing, unseen, silent,
     overdue: !list?.final && (pending.length > 0 || waitsForMissing || silent) && Forecast.financialDate(reading.checkedAt) > Forecast.addDays(period.end, OVERDUE_DAYS),
     without: gone.filter(past).map(row => row.ref) };
 }

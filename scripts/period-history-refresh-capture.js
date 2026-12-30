@@ -73,7 +73,7 @@ function mustWait(closeWaits, rows) { return !!closeWaits && (closeWaits !== 'un
 // Decides and appends against an already-open store. Exported for tests;
 // production reaches it only through the worker below. Never throws.
 // `decided`: may an earlier period be saved for good (server-observation-memory decided)? Without it nobody has asked.
-async function captureOnce({ input, store, transferPeriods = [], closeWaits = false, olderCheck, decided, now = () => new Date() }) {
+async function captureOnce({ input, store, transferPeriods = [], closeWaits = false, olderCheck, decided, stillListed, now = () => new Date() }) {
   const History = require('./private-period-history');
   const result = { closing: 'history-capture-failed', opening: 'history-capture-failed' };
   let rows, diagnostic = null, wrote = false;
@@ -132,6 +132,8 @@ async function captureOnce({ input, store, transferPeriods = [], closeWaits = fa
     }
     let left = missing.length;
     for (const period of picks) {
+      // A still-listed bank row prevents even a provisional catch-up record, however old the period is.
+      if (stillListed?.(period)) continue;
       let outcome;
       try {
         const earlier = History.capture({ ...input, kind: 'closing', periodStart: period.start }, { now });
@@ -252,15 +254,20 @@ async function runWorker({ canonical, payload, priorPostedBillReceipts, transfer
   try {
     // Before the archive is opened: the role allows one session.
     // A reading that says nothing of the ended periods answers nothing about them.
-    let olderCheck, undecided = null, overdue = false, decided = closeWaits ? () => false : undefined;
+    let olderCheck, undecided = null, overdue = false, decided = closeWaits ? () => false : undefined, stillListed;
     if (closeWaits?.known) {
       const memory = require('./server-observation-memory');
       const stored = await (readShared || require('./retained-picture-store').readShared)(env);
       const older = memory.olderCloseGap(closeWaits, stored);
       if (closeWaits.older) olderCheck = { period: closeWaits.older.period, tracked: older !== undefined, wait: older };
       const asked = closeWaits;
+      const olderRow = period => [asked.older, ...(asked.earlier || [])].find(row => row?.period.end === period.end);
       decided = period => {
-        try { return memory.decided([asked.older, ...(asked.earlier || [])].find(row => row?.period.end === period.end), asked.current, stored, asked.known.scope); }
+        try { return memory.decided(olderRow(period), asked.current, stored, asked.known.scope); }
+        catch (_) { return false; }
+      };
+      stillListed = period => {
+        try { return memory.openJudged(olderRow(period) || { period }, asked.current, stored, asked.known.scope).stillListed; }
         catch (_) { return false; }
       };
       try {
@@ -280,7 +287,7 @@ async function runWorker({ canonical, payload, priorPostedBillReceipts, transfer
       const c = code(error, 'history-store-unavailable'); const d = diagnosticOf(error);
       return d ? { closing: c, opening: c, diagnostic: d } : { closing: c, opening: c };
     }
-    const outcome = await captureOnce({ input, store, transferPeriods, closeWaits, olderCheck, decided, now });
+    const outcome = await captureOnce({ input, store, transferPeriods, closeWaits, olderCheck, decided, stillListed, now });
     const note = overdue ? OpenRows.NOTES.overdue : outcome.closing === 'appended' && undecided?.without.length ? OpenRows.NOTES.without : null;
     return note ? { ...outcome, note } : outcome;
   } catch (_) {
