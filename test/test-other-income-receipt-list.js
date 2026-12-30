@@ -105,7 +105,7 @@ const rowsOf = html => [...html.matchAll(/<li class="wf-card wf-receipt" data-ro
   const { displayedItemNote } = require('../scripts/provider-observe.js');
   assert.equal(displayedItemNote('item: Invented gift'), 'Invented gift');
   assert.equal(displayedItemNote('plain note about the deposit'), null, 'a non-item note is never a displayed note');
-  assert.equal(displayedItemNote('first line\nitem: hidden on the second line'), null, 'only the first line counts');
+  assert.equal(displayedItemNote('first line\nitem: Invented gift'), 'Invented gift', 'the item line counts on whichever line it stands');
   const w = world();
   w.categories.push({ id: 122, name: 'Third income', is_income: true });
   w.transactions.push(H.lm({ date: '2026-10-12', amount: -300, category: 120, account: 'chequing-a', payee: 'Invented gift giver', notes: 'plain note about the deposit' }));

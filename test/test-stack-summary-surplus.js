@@ -46,6 +46,7 @@
  * Invented data only. `node test/test-stack-summary-surplus.js`
  */
 const H = require('./acceptance/harness.js');
+const { printed: inDollars } = require('./lib/whole-dollars');
 const { unreceivedOverdueStackPayroll } = require('./forecast-authorized-additions');
 const Snap = require('../scripts/figures-snapshot.js');
 const { loadStackPage } = require('./lib/budget-page-harness');
@@ -535,8 +536,7 @@ async function unexplainedCashProof() {
       && !Object.hasOwn(view.stackSummary.surplus.terms, 'unexplainedPostedCash'),
     `${label}: Stack publishes the independent ledger result`, JSON.stringify(view.stackSummary.surplus));
     const stackText = /data-source="stackSummary\.surplus\.amount">([^<]+)</.exec(page.blockHtml('waterfall'))?.[1];
-    const shownAmount = text => Number(text?.replace(/−/g, '-').replace(/[^\d.-]/g, ''));
-    ok(shownAmount(stackText) === expected, `${label}: the Stack row renders the published result to the cent`, stackText);
+    ok(stackText === inDollars(expected, true), `${label}: the Stack row prints that result in whole dollars`, stackText);
     ok(view.balanceAfterDeductions === badExpected,
       `${label}: Balance After Deductions stays at its existing independent amount`, String(view.balanceAfterDeductions));
     if (label.startsWith('e-transfer explained as groceries')) {

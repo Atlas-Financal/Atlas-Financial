@@ -1,6 +1,7 @@
 'use strict';
 // Invented ledger rows through the served document, Forecast and the Stack renderer.
 const assert = require('node:assert/strict');
+const { pairInDollars } = require('./lib/whole-dollars');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
@@ -62,8 +63,8 @@ function assertPair(page, pair) {
   assert.equal(pairAt(page.tile, 'the card row'), pair, 'the card row');
 }
 function assertHeadAndDropdown(page, pair) {
-  assert.equal(headOf(page), pair, 'the head');
-  assert.equal(pairAt(page.waterfall, 'the dropdown row'), pair, 'the dropdown row');
+  assert.equal(headOf(page), pairInDollars(pair), 'the head');
+  assert.equal(pairAt(page.waterfall, 'the dropdown row'), pairInDollars(pair), 'the dropdown row');
   assert.doesNotMatch(page.waterfall, /Left|Minimum|wf-check|✓|creditBreakdown[.]rows/, 'the dropdown prints a name and a pair, no other word');
   assert.doesNotMatch(page.tile, /stack-credit-tick|Minimum covered|stack-credit-x is-good/, 'the row prints no check mark');
 }

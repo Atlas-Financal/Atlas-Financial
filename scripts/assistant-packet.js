@@ -1131,7 +1131,7 @@ function retainedRefreshMetadata(retained, check) {
     ...(retained.figureTrust === 'estimated' ? { figureTrust: 'estimated' } : {}) };
 }
 
-function metadataBlock(data, asOf, opts, advice, settlement) {
+function metadataBlock(data, asOf, advice, settlement) {
   const salaryMatcherDiagnostic = SalaryDiagnostic.project(
     data?.liveOverlay?.observationReceipt?.salaryMatcherDiagnostic);
   const overlay = data && data.liveOverlay;
@@ -1151,13 +1151,14 @@ function metadataBlock(data, asOf, opts, advice, settlement) {
     }))
     : unavailable('no-coverage-rows');
   return {
-    generatedAt: opts.now,
+    // Preserve wire order. finishPacket fills the request-specific fields.
+    generatedAt: null,
     canonicalAsOf: canonicalAsOf(data),
     liveObservationAsOf: liveAsOf,
     effectiveAsOf: asOf,
-    version: versionIdentifier(opts.env),
+    version: null,
     ...(salaryMatcherDiagnostic ? { observationReceipt: { salaryMatcherDiagnostic } } : {}),
-    sourceCheck: projectSourceCheck(opts.sourceCheck),
+    sourceCheck: null,
     // ATLAS-080: the loader outcome, projected as status + reason
     // only — never the evidence, the document, or its history. The
     // key is absent entirely when unconfigured, so an unconfigured
@@ -1173,7 +1174,6 @@ function metadataBlock(data, asOf, opts, advice, settlement) {
       liveOverlayReason: overlay && overlay.reason ? overlay.reason : null,
       confidence,
       writesCanonicalState: false,
-      ...(overlay?.retainedRefresh ? { retainedRefresh: retainedRefreshMetadata(overlay.retainedRefresh, opts.sourceCheck?.check) } : {}),
     },
     coverage: {
       summary: (data && data.meta && data.meta.coverage) || null,
@@ -1238,7 +1238,7 @@ function currentCreditRepayments(credit) {
       // unknown side reads unavailable, and a held card's figures stay to-confirm at their own date, never a new reading.
       const pair = line.creditRow, held = line.cardActivityHold === true;
       const card = id !== 'heloc' && line.state !== 'not-a-spend-card';
-      const printed = line[line.creditDisplay?.paid || (card ? 'currentPurchaseRepayment' : 'paidBack')];
+      const printed = line.paidFromAnyAccount || line[line.creditDisplay?.paid || (card ? 'currentPurchaseRepayment' : 'paidBack')];
       // A payment noted to this card by amount prints from paidBack, at most the row's total.
       const paidFigure = printed?.amount === pair?.paid ? printed : pair?.paid > 0 ? paidBack : null;
       const charges = line.creditDisplay?.spent === 'displaySpent' ? line.displaySpent : line.spent;
@@ -2143,17 +2143,31 @@ function buildPacket(opts) {
     policy: {
       decisionPosture: projectDecisionPosture(data),
     },
-    metadata: metadataBlock(data, asOf, {
-      now: opts.now || new Date().toISOString(),
-      env: opts.env || process.env,
-      sourceCheck: opts.sourceCheck,
-    }, advice, settlement),
+    metadata: metadataBlock(data, asOf, advice, settlement),
     current: currentBlock(data, asOf, advice, used, settlement),
     forecast: forecastBlock(data, asOf, advice, debtProj, periods, settlement),
     actuals: actualsBlock(data, periods, advice, settlement),
     uncertainty: uncertaintyBlock(data, periods, questionsMarkdown, advice),
   };
   applyCardEstimate(packet, advice);
+  return finishPacket(packet, {
+    now: opts.now || new Date().toISOString(),
+    version: versionIdentifier(opts.env || process.env),
+    sourceCheck: opts.sourceCheck,
+    retainedRefresh: data.liveOverlay?.retainedRefresh,
+  });
+}
+
+// The caller owns this copy. A simultaneous reader can have another clock,
+// evidence receipt and matching display holds even for the same calculation.
+function finishPacket(packet, { now, version, sourceCheck, retainedRefresh }) {
+  const metadata = packet.metadata;
+  metadata.generatedAt = now;
+  metadata.version = version;
+  metadata.sourceCheck = projectSourceCheck(sourceCheck);
+  if (retainedRefresh) {
+    metadata.freshness.retainedRefresh = retainedRefreshMetadata(retainedRefresh, sourceCheck?.check);
+  }
   if (!looksSanitized(packet)) {
     throw new Error('Assistant packet is not sanitized.');
   }
@@ -2177,6 +2191,7 @@ module.exports = {
   DEFAULT_QUESTIONS,
   DECISION_POSTURE_FIELDS,
   buildPacket,
+  finishPacket,
   parseOpenQuestions,
   unresolvedQuestions,
   versionIdentifier,

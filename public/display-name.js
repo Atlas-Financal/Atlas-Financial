@@ -25,16 +25,24 @@
     const chars = Array.from(text);
     return chars.length <= MAX_CHARS ? text : chars.slice(0, MAX_CHARS - 1).join('').trimEnd() + '…';
   }
-  // The item text alone, or '' when the row has none.
-  // CORE1-r4 R11 (N1): the item label only, cut at the first " (" that begins an owner-decision note ("(owner decision ...").
-  // #2739: a "(receipt ...)" or "(PayPal receipt ...)" that ends it is left out too. displayedItemNote cuts the same two.
-  const label = text => {
-    const decision = text.search(/ \((?=\s*owner[\s-]+decision\b)/i);
-    return (decision >= 0 ? text.slice(0, decision) : text)
-      .replace(/(?:\s*\(\s*(?:paypal\s+)?receipt\b[^()]*\)?)+\s*$/i, '').trim();
-  };
+  // An opening bracket that never closes, and everything after it, is left out.
+  function closed(text) {
+    const open = [];
+    for (let i = 0; i < text.length; i++) {
+      if (text[i] === '(') open.push(i);
+      else if (text[i] === ')') open.pop();
+    }
+    return open.length ? text.slice(0, open[0]).trim() : text;
+  }
+  // The item of a note line, without the working remarks behind it: it ends at " (owner decision", at ";", at " - " and at a
+  // bracket that never closes, and a last bracket about a receipt, an order or a bank descriptor is left out.
+  function itemText(line) {
+    return closed(clean(line).split(/ \((?=\s*owner[\s-]+decision\b)|;| [-\u2013\u2014] /i, 1)[0])
+      .replace(/(?:\s*\([^()]*\b(?:receipt|order|descriptor)\b[^()]*\))+\s*$/i, '').trim();
+  }
+  // The item text alone, or '' when the row has none. displayedItemNote (scripts/provider-observe.js) cuts the same.
   function itemName(tx) {
-    return tx && typeof tx === 'object' ? cap(label(clean(tx.displayedNote))) : '';
+    return tx && typeof tx === 'object' ? closed(cap(itemText(tx.displayedNote))) : '';
   }
   // Item text, else the payee as the surface showed it before (displayed, then
   // original), else `fallback`.
@@ -51,7 +59,7 @@
   }
   // Amazon and PayPal only pass a purchase on: their name does not say what was bought (owner, Dale, on #2739: an
   // asterisk beside it, no explainer). Whole name only, in the bank's spellings too: 'AMZN Mktp CA*2K4RT', 'PAYPAL MSP'. A name that says more ('Amazon Prime', 'PAYPAL *CORNER BOOKS') is a shop like any other.
-  const MIDDLEMEN = [['Amazon', /^(?:amazon|amzn)(?:\.(?:ca|com))?(?: (?:mktp|marketplace|ca|us|canada))*(?: ?\* ?(?=[a-z]*\d)[a-z0-9]+)?$/i],
+  const MIDDLEMEN = [['Amazon', /^(?:amazon|amzn)(?:\.(?:ca|com))?(?: (?:mktp|marketplace|apps|ca|us|canada))*(?: ?\* ?(?=[a-z]*\d)[a-z0-9]+(?: [a-z][a-z .'-]* [a-z]{2})?)?(?: ?_[a-z])?$/i],
     ['PayPal', /^paypal(?: ?\*? ?msp)?(?: ?\*? ?\d+)?$/i]];
   const middleman = name => (MIDDLEMEN.find(([, spelling]) => spelling.test(name)) || [null])[0];
   // The name of a purchase line, as markup (`escape` is the caller's): displayName, and an asterisk behind a middleman without an item.

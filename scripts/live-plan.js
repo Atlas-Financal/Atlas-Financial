@@ -1584,12 +1584,17 @@ function otherIncomeReceiptsOrNull(list) {
 function scopeOtherIncomeReceipts(next, advice) {
   const overlay = next && next.liveOverlay;
   if (!overlay || !Object.hasOwn(overlay, 'otherIncomeReceipts')) return;
-  let scoped = [];
+  let scoped = [], finished = [];
   try {
     if (advice && overlay.applied === true && !overlay.retainedRefresh && Array.isArray(overlay.otherIncomeReceipts)) {
       scoped = Forecast.otherIncomeReceiptScope(advice, overlay.otherIncomeReceipts) || [];
+      finished = Forecast.otherIncomeReceiptScope(advice, overlay.otherIncomeReceipts, true) || [];
     }
-  } catch (_) { scoped = []; }
+  } catch (_) { scoped = finished = []; }
+  // The receipts of the finished periods, for the page's list alone: no question to Forecast holds them (budgetRecommendInputs),
+  // so an answer prepared for the page stays the answer.
+  const earlier = otherIncomeReceiptsOrNull(finished);
+  if (earlier) overlay.finishedIncomeReceipts = earlier;
   const checked = otherIncomeReceiptsOrNull(scoped);
   if (checked) overlay.otherIncomeReceipts = checked; else delete overlay.otherIncomeReceipts;
 }
@@ -2131,6 +2136,7 @@ function withLatestCompleteRefresh(retained, attempt, estimated = false) {
   const receipt = projectRetainedAttempt(attempt || retained.attempt);
   const next = clone(retained.data);
   delete next.liveOverlay.otherIncomeReceipts;
+  delete next.liveOverlay.finishedIncomeReceipts;
   next.liveOverlay.retainedRefresh = {
     schema: 'atlas-latest-complete-refresh/v1',
     observedAt: retained.checkedAt,
@@ -2145,6 +2151,7 @@ function withLatestCompleteRefresh(retained, attempt, estimated = false) {
 function withoutCompleteRefresh(data) {
   const next = clone(data);
   delete next.liveOverlay.otherIncomeReceipts;
+  delete next.liveOverlay.finishedIncomeReceipts;
   next.liveOverlay.operatingPlan = OPERATING_PLAN_UNAVAILABLE;
   next.liveOverlay.operatingPlanNote = 'Current refresh is incomplete and no complete refresh is retained. Figures are unavailable.';
   return next;

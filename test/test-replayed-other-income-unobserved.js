@@ -59,7 +59,7 @@ ok(past.otherIncome && past.otherIncome.amount === null && past.otherIncome.unav
 test('the held Stack prints recorded Other income and preserves unknown', async () => {
   for (const [other, named, expected] of [
     [{ amount: null }, true, 'Unavailable'], [{ amount: null }, false, 'Unavailable'],
-    [null, true, 'Unavailable'], [{ amount: 0 }, true, '$0.00'], [{ amount: 25 }, true, '$25.00'],
+    [null, true, 'Unavailable'], [{ amount: 0 }, true, '$0'], [{ amount: 25 }, true, '$25'],
     [{ amount: 0 }, false, null],
   ]) {
     const projected = withOther(other);
@@ -75,7 +75,7 @@ test('the held Stack prints recorded Other income and preserves unknown', async 
     if (expected === 'Unavailable') {
       // SWITCH2e re-point (WIP-31 refresh): CORE1-r4 R30 (M1) removed the sentence 'Other income is not observed for this period.' and its
       // data-other-income-unobserved marker (owner #2005: no label and no descriptor on the Budget page). The figure assertion above
-      // (the row prints 'Unavailable', never a confident $0.00) and the 'No income in this period' refusal below are unchanged.
+      // (the row prints 'Unavailable', never a confident $0) and the 'No income in this period' refusal below are unchanged.
       assert.doesNotMatch(html, /data-other-income-unobserved|Other income is not observed/);
       assert.doesNotMatch(html, /No income in this period/);
     }

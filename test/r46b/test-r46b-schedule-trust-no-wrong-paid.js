@@ -2,6 +2,7 @@
 // Preserve the printed Budget, Other, bills, Surplus and packet-close comparisons for every world.
 // CITATIONS.md:14 and TL-DECISIONS-OPEN.md:25,215 require affirmative identity for a receipt.
 const fs = require('fs'), path = require('path');
+const { printed: inDollars } = require('../lib/whole-dollars');
 const reg = require.resolve('../../docs/connectivity/transaction-identity.json');
 const identity = { rules: [], billPaymentPayees: [] };
 require.cache[reg] = { id: reg, loaded: true, exports: identity };
@@ -90,6 +91,8 @@ const OVERDUE_PAY = {
   'spotify_special_claims_debit_youtube_equal': { print: '−$220.22', amount: -220.22, bills: 45.22 },
   'spotify_owner_confirmed_invented': { print: '−$197.61', amount: -197.61, bills: 22.61 },
 };
+// The recorded text gives the amount to the cent; the page prints it in whole dollars (Dale, 2026-12-29).
+const exactOf = text => Number(text.replace('\u2212', '-').replace(/[+$,]/g, ''));
 const figureOf = f => f && [f.amount, f.terms?.income, f.terms?.bills, f.terms?.household, f.terms?.mortgage, f.terms?.credit, f.trust, f.incomeBasis];
 
 async function read(rows, { bills, rules, asOf, windowStart, edit2 }) {
@@ -142,7 +145,7 @@ async function sigOf(w) { try { return await ownerConfirmation.withOwnerConfirma
     ok(got.printed === true && got.other === exp.other, `${w.name}: Other spending ${exp.other === null ? 'not printed' : exp.other}`, String(got.other));
     ok(got.printed === true && J(got.bills) === J(exp.bills), `${w.name}: bills ${J(exp.bills)}`, J(got.bills));
     const late = OVERDUE_PAY[w.name], surplus = late ? late.print : exp.surplus;
-    ok(got.printed === true && got.surplus === surplus, `${w.name}: Surplus prints ${surplus}`, String(got.surplus));
+    ok(got.printed === true && (surplus && /\$/.test(surplus) ? got.figure?.amount === exactOf(surplus) && got.surplus === inDollars(exactOf(surplus), true) : got.surplus === surplus), `${w.name}: Surplus is ${surplus}, printed in whole dollars`, got.figure?.amount + ' ' + got.surplus);
     if (late) ok(J(figureOf(got.figure)) === J([late.amount, 0, late.bills, 150, 0, 25, 'estimated', 'verified-only']),
       `${w.name}: Surplus is estimated, overdue pay counted as 0`, J(figureOf(got.figure)));
   }
@@ -155,7 +158,7 @@ async function sigOf(w) { try { return await ownerConfirmation.withOwnerConfirma
   ok(wrong.printed && wrong.budget === '$17 / $150', 'wrong debit: 17.23 remains Budget spending', wrong.budget);
   ok(wrong.printed && wrong.other === null, 'wrong debit: classified debit is not in Other');
   ok(wrong.printed && J(wrong.bills) === J(due), 'wrong debit never pays the bill', J(wrong.bills));
-  ok(wrong.printed && wrong.surplus === '+$807.77', 'wrong debit: Surplus +$807.77', wrong.surplus);
+  ok(wrong.printed && wrong.figure?.amount === 807.77 && wrong.surplus === '+$808', 'wrong debit: Surplus 807.77, printed +$808', wrong.surplus);
   console.log(`\n${checks - failures}/${checks} passed`);
   process.exit(failures ? 1 : 0);
 })().catch(e => { console.error(e); process.exit(2); });

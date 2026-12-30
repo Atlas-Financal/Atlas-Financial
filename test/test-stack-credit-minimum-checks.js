@@ -14,6 +14,7 @@
  * node test/test-stack-credit-minimum-checks.js
  */
 const { standIn, withTargets } = require('./lib/stack-credit-target');
+const { pairInDollars } = require('./lib/whole-dollars');
 const Publisher = require('../public/forecast-card-period.js');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -139,11 +140,12 @@ console.log('3. Covered, projected and future periods print the same rows');
     const trust = left === null ? 'unavailable' : 'calculated';
     const card = publishedRow({ ...bareLine('cardA', covered(coveredState), minimum, paid, spent), paidBack: fig(paid, trust),
       target: fig(minimum), stillToPayBack: fig(left, trust) });
+    assert.deepEqual([card.creditRow.paid, card.creditRow.total], expected.split(' / ').map(side => Number(side.slice(1))), 'published to the cent: ' + expected);
     const v = view();
     v.stackSummary.creditBreakdown = { rows: [{ debtId: card.id, amount: left, trust }] };
     const row = render(v, { lines: [card] }).rows.cardA;
     const printed = printedOf(row);
-    assert.ok(printed.endsWith(' ' + expected), printed);
+    assert.ok(printed.endsWith(' ' + pairInDollars(expected)), printed); // whole dollars in the top card (Dale, 2026-12-29)
     assert.ok(!DESCRIPTOR.test(printed) && !CHECK.test(row), 'no descriptor or check on ' + printed);
   }
   checks++;
@@ -154,15 +156,15 @@ console.log('4. Mutants are caught');
 {
   const src = read('public/stack-waterfall.js');
   // A restored "Minimum" label, a restored "Left" label and a restored caption each print a descriptor the checks above reject.
-  const left = src.replace('${ROW_SIDE(line.creditRow.total)}</span>',
-    '${ROW_SIDE(line.creditRow.total)}</span><small>Left</small>');
+  const left = src.replace('${ROW_SIDE(line.creditRow.total, line.creditRow.paid)}</span>',
+    '${ROW_SIDE(line.creditRow.total, line.creditRow.paid)}</span><small>Left</small>');
   assert.notEqual(left, src, 'the Left mutant applies');
   ok(DESCRIPTOR.test(printedOf(render(view(), { source: left }).rows.cardA)), 'a restored "Left" label is caught');
-  const minimum = src.replace('${ROW_SIDE(line.creditRow.total)}</span>',
-    '${ROW_SIDE(line.creditRow.total)}</span><small>Minimum</small>');
+  const minimum = src.replace('${ROW_SIDE(line.creditRow.total, line.creditRow.paid)}</span>',
+    '${ROW_SIDE(line.creditRow.total, line.creditRow.paid)}</span><small>Minimum</small>');
   assert.notEqual(minimum, src, 'the Minimum mutant applies');
   ok(DESCRIPTOR.test(printedOf(render(view(), { source: minimum }).rows.cardA)), 'a restored "Minimum" label is caught');
-  const checkBack = src.replace('${ROW_SIDE(line.creditRow.total)}</span></span></li>', '${ROW_SIDE(line.creditRow.total)}</span><span class="wf-check" role="img" aria-label="Minimum paid">\\u2713</span></span></li>');
+  const checkBack = src.replace('${ROW_SIDE(line.creditRow.total, line.creditRow.paid)}</span></span></li>', '${ROW_SIDE(line.creditRow.total, line.creditRow.paid)}</span><span class="wf-check" role="img" aria-label="Minimum paid">\\u2713</span></span></li>');
   assert.notEqual(checkBack, src, 'the check mutant applies');
   ok(CHECK.test(render(view(), { source: checkBack }).rows.cardA), 'a restored check mark is caught');
 }
