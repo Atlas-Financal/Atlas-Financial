@@ -2353,7 +2353,7 @@
       let cardAdjustmentCents = !lookback && scopedRefresh && !scopedAdjustmentKnown ? null
         : cardAdjusts ? cardCredit.adjustmentCents : overlap ? -overlap : 0;
       // The one card rule (forecast-card-rule.js) says what the cards and the line of credit take off this period, and what is still held.
-      const rule = !scopedRefresh && billLoadParts?.cardMinimums && beyondMinimum && cardAdjustmentCents !== null && (role === 'active' || role === 'future' || lookback)
+      const rule = billLoadParts?.cardMinimums && beyondMinimum && cardAdjustmentCents !== null && (role === 'active' || role === 'future' || lookback)
         ? lookup.cardRuleTerm(lookup.cardRuleBooks(plan, asOf, debts, opts), window.start,
           billLoadParts.cardMinimums.reduce((sum, card) => sum + savingsCents(card.amount, true), 0), heldSpend?.unexplainedPosted) : null;
       if (rule) {
