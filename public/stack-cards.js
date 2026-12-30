@@ -119,12 +119,15 @@
       : '<span class="sc-f' + estCls(est) + '">' + (figure == null ? DASH : esc(figure))
         + (figureOf == null ? '' : (kind === 'billsacct' ? '<i data-stack-current-label>' : '<i>') + (sep || ' / ') + esc(figureOf) + (tail || '') + '</i>') + '</span>';
     // Two amounts, or the dash that stands for them, switch to what is left on a tap; one amount alone has nothing to switch to.
-    if (tap && f && (figure == null || figureOf != null) && root.StackBlocks.headAmounts) f = root.StackBlocks.headAmounts(kind, f, Object.assign({ name: title }, tap));
+    var turns = tap && f && (figure == null || figureOf != null) && root.StackBlocks.headAmounts;
+    // The head's own name is what it was, without the button's words.
+    var name = turns ? ' aria-label="' + esc([title, sub, srSub, (figure == null ? DASH : figure) + (figureOf == null ? '' : ' / ' + figureOf)].filter(Boolean).join(' ')) + '"' : '';
+    if (turns) f = root.StackBlocks.headAmounts(kind, f, Object.assign({ name: title }, tap));
     // The bar sits in the head (always visible, closed or open), full width under the title and figure; an unpublished
     // figure draws an empty track, never a guessed fill.
     var bar = noBar ? '' : '<span class="sc-bar' + (figure == null ? '' : estCls(est)) + '" aria-hidden="true"><i style="width:' + width + '%"></i></span>';
     return '<details class="sc-card sc-' + kind + '" data-stack-card="' + kind + '" style="--sc-k:var(--sc-' + kind + ')">' +
-      '<summary aria-expanded="false"><span class="sc-t">' + esc(title) + '</span>' + (sub ? '<span class="sc-s">' + esc(sub) + '</span>' : '') + (srSub ? '<span class="sc-sr">' + esc(srSub) + '</span>' : '') + f +
+      '<summary aria-expanded="false"' + name + '><span class="sc-t">' + esc(title) + '</span>' + (sub ? '<span class="sc-s">' + esc(sub) + '</span>' : '') + (srSub ? '<span class="sc-sr">' + esc(srSub) + '</span>' : '') + f +
       '<span class="sc-go" aria-hidden="true">' + CHEV + '</span>' + bar + (marker || '') + '</summary>' + body + '</details>';
   }
 

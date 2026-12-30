@@ -186,6 +186,8 @@ async function using(browser) {
     budget: ['Budget: $1,200 of $1,000 spent. Show what is left', 'Budget: $200 over. Show spent and total'],
     credit: ['Credit: $250 of $900 paid back. Show what is left', 'Credit: $650 left. Show paid back and total'],
     savings: ['Savings: $500 of $2,000 saved. Show what is left', 'Savings: $1,500 to go. Show saved and total'] };
+  same(await page.evaluate(() => [...document.querySelectorAll('[data-stack-slot] > details > summary, [data-stack-credit-toggle]')].map(el => el.getAttribute('aria-label')).filter(Boolean)),
+    ['Bills $100 / $400', 'Budget spent / budget $1,200 / $1,000', 'Credit paid back / spent this pay period', 'Savings $500 / $2,000'], 'the control that opens a card is named without the words of the button');
   for (const card of CARDS) for (const key of ['Enter', 'Space']) {
     // From the card's own control, Tab reaches the amounts.
     await page.locator(`${slot(card)} :is(details > summary, [data-stack-credit-toggle])`).first().focus();
