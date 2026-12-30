@@ -16,13 +16,14 @@ const say = console.log.bind(console);
   console.log = () => {}; // the server's own timing lines
   const { createApplication } = require('../server.js');
   const app = createApplication({ env: { SITE_PASSWORD: PASS, SESSION_SECRET: key() }, baseSource: async () => first });
-  let asked = 0, opened = null;
+  // The changed reading is held back until the page's runs of Forecast are counted, or one could go by unseen.
+  let armed = false, opened = null;
   const server = http.createServer((req, res) => {
     const url = new URL(req.url, 'http://x');
     if (url.pathname === '/data.json') {
       res.setHeader('Content-Type', 'application/json');
       if (!url.search) { if (opened === first) res.setHeader('X-Atlas-Refresh-State', 'running'); return res.end(JSON.stringify(opened)); }
-      if (++asked < 2) { res.setHeader('X-Atlas-Refresh-State', 'running'); return res.end(JSON.stringify(first)); }
+      if (!armed) { res.setHeader('X-Atlas-Refresh-State', 'running'); return res.end(JSON.stringify(first)); }
       res.setHeader('X-Atlas-Observation-Qualified', 'true');
       res.setHeader('X-Atlas-Refresh-Admission', 'eligible-for-display');
       return res.end(JSON.stringify(next));
@@ -39,7 +40,7 @@ const say = console.log.bind(console);
   const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH || undefined, args: ['--no-sandbox'] });
   // Every pay period's text once `document` stands on the page, and how often the page itself ran Forecast for it.
   async function shown(document, { worker = 'works' } = {}) {
-    asked = 0; opened = document;
+    armed = false; opened = document;
     const context = await browser.newContext({ viewport: { width: 390, height: 844 }, reducedMotion: 'reduce' }), errors = [], workers = [];
     await context.request.post(base + '/login', { form: { password: PASS } });
     const page = await context.newPage();
@@ -56,6 +57,7 @@ const say = console.log.bind(console);
     await page.goto(base + '/');
     await page.locator('#stack-root [data-stack-card="budget"]').waitFor();
     await page.evaluate(() => { window.__runs = 0; const run = Forecast.recommend; Forecast.recommend = (...args) => { window.__runs++; return run(...args); }; });
+    armed = true;
     if (document === first) await page.waitForFunction(was => App.data.liveOverlay.fetchedAt !== was, at, { timeout: 60000 });
     const text = {};
     for (const period of await page.$$eval('[data-stack-period]', chips => chips.map(chip => chip.dataset.stackPeriod))) {
