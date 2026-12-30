@@ -116,12 +116,13 @@ base.
 ## Regenerating the records (by tool only)
 
 Never hand-edit these files; a hand edit that happens to match is still a
-conflict magnet. When two PRs both change a generated record, the later one
-takes `main`'s copy and regenerates.
+conflict magnet. The records are stored line by line, so two PRs that change
+different lines merge without a refresh. When git does report a conflict in one,
+the later PR takes `main`'s copy and regenerates.
 
 | Record | Where | Check | Regenerate |
 |---|---|---|---|
-| Approved demo asset digests (one `.sha256` per prepared asset, including each module and `index.html`) | `scripts/demo-asset-digests/` | `node scripts/demo-asset-digests.js --check` | `node scripts/demo-asset-digests.js --write` |
+| Approved demo asset records (one `.sha256` per prepared asset, including each module and `index.html`) | `scripts/demo-asset-digests/` | `node scripts/demo-asset-digests.js --check` | `node scripts/demo-asset-digests.js --write` |
 | Savings guard pins (the pinned-function and machinery records) | `test/fixtures/savings-consumer-manifest/` (`guard/` and `manifest.json`) | `node scripts/savings-guard-pins.js --check` | `node scripts/savings-guard-pins.js --write` |
 
 The pins cover the pinned functions of the files under `public/` (`guard/modules`,

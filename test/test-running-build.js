@@ -12,6 +12,9 @@ const ROOT = path.join(__dirname, '..');
 const PASSWORD = randomBytes(24).toString('hex');
 const SECRET = randomBytes(32).toString('hex');
 
+// The browser half runs wherever Playwright is installed: in the phone layout job, not under `npm test`.
+const hasBrowser = (() => { try { require.resolve('playwright'); return true; } catch { return false; } })();
+
 async function browserProof(base, expected, suffix) {
   const { chromium } = require('playwright'); // optional; no new runtime dependency
   const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH,
@@ -139,7 +142,7 @@ async function main() {
       assert.ok(css.headers.get('etag'), 'the stylesheet carries an ETag so a repeat open can get a 304');
       assert.equal((await fetch(base + '/.atlas-build.json', { headers: { cookie } })).status, 404,
         'server-only provenance artifact is not a browser endpoint');
-      if (process.env.CHROME_PATH && (metadata.RENDER_GIT_COMMIT === h.merge || metadata.RENDER_GIT_COMMIT === h.direct)) {
+      if (hasBrowser && (metadata.RENDER_GIT_COMMIT === h.merge || metadata.RENDER_GIT_COMMIT === h.direct)) {
         await browserProof(base, expected, metadata.RENDER_GIT_COMMIT === h.merge ? 'pr' : 'fallback');
       }
       if (process.env.ATLAS_BUILD_LOCAL_SMOKE && metadata.RENDER_GIT_COMMIT === h.merge) {
@@ -159,4 +162,4 @@ async function main() {
     fs.rmSync(h.root, { recursive: true, force: true });
   }
 }
-main().catch(error => { console.error(error); process.exitCode = 1; });
+main().then(() => console.log('PASS the running build is named on every route')).catch(error => { console.error(error); process.exitCode = 1; });

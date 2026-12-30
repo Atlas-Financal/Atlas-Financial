@@ -85,9 +85,9 @@ const diffGuard = (a, b) => {
     const x = a.modules[file], y = b.modules[file];
     if (!x || !y) { out.push(file + ': ' + (x ? 'no longer reached' : 'newly reached')); continue; }
     if (x.mode !== y.mode) out.push(file + ': mode ' + x.mode + ' -> ' + y.mode);
-    if (JSON.stringify(x.residual) !== JSON.stringify(y.residual) || x.sha256 !== y.sha256) out.push(file + ': ' + (x.mode === 'module' ? 'module' : 'residual'));
+    if (JSON.stringify(x.residual) !== JSON.stringify(y.residual) || JSON.stringify(x.source) !== JSON.stringify(y.source)) out.push(file + ': ' + (x.mode === 'module' ? 'module' : 'residual'));
     if (JSON.stringify(x.deferred || []) !== JSON.stringify(y.deferred || [])) out.push(file + ': deferred callbacks');
-    const px = new Map((x.pins || []).map(p => [p.id, p.sha256])), py = new Map((y.pins || []).map(p => [p.id, p.sha256]));
+    const px = new Map((x.pins || []).map(p => [p.id, JSON.stringify(p.lines)])), py = new Map((y.pins || []).map(p => [p.id, JSON.stringify(p.lines)]));
     for (const id of new Set([...px.keys(), ...py.keys()])) if (px.get(id) !== py.get(id)) out.push(id + (px.has(id) ? py.has(id) ? ': changed' : ': no longer reached' : ': newly reached'));
   }
   if (JSON.stringify(a.selectorRegion) !== JSON.stringify(b.selectorRegion)) out.push('selector region');
@@ -522,7 +522,7 @@ test('source guard: protection does not depend on wrapper syntax; literals are e
     // capture never invokes, again identically for both wrappers.
     const whole = guardOf(src, ['boot'], ['mutation-observer']);
     assert.equal(whole.mode, 'module');
-    assert.notEqual(guardOf(edit(src, "'a  b'", "'a b'"), ['boot'], ['mutation-observer']).sha256, whole.sha256, 'string edit in a DOM-driven module');
+    assert.notDeepEqual(guardOf(edit(src, "'a  b'", "'a b'"), ['boot'], ['mutation-observer']).source, whole.source, 'string edit in a DOM-driven module');
   }
   // Whitespace inside a literal is exact; outside it is normalised.
   const lit = t => { const l = new Uint8Array(t.length); Contract.mask(t, l); return Contract.normaliseCode(t, l); };
@@ -584,6 +584,7 @@ test('manifest storage: a removed, stale or stray pin, a changed, dropped or reo
   const base = 'guard/modules/' + fileOf + '.guard/';
   const pin = MANIFEST.guard.modules[fileOf].pins[0];
   const pinFile = base + 'pins/' + pin.id.slice(fileOf.length + 1) + '.sha256';
+  const shell = 'guard/modules/public/stack-shell.js.guard/source.sha256';
   const mutate = (fn) => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'savings-manifest-'));
     try {
@@ -598,6 +599,13 @@ test('manifest storage: a removed, stale or stray pin, a changed, dropped or reo
   const cases = [
     ['deleted pin file', (d, p) => fs.rmSync(p(pinFile)), { diff: new RegExp(pin.id.replace(/[$.]/g, '\\$&') + ': newly reached') }],
     ['stale pin', (d, p) => fs.writeFileSync(p(pinFile), 'f'.repeat(64) + '\n'), { diff: /: changed$/ }],
+    ['changed pin line', (d, p) => fs.writeFileSync(p(pinFile), fs.readFileSync(p(pinFile), 'utf8').replace(/^[0-9a-f]{64}/, 'e'.repeat(64))), { diff: /: changed$/ }],
+    ['repeated pin line', (d, p) => { const t = fs.readFileSync(p(pinFile), 'utf8'); fs.writeFileSync(p(pinFile), t.slice(0, 65) + t); }, { diff: /: changed$/ }],
+    ['changed whole-module line', (d, p) => fs.writeFileSync(p(shell), fs.readFileSync(p(shell), 'utf8').replace(/^[0-9a-f]{64}/, 'e'.repeat(64))), { diff: /public\/stack-shell\.js: module/ }],
+    ['dropped whole-module line', (d, p) => fs.writeFileSync(p(shell), fs.readFileSync(p(shell), 'utf8').slice(65)), { diff: /public\/stack-shell\.js: module/ }],
+    ['reordered whole-module lines', (d, p) => swapLines(p(shell), 0, 2), { diff: /public\/stack-shell\.js: module/ }],
+    ['whole-module record missing', (d, p) => fs.rmSync(p(shell)), { error: /source record is required/ }],
+    ['malformed whole-module line', (d, p) => fs.appendFileSync(p(shell), 'x\n'), { error: /not a sha256/ }],
     ['stray pin', (d, p) => fs.writeFileSync(p(base + 'pins/zzGone#1.sha256'), 'a'.repeat(64) + '\n'), { diff: /zzGone#1: no longer reached/ }],
     ['changed residual line', (d, p) => { const r = p(base + 'residual.sha256'); fs.writeFileSync(r, fs.readFileSync(r, 'utf8').replace(/^[0-9a-f]{64}/, 'e'.repeat(64))); }, { diff: /public\/forecast\.js: residual/ }],
     ['dropped residual line', (d, p) => { const r = p(base + 'residual.sha256'); fs.writeFileSync(r, fs.readFileSync(r, 'utf8').replace(/^[0-9a-f]{64}\n/, '')); }, { diff: /public\/forecast\.js: residual/ }],
