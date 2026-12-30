@@ -6299,6 +6299,68 @@ function nativeBillClaims(input, rules, postedIdCount, returnOnly = new Map()) {
   return claims;
 }
 
+// #2722: the owner's exact bill-paid note is itself a receipt for a plan bill
+// without a matching rule. It is not a native provider occurrence claim.
+const EXACT_UNRULED_BILL_NOTE = Symbol('atlas.exactUnruledBillNote');
+function exactUnruledBillNoteClaims(input, rules, postedIdCount, nativeClaims) {
+  const { plan, accountMap, transactionWindow: window } = input;
+  const result = new Map(), grouped = new Map();
+  if (!postedWindowIsComplete(window) || !realIsoDay(window.startDate) || !realIsoDay(window.endDate)) return result;
+  const bills = (plan?.bills || []).filter(Boolean), allRules = input.identityRules || rules;
+  const rows = input.transactions || [], nativeIds = new Set([...nativeClaims.values()].map(hit => String(hit.providerTransactionId)));
+  for (const tx of rows) {
+    if (!hasPostedReceipt(tx) || tx.providerTransactionId == null || postedIdCount.get(String(tx.providerTransactionId)) !== 1
+      || nativeIds.has(String(tx.providerTransactionId)) || !realIsoDay(tx.date) || tx.date < window.startDate || tx.date > window.endDate
+      || tx.currency !== 'cad' || tx.coverageCurrencyConflict || tx.currencySettlementUnconfirmed || tx.isIncome
+      || tx.isGroup || tx.isLedgerGroup || tx.parentId != null || tx.splitIdentity || tx.pendingPostedAmbiguous || tx.pendingPostedDuplicate
+      || tx.contradictoryEvidence || tx.minimumCategoryDebt || tx.recurringId || LM_FOUND_ITEM.has(tx) || LM_FOUND_AMBIGUOUS.has(tx)
+      || provedPayerReceiptClaims.has(tx) || transactionIsTransfer(tx) || outgoingETransferDescriptorIdentity(tx.originalName)
+      || /^refund$/i.test(String(tx.kind || '')) || explicitPersonalOwnerFromTagsNotes(tx) || lastBillVerification(tx.notes || tx.note) === false) continue;
+    const amount = lunchMoneyDebitAmount(tx.amount), mapping = mappingFor(accountMap, tx.providerAccountId), role = atlasAccountRole(mapping);
+    if (!(Number.isFinite(amount) && amount > 0) || !mapping?.canonical || !['household-cash', 'revolving-credit'].includes(role)
+      || role === 'household-cash' && !HOUSEHOLD_CHEQUING_ACCOUNT_IDS.has(mapping.canonical.id)) continue;
+    const notes = tx.notes || tx.note, names = billPaidNoteNames(notes);
+    if (names.length !== 1 || noteItemNames(notes).some(name => name !== names[0])) continue;
+    const matching = [...bills, ...(plan?.obligations || []).filter(Boolean)].filter(bill => normalizeItemName(bill.label) === names[0]);
+    if (matching.length !== 1 || !bills.includes(matching[0])) continue;
+    const bill = matching[0], id = bill.id;
+    if (!id || bills.filter(row => row.id === id).length !== 1 || allRules.some(rule => rule?.eventId === id)
+      || rules.some(rule => rule.direction === 'debit' && ruleAccountAccepts(rule, mapping.canonical.id, tx, plan) && ruleMatchesTransactionIdentity(tx, rule))) continue;
+    const flags = provedPayerStandIn(tx, mapping, plan);
+    if (['payment', 'card-payment', 'transfer'].includes(flags.kindHint) || flags.cardPaymentIdentity || flags.tdCardPaymentIdentity
+      || flags.cardPaymentNoteDestination || flags.cardPaymentDestination || flags.internalTransferIdentity) continue;
+    if ((accountMap?.savingsLinks?.links || []).some(marker => (marker.tagId != null && (tx.tagIds || []).some(tag => String(tag) === String(marker.tagId)))
+      || (marker.categoryId != null && String(marker.categoryId) === String(tx.categoryId)))) continue;
+    const next = scheduledEventsOnRange(plan, Forecast.addDays(tx.date, -45), Forecast.addDays(tx.date, 45))
+      .filter(event => event.id === id && event.kind === 'bill' && Number.isFinite(event.amount) && event.amount < 0)
+      .sort((a, b) => Math.abs(Forecast.diffDays(tx.date, a.date)) - Math.abs(Forecast.diffDays(tx.date, b.date)));
+    const due = next[0]?.date;
+    if (input.pendingToo && tx.pending === false && !(input.preCollapseTransactions || []).some(row => String(row?.providerTransactionId) === String(tx.providerTransactionId) && hasPostedReceipt(row))
+      && amount > Math.abs(next[0]?.amount || 0) + IDENTITY_AMOUNT_EPSILON) continue;
+    if (!due || due < window.startDate || next[1] && Math.abs(Forecast.diffDays(tx.date, next[1].date)) === Math.abs(Forecast.diffDays(tx.date, due))) continue;
+    const key = id + '@' + due;
+    if (nativeClaims.has(key) || (plan.opening?.representedEvents || []).some(event => event?.id === id && event.date === due
+        && Forecast.representedEventEffectiveBy(event, tx.date) && (event.effectiveAsOf || plan.opening.priorAsOf || plan.opening.asOf || due) < tx.date)) continue;
+    // A return with this exact amount and account is enough doubt not to mark the note paid. Never guess its source from its text alone.
+    if (rows.some(other => other && other.providerAccountId === tx.providerAccountId && other.date >= tx.date
+      && Math.abs(lunchMoneyDebitAmount(other.amount) + amount) < IDENTITY_AMOUNT_EPSILON
+      && /^(?:RETURNED ITEM|NSF RETURN|PAD RETURN|PAYMENT RETURNED)(?:\s|$)/i.test(String(other.originalName || '').trim()))) continue;
+    const list = grouped.get(key) || [];
+    list.push({ [EXACT_UNRULED_BILL_NOTE]: true, id, date: due, postingDate: tx.date, postingDateRelation: due === tx.date ? 'same-day' : OFF_DUE_BILL_RELATION,
+      direction: 'debit', providerTransactionId: tx.providerTransactionId, providerAccountId: tx.providerAccountId, payee: tx.payee,
+      identity: 'payee+account+date', identityEvidence: 'item-note', amountNotUsed: true, observedAmount: amount, atlasAccountId: mapping.canonical.id,
+      settlesWhen: null, sameAccountSplitLegs: false });
+    grouped.set(key, list);
+  }
+  for (const [key, hits] of grouped) {
+    hits.sort((a, b) => a.postingDate.localeCompare(b.postingDate));
+    // Two same-day debits have no evidenced order. Two on different days: the first settles this occurrence; later cash remains spending.
+    if (hits.length > 1 && hits[1].postingDate === hits[0].postingDate) continue;
+    result.set(key, hits[0]);
+  }
+  return result;
+}
+
 function representedEventHitGroups(input) {
   const diagnostic = input.salaryDiagnostic;
   const empty = { unique: [], ambiguous: [], postedBillReceipts: [], retainedBillOverlaps: [], nameOnlyBillPayments: [] };
@@ -6364,6 +6426,7 @@ function representedEventHitGroups(input) {
   }
   const nativeReturns = new Map();
   const firstNativeClaims = nativeBillClaims(input, rules, postedIdCount, nativeReturns);
+  for (const [key, hit] of exactUnruledBillNoteClaims(input, rules, postedIdCount, firstNativeClaims)) firstNativeClaims.set(key, hit);
   const firstNativeReceipts = new Set([...firstNativeClaims.values()].map(hit => String(hit.providerTransactionId)));
   for (const [key, hit] of firstNativeClaims) eventHits.set(key, [hit]);
   for (const tx of input.transactions || []) {
@@ -11145,7 +11208,7 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
       date: candidate.date,
       actual: Math.round(amt * 100) / 100,
       postedOn: candidate.postingDate || candidate.date,
-      ...(pendingPayments.includes(candidate) ? { pending: true, sortedPending: true } : {}),
+      ...(pendingPayments.includes(candidate) ? { pending: true, ...(candidate[EXACT_UNRULED_BILL_NOTE] === true ? { unsortedPending: true } : { sortedPending: true }) } : {}),
     };
     const localIds = [];
     const seenLocal = new Set();
@@ -11173,7 +11236,7 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
       const short = candidate.tiedShort;
       if (candidate[NATIVE_BILL_CLAIM] === true && candidate.nativeExactRemainder === true
         || short && localIds.length < short.usual && amt + BILL_SETTLE_ROUNDING < short.need) row.morePieces = true;
-      else if (candidate[NATIVE_BILL_CLAIM] === true || short || (occurrenceBillPaidTie(candidate.id, candidateTransactionIds(candidate), collapsed, opts.identityRules)
+      else if (candidate[NATIVE_BILL_CLAIM] === true || candidate[EXACT_UNRULED_BILL_NOTE] === true && !pendingPayments.includes(candidate) || short || (occurrenceBillPaidTie(candidate.id, candidateTransactionIds(candidate), collapsed, opts.identityRules)
         && occurrenceWithinBillRange(candidate.id, candidate.date, candidateTransactionIds(candidate), collapsed,
           opts.plan, opts.identityRules))) row.paidTie = true;
     } else if (candidate.settlesWhen === SETTLES_WHEN_SCHEDULE_TRUST_ON_DUE) {
