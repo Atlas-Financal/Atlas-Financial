@@ -10,8 +10,7 @@
  * Every amount is read from one named published value and printed as is
  * (L-001): no sum, difference or allocation of money happens here. The Total
  * is stackSummary.income.total, the Surplus is stackSummary.surplus.amount and
- * current Credit shows the published paid/spent pair, never added up on the
- * page. A value Forecast did not publish prints nothing for its row (F8),
+ * Credit is the deduction inside it, never added up on the page. A value Forecast did not publish prints nothing for its row (F8),
  * never $0, so a saved close's withheld lines show a dash.
  *
  * Sources, per row (see LINE_SOURCES):
@@ -24,8 +23,9 @@
  *                  otherwise (a saved close, an unknown residual) it reads budgetHold itself,
  *                  the hold the surplus deducts
  *   Mortgage       stackSummary.bills.mortgage
- *   Credit         The actual Forecast deduction. Its dropdown shows cards
- *                  still owing, using paid back / spent, or a due minimum.
+ *   Credit         The actual Forecast deduction; a finished period that publishes none
+ *                  keeps paid / total. Its dropdown shows cards still owing, using
+ *                  paid back / spent, or a due minimum.
  *   Savings items  stackSummary.surplus.terms.savingsItemSpending, when published and nonzero
  *   Surplus        stackSummary.surplus.amount
  *
@@ -91,6 +91,8 @@
       if (key === 'credit') return 'stackSummary.surplus.planningEstimate.credit';
       if (key === 'savingsItem') return 'stackSummary.surplus.planningEstimate.savings';
     }
+    // Card payments no card is known for come off beside the cards' own deduction; Forecast publishes the two as one.
+    if (key === 'credit' && isAmount(view.stackSummary?.surplusCredit?.amount)) return 'stackSummary.surplusCredit.amount';
     // CORE1-r4 R8 (Surplus b): while a payroll is overdue the Surplus counts verified deposits only; Total income
     // prints that same figure so the rows add up. Display only.
     if (key === 'total' && !view.capturedClose && view.stackSummary?.surplus?.incomeBasis === 'verified-only'
@@ -197,7 +199,8 @@
   // by Forecast from the same rows and contributions). Display only: names and the item line print as escaped text,
   // a held receipt prints To confirm and a dash, never an amount it does not count. No items, a saved period or a
   // withheld detail leaves the plain line.
-  function otherIncomeLine(view, cell, snapshot, state) {
+  // A receipt of a finished period has no name of its own: its note names it, else who sent it, found by its id.
+  function otherIncomeLine(view, cell, snapshot, state, earlier) {
     const items = snapshot ? null : view.stackSummary?.income?.other?.items;
     if (!Array.isArray(items) || !items.length) return line('+', 'Other income', cell('other'), '', 'other');
     const open = state && state.otherOpen === true;
@@ -205,7 +208,8 @@
     const rows = items.map((item, i) => {
       const when = typeof item.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(item.date)
         ? dueFormat.format(new Date(item.date + 'T12:00:00Z')) : '';
-      const name = [item.name, item.note].find(part => typeof part === 'string' && part.trim())?.trim()
+      const known = item.receiptId && Array.isArray(earlier) ? earlier.find(entry => entry?.id === item.receiptId) : null;
+      const name = [item.name, item.note, known?.note, known?.name].find(part => typeof part === 'string' && part.trim())?.trim()
         || 'Deposit';
       const shown = item.toConfirm === true || !isAmount(item.counted) ? DASH
         : `<span class="n" data-source="${base}${i}.counted">${escape(exactMoney(item.counted, false))}</span>`;
@@ -249,8 +253,8 @@
       return row(line.label, 'Payment sent', 'stackSummary.credit.lines.' + i + '.confirmedPaymentSent.amount', line.confirmedPaymentSent.amount);
     }).join('');
     const unmatched = (credit.unconfirmedPayments || []).map((payment, i) => {
-      if (!payment || !isAmount(payment.amount)) return '';
-      const name = payment.amount < 0 ? 'Reversal' : 'Card payment'; // as the Credit card names it
+      if (!payment || !isAmount(payment.amount) || payment.ownMove === true) return '';
+      const name = payment.amount < 0 ? 'Reversal' : payment.name || 'Card payment'; // as the Credit card names it
       const day = new Date(payment.date + 'T12:00:00Z');
       return row(name, Number.isFinite(day.getTime()) ? dueFormat.format(day) : '',
         'stackSummary.credit.unconfirmedPayments.' + i + '.amount', payment.amount);
@@ -425,77 +429,19 @@
     const swept = amount !== null && surplus.basis === 'posted-payday-transfer';
     const savedLoad = view.capturedClose && !savedSplit(view) && isAmount(view.stackSummary?.bills?.atClose?.assigned);
     const rows = snapshot || view.capturedClose ? '' : creditRows(ctx, view);
-    const detail = !snapshot && !view.capturedClose && view.role === 'active' && view.stackSummary?.credit?.holdDetail;
     const cards = snapshot ? '' : rows + heldPaymentRows(view);
     // Close a previously open list when refresh removes its last entry.
     if (!cards && state.creditOpen) state.creditOpen = false;
     const open = state.creditOpen === true;
-    const held = detail && !isAmount(readPath(view, lineSource(view, 'credit')));
-    const activeCredit = !snapshot && !view.capturedClose && view.role === 'active' && view.stackSummary?.credit;
-    const totals = activeCredit?.totals;
-    const known = totals?.currentSubtotal;
-    const single = held && view.stackSummary.credit.lines.filter(l => l?.independentSpend
-      && l.spent?.amount > 0 && l.confirmedPaymentSent?.amount > 0);
-    const sent = !known && single?.length === 1 ? single[0] : null;
-    const observed = held && view.stackSummary.credit.observedPair;
-    const subtotal = known?.spent?.amount > 0 && isAmount(known.repaid?.amount);
-    // CR1: a "sent" amount is never the paid half of a displayed pair (dash instead);
-    // the sent figure itself remains detail in the drawer/sheet, never the pair.
-    const pair = subtotal ? [known.repaid.amount, known.spent.amount] : observed ? [null, observed.charged]
-      : sent ? [null, sent.spent.amount] : null;
-    const applied = totals?.currentRepaid?.amount;
-    const usePaidBack = isAmount(applied) && isAmount(totals.currentPaidBack?.amount);
-    const paid = usePaidBack ? totals.currentPaidBack.amount : applied;
-    const spent = totals?.currentSpent?.amount;
-    const unknownZero = spent === 0 && (totals.currentSpent.reasons?.includes('new-charges-unavailable')
-      || view.stackSummary.credit.lines?.some(line => line && line.id !== 'heloc'
-        && !(line.noFeed && !isAmount(line.spent?.amount)) && line.target?.amount === 0
-        && line.target.reasons?.includes('new-charges-unavailable')));
-    // Keep the known deduction when no supported activity pair exists.
-    const currentPair = isAmount(paid) || (isAmount(spent) && !unknownZero);
-    const totalFigure = (key, value, beside) => isAmount(value)
-      ? '<span class="n" data-source="stackSummary.credit.totals.' + key + '.amount">' + escape(repaymentMoney(value, beside)) + '</span>' : DASH;
-    const deduction = readPath(view, lineSource(view, 'credit'));
-    const detailLabel = isAmount(deduction) ? 'Credit deduction: ' + escape(exactMoney(deduction)) : 'Credit deduction unavailable';
-    // CORE1-r4 R27 (L5): the combined-only parent pair also carries the published deduction label.
-    const description = currentPair || pair || activeCredit?.postedSent || isAmount(totals?.combinedRepaid?.amount)
-      || isAmount(totals?.combinedSpent?.amount) ? ` title="${detailLabel}" aria-description="${detailLabel}"` : '';
-    // CR1: this parent shows the same paid-back / spent pair as the Credit head. The
-    // combined pair (per-side supported sums; qualified unassigned counted once in
-    // combined paid) is used whenever an unassigned amount exists or the
-    // whole-withhold pair is unavailable. postedSent never replaces the pair; the
-    // unassigned amount is a breakdown note beside it, never added again.
-    const unassignedAmount = isAmount(activeCredit?.unassignedConfirmed?.amount) && activeCredit.unassignedConfirmed.amount > 0
-      ? activeCredit.unassignedConfirmed.amount
-      : (isAmount(activeCredit?.postedSent?.unassigned) && activeCredit.postedSent.unassigned > 0 ? activeCredit.postedSent.unassigned : null);
-    const combPaid = totals?.combinedRepaid?.amount;
-    const combSpent = totals?.combinedSpent?.amount;
-    const useCombined = (unassignedAmount != null && isAmount(combPaid))
-      || (!currentPair && (isAmount(combPaid) || isAmount(combSpent)))
-      // SEAM1-r4 (TL3): the Credit line sums the rows when a row shows a confirmed payment total.
-      || (!isAmount(paid) && isAmount(combPaid) && totals?.combinedRepaid?.paymentTotals === true)
-      // CORE1-r4 R8 (TL decision 2): a no-feed card's printed posted payment is in the combined paid side only.
-      || (isAmount(combPaid) && totals?.combinedRepaid?.noFeedPaid === true);
-    // CORE1-r4 R29 (C8, clarification 3): the Credit line is the sum of its rows (Forecast's rowTotals), nothing else, in the current
-    // period and in a finished one, saved or not (ruling of 2026-12-21). An upcoming period keeps its planned deduction.
-    const rowTotals = view.role === 'active' || view.role === 'lookback' ? view.stackSummary?.credit?.totals?.rowTotals : null;
-    const displayAmount = rowTotals ? '<span class="wf-of">' + ROW_SIDE(rowTotals.paid, rowTotals.total) + ' / ' + ROW_SIDE(rowTotals.total, rowTotals.paid) + '</span>'
-      : useCombined
-      ? '<span class="wf-of">' + totalFigure('combinedRepaid', combPaid, combSpent)
-        + ' / ' + totalFigure('combinedSpent', combSpent, combPaid)
-        + ((totals?.combinedSpent?.partial || totals?.combinedRepaid?.partial) ? '<br><small>Subtotal</small>' : '')
-        + (unassignedAmount != null && isAmount(combPaid) ? '<br><small>' + escape(repaymentMoney(unassignedAmount)) + ' unassigned</small>' : '')
-        + '</span>'
-      : currentPair
-      ? '<span class="wf-of">' + totalFigure(usePaidBack ? 'currentPaidBack' : 'currentRepaid', paid, unknownZero ? null : spent)
-        + ' / ' + totalFigure('currentSpent', unknownZero ? null : spent, paid) + '</span>'
-        + (unassignedAmount != null && isAmount(combPaid) ? '<span class="wf-of"><br><small>' + escape(repaymentMoney(unassignedAmount)) + ' unassigned</small></span>' : '')
-      : pair ? '<span class="wf-of"><span class="n">' + (pair[0] == null ? DASH : escape(repaymentMoney(pair[0], pair[1])))
-      + ' / ' + escape(repaymentMoney(pair[1], pair[0])) + '</span><br><small>' + (subtotal ? 'Subtotal' : observed ? 'charges · subtotal' : 'subtotal') + '</small></span>'
-      : cell('credit');
+    // The one amount Surplus takes off for Credit (owner decision, 2026-12-29; it replaces C8 for this line): Forecast's own term, so income
+    // less the lines is the Surplus below, and a dash where the running period has none. A saved period, and a finished one whose Surplus is
+    // the payday transfer, publish no such term: they keep the sum of their rows, paid / total.
+    const pair = (view.capturedClose || view.role === 'lookback') && !isAmount(readPath(view, lineSource(view, 'credit')))
+      ? view.stackSummary?.credit?.totals?.rowTotals : null;
+    const creditCell = pair ? '<span class="wf-of">' + ROW_SIDE(pair.paid, pair.total) + ' / ' + ROW_SIDE(pair.total, pair.paid) + '</span>' : cell('credit');
     const credit = `<li class="wf-line wf-credit ${open ? 'open' : ''}" data-row="credit">
-      <button type="button" class="wf-toggle"${description} data-wf-toggle="credit" aria-expanded="${open}"${cards ? '' : ' disabled'}>
-        <span class="op" aria-hidden="true">${(pair && !currentPair && !useCombined) ? "" : "−"}</span><span class="lab">${mark('credit')}Credit</span>${displayAmount}</button>
+      <button type="button" class="wf-toggle" data-wf-toggle="credit" aria-expanded="${open}"${cards ? '' : ' disabled'}>
+        <span class="op" aria-hidden="true">−</span><span class="lab">${mark('credit')}Credit</span>${creditCell}</button>
       <ul class="wf-cards"${open ? '' : ' hidden'}>${cards}</ul></li>`;
     const sheetKey = view.capturedClose ? null : mortgageSheetKey(view);
     const mortgage = sheetKey
@@ -535,7 +481,7 @@
   <ul class="wf-math">
     ${line('', 'Dale’s income', payCell('dale'), '', 'dale')}
     ${line('+', 'Amanda’s income', payCell('amanda'), '', 'amanda')}
-    ${otherIncomeLine(view, cell, snapshot, state)}
+    ${otherIncomeLine(view, cell, snapshot, state, ctx.data?.liveOverlay?.finishedIncomeReceipts)}
     ${line('=', 'Total income', cell('total'), 'tot', 'total')}
     ${line('−', savedLoad ? 'Bills and debt payments' : 'Bills', cell('bills'), '', 'bills')}
     ${line(planned && !estimatedBudget ? '' : '−', 'Budget', budgetCell, '', 'budget')}
@@ -548,9 +494,9 @@
   const savedDate = value => /^\d{4}-\d{2}-\d{2}$/.test(value || '')
       ? dueFormat.format(new Date(value + 'T12:00:00Z')) : '';
 
-  function savedBillRows(view, listed) {
+  function savedBillRows(view) {
     if (!view?.capturedClose || !Array.isArray(view.bills)) return '';
-    return view.bills.filter(bill => bill && (!listed || listed.includes(bill.id + '@' + bill.date))).map(bill => {
+    return view.bills.filter(Boolean).map(bill => {
       const carried = bill.status === 'carried' || bill.settlement === 'carried';
       // CORE1-r4 R30 (M1): no "payment not observed" on a saved bill row; a bill still to confirm prints its name, date and amount.
       const status = carried ? 'carried at close' : bill.status === 'to confirm' ? '' : bill.status;
@@ -682,5 +628,5 @@
     state.ctx = ctx;
   }
 
-  return { render, html, savedBillRows, selectedView, mortgageSheetKey, LINE_SOURCES };
+  return { render, html, selectedView, mortgageSheetKey, LINE_SOURCES };
 });

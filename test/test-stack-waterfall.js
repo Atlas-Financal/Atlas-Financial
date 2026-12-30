@@ -10,8 +10,8 @@
  *      formatted, digit for digit (independent formatter here), including each
  *      per-card minimum row once Credit is opened;
  *   2. no money appears on the block outside a sourced cell, except the Credit
- *      pairs (each card's paid / held, and their sum), which must be exactly
- *      Forecast's published pair;
+ *      pairs (each card's paid / held, and their sum on a closed period without
+ *      its Credit term), which must be exactly Forecast's published pair;
  *   3. an unpublished value prints nothing for its row (F8), never $0: a saved
  *      close's withheld lines, a withheld bills split, a withheld surplus;
  *   4. the slab is always named Surplus after deductions; a true minus and the
@@ -77,13 +77,10 @@ function creditPairs(html, view) {
     if (!pair || shown !== pairText(pair)) wrong.push([id, shown, pair]);
     return '';
   }).replace(/<span class="wf-of">(?:(?!data-source=|<\/button>)[\s\S])*?<\/button>/g, head => {
-    const totals = summary.credit && summary.credit.totals && summary.credit.totals.rowTotals, shown = plain(head);
-    if (!totals || shown !== pairText([totals.paid, totals.total])) wrong.push(['head', shown, totals]);
+    const totals = summary.credit && summary.credit.totals && summary.credit.totals.rowTotals, shown = plain(head), surplus = summary.surplus || {};
+    const closed = (view.capturedClose || view.role === 'lookback') && typeof (surplus.deductions || surplus.terms || {}).credit !== 'number';
+    if (!closed || !totals || shown !== pairText([totals.paid, totals.total])) wrong.push(['head', shown, totals]);
     return '</button>';
-  }).replace(/ (?:title|aria-description)="Credit deduction: ([^"]*)"/g, (attr, shown) => {
-    const surplus = summary.surplus || {}, held = (surplus.deductions || surplus.terms || {}).credit;
-    if (typeof held !== 'number' || unescape(shown) !== fmt(held)) wrong.push(['title', shown, held]);
-    return '';
   });
   return { rest, wrong, count, expected: published.size };
 }
@@ -122,7 +119,7 @@ function proveSourced(html, view, label) {
   const blankWrong = cs.filter(c => c.unpublished && (c.text !== '' || typeof readPath(view, c.source) === 'number'));
   ok(blankWrong.length === 0, `${label}: a blank cell is exactly an unpublished value`, JSON.stringify(blankWrong));
   const credit = creditPairs(html, view);
-  ok(credit.wrong.length === 0 && credit.count === credit.expected, `${label}: every card row and the Credit head print Forecast's published pair`,
+  ok(credit.wrong.length === 0 && credit.count === credit.expected, `${label}: every card row, and a closed period's Credit line, print Forecast's published pair`,
     JSON.stringify([credit.wrong, credit.count, credit.expected]));
   const printed = (credit.rest.match(MONEY) || []).length;
   ok(printed === published.length, `${label}: no other money is printed outside a sourced cell`, `${printed} amounts, ${published.length} sourced`);

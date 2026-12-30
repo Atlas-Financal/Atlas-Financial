@@ -1,0 +1,92 @@
+'use strict';
+/* The Credit line of the top card prints the one amount Surplus takes off for Credit (owner decision, 2026-12-29): income less the printed
+ * lines is the printed Surplus, to the cent, in the running period, a coming one and a finished one, also beside a card payment no card is
+ * known for. A running period that publishes no such amount has a dash there, never the pair. A saved close, and a finished period whose
+ * Surplus is the payday transfer, publish none by their nature and keep the pair "paid / total". The pair also stays on the Credit card and
+ * in the rows under the line, which hold nothing else.
+ *
+ * The real refresh and the real page, in an invented household (test/lib/refresh-household). `node test/test-credit-line-is-taken-off.js` */
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const { H, at, rowsFor, identity } = require('./lib/refresh-household/scenario');
+const { loadStackPage } = require('./lib/budget-page-harness');
+const driver = require('./lib/refresh-household/driver')(path.join(__dirname, '..'), { identity });
+driver.setMap(H.accountMap);
+
+const plain = html => String(html).replace(/<svg.*?<\/svg>/g, '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+// The printed lines: what stands right of the label, before the rows a line opens to.
+function printed(html) {
+  const out = {};
+  for (const part of html.split('data-row="').slice(1)) {
+    const key = part.slice(0, part.indexOf('"'));
+    if (!['total', 'bills', 'budget', 'mortgage', 'credit', 'savings-item', 'surplus'].includes(key)) continue;
+    const head = part.split('<ul class="wf-cards"')[0].split('</li>')[0];
+    out[key] = plain(key === 'credit' ? head.split('Credit</span>')[1] : key === 'surplus' ? head.split('</div>')[1] : '<p ' + head.slice(head.indexOf('"') + 1).split('</span>').slice(-2).join('</span>'));
+  }
+  return out;
+}
+const cents = text => { const m = /([+\u2212]?)\$([\d,]+(?:\.\d\d)?)/.exec(text || ''); return m ? (m[1] === '\u2212' ? -1 : 1) * Math.round(Number(m[2].replace(/,/g, '')) * 100) : null; };
+function check(page, start, name, keepsPair = false) {
+  page.selectPeriod(start);
+  const html = page.blockHtml('waterfall'), lines = printed(html), view = page.context().recommendation.payPeriodViews.find(v => v.start === start);
+  if (!keepsPair) assert.doesNotMatch(lines.credit, / \/ /, name + ': one amount, no pair');
+  assert.doesNotMatch(html.split('data-row="credit"')[1].split('<ul class="wf-cards"')[0], /title=|aria-description|<small/, name + ': no words beside it');
+  const rows = html.split('data-row="credit"')[1].split('<ul class="wf-cards"')[1].split('</ul>')[0];
+  for (const row of rows.match(/<li class="wf-card" data-row="card".*?<\/li>/g) || []) assert.match(plain(row), / (?:\$[\d,.]+|\u2014) \/ (?:\$[\d,.]+|\u2014)$/, name + ': a row is paid / total alone');
+  const heading = plain(page.blockHtml('credit').split('data-stack-credit-total')[1].split('stack-credit-go')[0]);
+  if (view.timelineRole !== 'future') assert.match(heading, / \/ /, name + ': the pair stays on the Credit card');
+  return { lines, view, heading };
+}
+function adds(page, start, name) {
+  const { lines, view } = check(page, start, name);
+  const taken = ['bills', 'budget', 'mortgage', 'credit', 'savings-item'].map(key => cents(lines[key]) || 0);
+  assert.notEqual(cents(lines.credit), null, name + ': the line has its amount');
+  assert.equal(cents(lines.total) - taken.reduce((a, b) => a + b, 0), cents(lines.surplus), name + ': ' + JSON.stringify(lines));
+  return { lines, view };
+}
+
+(async () => {
+  await driver.ready;
+  const row = (acct, date, amount, payee, cat, notes) => ({ acct, date, cents: amount, payee, cat, notes, from: at(date, 5) });
+  const bought = [row('travelvisa', '2026-10-04', 21345, 'Invented Grocer', 'Groceries'), row('travelvisa', '2026-10-05', 9900, 'Invented Trips', 'Travel'),
+    row('chequing-a', '2026-10-06', 10000, 'QZ201 TFR-TO C/C', 'Transfer', 'card payment: Travel Visa'), row('travelvisa', '2026-10-06', -10000, 'PAYMENT - THANK YOU', 'Transfer')];
+  const unnamed = row('chequing-a', '2026-10-06', 6300, 'QZ202 TFR-TO C/C', 'Transfer');
+  const sweep = [row('chequing-a', '2026-10-16', 30000, 'SV301 TFR-TO INVENTED-SAV', 'Transfer'), row('savings', '2026-10-16', -30000, 'SV301 TFR-FR INVENTED-BILLS', 'Transfer')];
+  const pages = async (more, days, capture) => {
+    const session = driver.session(), rows = rowsFor({ rows: () => [...bought, ...more] });
+    let data;
+    for (const day of ['2026-10-02', ...days]) ({ data } = await session.refresh(H.canonical(), H.iso(at(day, 12)), H.snapshot(rows, at(day, 12) - 600000), 'ok', capture === true));
+    assert.equal(data.liveOverlay.applied, true);
+    return loadStackPage({ data, periods: [] });
+  };
+  const RUN = '2026-10-02', NEXT = '2026-10-16';
+
+  const running = await pages([], ['2026-10-07']);
+  const now = adds(running, RUN, 'running');
+  assert.notEqual(cents(now.lines.credit), 10000);
+  adds(running, NEXT, 'coming');
+  const doubt = adds(await pages([unnamed], ['2026-10-07']), RUN, 'a card payment without a card');
+  assert.equal(doubt.view.stackSummary.surplus.unassignedPayments, 63);
+  console.log('PASS income less the lines is the Surplus');
+
+  adds(await pages([], ['2026-10-07', '2026-10-20']), RUN, 'finished');
+  const swept = check(await pages(sweep, ['2026-10-07', '2026-10-20']), RUN, 'finished with its transfer', true);
+  assert.equal(swept.view.stackSummary.surplus.basis, 'posted-payday-transfer');
+  assert.match(swept.lines.credit, /^\$[\d,.]+ \/ \$[\d,.]+$/, 'the pair stays: ' + swept.lines.credit);
+  assert.ok(swept.heading.includes(swept.lines.credit), 'the same pair as the Credit card: ' + swept.heading);
+  console.log('PASS finished periods');
+
+  // Withheld while running: a dash although the pair is known. A saved close keeps no term of its own: the pair, a dash for a side not known.
+  const view = structuredClone(now.view), line = v => printed(running.sandbox.StackWaterfall.html({ data: { debts: [] }, recommendation: { payPeriodViews: [v] }, selectedPeriodKey: v.start }, {})).credit;
+  assert.ok(view.stackSummary.credit.totals.rowTotals.total > 0);
+  view.stackSummary.surplus = { amount: null, terms: null, trust: 'unavailable', projected: false };
+  assert.match(line(view), /\u2014$/);
+  view.capturedClose = { source: 'period-history' };
+  view.stackSummary.credit.totals.rowTotals = { paid: 100, total: 312.45 };
+  assert.equal(line(view), '$100 / $312.45');
+  view.stackSummary.credit.totals.rowTotals = { paid: null, total: 312.45 };
+  assert.equal(line(view), '\u2014 / $312.45');
+  delete view.stackSummary.credit;
+  assert.match(line(view), /\u2014$/);
+  console.log('PASS a dash while running, the pair in a saved period');
+})().catch(error => { console.error(error); process.exitCode = 1; }).finally(() => driver.close());

@@ -78,7 +78,7 @@ async function proveCreditDropdownPaymentDetails() {
   assert.match(near.billsAccount, /\u2212\$0\.36 now/, 'small overdraft is not zero');
   // The closed period deducted its scheduled minimum. The journal paid part of that minimum.
   const complete = await render(await read(14, 20), date(0));
-  assert.match(complete.head, /Credit \$20 \/ \$25/);
+  assert.match(complete.head, /Credit \$25$/);
   assert.match(complete.row, /Invented card \$20 \/ \$25$/);
   nameAndFigures(complete.row);
 

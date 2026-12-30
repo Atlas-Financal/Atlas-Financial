@@ -155,16 +155,15 @@ async function provePastPeriodSurplusLastKnown() {
   assert.equal(covered.view.stackSummary.surplus.amount, null);
   assert.equal(covered.view.stackSummary.surplus.terms, null, 'an unsupported result has no formula');
   assert.equal(covered.view.stackSummary.surplus.deductions.credit, 0, 'an independent zero Credit deduction is still known');
-  // A finished period's Credit line is the pair, paid / total, like the current one (ruling of 2026-12-21): nothing charged,
-  // nothing due and nothing paid is $0 / $0.
+  // A finished period that publishes its Credit deduction prints it on the line, like the current one: nothing is $0.
   const creditLine = html => (html.match(/<button[^>]*data-wf-toggle="credit"[^>]*>([\s\S]*?)<\/button>/) || ['', ''])[1].replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim();
-  assert.match(creditLine(covered.waterfall), /Credit\s*\$0 \/ \$0$/);
+  assert.match(creditLine(covered.waterfall), /Credit\s*\$0$/);
   const withSnapshot = await archiveResponses(fundingHistorical('full', 'paid'),
     [baseline('2026-07-31T18:00:00Z', 321, 'estimated', 'original', '2026-07-31', '2026-08-13')]);
   const dated = await read(withSnapshot.loaded, '2026-07-31');
   assert.equal(dated.view.stackSummary.surplus.amount, 321, 'unsupported actuals show the recorded snapshot');
   assert.doesNotMatch(dated.waterfall, /stackSummary\.surplus\.deductions\.credit">\$/, 'a snapshot period prints no deduction beside it');
-  assert.match(creditLine(dated.waterfall), /Credit\s*\u2014$/, 'nor a paid / total pair: its Credit line is one dash');
+  assert.match(creditLine(dated.waterfall), /Credit\s*\u2014$/, 'nor a paid / total pair: its Credit line is a dash');
   for (const [received, expected, printed] of [[2600, 2428.25, '+$2,428.25'], [171.75, 0, '$0']]) {
     const complete = structuredClone(withSnapshot.loaded);
     const actuals = complete.liveOverlay.currentPeriodActuals;

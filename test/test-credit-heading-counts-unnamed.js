@@ -12,6 +12,7 @@ const { world } = require('./fixtures/card-coverage-aggregate-world');
 const { loadStackPage, stripMarkup } = require('./lib/budget-page-harness');
 const { whole } = require('./lib/whole-dollars');
 const { withSimulatorCardEvidence } = require('./lib/invented-card-evidence');
+const { lineText, taken } = require('./lib/credit-line');
 const F = require('../public/forecast'), Live = require('../scripts/live-plan');
 
 let ref = 120, checks = 0;
@@ -28,8 +29,8 @@ async function read(rows) {
     w.data.plan.obligations.push({ ...w.data.plan.obligations[0], id: 'second', label: 'Second invented minimum', debtId: 'mbna' }); } });
   const { data } = Live.fromObservation(input); withSimulatorCardEvidence(data, F);
   const page = await loadStackPage({ data }), view = page.context().recommendation.payPeriodViews.find(period => period.role === 'active');
-  const credit = view.stackSummary.credit, line = page.blockHtml('waterfall').split('data-row="credit"')[1];
-  return { stack: figures(page.blockHtml('credit').match(/data-stack-credit-total[^>]*>([\s\S]*?)<\/span><\/span>/)?.[1]), list: figures(line.match(/<span class="wf-of">([\s\S]*?)<\/button>/)?.[1]),
+  const credit = view.stackSummary.credit;
+  return { stack: figures(page.blockHtml('credit').match(/data-stack-credit-total[^>]*>([\s\S]*?)<\/span><\/span>/)?.[1]), line: figures(lineText(page.blockHtml('waterfall')))[0], off: taken(view), own: view.stackSummary.surplus.terms.credit,
     rows: Array.from(credit.lines).reduce((sum, row) => sum + Math.round((row.creditRow?.paid || 0) * 100), 0) / 100, taken: view.stackSummary.surplus.unassignedPayments ?? 0 };
 }
 (async () => {
@@ -44,7 +45,8 @@ async function read(rows) {
     const got = await read(rows), paid = Math.round((onRows + unnamed) * 100) / 100;
     same(got.rows, onRows, label + ', on the rows');
     same(got.stack, [whole(paid), 85], label + ', Credit card heading');
-    same(got.list, [whole(paid), 85], label + ', Credit line of the income list');
+    same(got.line, whole(got.off), label + ', the Credit line, in whole dollars');
+    same(Math.round((got.off - got.own) * 100) / 100, unnamed, label + ', in the Credit line beside the cards\' own deduction');
     same(got.taken, unnamed, label + ', taken off Surplus once, the same figure');
   }
   console.log(`\nAll Credit heading checks passed (${checks}).`);

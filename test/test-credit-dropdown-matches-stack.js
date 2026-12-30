@@ -52,7 +52,7 @@ const readStack = html => [...html.matchAll(/<button[^>]*data-stack-sheet="card:
 const readWaterfallDropdown = html => [...html.matchAll(/<li class="wf-card" data-row="card" data-debt-id="([^"]+)">([\s\S]*?)<\/li>/g)]
   .map(m => [m[1], pairAt(m[2], 'dropdown ' + m[1])]);
 const readCreditHead = html => pairAt((/data-stack-credit-total[^>]*>([\s\S]*?)<\/span><\/span><span class="stack-credit-go"/.exec(html) || [])[1] || '', 'the head');
-const readDropdownHead = html => pairAt((/data-row="credit"[^>]*>([\s\S]*?)<\/button>/.exec(html) || [])[1] || '', 'the Credit line');
+const { assertCreditLine } = require('./lib/credit-line');
 
 const CARDS = ['travelvisa', 'cashback', 'tdcc', 'triangle', 'mbna', 'heloc'];
 // `rows` is every card named by hand; a card not named must read $0 / $0 in both places.
@@ -61,7 +61,8 @@ function assertPrinted(page, rows, head, wf = page.sandbox.StackWaterfall.html(p
   assert.deepEqual(readStack(page.blockHtml('credit')), byHand, 'the Credit stack');
   assert.deepEqual(readWaterfallDropdown(wf), byHand, 'the Credit dropdown');
   assert.equal(readCreditHead(page.blockHtml('credit')), head, 'the head of the stack');
-  assert.equal(readDropdownHead(wf), head, 'the Credit line of the dropdown');
+  const ctx = page.context(), views = ctx.recommendation.payPeriodViews;
+  assertCreditLine(wf, views.find(v => v.start === ctx.selectedPeriodKey) || views.find(v => v.role === 'active'));
   assertNoOtherWords(wf);
 }
 function assertNoOtherWords(wf) {

@@ -1,7 +1,7 @@
 'use strict';
-/* A finished pay period shows its Credit line as the pair, paid / total, exactly as the current period does, and its Credit card,
- * rows and sheet say the same. Invented card with a 25 minimum due in the pay period starting on day 0; 20 is paid on day 4.
- * Read on day 14 that period is finished; read on day 5 it is the current one. Both read "$20 / $25".
+/* A finished pay period shows its Credit card, rows and sheet as the pair, paid / total, exactly as the current period does, and its
+ * Credit line as the one amount taken off, where Forecast publishes it, as the current period does. Invented card with a 25 minimum due in the pay period starting on day 0; 20 is paid on day 4.
+ * Read on day 14 that period is finished; read on day 5 it is the current one. Both read "$20 / $25", and $25 on the line.
  * `node test/test-finished-period-credit-pair.js` */
 const assert = require('node:assert/strict');
 const { read, render } = require('./ledger-simulator/credit-dropdown-payment-details');
@@ -19,9 +19,9 @@ const after = text => text.replace(/^[^>]*>\s*/, '');
   const published = JSON.stringify(view);
 
   const past = await render(data, date(0));
-  assert.match(past.head, /Credit \$20 \/ \$25$/, 'the Credit line is the pair');
+  assert.match(past.head, /Credit \$25$/, 'the Credit line is what is taken off');
   assert.match(after(past.row), / \$20 \/ \$25$/);
-  assert.match(after(past.card), / \$20 \/ \$25$/, 'the Credit card says the same');
+  assert.match(after(past.card), / \$20 \/ \$25$/, 'the Credit card says the same as its row');
   assert.match(past.sheet, /Paid back \$20 /, 'and so does the sheet');
 
   const now = await render(await read(5, 20), date(0));

@@ -167,8 +167,7 @@ function check({ html, publication }, paid = 0) {
   assert.ok(deductions.every(row => row.op === '−'), 'every deduction prints the subtraction operator');
 
   const creditRow = deductions.find(row => row.key === 'credit');
-  const pair = amounts(creditRow.body, 2, 'Credit line');
-  assert.deepEqual(pair, [paid, 7500], 'Credit line prints capped paid over planned minimum');
+  amounts(creditRow.body, 1, 'Credit line');
   const cardRows = [...html.matchAll(/<li class="wf-card"[^>]*>([\s\S]*?)<\/li>/g)].map(match => match[1]);
   // R29 (C8, clarification 3): the dropdown lists every published Credit line once, as its paid / total pair.
   assert.deepEqual(cardRows.map(row => /<b>([^<]+)<\/b>/.exec(row)?.[1]),
@@ -177,20 +176,16 @@ function check({ html, publication }, paid = 0) {
   const cardPairs = cardRows.map(row => amounts(row, 2, 'Credit dropdown row'));
   assert.deepEqual(cardPairs, [[paid, 4700], [0, 0], [0, 0], [0, 0], [0, 2800], [0, 0]],
     'Credit dropdown prints each expected paid / planned pair');
-  assert.deepEqual(pair, [sum(cardPairs.map(x => x[0])), sum(cardPairs.map(x => x[1]))],
-    'both visible Credit line sides equal the sums of their dropdown sides');
 
   const printedDeductions = deductions.map((row, i) => {
     const [, term, hand] = expected[i];
-    // R29 ruling 3: the printed Credit pair is paid / planned and need not equal the deduction. The deduction
-    // is read from the printed dropdown pairs: each card deducts its planned minimum less the card purchases
-    // the Budget pot already counts and that are not yet repaid (3.8 / R36 count once; invented purchases:
-    // card A 47.00, card B 19.00). Default run: (4700 - 4700) + (2800 - 1900) = 900.
+    const actual = amounts(row.body, 1, term)[0];
+    // The Credit line, from the printed pairs of its rows: each card deducts its planned minimum less the card purchases the Budget
+    // pot already counts and that are not yet repaid (3.8 / R36 count once; invented purchases: card A 47.00, card B 19.00).
+    // Default run: (4700 - 4700) + (2800 - 1900) = 900.
     const counted = [4700, 0, 0, 0, 1900, 0];
-    const actual = row === creditRow
-      ? sum(cardPairs.map(([cardPaid, planned], c) => planned - Math.max(0, counted[c] - cardPaid)))
-      : amounts(row.body, 1, term)[0];
-    assert.equal(actual, row === creditRow ? hand : wholeCents(hand), term + ': visible deduction equals the hand calculation');
+    if (row === creditRow) assert.equal(sum(cardPairs.map(([cardPaid, planned], c) => planned - Math.max(0, counted[c] - cardPaid))), hand, 'the rows lead to the same Credit amount');
+    assert.equal(actual, wholeCents(hand), term + ': visible deduction equals the hand calculation');
     assert.equal(hand, publishedCents(publication.terms[term], term), term + ': the hand calculation equals the published term');
     return hand;
   });
@@ -208,9 +203,9 @@ const mutants = [
   { name: 'one dollar added to the printed Budget row', old: 'const value = readPath(view, source);',
     replacement: "const value = readPath(view, source) + (key === 'budget' ? 1 : 0);",
     message: /household: visible deduction equals the hand calculation/ },
-  { name: 'a different denominator printed on the Credit line', old: 'ROW_SIDE(rowTotals.total)',
-    replacement: 'ROW_SIDE(rowTotals.total + 1)',
-    message: /Credit line prints capped paid over planned minimum/ },
+  { name: 'one dollar added to the printed Credit line', old: 'const value = readPath(view, source);',
+    replacement: "const value = readPath(view, source) + (key === 'credit' ? 1 : 0);",
+    message: /credit: visible deduction equals the hand calculation/ },
   { name: 'the second due Credit dropdown row disappears', old: 'return lines.map((line, index) => {',
     replacement: 'return lines.slice(0, 1).map((line, index) => {',
     message: /Credit dropdown shows each due card exactly once/ },

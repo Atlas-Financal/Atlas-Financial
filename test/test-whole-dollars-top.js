@@ -39,19 +39,22 @@ const ok = (label, fn) => { fn(); checks++; console.log('  PASS  ' + label); };
   if (income.other.items?.length) income.other.items[0].counted = 1450.5;
   view.stackSummary.bills.other = 204.5; view.stackSummary.surplus.terms.household = 730.31;
   credit.totals.rowTotals = { paid: 41.7, total: 60.5 };
+  // The Credit line prints the one amount taken off, the head the pair.
+  const { surplus, surplusCredit } = view.stackSummary;
+  for (const [held, key] of [[surplusCredit, 'amount'], [surplus.terms, 'credit'], [surplus.deductions, 'credit']]) if (held) held[key] = 60.5;
   view.stackSummary.billsAccount.now.amount = 0.31;
   redraw();
   const row = name => stripMarkup(page.blockHtml('waterfall').split('data-row="' + name + '"')[1].split('</li>')[0].replace(/^[^>]*>/, ''));
   ok('the lines', () => {
     for (const [name, text] of [['dale', '$2,600'], ['amanda', '$1'], ['total', '$4,051'], ['bills', '$205'], ['budget', '$730']]) assert.ok(row(name).endsWith(' ' + text), name + ': ' + row(name));
-    assert.match(row('credit'), /\$42 \/ \$61/);
+    assert.match(row('credit'), /^\u2212 Credit \$61 /);
   });
-  ok('the Credit head prints the same pair', () => assert.match(stripMarkup(/data-stack-credit-total>[\s\S]*?<\/i>/.exec(page.blockHtml('credit'))[0]), /\$42 \/ \$61/));
-  ok('a pair that only looks complete prints its cents, in the head and in the top card; a complete one does not', () => {
+  ok('the Credit head prints its pair', () => assert.match(stripMarkup(/data-stack-credit-total>[\s\S]*?<\/i>/.exec(page.blockHtml('credit'))[0]), /\$42 \/ \$61/));
+  ok('a pair that only looks complete prints its cents, in the head and in the row of the top card; a complete one does not', () => {
     const head = () => stripMarkup(/data-stack-credit-total>[\s\S]*?<\/i>/.exec(page.blockHtml('credit'))[0]);
     for (const [paid, total, text] of [[41.7, 42, '$41.70 / $42'], [41.7, 41.7, '$42 / $42'], [0, 0.31, '$0 / $0.31'], [41.7, 60.5, '$42 / $61']]) {
       credit.totals.rowTotals = { paid, total }; credit.lines.find(line => line.creditRow).creditRow = { paid, total }; redraw();
-      for (const shown of [head(), row('credit'), row('card')]) assert.ok(shown.replace(/\s+/g, ' ').includes(text), text + ': ' + shown);
+      for (const shown of [head(), row('card')]) assert.ok(shown.replace(/\s+/g, ' ').includes(text), text + ': ' + shown);
     }
   });
   ok('the same for the heads of Bills and Budget', () => {

@@ -106,7 +106,8 @@
   // CORE1-r4 R5 (REPRO3 RC1-RC5): the published field a card row prints as its paid side and its spent side is Forecast's one rule
   // (forecast-card-period.js creditDisplayKeys), stamped on the current period's lines as creditDisplay and read here, by the sheet,
   // the heading (Forecast's head totals read the same keys) and the waterfall. A line without the stamp keeps the incumbent order.
-  const paidKey = line => line.creditDisplay?.paid
+  // With payments from other own accounts, Forecast publishes the one figure of all of them (paidFromAnyAccount).
+  const paidKey = line => (line.paidFromAnyAccount ? 'paidFromAnyAccount' : line.creditDisplay?.paid)
     || (line.confirmedPaymentTotal ? 'confirmedPaymentTotal' : line.paymentAboveSpending ? 'paymentAboveSpending' : 'currentPurchaseRepayment');
   const paidShown = line => line[paidKey(line)];
   const spentShown = line => (line.creditDisplay?.spent === 'displaySpent' ? line.displaySpent : line.spent);
@@ -381,12 +382,12 @@
   function paymentExceptions(payments, unassigned) {
     // CR1 (PW3): silent unassigned rows stay visible even when postedSent is suppressed;
     // visibility never depends on the postedSent gate.
-    const issues = (Array.isArray(payments) ? payments : []).filter(p => p && num(p.amount));
+    const issues = (Array.isArray(payments) ? payments : []).filter(p => p && num(p.amount) && p.ownMove !== true);
     if (!issues.length) return '';
     const when = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
     return '<details class="stack-credit-issues" data-stack-unconfirmed-payments><summary>Unassigned payments</summary>'
       + issues.map(p => {
-        const label = p.amount < 0 ? 'Reversal' : 'Card payment'; // named plainly, with no explanation on the page; the reason stays in the data
+        const label = p.amount < 0 ? 'Reversal' : esc(p.name || 'Card payment'); // named plainly, with no explanation on the page; the reason stays in the data
         const time = Date.parse(p.date + 'T12:00:00Z');
         return '<p>' + (Number.isFinite(time) ? esc(when.format(time)) + ' · ' : '') + label + ' ' + esc(progressMoney(p.amount, true)) + '</p>';
       }).join('') + '</details>';
@@ -441,6 +442,7 @@
     add(activity.cardSide?.filter(row => row.kind === 'payment-return-conflict')
       .map(row => ({ ...row, name: 'Payment return' })), false, 1);
     add(activity.payments, true, 1);
+    add(activity.otherAccounts, true, 1);
     add(pending, true, 2);
     const day = entry => String(entry.row && entry.row.date || '');
     // CORE1-r4 R10b (L3, owner decision): newest day first; within a day the order is unchanged (posted before pending, then group).
@@ -486,7 +488,7 @@
     const positive = amount => (num(amount) && amount > 0 ? { amount, trust: trustOf(line.target) } : null);
     const earlier = line.cardActivityHold === true ? null : positive(line.target?.priorPurchaseRemaining);
     const over = positive(line.target?.overLimitBy);
-    const whole = num(line.stillToPayBack?.owing) ? { ...line.stillToPayBack, amount: line.stillToPayBack.owing } : line.stillToPayBack;
+    const still = line.stillOwingShown || line.stillToPayBack, whole = num(still?.owing) ? { ...still, amount: still.owing } : still;
     const wholeTotal = amountOf(whole);
     // Earlier purchases Forecast counts or still has to confirm, with no amount left published: a $0 would be a guess.
     const unsettled = wholeTotal == null && (line.target?.priorPurchaseRepayment > 0
@@ -507,7 +509,7 @@
     const loan = line.id === 'heloc';
     const onlyMinimum = loan || (minimumOnlyRow(line) && amountOf(line.minimum) > 0);
     // A payment that names this card and is still pending counts here as on the row: paid back, and off what is still owing.
-    const waiting = !loan && line.creditDisplay?.paid === 'paidBack' && line.paidBack?.reasons?.includes('includes-pending') ? line.paidBack : null;
+    const waiting = loan ? null : line.paidFromAnyAccount ? line.paidFromAnyAccount : line.creditDisplay?.paid === 'paidBack' && line.paidBack?.reasons?.includes('includes-pending') ? line.paidBack : null;
     const due = amountOf(line.minimum), rest = amountOf(line.minimumRemainder), sent = waiting && amountOf(repaidFigure(waiting));
     const minimumLeft = [due, rest, sent].every(num) ? { ...line.minimumRemainder, amount: Math.min(rest, Math.max(0, Math.round((due - sent) * 100) / 100)) } : line.minimumRemainder;
     const paidPrinted = !onlyMinimum ? payment : repaidFigure(loan && amountOf(line.minimumPaid) == null ? line.paidBack : (!loan && (waiting || line.confirmedPaymentTotal || (line.noFeed && ['postedPaymentSent', 'paidBack'].includes(line.creditDisplay?.paid) && line[line.creditDisplay.paid]))) || line.minimumPaid);
