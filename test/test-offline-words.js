@@ -3,7 +3,7 @@
  * `node test/test-offline-words.js`
  * Before, a lost connection read "Provider refresh failed." and a refresh that was still running at the end of the wait read
  * "Refresh status could not be confirmed." Each case below is one way a refresh ends without new figures; the figures on the
- * page, and the button to try again, stay in every one. Invented data; the real page scripts; the wait runs on a test clock.
+ * page stay in every one, under their own time, and the top line says "Not updated" beside it; the arrow there tries again. Invented data; the real page scripts; the wait runs on a test clock.
  */
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
@@ -43,7 +43,11 @@ async function press({ force, polls = [], navigator }) {
   const first = polls.length ? 'Refresh running in the background. ' : 'Refreshing… ';
   for (let i = 0; i < 400 && (noticeOf(page).textContent === first || i < 5); i++) await wait(5);
   const words = noticeOf(page).textContent, ended = reads;
-  assert.equal(noticeOf(page).className, 'note-box', 'a notice beside the figures, not the full page');
+  assert.equal(noticeOf(page).className, 'note-box', 'a sentence beside the figures, not the full page');
+  assert.equal(page.document.__root.querySelector('[data-stack-said]').textContent, 'Not updated \u00b7', 'the top line says it to everyone');
+  assert.match(page.document.__root.querySelector('[data-stack-updated]').textContent, /^Aug 20, /, 'beside the time of the figures shown');
+  assert.equal(page.document.created.find(el => 'data-manual-refresh' in el.attributes).disabled, false, 'and the arrow can try again');
+  assert.equal(buttons(page, 'Retry').length + buttons(page, 'Check for updated data').length, 0, 'nothing to tap lies over the page');
   assert.equal(drawn(page), before, 'every figure as it was');
   assert.equal(app.data, shown, 'the same reading stays');
   await wait(60);
@@ -58,10 +62,8 @@ let passed = 0;
 async function check(label, fn) { await fn(); passed++; console.log(`  PASS  ${label}`); }
 
 (async () => {
-  await check('refresh pressed while offline, or with the server out of reach: Connection lost, and Retry', async () => {
-    const { words, page } = await press({ force: dropped });
-    assert.match(words, LOST);
-    assert.equal(buttons(page, 'Retry').length, 1);
+  await check('refresh pressed while offline, or with the server out of reach: Connection lost', async () => {
+    assert.match((await press({ force: dropped })).words, LOST);
   });
   await check('the answer breaks off in the middle: Connection lost', async () => {
     assert.match((await press({ force: answer(200, {}, cutOff) })).words, LOST);
@@ -85,10 +87,9 @@ async function check(label, fn) { await fn(); passed++; console.log(`  PASS  ${l
     assert.equal((await press({ force: running(202), polls: [dropped, answer(500)] })).words, UNCONFIRMED);
   });
   await check('still running when the wait ends: it says so, in the words the page already used', async () => {
-    const { words, reads, page } = await press({ force: running(202), polls: [running()] });
+    const { words, reads } = await press({ force: running(202), polls: [running()] });
     assert.equal(words, 'Refresh running in the background. This page has not been updated. ');
     assert.ok(reads > 50, 'the whole wait was played: ' + reads);
-    assert.ok(buttons(page, 'Check for updated data').length >= 1);
   });
   await check('running, then the connection goes and stays away: Connection lost; back again before the end: running', async () => {
     assert.equal((await press({ force: running(202), polls: [running(), dropped] })).words, 'Connection lost. This page has not been updated. ');

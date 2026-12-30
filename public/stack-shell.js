@@ -469,8 +469,10 @@ try {
       + '<button type="button" class="stack-refresh" data-stack-refresh aria-label="Refresh">'
       + '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M19 9a7 7 0 1 0 0 6M19 4v5h-5"'
       + ' fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>'
-      + '<span class="stack-updated" data-stack-updated></span>'
+      + '<span class="stack-when"><span class="stack-said" data-stack-said></span><span class="stack-updated" data-stack-updated></span></span>'
       + '<button class="stack-now" type="button" data-stack-now hidden>Now</button></header>'
+      // What the top line says of a refresh, for whoever has scrolled past it: a thin line at the edge of the screen (drawTime).
+      + '<i class="stack-edge" data-stack-edge aria-hidden="true"></i>'
       + '<p class="stack-refresh-status" data-stack-refresh-status role="status"></p>'
       + '<p class="stack-payday-marker" data-stack-payday-marker role="status"></p>'
       + '<div class="stack-pile" data-stack-pile><section class="stack-block stack-tl" data-stack-block="timeline"'
@@ -487,7 +489,9 @@ try {
     el.addEventListener('click', event => {
       // Refresh: the page's one refresh control (app.js, single-flight, the same load as before), pressed on the
       // household's behalf; the Stack page adds no refresh of its own.
+      // While a newer Atlas waits, the same tap loads that instead (app.js).
       if (event.target.closest('[data-stack-refresh]')) {
+        if (typeof loadNewerAtlas === 'function' && loadNewerAtlas()) return;
         const manual = document.querySelector('[data-manual-refresh]');
         if (manual && !manual.disabled) manual.click();
         return;
@@ -515,6 +519,8 @@ try {
     const readTime = () => { if (state.ready && !document.hidden) drawTime(el); };
     document.addEventListener?.('visibilitychange', readTime);
     if (typeof setInterval === 'function') setInterval(readTime, 60000);
+    if (typeof refreshTold === 'function') refreshTold = () => { if (state.ready && !failed) drawTime(el); };
+    window.addEventListener?.('scroll', () => drawEdge(el), { passive: true });
     el.addEventListener('click', slideCard, true); // before the Credit card's own listener changes it
     return el;
   }
@@ -523,6 +529,28 @@ try {
   function drawTime(el) {
     const line = el.querySelector('[data-stack-updated]'), text = savedShown() ? '' : lastUpdated(state.data);
     if (line && line.textContent !== text) line.textContent = text;
+    // The same line says that a refresh is under way, or that it brought nothing: then the time is that of older figures.
+    const says = typeof refreshSays === 'undefined' ? null : refreshSays, said = el.querySelector('[data-stack-said]');
+    const newer = typeof newerWaits !== 'undefined' && newerWaits, word = says === 'failed' ? 'Not updated' : says ? 'Updating' : newer ? 'New version' : '', words = word && text ? word + ' \u00b7' : word;
+    if (said && said.textContent !== words) said.textContent = words;
+    if (said) said.className = says === 'updating' && text ? 'stack-said is-turning' : 'stack-said'; // the turning arrow says it too
+    const arrow = el.querySelector('[data-stack-refresh]');
+    if (arrow) {
+      arrow.className = newer ? 'stack-refresh has-newer' : 'stack-refresh';
+      arrow.setAttribute('aria-label', newer ? 'Load the new version of Atlas' : 'Refresh');
+    }
+    if (says !== edgeFor) { edgeFor = says; edgeSeen = false; }
+    drawEdge(el);
+  }
+  // The line at the edge is there only while the top line cannot be seen. That a refresh failed it says until the top line was seen.
+  let edgeFor = null, edgeSeen = false;
+  function drawEdge(el) {
+    const edge = el.querySelector('[data-stack-edge]');
+    if (!edge) return;
+    const inView = !!edgeFor && el.querySelector('.stack-top').getBoundingClientRect().bottom > edge.getBoundingClientRect().top + 30;
+    if (inView) edgeSeen = true;
+    const shows = edgeFor && !inView && !(edgeFor === 'failed' && edgeSeen);
+    edge.className = shows ? 'stack-edge is-' + edgeFor : 'stack-edge';
   }
   // "Now" is there only while it has something to do: another period is shown, or the current one is scrolled out of its row.
   function showNow(el) {

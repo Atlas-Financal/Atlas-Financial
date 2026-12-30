@@ -41,7 +41,26 @@ html.stack-view .stack-root .stack-sheet-close:focus-visible { outline-color: va
  * reader only. */
 html.stack-view .stack-top { margin: 0 0 -8px -8px; position: relative; display: flex; align-items: center; min-height: 44px; }
 html.stack-view .stack-top h1 { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-html.stack-view .stack-updated { flex: 1; min-width: 0; margin-left: -4px; font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+html.stack-view .stack-when { flex: 1; min-width: 0; margin-left: -4px; display: flex; flex-wrap: wrap; column-gap: .25em; font-size: 14px; font-weight: 600; line-height: 1.3; }
+html.stack-view .stack-updated { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* A refresh says itself here and covers nothing (owner, Dale, 2026-12-29): the arrow turns; "Not updated" stands before the time of
+ * the older figures when it brought nothing. The word "Updating" is for a screen reader, for a line without a time and for less motion. */
+html.stack-view .stack-said { white-space: nowrap; }
+html.stack-view[data-refresh-says="failed"] .stack-when { color: var(--stack-t-neg); }
+@media (prefers-reduced-motion: no-preference) {
+  html.stack-view .stack-said.is-turning { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  html.stack-view[data-refresh-says="updating"] .stack-root .stack-refresh svg { animation: stack-turn 1.1s linear infinite; }
+}
+@keyframes stack-turn { to { transform: rotate(360deg); } }
+/* For whoever has scrolled past the top line: 3px at the edge of the screen, below the notch, over nothing that takes a tap. */
+html.stack-view .stack-edge { position: fixed; z-index: 40; top: env(safe-area-inset-top, 0px); left: 0; right: 0; height: 3px; overflow: hidden; pointer-events: none; visibility: hidden; }
+html.stack-view .stack-edge.is-updating { visibility: visible; background: var(--stack-on); }
+html.stack-view .stack-edge.is-updating::before { content: ""; position: absolute; inset: 0; background: var(--stack-t-sel); }
+html.stack-view .stack-edge.is-failed { visibility: visible; background: var(--stack-t-neg); }
+@media (prefers-reduced-motion: no-preference) {
+  html.stack-view .stack-edge.is-updating::before { right: 65%; animation: stack-edge 1.4s ease-in-out infinite; }
+}
+@keyframes stack-edge { from { transform: translateX(-100%); } to { transform: translateX(290%); } }
 /* Large text in Safari makes the page narrower than any phone: the dates of the period stay in one piece. */
 @media (max-width: 339px) {
   html.stack-view .stack-period-head { flex-wrap: wrap; }
@@ -52,10 +71,14 @@ html.stack-view [data-boot-notice][data-force-refresh].is-loading {
 }
 html.stack-view .stack-refresh-status { margin: -10px 0 0; font-size: 12.5px; color: var(--stack-muted); }
 html.stack-view .stack-refresh-status:empty { display: none; }
-/* The first-load and error screens own the viewport. A background
-   check leaves the usable Budget and its period buttons in reach: its notice lies over the foot of the screen, so nothing
-   on the page moves when it comes or goes (#2578), and an open sheet (z-index 30) covers it. */
-html.stack-view [data-boot-notice].note-box:not(.is-loading):not(.crit) {
+/* The first-load and error screens own the viewport. Beside figures a refresh's sentence is for a screen reader only: the top line
+   says it. */
+html.stack-view [data-boot-notice][data-said-above].note-box:not(.is-loading):not(.crit) {
+  position: absolute; inset: auto; width: 1px; height: 1px; min-height: 0; margin: -1px; padding: 0; border: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+}
+/* On a page without figures it lies over the foot of the screen, so nothing on the page moves when it comes or goes (#2578), and
+   an open sheet (z-index 30) covers it. */
+html.stack-view [data-boot-notice]:not([data-said-above]).note-box:not(.is-loading):not(.crit) {
   position: fixed; inset: auto 0 calc(12px + env(safe-area-inset-bottom, 0px)); z-index: 20; margin: 0 auto; width: min(440px, calc(100% - 24px));
   padding: 6px 10px; flex-direction: row; flex-wrap: wrap; gap: 4px 12px;
   border-radius: 12px; background: var(--stack-panel); color: var(--stack-ink); font-size: 14px;
@@ -63,18 +86,14 @@ html.stack-view [data-boot-notice].note-box:not(.is-loading):not(.crit) {
 html.stack-view [data-boot-notice].note-box:not(.is-loading):not(.crit) > button {
   min-height: 44px; padding: 6px 12px;
 }
-/* The "Atlas update is available" notice stands at the same place (running-build.css): the refresh notice moves above it. */
-html.stack-view body:has(> .app-release-notice) [data-boot-notice].note-box:not(.is-loading):not(.crit) {
-  bottom: calc(170px + env(safe-area-inset-bottom, 0px));
-}
-/* While both can stand there, the end of the page has room to scroll its last card clear of them. */
-html.stack-view body:has(> .app-release-notice) .stack-root { padding-bottom: calc(148px + env(safe-area-inset-bottom, 0px)); }
 html.stack-view .stack-payday-marker { margin: -10px 0 0; font-size: 12.5px; color: var(--stack-muted); }
 html.stack-view .stack-payday-marker:empty { display: none; }
 html.stack-view .stack-root .stack-refresh {
   display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; border-radius: 22px;
-  flex: none; color: var(--stack-muted);
+  flex: none; color: var(--stack-muted); position: relative;
 }
+/* A newer Atlas waits; the arrow loads it. */
+html.stack-view .stack-refresh.has-newer::after { content: ""; position: absolute; top: 9px; right: 9px; width: 9px; height: 9px; border-radius: 50%; background: #22d45c; }
 html.stack-view .stack-root .stack-refresh:disabled { opacity: .45; cursor: default; }
 /* A small icon (owner: "a small refresh icon"): 16px, not stretched by the page's global svg rule. */
 html.stack-view .stack-root .stack-refresh svg { width: 16px; height: 16px; flex: none; }

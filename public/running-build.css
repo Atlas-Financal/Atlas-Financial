@@ -7,19 +7,5 @@
   overflow-wrap: anywhere;
 }
 
-.app-release-notice {
-  position: fixed;
-  z-index: 60;
-  right: max(12px, env(safe-area-inset-right));
-  bottom: max(12px, env(safe-area-inset-bottom));
-  width: min(340px, calc(100vw - 24px));
-  box-sizing: border-box;
-  padding: 14px;
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  background: var(--surface-1);
-  color: var(--text-primary);
-  box-shadow: 0 4px 20px #0003;
-}
-.app-release-notice p { margin: 0 0 10px; font-size: .875rem; line-height: 1.5; }
-.app-release-notice button { min-height: 44px; padding: 8px 14px; }
+/* For a screen reader: the page shows a dot at the refresh arrow (stack.css). */
+.app-release-said { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

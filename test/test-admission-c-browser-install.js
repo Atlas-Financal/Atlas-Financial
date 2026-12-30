@@ -30,7 +30,7 @@ const picture = (coverage, amount, extra = {}, day = '2026-10-14') => ({
 });
 
 // One status poll. `status` = {qualified, admission, session, data}.
-async function poll(previous, status) {
+async function poll(previous, status, publishBackground = async f => f()) {
   const headers = {
     'X-Atlas-Observation-Qualified': String(status.qualified),
     'X-Atlas-Refresh-Admission': status.admission,
@@ -39,11 +39,11 @@ async function poll(previous, status) {
   const api = async () => ({ status: 200, ok: true, headers: { get: n => headers[n] }, json: async () => JSON.parse(JSON.stringify(status.data)) });
   let fn, renders = 0, noticeText = null;
   const setTimer = f => { if (f.name === 'check') fn = f; return 1; };
-  const build = new Function('DATA', 'fetch', 'setTimeout', 'clearTimeout', 'console', 'rerender', 'notice', '$', 'SettlementSave', 'showRefreshNotice',
+  const build = new Function('DATA', 'fetch', 'setTimeout', 'clearTimeout', 'console', 'rerender', 'notice', '$', 'SettlementSave', 'showRefreshNotice', 'sayRefresh',
     'formatSiteAsOfChip', 'PERIODS', 'isolateShell', 'location',
     source + '\nfollowRefresh(DATA);return ()=>DATA;');
   const read = build(previous, api, setTimer, () => {}, { debug() {} }, () => renders++, { remove() {} }, () => null,
-    { publishBackground: async f => f() }, m => { noticeText = m; }, () => '', null, () => {}, {});
+    { publishBackground }, m => { noticeText = m; }, () => {}, () => '', null, () => {}, {});
   assert(fn, 'status follower scheduled no check');
   await fn();
   return { installed: read() !== previous, renders, data: read(), notice: noticeText };
@@ -131,6 +131,12 @@ const qualifiedComplete = amount => ({ qualified: true, admission: 'eligible-for
   await check('control: qualified incomplete reply is still refused (existing rule)', async () => {
     const r = await poll(picture('complete', 930), { qualified: true, admission: 'eligible-for-display', session: false, data: picture('incomplete', null) });
     assert.equal(r.installed, false);
+  });
+
+  await check('a follow that ends without installing says so: the arrow does not go on turning', async () => {
+    const r = await poll(picture('complete', 930), qualifiedComplete(940), async () => {});
+    assert.equal(r.installed, false);
+    assert.equal(r.notice, 'Refresh status could not be confirmed. This page has not been updated.');
   });
 
   console.log(results.length + ' passed, ' + failures.length + ' failed');
