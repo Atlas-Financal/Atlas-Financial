@@ -1684,7 +1684,8 @@
       if (role === 'next') return [{ key: row.key, members: memberKeys, itemFunding: { funded: displayFunded }, ...goalOnly,
         ...(fundingBasis ? { fundingBasis } : {}),
         commitmentCost: { taggedSpend: { status: displaySpend.status, amount: displaySpend.amount,
-          ...(displaySpend.retainedAsOf ? { retainedAsOf: displaySpend.retainedAsOf } : {}) } } }];
+          ...(displaySpend.retainedAsOf ? { retainedAsOf: displaySpend.retainedAsOf } : {}),
+          ...(displaySpend.fromPay ? { fromPay: displaySpend.fromPay } : {}) } } }];
       // Remaining needs a published Goal and matching Funded and Spent figures.
       const remaining = fundingBasis && !groupDisplay?.none
         ? groupDisplay?.remaining ?? (retainedMember ? unknownFunded : itemFunding.remaining) : unknownFunded;
@@ -3138,6 +3139,7 @@
         spentTrust: row.spentTrust ?? row.trust,
         transactions: spent == null ? [] : included.map(tx => ({
           date: tx.date, payee: tx.displayedPayee || tx.originalMerchant || '', amount: tx.amount,
+          ...(tx.amount > 0 && tx.displayedNote ? { displayedNote: tx.displayedNote } : {}),
         })),
       });
     }

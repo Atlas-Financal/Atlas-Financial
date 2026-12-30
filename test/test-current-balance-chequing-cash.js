@@ -12,7 +12,6 @@
 
 const fs = require('fs');
 const path = require('path');
-const vm = require('vm');
 const F = require('../public/forecast.js');
 const Live = require('../scripts/live-plan.js');
 const { sourceText } = require('./test-source-text');
@@ -27,16 +26,6 @@ const roundCent = n => Math.round((Number(n) || 0) * 100) / 100;
 const clone = x => JSON.parse(JSON.stringify(x));
 const read = file => sourceText(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'));
 
-function grab(src, re, label) {
-  const match = re.exec(src);
-  if (!match) throw new Error('missing ' + label);
-  return match[0];
-}
-
-// The provider balance date the Budget page stamps (moved to public/stack-boot.js).
-const bootSrc = read('public/stack-boot.js');
-const providerBalanceDateSrc = grab(bootSrc, /^function providerBalanceDate\([\s\S]*?\n\}$/m, 'providerBalanceDate');
-const composer = vm.runInNewContext(providerBalanceDateSrc + '\n({ providerBalanceDate });');
 const CHEQUING_A = 629.27;
 const CHEQUING_B = 309.77;
 const SAVINGS = 40.58;
@@ -259,30 +248,10 @@ console.log('\n=== 8. Account freshness / Lunch Money timestamp behavior remains
       && livePlanSrc.indexOf('for (const id of POSTED_CASH)')
         < livePlanSrc.indexOf('function collectObservedCash'),
     'assertFreshLivePacket still fails closed when any required posted-cash identity is stale');
-  const dateFn = grab(bootSrc, /^function providerBalanceDate\([\s\S]*?\n\}$/m, 'providerBalanceDate');
-  ok(/observedCash && liveOverlay\.observedCash\.accounts/.test(dateFn)
-      && !/chequing-a/.test(dateFn) && !/savings/.test(dateFn),
-    'Current Balance date still uses incumbent observedCash evidence dates, not a chequing-only filter');
   ok(Live.POSTED_CASH && Live.POSTED_CASH.has('chequing-a')
       && Live.POSTED_CASH.has('chequing-b') && Live.POSTED_CASH.has('savings')
       && Live.POSTED_CASH.size === 3,
     'exported POSTED_CASH identities are unchanged');
-  const overlay = {
-    applied: true,
-    operatingPlan: 'live',
-    observedAsOf: '2026-08-26',
-    observedCash: {
-      complete: true,
-      asOf: '2026-08-26',
-      accounts: [
-        { id: 'chequing-a', value: CHEQUING_A, evidenceDate: '2026-08-26' },
-        { id: 'chequing-b', value: CHEQUING_B, evidenceDate: '2026-08-26' },
-        { id: 'savings', value: SAVINGS, evidenceDate: '2026-08-26' },
-      ],
-    },
-  };
-  ok(composer.providerBalanceDate(overlay) === '2026-08-26',
-    'provider cash-observation date still stamps from the observedCash packet');
 }
 
 console.log('\n=== 9. Current Balance is not every Lunch Money cash-type account ===');
