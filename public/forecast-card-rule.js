@@ -126,7 +126,7 @@
     const cents = [...byCard.values()].reduce((sum, value) => sum + value, 0);
     // `beyond`: what went past everything the card asked for, its own line in the Balance After Deductions.
     const beyond = Math.max(0, Math.min(cents, [...period.cards.values()].reduce((sum, line) => sum + line.beyond, 0)));
-    return { cents, adjustment: cents - minimumCents, beyond, byCard, beyondByCard: new Map([...period.cards].map(([id, line]) => [id, line.beyond])) };
+    return { cents, adjustment: cents - minimumCents, beyond, unnamed: period.unnamed, byCard, beyondByCard: new Map([...period.cards].map(([id, line]) => [id, line.beyond])) };
   }
   function readBooks(plan, asOf, debts, opts, packet) {
     const txs = packet.transactions;

@@ -2383,7 +2383,7 @@
         if (lookback) cardAdjustmentCents = overlap ? -overlap : 0;
         else {
           cardAdjustmentCents = beside;
-          cardCredit = { ...cardCredit, adjustmentCents: beside, creditCents: rule.cents, ruled: true };
+          cardCredit = { ...cardCredit, adjustmentCents: beside, creditCents: rule.cents, unnamedCents: rule.unnamed, ruled: true };
         }
       }
       const remainderWith = adjustment => afterBills != null && itemSpend != null && heldSpend != null && beyondMinimum != null

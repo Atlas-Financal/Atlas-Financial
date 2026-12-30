@@ -1210,7 +1210,7 @@
         && !['revolving-credit', 'heloc', 'household-reserve'].includes(t.accountRole) && (t.atlasAccountId || t.account || t.accountId) !== DESIGNATED_RESERVE_ID
         && !(typeof t.cardPaymentNoteDestination === 'string' && t.cardPaymentNoteDestination && t.cardPaymentNoteByAmount === false))
         .reduce((sum, t) => sum + cents(t.amount), 0)
-      : unidentifiedPaymentCents(credit);
+      : ruled !== null ? periodCardCreditByPeriod.get(view).unnamedCents : unidentifiedPaymentCents(credit);
 
     // Surplus terms: the engine's own published (or kept) terms; Budget and Credit replaced by the core figures.
     const base = surplus.terms || keptTerms || null;
