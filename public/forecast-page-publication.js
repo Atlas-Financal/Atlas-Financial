@@ -2540,11 +2540,12 @@
     // `early`: what an earlier period had already paid of the minimum. A read from before that was kept has the minimum in its total.
     const asked = ([id, , bought, early]) => Math.max(stackCents(bought), early === undefined ? 0 : (own.get(id) || 0) - stackCents(early));
     const paid = (was, is) => (then ? was ?? null : is === 0 ? 0 : null), total = known ? now.rows.reduce((sum, row) => sum + asked(row), 0) / 100 : null;
-    return { ...credit, totals: { ...credit.totals, rowTotals: { paid: paid(then?.paid, now.paid), total } },
-      lines: credit.lines.map(line => {
-        const row = today.get(line?.id), back = paid(saved.get(line?.id), row?.[1]), spent = row && known ? asked(row) / 100 : null;
-        return line ? { ...line, creditRow: { paid: back, total: spent, held: back === null || spent === null, exact: false } } : line;
-      }) };
+    const lines = credit.lines.map(line => {
+      const row = today.get(line?.id), back = paid(saved.get(line?.id), row?.[1]), spent = row && known ? asked(row) / 100 : null;
+      return line ? { ...line, creditRow: { paid: back, total: spent, held: back === null || spent === null, exact: false } } : line;
+    });
+    return { ...credit, lines, totals: { ...credit.totals, rowTotals: { paid: paid(then?.paid, now.paid), total },
+      rowsLeft: CardPeriodMovement.creditRowsLeft(lines) } };
   }
   // A card's line with its close's own minimum, in cents: 0 when none was due, null when not known. Paid back counts up to it.
   function closedMinimum(line, cents, trust) {
@@ -2594,6 +2595,8 @@
       .reduce((sum, tx) => sum + stackCents(tx.amount), 0) - (reads.at(-1)?.beyond || 0));
     // All of a category the record has no row for is late: too much at most, where the record's Budget held some of it without a row.
     const labels = new Map(reads.flatMap(read => read.rows.map(([id, , label]) => [id, label || id])));
+    // #2787: the first read after a timer's save may be the only reading of an intermediate category.
+    for (const read of reads) for (const [id] of read.then || []) if (!labels.has(id)) labels.set(id, id === 'other-spending' ? 'Other spending' : id);
     if (rest && !labels.has('other-spending')) labels.set('other-spending', 'Other spending');
     for (const id of labels.keys()) if (!counted.some(row => row.id === id)) { before.set(id, 0); record.set(id, 0); }
     const whole = reads.filter(read => read.asOf <= asOf);
@@ -3301,9 +3304,34 @@
       ? { start: window.start, end: window.end, receipts, categories } : null;
   }
 
+  function indexSavedPeriods(records) {
+    // Index once, retaining input order (including equal capture dates) and both exact period boundaries.
+    const byPeriod = new Map();
+    for (const record of records) {
+      const { start, end } = record.content.period;
+      if (!byPeriod.has(start)) byPeriod.set(start, new Map());
+      const ends = byPeriod.get(start);
+      if (!ends.has(end)) ends.set(end, []);
+      ends.get(end).push(record);
+    }
+    return byPeriod;
+  }
+
+  function nonOverlappingSavedPeriods(ordered) {
+    // In start order, an overlap with any earlier period is determined by the largest earlier end;
+    // an overlap with any later period is determined by the very next start. Reject both sides, including nesting.
+    let maxEarlierEnd = '';
+    const kept = ordered.filter((period, i) => {
+      const overlaps = maxEarlierEnd >= period.start || (i + 1 < ordered.length && ordered[i + 1].start <= period.end);
+      if (period.end > maxEarlierEnd) maxEarlierEnd = period.end;
+      return !overlaps;
+    });
+    return kept;
+  }
+
   return {
-    paydayPairs, billPaidState, paydayTransferSurplus, budgetSettlementIndependentFacts, cardDisplaySnapshot, heldCardLineCoversPayerGap, otherIncomeReceiptScope, publishBillHistory, publishBillPaidStates, publishUnconfirmedBillPayments,
+    paydayPairs, billPaidState, paydayTransferSurplus, unidentifiedPaymentCents, payDownUnidentifiedCents, budgetSettlementIndependentFacts, cardDisplaySnapshot, heldCardLineCoversPayerGap, otherIncomeReceiptScope, publishBillHistory, publishBillPaidStates, publishUnconfirmedBillPayments,
     publishReconMatchesSpent, publishStackSummary, recordPeriodSnapshot, stackCreditBreakdown, cashAssessmentByPeriod, laggedPeriodTerms,
-    planTermsUnderHold,
+    planTermsUnderHold, indexSavedPeriods, nonOverlappingSavedPeriods,
   };
 });

@@ -12,7 +12,7 @@
  *                   seconds while one is awaited, rarely otherwise, and never while hidden.
  *
  * Every text is set as text (textContent): no markup, no links. This device keeps a name, a corner, two switches and the
- * number of the last answer seen; never a message or a figure. */
+ * number of the last answer seen and IDs whose refresh finished; never a message or a figure. */
 (function () {
 'use strict';
 
@@ -179,18 +179,23 @@ const PEOPLE = { dale: 'Dale', amanda: 'Amanda' };
 
 /* what this device remembers: settings only, one key */
 const KEY = 'atlas.money.v1';
-const mine = { name: 'Money', side: 'right', anim: null, who: 'dale', seen: '' };
+const mine = { name: 'Money', side: 'right', anim: null, who: 'dale', seen: '', refreshedYes: [] };
+let savedSettings = false;
+const messageId = id => typeof id === 'string' && /^msg-[0-9a-f]{32}$/.test(id);
 try {
-  const kept = JSON.parse(localStorage.getItem(KEY)) || {};
+  const stored = localStorage.getItem(KEY), kept = JSON.parse(stored) || {};
+  savedSettings = !!stored;
   if (typeof kept.name === 'string' && kept.name.trim()) mine.name = kept.name.trim().slice(0, 12);
   if (kept.side === 'left') mine.side = 'left';
   if (typeof kept.anim === 'boolean') mine.anim = kept.anim;
   if (Object.hasOwn(PEOPLE, kept.who)) mine.who = kept.who;
-  if (/^msg-[0-9a-f]{32}$/.test(kept.seen)) mine.seen = kept.seen;
+  if (messageId(kept.seen)) mine.seen = kept.seen;
+  if (Array.isArray(kept.refreshedYes)) mine.refreshedYes = kept.refreshedYes.filter(messageId).slice(-120);
 } catch { /* blocked or unreadable: the defaults */ }
 const keep = () => {
-  const { name, side, anim, who, seen } = mine;
-  try { localStorage.setItem(KEY, JSON.stringify({ name, side, anim, who, seen })); } catch { /* this visit only */ }
+  const { name, side, anim, who, seen, refreshedYes } = mine;
+  try { localStorage.setItem(KEY, JSON.stringify({ name, side, anim, who, seen, ...(refreshedYes.length ? { refreshedYes } : {}) })); return true; }
+  catch { return false; /* this visit only */ }
 };
 const moving = () => mine.anim ?? !calm.matches;
 
@@ -241,7 +246,7 @@ const busy = () => ui.answering > 0 || waiting();
 
 /* ---------------------------------------------------------------- what can be pointed at: what the page shows, read from the page */
 const TAPS = '.stack-sheet-tx > li, .sc-acct, #stack-root [data-stack-sheet], #stack-root .wf-card, #stack-root .wf-line:not(:has(> .wf-toggle)), #stack-root .wf-line > .wf-toggle, #stack-root .wf-slab, '
-  + '#stack-root [data-stack-card] > summary, #stack-root [data-stack-credit-toggle]';
+  + '#stack-root [data-stack-card] > summary, #stack-root .stack-credit-head';
 const KIND = { budget: 'budget row', bill: 'bill', mortgage: 'mortgage', savings: 'savings goal', card: 'credit card' };
 // The printed text of an element, without its decoration (aria-hidden marks and drawings).
 function printed(node) {
@@ -267,7 +272,7 @@ function thing(node) {
     put(kind, { name: at('.sc-n') || at('.stack-credit-top') || at('.lab') || at('.wf-name b'),
       date: kind === 'bill' ? at('.sc-when') : '', amount: kind === 'bill' || kind === 'budget row' ? at('.sc-a') : '' });
     if (/^[a-z]+:[\w@:.-]{1,100}$/.test(ref)) out.ref = ref;
-  } else if (node.matches('summary, [data-stack-credit-toggle]')) put('card', { name: at('.sc-t') || at('.stack-credit-title') });
+  } else if (node.matches('summary, .stack-credit-head')) put('card', { name: at('.sc-t') || at('.stack-credit-title') });
   // A line that opens into its cards is its own head: never the name of one of them.
   else put('line', { name: node.matches('.wf-card') ? at('.wf-name b') || at('.wf-name') : at('.lab') || at('.sl') });
   if (!out.name) return null;
@@ -395,7 +400,17 @@ function questions(upTo = chat, without = null) {
 // May this undelivered message still be sent? An answer only while it is the last word on a question that is as it was: nothing
 // from Money about it since, and no other answer to it, whatever became of that one. A typed yes or no names no question, so
 // it goes stale with anything new from Money as well.
+function sameWindow(before, after) {
+  const a = (before || '').split('.'), b = (after || '').split('.');
+  return a.length === 3 && b.length === 3 && a[0] === b[0] && a[2] === b[2];
+}
+function hasRetryProof(m) {
+  if (m.firstRefused) return true; // the first 429 was before admission
+  const proof = m.retryMark || m.attemptMark;
+  return !!proof && (m.id ? !!m.retryMark && (!seenMark || proof.split('.')[0] === seenMark.split('.')[0]) : sameWindow(proof, seenMark));
+}
 function canAgain(m) {
+  if (!hasRetryProof(m)) return false;
   if (m.state !== 'failed' && m.state !== 'busy' && m.state !== 'maybe') return false;
   const typed = !m.line && SAYS.test(m.text);
   if (!m.line && !typed) return true;
@@ -469,7 +484,7 @@ function drawComp(jump) {
   // At the bottom, where it is seen, and not at the old message. The same yes goes out again, under the same number.
   const slow = late(); lateShown = slow || null;
   if (slow) log.append(h('li', { class: 'money-line money-it money-late' }, h('span', {}, 'No answer to your ' + (/^n/i.test(slow.text) ? 'No' : 'Yes') + ' yet. Money may be waiting for an OK in Grok Bot.'),
-    carefully(h('button', { type: 'button' }, 'Ask again'), () => { if (late() !== slow) return; slow.going = true; slow.since = Date.now(); deliver(slow); drawComp(); })));
+    hasRetryProof(slow) && carefully(h('button', { type: 'button' }, 'Ask again'), () => { if (late() !== slow || !hasRetryProof(slow)) return; slow.going = true; slow.since = Date.now(); deliver(slow); drawComp(); })));
   const quick = suggestions().map(t => h('button', { type: 'button', on: () => say(t) }, t));
   if (box && quick.length) log.append(h('li', { class: 'money-quick', role: 'group', 'aria-label': 'Suggestions' }, quick));
   el.hints.hidden = box || !quick.length; el.hints.replaceChildren(...(box ? [] : quick));
@@ -582,16 +597,31 @@ function say(text, question = null) {
 // button. Never twice within two minutes: a change in between is shown by the refresh after them.
 const AGAIN_MS = 2 * 60 * 1000;
 let refreshed = -Infinity, refreshing = 0;
+const awaitingRefresh = new Set();
 function pressRefresh() {
   clearTimeout(refreshing);
+  for (const id of awaitingRefresh) if (mine.refreshedYes.includes(id)) awaitingRefresh.delete(id);
+  if (!awaitingRefresh.size) return;
+  // A quiet status follower is still following an earlier refresh. A manual
+  // click would merely wake it and lose this decision's own completion.
   const left = refreshed + AGAIN_MS - Date.now(), button = document.querySelector('[data-manual-refresh]');
   if (!button) return;
-  if (left > 0 || button.disabled || document.hidden) { refreshing = setTimeout(pressRefresh, Math.max(left, 5000)); return; }
-  refreshed = Date.now(); button.click();
+  if (left > 0 || button.disabled || document.hidden || button.moneyRefreshBusy?.() || root.getAttribute('data-refresh-says') === 'updating') { refreshing = setTimeout(pressRefresh, Math.max(left, 5000)); return; }
+  refreshed = Date.now();
+  const included = [...awaitingRefresh]; awaitingRefresh.clear();
+  // The ordinary button captures this callback for this particular attempt.
+  // A failed or interrupted refresh leaves the IDs unrecorded.
+  button.moneyRefreshFinished = () => {
+    mine.refreshedYes = [...new Set([...mine.refreshedYes, ...included])].slice(-120);
+    keep();
+  };
+  try { button.click(); } finally { delete button.moneyRefreshFinished; }
 }
 function afterYes(m) {
   const yes = m.to && chat.find(x => x.id === m.to);
   if (!yes || !yes.decides || /^n/i.test(yes.text)) return;
+  if (mine.refreshedYes.includes(yes.id)) return;
+  awaitingRefresh.add(yes.id);
   if (chat.findLast(x => x.who !== 'money') === yes) { picks = []; mark(); } // not what is picked for a newer message meanwhile
   clearTimeout(refreshing); refreshing = setTimeout(pressRefresh, 1500); // the answer can be read first
 }
@@ -620,21 +650,30 @@ function deliver(m) {
   line = line.then(async () => {
     // A typed yes that names no question here: one that came in unseen, in the last seconds, must not be the one it confirms.
     if (m.saw) {
-      const saw = m.saw; m.saw = null;
+      const saw = m.saw; // recheck the same original question set on every attempt
       await Promise.race([refresh(), new Promise(done => setTimeout(done, 4000))]);
       if (questions(chat, m).some(q => !saw.includes(q.id))) { m.state = 'changed'; m.going = false; drawComp(); return plan(); }
     }
+    const repeating = m.attempted === true && !m.firstRefused;
+    if (repeating && !hasRetryProof(m)) { m.state = 'maybe'; m.going = false; drawComp(); return plan(); }
+    const retry = repeating ? { retryMark: m.retryMark || m.attemptMark, retryId: m.id || null } : {};
+    m.attempted = true; m.firstRefused = false;
+    if (!repeating) m.attemptMark = seenMark; // keep the original window across repeats
     let state = null; // this page does not know: the message or only its reply was lost on the way
     try {
-      const r = await talk({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ who: m.who, text: m.text, picks: m.about || [], nonce: m.nonce, line: m.line || null }) });
+      const r = await talk({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ who: m.who, text: m.text, picks: m.about || [], nonce: m.nonce, line: m.line || null, ...retry }) });
       if (r.type === 'opaqueredirect' || r.status === 401) state = 'out';
-      else if (r.status === 429) state = 'busy';
-      else if (r.status === 409) state = 'changed';
-      else if (r.status === 400 || r.status === 403 || r.status === 404) state = 'refused';
-      else if (r.ok) { const { message } = await r.json(); m.id = message.id; m.decides = message.decides; m.line = message.line || null; m.known = state = message.state; }
+      else if (r.status === 429) { const body = await r.json(); m.firstRefused = !repeating && body.status === 'refused'; state = m.firstRefused ? 'busy' : 'maybe'; }
+      else if (r.status === 409) {
+        const body = await r.json();
+        if (body.status === 'unknown') { state = 'maybe'; m.retryMark = m.attemptMark = null; }
+        else state = 'changed';
+      }
+      else if (r.status === 400 || r.status === 403 || r.status === 404) state = repeating ? 'maybe' : 'refused';
+      else if (r.ok) { const { message, mark } = await r.json(); posts++; m.retryMark = mark || null; m.id = message.id; m.decides = message.decides; m.line = message.line || null; m.known = state = message.state; }
     } catch { /* no connection, or it broke */ }
     // An answer that came while this was on its way has already closed it.
-    if (m.state !== 'answered' && (state || m.state !== 'sent')) m.state = state || 'maybe';
+    if (m.state !== 'answered') m.state = m.known === 'sent' && (!state || state === 'maybe' || state === 'out') ? 'sent' : state || (m.state === 'sent' ? 'sent' : 'maybe');
     m.going = false; m.unsure = state ? 0 : asks + 1;
     // The server knows better: this page's question is over. What it has, the newer question or the other answer, comes at once.
     if (m.state === 'changed') { const q = chat.find(x => x.id === m.line); if (q) q.past = true; await refresh(); }
@@ -642,7 +681,7 @@ function deliver(m) {
     drawComp(); plan();
   });
 }
-let clock = 0, seenMark = '', lastAsk = 0, asking = false, asks = 0;
+let clock = 0, seenMark = '', lastAsk = 0, asking = false, asks = 0, posts = 0;
 const pause = () => (waiting() ? 3000 : ui.comp ? 20000 : 120000);
 function plan() { clearTimeout(clock); if (!document.hidden && !ui.signedOut) clock = setTimeout(ask, pause()); }
 async function refresh() { while (asking) await new Promise(done => setTimeout(done, 50)); lastAsk = 0; await ask(true); }
@@ -650,39 +689,51 @@ async function ask(soon) {
   clearTimeout(clock);
   if (document.hidden || ui.signedOut || asking || (soon && Date.now() - lastAsk < 2000)) return plan();
   asking = true; lastAsk = Date.now();
-  const n = ++asks, run = seenMark.split('.')[0];
+  const n = ++asks, priorPosts = posts;
   try {
     const r = await talk({ seen: seenMark });
     if (r.type === 'opaqueredirect' || r.status === 401) ui.signedOut = true;
-    else if (r.status === 200) { take(await r.json()); decide(n, run); }
-    else if (r.status === 204) decide(n, run);
+    else if (r.status === 200) { const page = await r.json(); if (posts === priorPosts) { take(page); decide(n); } }
+    else if (r.status === 204 && posts === priorPosts) decide(n);
   } catch { /* the next time */ }
   asking = false; plan(); Bot.mood();
   if (el.comp.querySelector('.money-wait') && !busy() || chat.some(m => m.node && signOf(m) !== m.note) || (late() || null) !== lateShown) drawComp();
 }
-// A message whose reply was lost, once the list was read after it: the server's own word where it has one, and "not delivered" where
-// the server has never heard of it. A server that began anew cannot tell: it stays "maybe".
-function decide(n, run) {
+// A read can prove that a nonce was admitted, but its absence cannot prove
+// non-delivery: the POST may still arrive after the read. Keep uncertainty.
+function decide(n) {
   for (const m of chat) {
     if (!m.unsure || m.unsure > n || m.going) continue;
     m.unsure = 0;
-    if (m.state === 'maybe' && (!run || run === seenMark.split('.')[0])) m.state = m.known || 'failed';
   }
 }
 function take({ mark: now, messages }) {
   const first = !seenMark, another = !first && now.split('.')[0] !== seenMark.split('.')[0];
   seenMark = now;
+  // Unrelated list changes don't retire proof. A prune or another process
+  // can have lost the nonce and therefore cannot admit a blind repeat.
+  for (const m of chat) if (m.remote && !messages.some(x => x.id === m.id || (x.nonce && x.nonce === m.nonce))) {
+    if (m.id || !sameWindow(m.retryMark || m.attemptMark, now)) m.retryMark = m.attemptMark = null;
+  }
   const fresh = [];
   for (const m of messages) {
     const have = chat.find(x => x.id === m.id || (m.nonce && x.nonce === m.nonce));
-    if (have) { have.id = m.id; if (m.who !== 'money') { have.decides = m.decides; have.line = m.line || null; have.known = m.state; } if (m.state && (!have.going && have.state !== 'changed' || m.state === 'answered')) have.state = m.state; continue; }
-    fresh.push({ id: m.id, who: m.who, text: m.text, picks: m.picks, ...(m.who === 'money' ? { to: m.to } : { line: m.line, decides: m.decides, remote: true, state: m.state, known: m.state, nonce: m.nonce, about: null, since: Date.now() - m.ago }) });
+    if (have) { const priorFailure = m.state === 'failed' && have.state === 'maybe' && have.known === 'failed'; have.id = m.id; if (m.who !== 'money') { have.firstRefused = false; have.decides = m.decides; have.line = m.line || null; have.known = m.state; have.retryMark = now; } if (m.state && !priorFailure && (!have.going && have.state !== 'changed' || m.state === 'answered')) have.state = m.state; continue; }
+    fresh.push({ id: m.id, who: m.who, text: m.text, picks: m.picks, ...(m.who === 'money' ? { to: m.to } : { line: m.line, decides: m.decides, remote: true, attempted: true, retryMark: now, state: m.state, known: m.state, nonce: m.nonce, about: null, since: Date.now() - m.ago }) });
   }
   // The server began anew and no longer knows what was asked: no answer to it can come.
   if (another) for (const m of chat) if (open(m) && !m.going && !messages.some(x => x.id === m.id)) m.state = 'gone';
   for (const m of chat) if (m.who === 'money' && m.id) m.past = !messages.some(x => x.id === m.id);
   if (first && fresh.length) {
-    chat = [...fresh, ...chat]; ui.unseen = !ui.comp && !!fresh.findLast(m => m.who === 'money') && fresh.findLast(m => m.who === 'money').id !== mine.seen;
+    chat = [...fresh, ...chat];
+    // A recent answer may have arrived just before a reload. Only recover
+    // one such decision, and only on a device that can preserve the receipt.
+    const answered = messages.findLast(m => m.who === 'money' && messageId(m.to)
+      && messages.some(yes => yes.id === m.to && yes.state === 'answered' && yes.decides
+        && !/^n/i.test(yes.text)));
+    if (savedSettings && answered && Number.isFinite(answered.ago) && answered.ago >= 0
+      && answered.ago < 10 * 60 * 1000 && !mine.refreshedYes.includes(answered.to) && keep()) afterYes(answered);
+    ui.unseen = !ui.comp && !!fresh.findLast(m => m.who === 'money') && fresh.findLast(m => m.who === 'money').id !== mine.seen;
     if (ui.comp) { ui.box = true; seen(); }
     el.log.replaceChildren(); drawComp(true);
   } else {

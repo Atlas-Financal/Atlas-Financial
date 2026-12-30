@@ -25,7 +25,7 @@ const assert = require('node:assert/strict');
 async function readStackPool(p) {
   const card = p.page.locator('#stack-root [data-stack-card="savings"]');
   assert.equal(await card.count(), 1, 'one Savings card');
-  if (!await card.evaluate(node => node.open)) await card.locator('summary').click();
+  if (!await card.evaluate(node => node.open)) await card.locator('summary .sc-go').click();
   assert.ok(await card.locator('.sc-list').isVisible(), 'the Savings roster is open');
   return card.evaluate(node => {
     const ctx = window.StackBlocks.context();

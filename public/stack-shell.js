@@ -14,8 +14,9 @@
  *     ctx = { data, plan, recommendation, selectedPeriodKey, Forecast };
  *   - the title, the quiet "Last updated" line, and the timeline chips.
  *
- * L-001: this file prints what Forecast publishes and does no arithmetic on money. A chip prints its period's
- * published stackSummary.surplus amount, or nothing when Forecast has not published one (F8: never $0).
+ * L-001: this file prints what Forecast publishes and does no arithmetic on money, with one exception: what is left of a
+ * card's two amounts (StackBlocks.leftOf). A chip prints its period's published stackSummary.surplus amount, or nothing
+ * when Forecast has not published one (F8: never $0).
  */
 // Fail-safe, start-up: a throw anywhere in the shell's set-up is caught here, so the page shows its retry state (never
 // blank) and no uncaught error escapes.
@@ -69,6 +70,8 @@ try {
   const CENTS = new Intl.NumberFormat('en-CA', { style: 'currency', currency: 'CAD', currencyDisplay: 'narrowSymbol',
     minimumFractionDigits: 2, maximumFractionDigits: 2, roundingMode: 'halfExpand', signDisplay: 'never' });
   const ZERO = WHOLE.format(0), ZERO_CENTS = CENTS.format(0);
+  const esc = value => String(value == null ? '' : value).replace(/[&<>"']/g,
+    c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const StackBlocks = {
     register(name, renderFn) {
       if (typeof name !== 'string' || typeof renderFn !== 'function') return;
@@ -138,6 +141,34 @@ try {
       const alike = typeof beside === 'number' && this.money(value) === this.money(beside);
       return this.money(value, { cents: alike && this.money(value, { cents: true }) !== this.money(beside, { cents: true }) });
     },
+    // What is left of a card head's two amounts (owner, Dale, 2026-12-30), the ONE difference of money the page takes: from the
+    // unrounded amounts, in cents, null where either is not published; with `over`, more than the whole is the amount above it.
+    // `still`, where a card passes it, is Forecast's own figure for what is left: it alone is printed, and null is no figure.
+    leftOf({ part, whole, still, word = 'left', over = false }) {
+      const known = value => typeof value === 'number' && Number.isFinite(value);
+      if (!known(part) || !known(whole) || (still !== undefined && !known(still))) return null;
+      const cents = still !== undefined ? Math.round(still * 100) : Math.round(whole * 100) - Math.round(part * 100);
+      return over && cents < 0 ? { amount: -cents / 100, word: 'over' } : { amount: Math.max(0, cents) / 100, word };
+    },
+    // A card head's amounts with the button that lies over them: a tap switches them to what is left and back (turnAmounts).
+    // `html` is the figure's own element, unchanged until the first tap. While what is left shows, the two amounts keep their
+    // place unseen, so nothing in the head moves. `did` is the first amount's word for a screen reader; a `partial` first
+    // amount leaves what is left unknown: a dash.
+    headAmounts(card, html, tap) {
+      const said = (value, beside) => StackBlocks.pairMoney(value, beside) || 'not available';
+      const open = html.indexOf('>'), pair = html.slice(open + 1, html.lastIndexOf('</'));
+      const left = tap.partial ? null : StackBlocks.leftOf(tap);
+      const printed = left ? StackBlocks.pairMoney(left.amount, 0) : '\u2014';
+      const face = {
+        pair, left: `<span>${printed}${left ? `<i> ${esc(left.word)}</i>` : ''}</span><span class="stack-unseen" aria-hidden="true">${pair}</span>`,
+        pairName: `${tap.name}: ${said(tap.part, tap.whole)} of ${said(tap.whole, tap.part)} ${tap.did}. Show what is left`,
+        leftName: `${tap.name}: ${left ? printed + ' ' + left.word : 'not available'}. Show ${tap.did} and total`,
+      };
+      faces.set(card, face);
+      const on = turned.has(card);
+      return '<span class="stack-amounts">' + (on ? html.slice(0, open) + ' data-stack-turned>' + face.left + '</span>' : html)
+        + `<button type="button" class="stack-turn" data-stack-turn="${esc(card)}" aria-label="${esc(on ? face.leftName : face.pairName)}"></button></span>`;
+    },
     // A credit line's name (owner decision, Dale, 2026-11-20; Grok Bot, rule 17: the ledger is the one home for
     // names): the name its Lunch Money account shows (debt.ledgerName, which the live overlay attaches by provider
     // account id, never by name), else the block's own label. A label only: nothing is matched or derived from it.
@@ -167,6 +198,18 @@ try {
       };
     },
   };
+  // The cards that show what is left, and both faces of each as last drawn. In this page's memory only: a refresh and another
+  // pay period keep the choice, a reload forgets it, and it is neither stored nor sent.
+  const turned = new Set(), faces = new Map();
+  function turnAmounts(button) {
+    const card = button.getAttribute('data-stack-turn'), face = faces.get(card), figure = button.previousElementSibling;
+    if (!face || !figure) return;
+    const on = !turned.has(card);
+    if (on) turned.add(card); else turned.delete(card);
+    figure.toggleAttribute('data-stack-turned', on);
+    figure.innerHTML = on ? face.left : face.pair;
+    button.setAttribute('aria-label', on ? face.leftName : face.pairName);
+  }
   // The selected period's range (the header and the sheets' kicker read the same label).
   const rangeDate = new Intl.DateTimeFormat('en-CA', { month: 'short', day: 'numeric', timeZone: 'UTC' });
   function rangeLabel(view) {
@@ -247,8 +290,6 @@ try {
   // Start-up fail-safe: the class and the stylesheets are applied only after every formatter and helper below is
   // set up (applyChrome, just before the App hook), so a throw during set-up shows the retry state.
 
-  const esc = value => String(value == null ? '' : value).replace(/[&<>"']/g,
-    c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const shortDate = new Intl.DateTimeFormat('en-CA', { month: 'short', day: 'numeric', timeZone: 'UTC' });
   const dayLabel = iso => (typeof iso === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(iso)
     ? shortDate.format(new Date(iso + 'T12:00:00Z')) : '');
@@ -312,10 +353,48 @@ try {
   function withholdPlanOnly(data, recommendation, periods) {
     const live = data?.liveOverlay;
     if (live?.applied !== false || live.operatingPlan !== 'unavailable' || !Array.isArray(recommendation?.payPeriodViews)) return recommendation;
-    const day = dayOf(new Date().toISOString()), bare = { ...data, meta: { ...data.meta, asOf: day } };
+    // Only the server's explicit cold-shell calendar is a new timeline
+    // identity, not bank evidence. Dated refusals and direct plan-only reads
+    // keep their existing period identities.
+    const calendarDay = typeof live.calendarAsOf === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(live.calendarAsOf) ? live.calendarAsOf : null;
+    let calendar = null;
+    try { if (calendarDay) calendar = Forecast.spendingCycle(data.plan, calendarDay); } catch (_) { /* no current calendar proof */ }
+    const day = calendarDay || dayOf(new Date().toISOString()), bare = { ...data, meta: { ...data.meta, asOf: day } };
     delete bare.liveOverlay;
     const saved = Array.isArray(data.periodHistory) && data.periodHistory.length && day >= data.meta?.asOf ? withholdUnavailableHistory(Forecast.recommend(data.plan, day,
       Forecast.budgetRecommendInputs(bare, { periods, settlementEvidence: null })))?.payPeriodViews || [] : [];
+    const active = recommendation.payPeriodViews.find(v => v.role === 'active');
+    if (calendarDay && !calendar || calendar && (active?.start !== calendar.start || active.end !== calendar.end)) {
+      // Include the old buttons AND today's real calendar windows. A prior
+      // saved close keeps its own evidence; every other button is identity
+      // only. No old active/future role survives under a new calendar day.
+      const original = recommendation.payPeriodViews;
+      const windows = calendar ? [calendar] : [];
+      if (calendar) {
+        const next = calendar.nextPayday && Forecast.spendingCycle(data.plan, calendar.nextPayday);
+        if (next && next.start > calendar.start) windows.push(next);
+        let cursor = calendar.start;
+        for (let i = 0; i < 6; i++) {
+          const prior = Forecast.spendingCycle(data.plan, Forecast.addDays(cursor, -1));
+          if (!prior || !prior.start || prior.start >= cursor) break;
+          windows.push(prior); cursor = prior.start;
+        }
+      }
+      const rows = new Map();
+      const empty = (row, kept = []) => Object.fromEntries(Object.keys(row || {}).map(key => [key, kept.includes(key) ? row[key] : null]));
+      const roleOf = v => calendar && v.start === calendar.start ? 'active' : v.end < (calendar?.start || calendarDay) ? 'past' : 'future';
+      for (const view of [...original, ...windows, ...saved.filter(v => v?.capturedClose || provedSurplus(v))]) {
+        if (!view || typeof view.start !== 'string' || typeof view.end !== 'string') continue;
+        const role = roleOf(view), timelineRole = role === 'active' ? 'current' : role;
+        const proved = [view, ...saved, ...original].find(v => v?.start === view.start && v.end === view.end
+          && role === 'past' && (v.capturedClose || provedSurplus(v)));
+        if (proved) rows.set(view.start, { ...proved, role, timelineRole, lookback: true });
+        else rows.set(view.start, { ...empty(view, HISTORY_IDENTITY_KEYS), id: view.id || [role, view.start].join(':'),
+          start: view.start, end: view.end, role, timelineRole, lookback: role === 'past', operatingPlanUnavailable: true,
+          stackSummary: { ...empty(view.stackSummary), surplus: { amount: null, terms: null, trust: 'unavailable', projected: false } } });
+      }
+      return { ...recommendation, payPeriodViews: [...rows.values()].sort((a,b) => a.start.localeCompare(b.start)) };
+    }
     return { ...recommendation, payPeriodViews: recommendation.payPeriodViews.map(view => {
       if (view.capturedClose || provedSurplus(view)) return view;
       const row = saved.find(other => other?.start === view.start && other.end === view.end);
@@ -559,6 +638,9 @@ try {
         if (manual && !manual.disabled) manual.click();
         return;
       }
+      // The amounts in a card's head. The head around them must not take the same tap as its own.
+      const turn = event.target.closest('[data-stack-turn]');
+      if (turn) { event.preventDefault(); turnAmounts(turn); return; }
       const chip = event.target.closest('[data-stack-period]');
       const now = event.target.closest('[data-stack-now]');
       const key = chip ? chip.getAttribute('data-stack-period') : now ? todayKey() : null;
@@ -691,6 +773,7 @@ try {
     return line && { x: line.left - own.left, y: line.top - own.top, size: line.height };
   }
   function slideCard(event) {
+    if (event.target.closest('[data-stack-turn]')) return;
     const card = event.target.closest('.sc-card > summary, .stack-credit-head')?.parentElement;
     if (!card || !mayMove(card)) return;
     const running = slides.get(card), rows = [...card.children].filter(node => node.matches('.stack-credit-exp, .sc-card > :not(summary)'));
@@ -798,6 +881,9 @@ try {
   function drawAll() {
     const el = mount();
     for (const card of el.querySelectorAll('.is-sliding')) slides.get(card)?.stop();
+    const pile = el.querySelector('[data-stack-pile]');
+    let keepPlace = () => {};
+    try { keepPlace = holdPlace(pile); } catch (error) { /* Only the place is lost: the page is drawn all the same. */ }
     const saved = savedShown();
     drawTime(el);
     const overlay = state.data?.liveOverlay;
@@ -845,7 +931,7 @@ try {
     markerEl.removeAttribute('data-shortfall-unavailable');
     if (fallback) markerEl.setAttribute(fallback.kind === 'reported' ? 'data-shortfall-reported' : 'data-shortfall-unavailable', '');
     // Display order only: a failure here leaves the blocks where they were drawn (the default order).
-    try { arrangePile(el); } catch (error) {
+    try { arrangePile(el); keepPlace(); } catch (error) {
       if (typeof console !== 'undefined') console.warn('stack order failed; default order kept', error);
     }
   }
@@ -892,16 +978,50 @@ try {
     const head = slot.querySelector('.sc-t, .stack-credit-title');
     return head ? head.textContent.trim() : slot.getAttribute('data-stack-slot');
   };
+  const samePeriod = pile => !!state.selectedPeriodKey && pile.__drawnPeriod === state.selectedPeriodKey;
+  const listName = list => list.getAttribute('data-stack-card') || list.className;
+  // The line under the finger stays under it when a refresh redraws the cards, also when a line above it comes or goes. Where no
+  // finger has been, it is the line at the top of the screen. If the line itself is gone, the next one that is left. Places
+  // on the screen, not figures.
+  const LINES = 'summary, .sc-list li, .stack-credit-head, .stack-credit-line';
+  let fingerAt = 0;
+  for (const type of ['touchstart', 'touchmove', 'pointerdown']) {
+    window.addEventListener?.(type, event => { fingerAt = (event.touches?.[0] || event).clientY; }, { passive: true, capture: true });
+  }
+  function linesOf(pile) {
+    const lines = new Map();
+    for (const line of pile.querySelectorAll(LINES)) {
+      const slot = line.closest('[data-stack-slot]')?.getAttribute('data-stack-slot');
+      const name = slot + ' ' + (line.matches('summary, .stack-credit-head') ? line.parentElement.className.split(' ')[0]
+        : line.getAttribute('data-stack-sheet') || line.textContent);
+      let key = name;
+      for (let again = 2; lines.has(key); again++) key = name + ' ' + again;
+      lines.set(key, line);
+    }
+    return lines;
+  }
+  function holdPlace(pile) {
+    // Behind an open sheet the page stands still, and the sheet itself puts it back (stack-sheet.js).
+    if (!pile || !samePeriod(pile) || root.classList.contains('stack-sheet-open')) return () => {};
+    const lines = [...linesOf(pile)].map(([key, line]) => ({ key, box: line.getBoundingClientRect() })).filter(line => line.box.height);
+    const under = y => lines.findLastIndex(line => line.box.top <= y && line.box.bottom > y);
+    const at = under(fingerAt) >= 0 ? under(fingerAt) : under(0);
+    return () => {
+      if (at < 0) return;
+      const now = linesOf(pile), kept = [...lines.slice(at), ...lines.slice(0, at).reverse()].find(line => now.has(line.key));
+      const moved = kept ? now.get(kept.key).getBoundingClientRect().top - kept.box.top : 0;
+      if (moved) window.scrollBy({ top: moved, left: 0, behavior: 'instant' });
+    };
+  }
   function arrangePile(el) {
     const pile = el.querySelector('[data-stack-pile]');
     const cards = el.querySelector('[data-stack-block="cards"]');
     const credit = el.querySelector('[data-stack-block="credit"]');
     if (!pile || !cards || !credit) return;
-    // Refresh redraws the Budget card. Preserve an open disclosure only
-    // for the same selected period, and never reuse its previous figures.
-    const keepBudgetOpen = state.selectedPeriodKey && pile.__budgetPeriod === state.selectedPeriodKey
-      && pile.querySelector('[data-stack-slot-card] details[data-stack-card="budget"][open]');
-    pile.__budgetPeriod = state.selectedPeriodKey;
+    // A refresh redraws the cards. A list that is open stays open, only for the same selected period and never with its
+    // previous figures.
+    const open = samePeriod(pile) ? new Set([...pile.querySelectorAll('[data-stack-slot-card] details[open]')].map(listName)) : new Set();
+    pile.__drawnPeriod = state.selectedPeriodKey;
     for (const old of pile.querySelectorAll('[data-stack-slot-card]')) old.remove();
     const slots = [];
     for (const card of [...cards.querySelectorAll('[data-stack-card]')]) {
@@ -909,9 +1029,10 @@ try {
       slot.className = 'stack-block stack-bare sc-cards stack-slot';
       slot.setAttribute('data-stack-slot', card.getAttribute('data-stack-card'));
       slot.setAttribute('data-stack-slot-card', '');
-      if (keepBudgetOpen && card.getAttribute('data-stack-card') === 'budget') {
-        card.open = true;
-        card.querySelector('summary')?.setAttribute('aria-expanded', 'true');
+      for (const list of [card, ...card.querySelectorAll('details')]) {
+        if (!open.has(listName(list))) continue;
+        list.open = true;
+        if (list === card) card.querySelector('summary')?.setAttribute('aria-expanded', 'true');
       }
       slot.appendChild(card);
       slots.push(slot);
@@ -1314,7 +1435,7 @@ try {
     for (const [i, finished] of periodViews.entries()) {
       if (!running || !(finished?.end < running)) continue;
       // Without the saved periods its figure while it ran is no better than the one today's plan gives: a dash (#2797, withholdUnavailableHistory).
-      if (StackBlocks.periodsMissing(d) && historyUnavailable(finished)) continue;
+      if (historyUnavailable(finished) && (StackBlocks.periodsMissing(d) || finished.savedHistoryUnavailable.reason === 'history-held')) continue;
       const late = StackBlocks.asItRan(Forecast, d, finished.start), last = Forecast.addDays(finished.end, 1) === running;
       const blank = last && (late || payday) && (surplusOf(finished) === null || finished.stackSummary.surplus.basis === 'last-recorded-snapshot');
       const open = late && !finished.capturedClose && !provedSurplus(finished);
@@ -1342,8 +1463,10 @@ try {
     if (recoveringNow && !state.savedBudgetClose && currentKey()) {
       state.selectedPeriodKey = currentKey();
       state.chose = false;
-    } else if ((held && wasFollowingNow) || !views().some(v => keyOf(v) === state.selectedPeriodKey)) {
-      state.selectedPeriodKey = state.heldPaydayKey || state.savedBudgetClose?.start || currentKey(list) || list[0]?.start || null;
+    } else if ((held && wasFollowingNow) || !views().some(v => keyOf(v) === state.selectedPeriodKey)
+      || (d.liveOverlay?.calendarAsOf && wasFollowingNow && !state.chose && state.selectedPeriodKey !== currentKey())) {
+      const coldCurrent = d.liveOverlay?.calendarAsOf && !state.chose && currentKey();
+      state.selectedPeriodKey = state.heldPaydayKey || coldCurrent || state.savedBudgetClose?.start || currentKey(list) || list[0]?.start || null;
     }
     // After a reload on the same day the page comes back to the period the household had chosen.
     if (returnTo && views().some(v => keyOf(v) === returnTo)) {

@@ -54,7 +54,9 @@ const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
  // The same normal admitted body must finish sending before the cache is offered.
  let sent=null, offers=[];const engine=P.create({build:'invented',views:()=>[d],periodsFile,gate:G.create(),offerDisplay:(b,v)=>offers.push([b,v])});
  engine.body(d,{displayBinding:binding,afterSend:f=>sent=f});
- engine.prepare();for(let i=0;i<100;i++){await wait(40);if(engine.body(d).includes('forecastAnswers'))break;}
+ engine.prepare();let prepared=false;
+ for(let i=0;i<1000;i++){await wait(40);if(engine.body(d).includes('forecastAnswers')){prepared=true;break;}}
+ assert.ok(prepared,'the real worker must finish and publish its answer before the send control');
  assert.equal(offers.length,0);assert.ok(sent);sent();assert.deepEqual(offers,[[binding,display]]);
  console.log('Last display: scalar projection, ordinary worker bytes, no write before served response, monotonic store, save exclusion, restart, refusal, disabled all passed.');
 })().catch(e=>{console.error(e);process.exitCode=1;}).finally(()=>fs.rmSync(folder,{recursive:true,force:true}));

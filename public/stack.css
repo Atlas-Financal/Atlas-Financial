@@ -19,7 +19,7 @@ html.stack-view {
 html.stack-view body { background: var(--stack-bg); color: var(--stack-ink); font-family: var(--stack-sans); }
 html.stack-view .wrap > :not(#stack-root):not([data-boot-notice]):not(.running-build) { display: none !important; }
 /* B7: the build label stays on the Stack page, small and centred below it, as it sits below the previous page. */
-html.stack-view .wrap > .running-build { display: block; order: 40; align-self: center; width: 100%; margin: 28px 0 12px;
+html.stack-view .wrap > .running-build { display: block; order: 40; align-self: center; width: 100%; margin: 10px 0 12px;
   text-align: center; font-size: 12px; color: var(--stack-muted); }
 /* The current page's background art lives outside .wrap; the design's background is plain. */
 html.stack-view .blend-ambient, html.stack-view .blend-aurora, html.stack-view .blend-sky { display: none !important; }
@@ -27,7 +27,7 @@ html.stack-view .blend-ambient, html.stack-view .blend-aurora, html.stack-view .
  * refresh control stays in the document, hidden, and the Stack page's own refresh icon presses it. */
 html.stack-view .site-head { display: none !important; }
 html.stack-view .stack-root {
-  box-sizing: border-box; max-width: 440px; margin: 0 auto; padding: calc(18px + env(safe-area-inset-top, 0px)) 0 48px;
+  box-sizing: border-box; max-width: 440px; margin: 0 auto; padding: calc(18px + env(safe-area-inset-top, 0px)) 0 8px;
   display: flex; flex-direction: column; gap: 14px; -webkit-font-smoothing: antialiased; width: 100%; min-width: 0;
 }
 html.stack-view .stack-root *, html.stack-view .stack-root *::before, html.stack-view .stack-root *::after { box-sizing: border-box; }
@@ -36,6 +36,20 @@ html.stack-view .stack-root button {
 }
 html.stack-view .stack-root button:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; border-radius: 12px; }
 html.stack-view .stack-root .stack-sheet-close:focus-visible { outline-color: var(--stack-on); border-radius: 50%; }
+
+/* The two amounts in a card's head, and the button over them that switches them to what is left (StackBlocks.headAmounts). It
+ * takes no room of its own and a finger has at least 44px. While what is left shows, the two amounts stay in the same place unseen. */
+html.stack-view .stack-amounts { grid-area: f; position: relative; display: flex; justify-self: end; min-width: 0; max-width: 100%; pointer-events: auto; }
+html.stack-view [open] > summary .stack-amounts, html.stack-view .is-open > .stack-credit-head .stack-amounts { justify-self: start; }
+html.stack-view .stack-turn {
+  position: absolute; top: 50%; left: 50%; width: 100%; height: 100%; min-width: 44px; min-height: 44px;
+  transform: translate(-50%, -50%); touch-action: manipulation;
+}
+html.stack-view .stack-amounts > [data-stack-turned] { display: grid; align-items: center; }
+html.stack-view .stack-amounts > [data-stack-turned] > * { grid-area: 1 / 1; min-width: 0; }
+html.stack-view .stack-amounts > [data-stack-turned] > :first-child { justify-self: end; white-space: nowrap; }
+html.stack-view [open] > summary [data-stack-turned] > :first-child, html.stack-view .is-open > .stack-credit-head [data-stack-turned] > :first-child { place-self: start; }
+html.stack-view .stack-unseen { visibility: hidden; }
 
 /* One line: the refresh icon (a 44px tap target) with its time, and at the right "Now". The page's title is for a screen
  * reader only. */
@@ -71,21 +85,7 @@ html.stack-view [data-boot-notice][data-force-refresh].is-loading {
 }
 html.stack-view .stack-refresh-status { margin: -10px 0 0; font-size: 12.5px; color: var(--stack-muted); }
 html.stack-view .stack-refresh-status:empty { display: none; }
-/* The first-load and error screens own the viewport. Beside figures a refresh's sentence is for a screen reader only: the top line
-   says it. */
-html.stack-view [data-boot-notice][data-said-above].note-box:not(.is-loading):not(.crit) {
-  position: absolute; inset: auto; width: 1px; height: 1px; min-height: 0; margin: -1px; padding: 0; border: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
-}
-/* On a page without figures it lies over the foot of the screen, so nothing on the page moves when it comes or goes (#2578), and
-   an open sheet (z-index 30) covers it. */
-html.stack-view [data-boot-notice]:not([data-said-above]).note-box:not(.is-loading):not(.crit) {
-  position: fixed; inset: auto 0 calc(12px + env(safe-area-inset-bottom, 0px)); z-index: 20; margin: 0 auto; width: min(440px, calc(100% - 24px));
-  padding: 6px 10px; flex-direction: row; flex-wrap: wrap; gap: 4px 12px;
-  border-radius: 12px; background: var(--stack-panel); color: var(--stack-ink); font-size: 14px;
-}
-html.stack-view [data-boot-notice].note-box:not(.is-loading):not(.crit) > button {
-  min-height: 44px; padding: 6px 12px;
-}
+/* Refresh status is screen-reader-only on every started page (styles.css); there is no foot banner. */
 html.stack-view .stack-payday-marker { margin: -10px 0 0; font-size: 12.5px; color: var(--stack-muted); }
 html.stack-view .stack-payday-marker:empty { display: none; }
 html.stack-view .stack-root .stack-refresh {
@@ -235,8 +235,8 @@ html.stack-view .stack-root .stack-waterfall .wf-slab.neg {
 @media (prefers-reduced-motion: no-preference) {
   html.stack-view .stack-root .sc-go,
   html.stack-view .stack-root .stack-credit-go { transition:scale .18s; }
-  html.stack-view .stack-root summary:active .sc-go,
-  html.stack-view .stack-root .stack-credit-head:active .stack-credit-go { scale:.89; }
+  html.stack-view .stack-root summary:active:not(:has(.stack-turn:active)) .sc-go,
+  html.stack-view .stack-root .stack-credit-toggle:active ~ .stack-credit-go { scale:.89; }
   html.stack-view .stack-root .sc-chev,
   html.stack-view .stack-root .stack-chev { transition-timing-function:cubic-bezier(.21,.82,.27,1.045); }
   /* stack-shell.js (slideCard) moves an opening or closing card; its rows stay drawn while it closes. */

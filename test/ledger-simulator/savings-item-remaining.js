@@ -314,7 +314,7 @@ async function proveSavingsItemRemaining({ served = false } = {}) {
     for (const data of [charged, moved]) {
       const browser = await H.openBudget(data, { view: 'stack' });
       try {
-        await browser.page.locator('[data-stack-card="savings"] > summary').click();
+        await browser.page.locator('[data-stack-card="savings"] > summary .sc-go').click();
         await browser.page.locator('[data-stack-sheet="savings:' + ITEM + '"]').click();
         const dialog = browser.page.getByRole('dialog');
         const figures = amounts(await dialog.innerHTML());
