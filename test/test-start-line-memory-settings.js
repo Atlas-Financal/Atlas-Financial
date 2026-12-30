@@ -1,6 +1,9 @@
 'use strict';
 // The host has little memory: the start line carries two settings that hold the
-// peak down. This pins where they stand and that the server's own trust refusal
+// peak down. It also has half a processor: two more keep the engine from spending
+// about a third of a refresh on compiling, because its second optimizing compiler and
+// its extra helper threads cost more there than their faster code gives back.
+// This pins where all four stand and that the server's own trust refusal
 // lets the process start with them. Text reads only; nothing is started.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -10,24 +13,27 @@ const ROOT = path.join(__dirname, '..');
 const read = file => fs.readFileSync(path.join(ROOT, file), 'utf8');
 const ARENA = 'MALLOC_ARENA_MAX=2';
 const SEMI = '--max-semi-space-size=8';
+const ENGINE = ['--no-turbofan', '--v8-pool-size=1'];
 
-// 1. Both settings are in the line the host runs, each where it takes effect:
-//    the variable before `node`, the flag between `node` and `server.js`.
+// 1. All settings are in the line the host runs, each where it takes effect:
+//    the variable before `node`, the flags between `node` and `server.js`.
 const start = JSON.parse(read('package.json')).scripts.start;
 const words = start.split(/\s+/);
 const node = words.indexOf('node'), entry = words.indexOf('server.js');
 assert.ok(node >= 0 && entry > node, 'the start line runs node server.js: ' + start);
 assert.ok(words.slice(0, node).includes(ARENA), ARENA + ' stands before node in the start line');
-assert.ok(words.slice(node + 1, entry).includes(SEMI), SEMI + ' stands between node and server.js');
+for (const flag of [SEMI, ...ENGINE]) {
+  assert.ok(words.slice(node + 1, entry).includes(flag), flag + ' stands between node and server.js');
+}
 const render = read('render.yaml');
 assert.match(render, /^\s*startCommand: npm start\s*$/m, 'the host runs the package start line');
 
-// 2. Neither setting travels through NODE_OPTIONS (which the server refuses) or
+// 2. No setting travels through NODE_OPTIONS (which the server refuses) or
 //    the service blueprint.
 assert.doesNotMatch(start, /NODE_OPTIONS/i);
-assert.doesNotMatch(render, /NODE_OPTIONS|MALLOC_ARENA|semi[-_]space/i);
+assert.doesNotMatch(render, /NODE_OPTIONS|MALLOC_ARENA|semi[-_]space|turbofan|pool[-_]size/i);
 
-// 3. The refusal lists, as written in the sources, refuse neither setting.
+// 3. The refusal lists, as written in the sources, refuse none of them.
 const assigned = words.slice(0, node).map(word => word.split('=')[0]);
 for (const [file, name] of [
   ['server.js', 'COMPOSITION_TRUST'],
@@ -39,8 +45,8 @@ for (const [file, name] of [
   assert.ok(found, file + ' declares its refusal list');
   const refused = new RegExp(found[1], found[2]);
   assert.ok(refused.test('NODE_OPTIONS'), file + ' still refuses NODE_OPTIONS');
-  for (const setting of [...assigned, 'MALLOC_ARENA_MAX', SEMI]) {
+  for (const setting of [...assigned, 'MALLOC_ARENA_MAX', SEMI, ...ENGINE]) {
     assert.ok(!refused.test(setting), file + ' refuses ' + setting);
   }
 }
-console.log('start line memory settings: checks passed');
+console.log('start line memory and engine settings: checks passed');
