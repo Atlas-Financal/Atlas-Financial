@@ -74,6 +74,10 @@ const NOT_SUITES = Object.freeze({
   'forecast-authorized-additions.js': 'helper module required by registered suites (proves, then removes, Forecast fields main predates in frozen-engine comparisons)',
   'proof-source-binding.js': 'proof-provenance helper module required by proof and browser scripts',
   'test-savings-consumer-contract.js': 'Savings consumer contract cases module (pinned guard machinery), executed only through test-savings-consumer-contract-part-<n>.js',
+  'test-close-waits-for-known-purchase.js': 'long case list, executed only through test-close-waits-for-known-purchase-part-<n>.js (test/lib/case-share.js)',
+  'test-late-purchase-finished-period.js': 'long case list, executed only through test-late-purchase-finished-period-part-<n>.js (test/lib/case-share.js)',
+  'test-second-pay-late-or-in-parts.js': 'long case list, executed only through test-second-pay-late-or-in-parts-part-<n>.js (test/lib/case-share.js)',
+  'test-one-payment-one-job.js': 'long case list, executed only through test-one-payment-one-job-part-<n>.js (test/lib/case-share.js)',
   'refresh-concurrent-edit-preload.js': 'preload helper required by the b81 refresh/opening and payday-persist suites (#885), not a standalone suite',
   // Needs something `npm test` deliberately does not have.
   'test-local.js': 'needs TEST_PASSWORD and a running server (see header of this file)',
@@ -202,137 +206,297 @@ function selectionFromArgs(args) {
 // (.github/workflows/test.yml), so the required `standard` check finishes
 // sooner. The split is computed, never hand-listed: every standard suite lands
 // in exactly one shard, including a suite added tomorrow, and each shard keeps
-// manifest order. SHARD_SECONDS holds observed durations in seconds, used
-// only to balance the shards; an unlisted suite counts as
-// DEFAULT_SHARD_SECONDS. The first three shards in runs 51860629604 and
-// 51819228254 held just one suite each. Use the slower observed time for
-// each, and the slower whole fourth shard as a ceiling for its largest
-// suite. Other hints retain the November calibration except for the two
-// invented probes refreshed in December. A stale hint can only make one shard slower, never drop or repeat a suite
-// (test-ci-split.js proves the partition).
-const SHARD_COUNT = 12;
+// manifest order. SHARD_SECONDS holds measured durations in seconds, used only
+// to balance the shards and to start the long suites first; an unlisted suite
+// counts as DEFAULT_SHARD_SECONDS. All were timed on December 30, 2026, four at
+// a time as a shard runs them; those of 6 seconds and more are listed. A stale
+// hint can only make one shard slower, never drop or repeat a suite
+// (test-ci-split.js proves the partition), but stale hints add up: before this
+// list the longest shard took twice as long as the shortest.
+const SHARD_COUNT = 20;
 // The most shards a split may have, and the one <index>/<count> spelling (no leading zero); scripts/ci-test.js
 // checks ATLAS_CI_SHARD against the same pattern.
-const MAX_SHARDS = 16;
-const SHARD_ARG = /^([1-9]|1[0-6])\/([1-9]|1[0-6])$/;
+const MAX_SHARDS = 24;
+const SHARD_ARG = /^([1-9]|1[0-9]|2[0-4])\/([1-9]|1[0-9]|2[0-4])$/;
 // Each shard runs its suites in a 4-way pool (scripts/ci-test.js STANDARD_JOBS).
 const SHARD_LANES = 4;
-const DEFAULT_SHARD_SECONDS = 5;
+const DEFAULT_SHARD_SECONDS = 2;
 const SHARD_SECONDS = Object.freeze({
-  'test-figures-coverage-part-4.js': 220,
-  'test-figures-coverage-part-1.js': 98,
-  'test-figures-coverage-part-2.js': 106,
-  'test-figures-coverage-part-3.js': 308,
-  'test-savings-consumer-contract-part-5.js': 190,
-  'test-savings-consumer-contract-part-1.js': 180,
-  'test-savings-consumer-contract-part-3.js': 175,
-  'test-savings-consumer-contract-part-4.js': 175,
-  'test-figures-snapshot-credit-planning.js': 171,
-  'test-savings-consumer-contract-part-2.js': 160,
-  'test-bill-settlement-identities.js': 119,
-  'test-assistant-routine-cleanup.js': 106,
-  // Shared Windows runs (13.56s and 31.48s), scaled by the median old
-  // hint/local ratio across these two probes and latest-known allocation.
-  'test-cardcoverage-probe-reuse.js': 44,
+  'test-late-purchase-new-server.js': 129,
+  'test-close-waits-for-known-purchase-part-1.js': 127,
+  'test-close-waits-for-known-purchase-part-2.js': 127,
+  'test-settlement-evidence-confirmation.js': 123,
+  'test-figures-coverage-part-2.js': 112,
+  'test-figures-coverage-part-1.js': 110,
+  'test-figures-coverage-part-4.js': 107,
+  'test-late-purchase-finished-period-part-1.js': 102,
+  'test-late-purchase-finished-period-part-2.js': 102,
+  'test-late-purchase-finished-period-part-3.js': 102,
+  'test-forecast-shadow.js': 98,
+  'test-privacy-guard.js': 94,
+  'test-second-pay-late-or-in-parts-part-1.js': 88,
+  'test-second-pay-late-or-in-parts-part-2.js': 88,
+  'test-server-observation-memory.js': 88,
   'test-settlement-evidence-refresh-acquisition.js': 87,
-  'test-savings-observer-contract.js': 101,
-  'test-settlement-evidence-confirmation.js': 71,
-  'test-server-observation-memory.js': 69,
-  'test-budget-surface.js': 63,
-  'test-salary-diagnostic-occurrences.js': 51,
-  'test-invariants.js': 48,
-  'test-salary-diagnostic-candidates.js': 34,
-  'test-a12-acceptance-host-entry.js': 32,
-  'test-ci-output.js': 30,
-  'test-phoenix-digital-health-bill.js': 28,
-  'test-live-refresh-coalescing.js': 26,
+  'test-minimum-by-category-closes.js': 80,
+  'test-refresh-and-closes.js': 78,
+  'test-demo-mode.js': 77,
+  'test-one-payment-one-job-part-1.js': 76,
+  'test-one-payment-one-job-part-2.js': 76,
+  'test-production-live-overlay.js': 74,
+  'test-figures-coverage-part-3.js': 70,
+  'test-unnamed-card-payment-once.js': 70,
+  'test-filed-card-payment-minimum.js': 68,
+  'test-finished-period-bills-short.js': 65,
+  'test-card-line-repays-purchases.js': 63,
+  'test-saved-close-missing-purchase.js': 63,
+  'test-savings-day-order-refresh.js': 62,
+  'test-statement-line-close.js': 62,
+  'test-dated-view-kept.js': 60,
+  'test-missing-pay-never-income.js': 59,
+  'test-held-other-income-search-equivalence.js': 58,
+  'test-loan-paid-early-next-period.js': 58,
+  'test-finished-period-stays.js': 57,
+  'test-late-pay-is-never-the-next-pay.js': 57,
+  'test-suites-playwright-reach.js': 55,
+  'test-bill-pending-saved-reading.js': 53,
+  'test-latest-complete-refresh.js': 53,
+  'test-card-older-debt.js': 50,
+  'test-host-build-saves-close.js': 50,
+  'test-card-payment-one-reading.js': 49,
+  'test-refund-other-line-weekly-minimum.js': 49,
+  'test-card-bill-bank-name.js': 45,
+  'test-assistant-interface.js': 44,
+  'test-savings-day-order.js': 44,
+  'test-walk-date-list.js': 44,
+  'test-child-benefit-paid-early.js': 43,
+  'test-finished-period-part-payment-refresh.js': 43,
+  'test-pending-money-to-person.js': 43,
+  'test-retained-picture-persistence.js': 43,
+  'test-bill-pieces-saved-reading.js': 39,
+  'test-a12-acceptance-host-entry.js': 38,
+  'test-bill-two-parts-two-items.js': 37,
+  'test-closed-period-minimum.js': 37,
+  'test-early-minimum-two-months.js': 37,
+  'test-first-refresh-not-lost.js': 37,
+  'test-category-outside-totals.js': 36,
+  'test-second-pay-at-source.js': 36,
+  'test-bill-above-range-tie.js': 35,
+  'test-page-answer.js': 35,
+  'test-figures-snapshot-credit-planning.js': 34,
+  'test-live-plan.js': 34,
+  'test-stack-summary-surplus.js': 34,
+  'test-savings-card-payment-same-day.js': 33,
+  'test-savings-evidence-integration.js': 33,
+  'test-week-low-own-days.js': 33,
+  'test-bill-pending-paid.js': 32,
+  'test-dated-page-keeps-finished-credit.js': 32,
+  'test-unchanged-live-refresh.js': 32,
+  'test-bill-linked-and-verified.js': 31,
+  'test-savings-consumer-contract-part-2.js': 31,
+  'test-evidence-day-view.js': 30,
+  'test-savings-times.js': 30,
+  'test-unpaid-bill-close.js': 30,
+  'test-part-paid-minimum-keeps-page.js': 29,
+  'test-returned-payment-over-payday.js': 29,
+  'test-replay-result-reuse.js': 28,
+  'test-weekly-search-held-income.js': 28,
+  'test-bounced-minimum-cash-back.js': 27,
+  'test-credit-paid-stays-after-receipt.js': 27,
+  'test-open-page-takes-confirmed-picture.js': 27,
+  'test-spent-goal-card-after-payday.js': 27,
+  'test-undecided-bill-saved-reading.js': 27,
+  'test-fix-s-unpooled-reserve.js': 26,
+  'test-savings-consumer-contract-part-1.js': 26,
+  'test-silent-day-keeps-today.js': 26,
+  'test-live-refresh-deadline.js': 25,
   'test-ci-split.js': 24,
-  'test-savings-latest-known-allocation.js': 23,
-  'test-assistant-interface.js': 22,
-  'test-bill-late-posting-window.js': 22,
-  'test-bill-near-due-merchant-identity.js': 22,
-  'test-live-plan.js': 22,
-  'test-live-unresolved-inbound.js': 22,
-  'test-production-live-overlay.js': 22,
+  'test-previous-day-cash-current.js': 24,
+  'test-refused-bill-saved-reading.js': 23,
   'test-settlement-evidence-postgres-runtime.js': 22,
-  'test-settlement-evidence-publication-gating.js': 22,
-  'test-live-refresh-deadline.js': 20,
-  'test-payment-thank-you-card-minimum.js': 20,
-  'test-salary-matcher-diagnostic.js': 19,
-  'test-waterfall-trust-unknown-word.js': 19,
-  'test-card-minimum-settlement.js': 18,
-  'test-dropped-row-category.js': 18,
-  'test-bell-travelvisa-classification.js': 17,
+  'test-stack-savings-summary.js': 22,
+  'test-bank-payment-sent-twice.js': 21,
+  'test-equal-card-payments-two-accounts.js': 21,
+  'test-live-refresh-coalescing.js': 21,
+  'test-card-payment-pending-beyond-purchases.js': 20,
+  'test-fix-s3-after-reading-payment.js': 20,
+  'test-one-reading-one-answer.js': 20,
+  'test-payday-transfer-surplus.js': 20,
+  'test-savings-retail-display.js': 20,
+  'test-empty-list-is-no-reading.js': 19,
+  'test-guess-on-money-to-person.js': 19,
+  'test-savings-dated-view-order.js': 19,
+  'test-savings-times-refresh.js': 19,
+  'test-assistant-routine-cleanup.js': 18,
+  'test-early-holiday-pay.js': 18,
+  'test-minimum-first-both-cards.js': 18,
+  'test-next-period-rows-close.js': 18,
+  'test-old-phone-clock.js': 18,
+  'test-one-receipt-two-debits.js': 18,
+  'test-restore-timing-diagnostic.js': 18,
+  'test-savings-consumer-contract-part-3.js': 18,
+  'test-savings-item-ledger.js': 18,
+  'test-savings-observer-contract.js': 18,
+  'test-second-pay-keeps-its-payday.js': 18,
+  'test-future-surplus-low-bills.js': 17,
+  'test-guess-beaten-by-receipt.js': 17,
+  'test-lagging-bills-tile.js': 17,
+  'test-late-bill-difference.js': 17,
   'test-settlement-production-host.js': 17,
-  'test-bc-hydro-sep4-classification.js': 16,
-  'test-bill-near-due-not-household.js': 16,
-  'test-month-end-bill-reconciliation.js': 16,
-  'test-savings-link-capture.js': 16,
-  'test-atlas-077-malformed-amounts.js': 15,
-  'test-payday-boundary-observation-persist.js': 15,
-  'test-running-build.js': 15,
-  'test-savings-failed-refresh-evidence.js': 15,
-  'test-settlement-evidence-server-seam.js': 14,
-  'test-card-coverage-aggregate-rule.js': 13,
-  'test-dale-gated-represented-settles.js': 13,
-  'test-household-path.js': 13,
-  'test-unplanned-bill-label-counted.js': 13,
-  'test-dog-food-monthly-cadence.js': 12,
-  'test-plan-calendar-waterfalls.js': 12,
-  'test-savings-card-recipient.js': 12,
-  'test-savings-item-ledger.js': 12,
-  'test-savings-owner-confirmed-paid.js': 12,
-  'test-settlement-evidence-http.js': 12,
-  'test-card-purchase-coverage.js': 11,
-  'test-card-refund-goal-allocations.js': 8,
-  'test-payday-bank-eod-anchor.js': 11,
-  'test-savings-earmarks-integration.js': 11,
-  'test-coverage-forecast-withhold.js': 10,
-  'test-private-period-history-completeness.js': 10,
-  'test-settlement-evidence-resolver.js': 10,
-  'test-amazon-prime-membership.js': 9,
-  'test-b96-payday.js': 9,
-  'test-bills-period-end-native-requirements.js': 9,
-  'test-budget-pending-card-funding.js': 9,
-  'test-card-backfill-intent.js': 9,
-  'test-card-minimum-repair-conservation.js': 9,
-  'test-pa4a2b-cash-terms-bridge.js': 9,
-  'test-pending-card-bill-exact-amount.js': 9,
-  'test-savings-dated-balance-item-liability.js': 9,
-  'test-b81-opening-cutover.js': 8,
-  'test-card-minimum-category.js': 8,
-  'test-paid-actual-display-trust.js': 8,
-  'test-savings-a4b-routing.js': 8,
-  'test-savings-linked-refund-close.js': 8,
-  'test-savings-payday-sweep-s1.js': 8,
-  'test-bell-standing-bills-split.js': 7,
-  'test-card-payment-diagnostic-dependencies.js': 7,
-  'test-private-period-history.js': 7,
-  'test-r1-ready-path-card-protection.js': 7,
-  'test-reported-savings-earmarks.js': 7,
-  'test-unlinked-item-refund.js': 7,
-  'test-automatic-payment-settlement.js': 6,
-  'test-bell-same-account-split.js': 6,
-  'test-bill-payment-excess.js': 6,
-  'test-bills-period-end-negative-controls.js': 6,
-  'test-bills-recorded-payment.js': 6,
-  'test-budget-timeline-pay-periods.js': 6,
-  'test-from-today-funding.js': 6,
-  'test-from-today-integration.js': 6,
-  'test-fuel-effective-target.js': 6,
-  'test-planned-savings-clarity.js': 6,
-  'test-privacy-guard.js': 13,
-  'test-purpose-savings.js': 6,
-  'test-savings-evidence.js': 6,
-  'test-savings-paid-spend-once.js': 6,
-  'test-weekly-cap.js': 6,
+  'test-card-row-paid-before.js': 16,
+  'test-close-waits-for-surplus.js': 16,
+  'test-forecast-invariants.js': 16,
+  'test-minimum-read-after-payment.js': 16,
+  'test-own-transfer-across-holiday.js': 16,
+  'test-page-files-packed-at-build.js': 16,
+  'test-protections-kit.js': 16,
+  'test-bill-pieces-paid-head.js': 15,
+  'test-bill-pieces-save-close.js': 15,
+  'test-bill-verified-note.js': 15,
+  'test-purpose-savings.js': 15,
+  'test-refresh-07-live-acceptance.js': 15,
+  'test-salary-diagnostic-occurrences.js': 15,
+  'test-stack-bills-account.js': 15,
+  'test-bill-late-posting-window.js': 14,
+  'test-carried-recurring-bill.js': 14,
+  'test-early-salary-credit-counted-once.js': 14,
+  'test-fix-m-goal-payment-match.js': 14,
+  'test-fix-s4-withheld-spent-funded.js': 14,
+  'test-goal-purchase-repaid-by-bills.js': 14,
+  'test-household-path.js': 14,
+  'test-issue-2643-lower-surplus.js': 14,
+  'test-r46b-schedule-trust-no-wrong-paid.js': 14,
+  'test-early-minimum-old-close.js': 13,
+  'test-fix-c4-delayed-feed-as-base.js': 13,
+  'test-fix-s2-admit-capture-refresh-path.js': 13,
+  'test-invariants.js': 13,
+  'test-minified-public-equivalence.js': 13,
+  'test-other-income-receipt-names-server.js': 13,
+  'test-page-answer-refresh.js': 13,
+  'test-payday-search-shortcut.js': 13,
+  'test-running-build.js': 13,
+  'test-settlement-evidence-http.js': 13,
+  'test-settlement-evidence-server-seam.js': 13,
+  'test-unchanged-yesterday-refresh.js': 13,
+  'test-bill-identity-read-once.js': 12,
+  'test-bill-near-due-merchant-identity.js': 12,
+  'test-bill-settled-receipt-once.js': 12,
+  'test-card-silent-day.js': 12,
+  'test-credit-line-shows-extra.js': 12,
+  'test-dropped-row-category.js': 12,
+  'test-equal-payments-one-pending.js': 12,
+  'test-refresh-05-operating-answer.js': 12,
+  'test-restored-picture-confirmed-at-boot.js': 12,
+  'test-savings-pays-goal-purchase-first.js': 12,
+  'test-stack-bills-paid.js': 12,
+  'test-stack-reshuffle-invariants.js': 12,
+  'test-static-brotli-q11.js': 12,
+  'test-undecided-older-payment-close.js': 12,
+  'test-admission-b-tie-conservative.js': 11,
+  'test-bills-recorded-payment.js': 11,
+  'test-card-bill-paid-once.js': 11,
+  'test-income-guard-inflow-first.js': 11,
+  'test-live-unresolved-inbound.js': 11,
+  'test-overtaken-dated-page-kept.js': 11,
+  'test-renamed-posted-bill.js': 11,
+  'test-request-timing.js': 11,
+  'test-served-rank3-pair-once.js': 11,
+  'test-stack-retained-payday.js': 11,
+  'test-assistant-during-save.js': 10,
+  'test-bill-settlement-identities.js': 10,
+  'test-card-coverage-aggregate-rule.js': 10,
+  'test-card-minimum-loop-state-equivalence.js': 10,
+  'test-cardcoverage-probe-reuse.js': 10,
+  'test-ci-output.js': 10,
+  'test-credit-paying-side.js': 10,
+  'test-early-minimum-old-close-refresh.js': 10,
+  'test-linked-bill-misfit-named.js': 10,
+  'test-one-card-two-plan-rows.js': 10,
+  'test-refresh-asks-forecast-once.js': 10,
+  'test-saved-history-own-ids.js': 10,
+  'test-saved-record-without-surplus.js': 10,
+  'test-shopping-row-ledger-category.js': 10,
+  'test-unidentified-card-debit-once.js': 10,
+  'test-admission-b-lost-lower.js': 9,
+  'test-admission-b-served-lower.js': 9,
+  'test-assistant-packet-equals-page.js': 9,
+  'test-assistant-packet-states-page-figures.js': 9,
+  'test-assistant-retained-status.js': 9,
+  'test-bill-partial-remainder.js': 9,
+  'test-card-minimum-reserve-payer.js': 9,
+  'test-card-without-coming-minimum.js': 9,
+  'test-dog-food-lunchmoney-link-and-restarts.js': 9,
+  'test-fix-g3-refresh-correction-incomplete.js': 9,
+  'test-host-file-mode-saves-close.js': 9,
+  'test-infer-card-payment-destination.js': 9,
+  'test-live-refresh-warmup.js': 9,
+  'test-one-odd-row-no-blank.js': 9,
+  'test-own-account-transfers.js': 9,
+  'test-salary-diagnostic-candidates.js': 9,
+  'test-salary-matcher-diagnostic.js': 9,
+  'test-savings-one-spent.js': 9,
+  'test-silent-card-over-days.js': 9,
+  'test-stack-page-harness.js': 9,
+  'test-unchanged-scoped-refresh.js': 9,
+  'test-bill-paid-after-payday.js': 8,
+  'test-bill-paid-state.js': 8,
+  'test-bills-partly-paid.js': 8,
+  'test-card-part-payment-counted-once.js': 8,
+  'test-dated-cash-purchase-twin.js': 8,
+  'test-one-off-bill-period.js': 8,
+  'test-pending-card-bill-exact-amount.js': 8,
+  'test-phoenix-digital-health-bill.js': 8,
+  'test-returned-gift-without-tag.js': 8,
+  'test-savings-consumer-contract-part-4.js': 8,
+  'test-savings-tag-spend-attribution.js': 8,
+  'test-settlement-evidence-publication-gating.js': 8,
+  'test-unplanned-bill-label-counted.js': 8,
+  'test-week-after-payday-save.js': 8,
+  'test-assistant-packet-savings-completed.js': 7,
+  'test-assistant-packet-savings-goal.js': 7,
+  'test-b81-opening-cutover.js': 7,
+  'test-bill-match-refuses-wrong-money.js': 7,
+  'test-bill-near-due-not-household.js': 7,
+  'test-bill-paid-in-full-posted-amount.js': 7,
+  'test-bill-three-days-off.js': 7,
+  'test-browser-background-refresh.js': 7,
+  'test-fix-g2-refresh-capture-incomplete.js': 7,
+  'test-held-outflow-not-consumption.js': 7,
+  'test-lost-purchase-release.js': 7,
+  'test-noble-pending-posted-identity.js': 7,
+  'test-opening-gate-no-seed-outside-walk.js': 7,
+  'test-paid-back-when-receipt-posts.js': 7,
+  'test-refresh-04-canonical-preview.js': 7,
+  'test-request-timing-served-path.js': 7,
+  'test-reserve-aware-funding-integration.js': 7,
+  'test-salary-diagnostic-auth.js': 7,
+  'test-saved-close-catch-up.js': 7,
+  'test-savings-earmarks-integration.js': 7,
+  'test-settlement-evidence-resolver.js': 7,
+  'test-stack-sheet-lifecycle.js': 7,
+  'test-transfer-debit-held.js': 7,
+  'test-waterfall-trust-unknown-word.js': 7,
+  'test-admission-b-periodless-carry.js': 6,
+  'test-card-purchase-coverage.js': 6,
+  'test-category-group-move.js': 6,
+  'test-credit-line-last-known.js': 6,
+  'test-fix-o3-replacement-category.js': 6,
+  'test-forecast-text-escaping.js': 6,
+  'test-last-known-card-activity.js': 6,
+  'test-refund-bank-description-hardening.js': 6,
+  'test-silent-card-reads-as-working.js': 6,
+  'test-stack-bill-parts.js': 6,
+  'test-two-equal-payments-one-unnamed.js': 6,
 });
+const suiteSeconds = (file, seconds = SHARD_SECONDS) => Object.prototype.hasOwnProperty.call(seconds, file)
+  ? seconds[file] : DEFAULT_SHARD_SECONDS;
 
 // Spread total work, reserving one extra suite-length of slack across
 // four lanes for scheduling skew. Charging the longest suite's entire
-// duration on top of its neighbours stranded three singleton shards.
+// duration on top of its neighbours stranded three singleton shards. A shard
+// is never shorter than its longest suite.
 function shardEstimate(longest, total) {
-  return (total + longest) / SHARD_LANES;
+  return Math.max(longest, (total + longest) / SHARD_LANES);
 }
 
 function shardSuites(selection, index, count = SHARD_COUNT, seconds = SHARD_SECONDS) {
@@ -341,8 +505,7 @@ function shardSuites(selection, index, count = SHARD_COUNT, seconds = SHARD_SECO
       !Number.isInteger(index) || index < 1 || index > count) {
     throw new Error('Invalid shard');
   }
-  const weight = file => Object.prototype.hasOwnProperty.call(seconds, file)
-    ? seconds[file] : DEFAULT_SHARD_SECONDS;
+  const weight = file => suiteSeconds(file, seconds);
   // Longest first, each onto the shard whose estimate grows least; ties prefer
   // less total work and then the lowest shard number, so the split is deterministic.
   const longest = new Array(count).fill(0);
@@ -484,11 +647,15 @@ function runSuites(suites, { execute = execFileSync, exists = fs.existsSync,
 // records are still emitted one suite at a time in manifest order, so the
 // downstream record validator sees exactly the serial protocol.
 //
-// Start order is a hint, never a result: the slowest known suites start first
-// so the wall clock is not set by one of them starting last.
-const START_FIRST = Object.freeze([
+// Start order is a hint, never a result: the slowest known suites
+// (SHARD_SECONDS) start first, so the wall clock is not set by one of them
+// starting last.
+//
+// The long CPU-bound suites run at lower priority (spawnOutcomeWorker).
+const LOW_PRIORITY = Object.freeze([
   'test-figures-coverage-part-1.js', 'test-figures-coverage-part-2.js',
   'test-figures-coverage-part-3.js', 'test-figures-coverage-part-4.js',
+  'test-figures-coverage-part-5.js', 'test-figures-coverage-part-6.js',
   'test-savings-consumer-contract-part-1.js', 'test-savings-consumer-contract-part-2.js',
   'test-savings-consumer-contract-part-3.js', 'test-savings-consumer-contract-part-4.js',
   'test-savings-consumer-contract-part-5.js',
@@ -522,7 +689,7 @@ function spawnOutcomeWorker(file) {
     // The long CPU-bound suites run at lower priority so they cannot starve the
     // short server-starting suites, which have fixed start and keep-alive
     // timeouts. Children inherit it; the suites are still all run, to completion.
-    if (START_FIRST.includes(file)) { try { os.setPriority(child.pid, 10); } catch { /* best effort */ } }
+    if (LOW_PRIORITY.includes(file)) { try { os.setPriority(child.pid, 10); } catch { /* best effort */ } }
     child.stdout.on('data', chunk => { if (out.length < 65536) out += chunk; });
     child.on('error', () => resolve({ out: '', code: null, signal: null }));
     child.on('close', (code, signal) => resolve({ out, code, signal }));
@@ -566,10 +733,9 @@ async function runSuitesPooled(suites, { jobs, exists = fs.existsSync, log = con
       status: 'fail', category: 'missing-suite', exitCode: 1, signal: null, executed: false } };
     return { file, identity, early: null };
   });
-  // Bounded pool: at most `jobs` suite processes in flight, hinted suites first.
-  const rank = file => { const i = START_FIRST.indexOf(file); return i < 0 ? START_FIRST.length : i; };
+  // Bounded pool: at most `jobs` suite processes in flight, the longest suites first.
   const order = plan.map((entry, index) => ({ entry, index }))
-    .sort((a, b) => rank(a.entry.file) - rank(b.entry.file) || a.index - b.index);
+    .sort((a, b) => suiteSeconds(b.entry.file) - suiteSeconds(a.entry.file) || a.index - b.index);
   const done = plan.map(() => null);
   const waiters = plan.map(() => null);
   const finished = plan.map((_, i) => new Promise(resolve => { waiters[i] = resolve; }));

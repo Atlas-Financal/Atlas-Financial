@@ -403,12 +403,12 @@ check('workflow contract rejects omissions, skips, shallow history, changed refs
     ['run: bash scripts/ci-test.sh install-test', 'run: npm ci'],
     // Sharding: a dropped shard, fail-fast, a wrong count, an unsharded or
     // skippable aggregator, or a second matrix must all be rejected.
-    ['shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]', 'shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]'],
-    ['shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]', 'shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]'],
+    ['shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]', 'shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]'],
+    ['shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]', 'shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21]'],
     ['fail-fast: false', 'fail-fast: true'],
-    ['ATLAS_CI_SHARD: ${{ matrix.shard }}/12', 'ATLAS_CI_SHARD: ${{ matrix.shard }}/11'],
-    ['ATLAS_CI_SHARD: ${{ matrix.shard }}/12', 'ATLAS_CI_SHARD: 1/12'],
-    ['        env:\n          ATLAS_CI_SHARD: ${{ matrix.shard }}/12\n', ''],
+    ['ATLAS_CI_SHARD: ${{ matrix.shard }}/20', 'ATLAS_CI_SHARD: ${{ matrix.shard }}/19'],
+    ['ATLAS_CI_SHARD: ${{ matrix.shard }}/20', 'ATLAS_CI_SHARD: 1/20'],
+    ['        env:\n          ATLAS_CI_SHARD: ${{ matrix.shard }}/20\n', ''],
     ['    needs: [standard-shard, savings-consumer-guard]\n    if: ${{ always() }}', '    needs: [standard-shard, savings-consumer-guard]\n    if: ${{ success() }}'],
     ['    needs: [standard-shard, savings-consumer-guard]\n', ''],
     ['    name: standard\n', '    name: standard aggregate\n'],
@@ -1177,7 +1177,8 @@ check('--shard is a strict optional suffix, standard-only, and a bad shard runs 
     { shard: { index: 2, count: 4 }, rest: ['--group', 'standard'] });
   assert.deepEqual(shardFromArgs(['--group', 'standard', '--shard', '12/12']),
     { shard: { index: 12, count: 12 }, rest: ['--group', 'standard'] }, 'a two-digit shard is accepted');
-  for (const bad of ['0/4', '5/4', '1/0', '1/17', '17/17', '13/12', '1', 'a/b', '', '1/4/4', '01/4', '1/012'])
+  assert.deepEqual(shardFromArgs(['--group', 'standard', '--shard', '24/24']).shard, { index: 24, count: 24 }, 'and the last one allowed');
+  for (const bad of ['0/4', '5/4', '1/0', '1/25', '25/25', '13/12', '1', 'a/b', '', '1/4/4', '01/4', '1/012'])
     assert.throws(() => shardFromArgs(['--group', 'standard', '--shard', bad]), /--shard/, bad);
   assert.throws(() => shardedSelectionFromArgs(['--group', 'refresh-isolation', '--shard', '1/4']), /only to --group standard/);
   assert.throws(() => shardedSelectionFromArgs(['--shard', '1/4']), /only to --group standard/);

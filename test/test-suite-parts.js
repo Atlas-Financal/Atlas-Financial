@@ -3,13 +3,14 @@
  * case exactly once, and a split that would drop a case cannot turn green.
  * `node test/test-suite-parts.js`
  *
- * Failure this guards: the G1 figures-coverage cases now run as four part
+ * Failure this guards: the G1 figures-coverage cases now run as six part
  * files, and the Savings consumer contract cases as five, so the standard
  * shards can run them at once. If a case were assigned
  * to no part, to two parts, or a part file were left out of the manifest, a
  * protected check would silently stop running. Synthetic cases modules prove
  * the helper fails closed; the real assignment is read in list mode (no
  * figures are built) and checked against the part files and the manifest.
+ * Suites with their own list of cases are split by test/lib/case-share.js.
  */
 const assert = require('assert');
 const fs = require('fs');
@@ -162,6 +163,53 @@ check('the real Savings consumer contract split: every case in one part, every p
   const direct = run(`require('./test-savings-consumer-contract.js');`);
   assert.notStrictEqual(direct.status, 0);
   assert.match(direct.err, /run only through their part files/);
+});
+
+// The suites that go through their own list of cases (test/lib/case-share.js): the split is computed there, and proved here on the real lists.
+const SHARE = path.join(__dirname, 'lib/case-share.js');
+const SHARED = { 'close-waits-for-known-purchase': 2, 'late-purchase-finished-period': 3, 'one-payment-one-job': 2, 'second-pay-late-or-in-parts': 2 };
+check('case share: the parts run every case once, a new case joins one part, and what could lose a case is red', () => {
+  const cases = n => JSON.stringify(Array.from({ length: n }, (_, i) => ['case ' + i]));
+  const share = (part, parts, n, before = '') => run(`const s = require(${JSON.stringify(SHARE)}); ${part ? `s.select(${JSON.stringify(part)}, ${parts});` : ''} ${before}
+    process.stdout.write(JSON.stringify(s.share(${cases(n)}).map(row => row[0])));`);
+  for (const n of [3, 7, 8, 9]) {
+    const ran = [1, 2, 3].map(part => { const r = share(part, 3, n); assert.strictEqual(r.status, 0, r.err); return JSON.parse(r.out); });
+    assert.deepStrictEqual(ran.flat().sort(), JSON.parse(cases(n)).map(row => row[0]).sort(), n + ' cases');
+    assert.ok(Math.max(...ran.map(r => r.length)) - Math.min(...ran.map(r => r.length)) <= 1, 'even parts');
+  }
+  assert.strictEqual(JSON.parse(share(null, 0, 5).out).length, 5, 'loaded by itself a suite runs every case');
+  const silent = run(`require(${JSON.stringify(SHARE)}).select(1, 2); process.exit(0);`);
+  assert.strictEqual(silent.status, 1, 'a suite that never asks would run everything in every part');
+  assert.match(silent.err, /never asked/);
+  for (const [r, why] of [[share(1, 3, 2), /a part would have no case/], [share(1, 2, 4, 's.share([[1], [2]]);'), /handed over twice/],
+    [share(3, 2, 4), /invalid case share/], [share(0.5, 2, 4), /invalid case share/], [share(1, 1, 4), /invalid case share/], [share(1, 2, 4, 's.select(2, 2);'), /already selected/]]) {
+    assert.notStrictEqual(r.status, 0);
+    assert.match(r.err, why);
+  }
+});
+for (const [name, parts] of Object.entries(SHARED)) check(`the real ${name} split: every case in one part, every part file registered, the cases file runs only through them`, () => {
+  const manifest = suites.map(([, file]) => file);
+  const partFiles = fs.readdirSync(__dirname).filter(file => file.startsWith(`test-${name}-part-`)).sort();
+  assert.deepStrictEqual(partFiles, Array.from({ length: parts }, (_, i) => `test-${name}-part-${i + 1}.js`));
+  for (const [i, file] of partFiles.entries()) {
+    assert.ok(manifest.includes(file), `${file} is in the npm test manifest`);
+    assert.strictEqual(fs.readFileSync(path.join(__dirname, file), 'utf8'), [
+      `'use strict';`,
+      `// Part ${i + 1} of ${parts} of test/test-${name}.js (test/lib/case-share.js).`,
+      `require('./lib/case-share').select(${i + 1}, ${parts});`,
+      `require('./test-${name}.js');`, ''].join('\n'), `${file} selects only its own part`);
+  }
+  assert.ok(!manifest.includes(`test-${name}.js`), 'the cases are not run a second time unsplit');
+  const listed = run(`require('./lib/case-share').select('list', ${parts}); require('./test-${name}.js');`);
+  assert.strictEqual(listed.status, 0, listed.err);
+  const { all, parts: shares } = JSON.parse(listed.out);
+  assert.ok(all.length >= parts);
+  assert.deepStrictEqual(shares.flat().sort(), [...all].sort(), 'together the parts run exactly the cases of the suite');
+});
+check('every suite split by case share is proved above', () => {
+  const split = fs.readdirSync(__dirname).filter(file => file.endsWith('.js') && /require\('\.\/lib\/case-share'\)\.select\(\d/.test(fs.readFileSync(path.join(__dirname, file), 'utf8')))
+    .map(file => file.replace(/^test-|-part-\d+\.js$/g, ''));
+  assert.deepStrictEqual([...new Set(split)].sort(), Object.keys(SHARED).sort());
 });
 
 console.log(`\n${checks - failures}/${checks} suite-part checks passed.`);

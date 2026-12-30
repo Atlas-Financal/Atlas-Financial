@@ -348,7 +348,7 @@ const cases = {
   await driver.ready;
   let failed = 0;
   const selected = process.argv[2];
-  const run = Object.entries(cases).filter(([name]) => !selected || name.includes(selected));
+  const run = require('./lib/case-share').share(Object.entries(cases)).filter(([name]) => !selected || name.includes(selected));
   assert.ok(run.length, 'no matching case');
   for (const [name, test] of run) {
     try {
