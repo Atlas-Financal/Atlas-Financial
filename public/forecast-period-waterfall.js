@@ -2373,7 +2373,9 @@
         const lines = (cardCredit?.credit?.lines || []).map(line => {
           if (!Number.isFinite(line.deduction?.amount)) return line;
           const cents = rule.byCard.get(String(line.id)) || 0, beyond = rule.beyondByCard.get(String(line.id)) || 0;
-          return { ...line, deduction: { ...line.deduction, amount: cents / 100, ...(beyond > 0 ? { paidBeyond: beyond / 100 } : {}) } };
+          // Its parts still add up: what is asked, less what is counted above, plus what was sent beyond it.
+          const target = Math.max(savingsCents(line.deduction.target || 0, true), cents - beyond);
+          return { ...line, deduction: { ...line.deduction, amount: cents / 100, target: target / 100, countedOffset: (target + beyond - cents) / 100, beyondNetted: 0, ...(beyond > 0 ? { paidBeyond: beyond / 100 } : {}) } };
         });
         if (cardCredit?.credit) cardCredit = { ...cardCredit, credit: { ...cardCredit.credit, lines, totals: { ...cardCredit.credit.totals,
           ...(Number.isFinite(cardCredit.credit.totals?.deduction?.amount) ? { deduction: { ...cardCredit.credit.totals.deduction, amount: rule.cents / 100 } } : {}) } } };
