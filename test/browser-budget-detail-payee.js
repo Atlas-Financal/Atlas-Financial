@@ -1,6 +1,6 @@
 'use strict';
 
-// #1853: click through the Budget page and its Credit receipts on an invented packet.
+// #2739 (it replaces #1853): click through the Budget page and its Credit receipts on an invented packet.
 const assert = require('node:assert/strict');
 const { openBudget, closeBrowser, baseWorld, lm, dataOf } = require('./acceptance/harness');
 const fixture = require('./fixtures/figures-inputs/stack-card-summary.json');
@@ -44,10 +44,9 @@ async function checkShoppingDetail() {
     await page.locator('[data-stack-sheet="budget:other-spending"]:visible').click();
     const sheet = page.locator('.stack-sheet');
     assert.deepEqual(await sheet.locator('.stack-sheet-tx').first().locator('li:visible').allInnerTexts(), ['Oct 12\nInvented shop one\n$31']);
-    const headings = sheet.getByRole('heading', { name: /^Also counted in / });
-    const linked = headings.locator('xpath=following-sibling::*[1]').locator('li:visible');
-    assert.equal(await headings.count(), 2);
-    assert.deepEqual((await linked.allInnerTexts()).sort(), ['Oct 12\nInvented shop two\n$29', 'Oct 13\nInvented shop three\n$11']);
+    // The two for a person are not in the $31, so they are not listed here (2026-12-29).
+    assert.equal(await sheet.locator('.stack-sheet-tx').count(), 1);
+    assert.doesNotMatch(await sheet.innerText(), /Also counted|Blue ribbon|Green ribbon/);
     assert.deepEqual(errors, []);
   } finally {
     await close();
@@ -77,8 +76,8 @@ async function checkRefundDetail() {
     const rows = sheet.locator('.stack-sheet-tx li:visible');
     assert.deepEqual(await rows.evaluateAll(items => items.map(item =>
       Array.from(item.children, cell => cell.textContent))), [
-      // The reading publishes no payee for a credit, so the row prints none.
-      ['Oct 13', '', '−$8'], ['Oct 12', '', '−$5'], ['Oct 11', '', '−$25'], ['Oct 10', 'Paper Kite Diner', '$60'],
+      // Who sent it, where the ledger has a payee; without one the row prints none.
+      ['Oct 13', 'Standalone refund', '−$8'], ['Oct 12', '', '−$5'], ['Oct 11', '', '−$25'], ['Oct 10', 'Blue ribbon', '$60'],
     ]);
     assert.deepEqual(errors, []);
   } finally {
@@ -99,7 +98,7 @@ async function main() {
   // The Bills-account debit of the invented $100 payment names its card, as the ledger note does.
   Object.assign(rows.find(t => t.id === 'cash-leg-a'), { cardPaymentIdentity: true, cardPaymentNoteDestination: 'travelvisa',
     cardPaymentNoteByAmount: false, savingsPostingEvidence: 'posted' });
-  const expected = ['Aug 16\nPaper Kite Market\n$212.40', 'Aug 19\nCLOUD BASKET POS\n$96.15'];
+  const expected = ['Aug 16\nBlue ribbon\n$212.40', 'Aug 19\nGreen ribbon\n$96.15'];
   assert.deepEqual(await check(data), expected);
   await checkShoppingDetail();
   await checkRefundDetail();

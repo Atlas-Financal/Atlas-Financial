@@ -130,12 +130,12 @@ function projectable(p) {
   } catch (_) { return false; }
 }
 // The saved text for a picture, or null when it is not one this module may save.
-// Receipt-only identity (liveOverlay.otherIncomeReceipts) is never saved or restored: a saved picture holds exactly what it held
+// Receipt-only identity (liveOverlay.otherIncomeReceipts and finishedIncomeReceipts) is never saved or restored: a saved picture holds exactly what it held
 // before that projection existed, so names appear only on a live view and never on a retained or restored one.
 function withoutReceiptIdentity(picture) {
   const overlay = picture && picture.data && picture.data.liveOverlay;
-  if (!isObject(overlay) || !Object.hasOwn(overlay, 'otherIncomeReceipts')) return picture;
-  const { otherIncomeReceipts, ...rest } = overlay;
+  if (!isObject(overlay) || !['otherIncomeReceipts', 'finishedIncomeReceipts'].some(key => Object.hasOwn(overlay, key))) return picture;
+  const { otherIncomeReceipts, finishedIncomeReceipts, ...rest } = overlay;
   return { ...picture, data: { ...picture.data, liveOverlay: rest } };
 }
 function encode(picture, onTiming) {

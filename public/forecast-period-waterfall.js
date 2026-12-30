@@ -441,7 +441,6 @@
       row.reclassifiedCashDebit = true;
       row.amount = cents / 100;
       row.displayedPayee = tx.unassignedCashAtm === true ? 'ATM Cash Withdrawal' : 'Unassigned cash debit';
-      delete row.displayedNote;
       confirmationRecon.push(row);
       confirmationSpent = roundCent(confirmationSpent + row.amount);
     }
@@ -496,7 +495,7 @@
         // descriptions of a qualified category credit.
         const unmatchedRow = share?.parent === tx ? {
           ...tx, categoryLabel: undefined, bankDescription: undefined, displayedPayee: undefined,
-          originalMerchant: undefined, displayedNote: undefined,
+          originalMerchant: undefined, displayedNote: undefined, refundName: undefined,
         } : tx;
         unlinkedRefundRows.push(reconTxFrom(unmatchedRow, { kind: 'refund', reason: 'refund-unlinked', includeReason: 'refund-unlinked' }));
       }

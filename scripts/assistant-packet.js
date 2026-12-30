@@ -1238,7 +1238,7 @@ function currentCreditRepayments(credit) {
       // unknown side reads unavailable, and a held card's figures stay to-confirm at their own date, never a new reading.
       const pair = line.creditRow, held = line.cardActivityHold === true;
       const card = id !== 'heloc' && line.state !== 'not-a-spend-card';
-      const printed = line[line.creditDisplay?.paid || (card ? 'currentPurchaseRepayment' : 'paidBack')];
+      const printed = line.paidFromAnyAccount || line[line.creditDisplay?.paid || (card ? 'currentPurchaseRepayment' : 'paidBack')];
       // A payment noted to this card by amount prints from paidBack, at most the row's total.
       const paidFigure = printed?.amount === pair?.paid ? printed : pair?.paid > 0 ? paidBack : null;
       const charges = line.creditDisplay?.spent === 'displaySpent' ? line.displaySpent : line.spent;

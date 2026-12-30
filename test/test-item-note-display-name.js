@@ -43,6 +43,21 @@ console.log('\n=== 1. the shared helper ===');
   ok(D.displayName(pending) === D.displayName(posted), 'pending and posted versions of one purchase show the same name');
 }
 
+console.log('\n=== 1b. the name as markup: escaped, an asterisk only behind a middleman without an item ===');
+{
+  const esc = value => String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;');
+  const html = (tx, fallback = '—') => D.purchaseHtml({ amount: 5, ...tx }, fallback, esc);
+  const star = name => `<span role="img" aria-label="${name}, item not known">${name}<span aria-hidden="true">\u00a0*</span></span>`;
+  ok(['Amazon', 'amazon.ca', 'AMZN Mktp CA*2K4RT9', 'Amazon Marketplace', 'amzn mktp ca*2k4rt9 inventville on', 'Amazon.ca _V', 'AMZN Apps'].every(payee => html({ displayedPayee: payee }) === star('Amazon')), 'Amazon, in the spellings of the bank');
+  ok(['PayPal', 'PAYPAL MSP', 'PAYPAL *MSP 0001', 'PAYPAL *4029357733'].every(payee => html({ displayedPayee: payee }) === star('PayPal')), 'PayPal, likewise');
+  ok(html({ displayedPayee: ' ', originalMerchant: 'PAYPAL MSP' }) === star('PayPal'), 'no payee: the bank text');
+  ok(['Amazon Prime', 'Amazon.ca Rewards Mastercard', 'Amazonia Coffee', 'AMZN Mktp CA*PRIME', 'Amazon Channels _V', 'Amazon Kids+*2K4RT9', 'paypal *corner books 4020000000 on', 'PAYPAL *CORNER BOOKS', 'My PayPal', 'Invented Grocer']
+    .every(payee => html({ displayedPayee: payee }) === payee), 'a name that says more, and an ordinary shop, stay as they are');
+  ok(html({ displayedPayee: 'Amazon', displayedNote: 'Amazon' }) === 'Amazon' && html({ displayedPayee: 'PAYPAL MSP', displayedNote: 'Hose' }) === 'Hose', 'with an item: the item, no asterisk');
+  ok(html({ displayedPayee: 'Amazon', amount: -5 }) === 'Amazon' && html({}) === '—', 'money back, and nothing known: no asterisk');
+  ok(html({ displayedPayee: '<b>Amazon' }) === '&lt;b>Amazon' && html({ displayedPayee: 'x', displayedNote: '<i>' }) === '&lt;i>', 'never markup of its own');
+}
+
 console.log('\n=== 2. matching ignores the note: a debit with an item note still settles its bill ===');
 const identity = () => ({ schema: configured.schema, rules: clone(configured.rules.filter(r => r.eventId === 'shaw')) });
 function observe(notes, extraTxs) {

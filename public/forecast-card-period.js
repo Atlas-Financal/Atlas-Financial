@@ -461,7 +461,8 @@
             : (tx.id != null && String(tx.id).trim() ? String(tx.id) : null);
           const payerCoverageRef = coverageKey && !unconfirmedPayments.some(payment => payerCoverageRefOf(payment) === coverageKey)
             ? coverageKey : null;
-          const entry = { date: tx.date, amount: value / 100, ...(reason ? { reason } : {}),
+          const kind = value > 0 && !reason ? primitives.unassignedKind?.(tx) : null; // display only (cardPaymentsOnly)
+          const entry = { date: tx.date, amount: value / 100, ...(kind === 'own-move' ? { ownMove: true } : kind ? { name: 'E-transfer' } : {}), ...(reason ? { reason } : {}),
             ...(silentDestination ? { silentDestination: true } : {}), ...(fromSavings(tx) ? { fromSavings: true } : {}) };
           if (payerCoverageRef) payerCoverage.set(entry, payerCoverageRef);
           unconfirmedDoubt.set(entry, doubtCards(tx, primitives, plan, id => byCard.has(id)));
@@ -505,6 +506,16 @@
     };
     // D10: the card sheet lists only the payer walk's accepted debits. No
     // source identities, ledger notes or issuer credits leave this boundary.
+    // A payment to a card from an own account Atlas does not count as household cash or savings, with the card named by its note: a page
+    // figure alone (withOtherAccounts). Nothing here enters the payer walk. A noted return on such an account leaves that card's out.
+    const otherAccounts = id => {
+      const rows = (packet?.transactions || []).filter(tx => tx?.accountRole === 'household-external' && tx.pending === false && tx.savingsPostingEvidence === 'posted'
+        && tx.internalTransferIdentity === true && primitives.date(tx.date) && tx.date >= start && tx.date <= through && primitives.cardPaymentNoteCard?.(tx) === id
+        && (tx.amount < 0 || tx.cardPaymentNoteByAmount === false)
+        && !primitives.skipParent(tx, packet) && tx.isGroup !== true && tx.contradictoryEvidence !== true && tx.pendingPostedAmbiguous !== true);
+      const known = rows.every(tx => primitives.money(tx) > 0) && new Set(rows.map(tx => tx.id)).size === rows.length;
+      return known ? rows.map(tx => ({ date: tx.date, amount: primitives.money(tx) / 100 })).sort((a, b) => a.date.localeCompare(b.date)) : [];
+    };
     const activity = (rows, figure) => figure.amount === null ? null
       : rows.slice().sort((a, b) => a.date.localeCompare(b.date)).map(row => ({ date: row.date, amount: row.cents / 100 }));
     const figures = (id, issuerMinimums) => {
@@ -526,6 +537,7 @@
         ...(id === 'heloc' ? {} : { payerActivity: {
           posted: activity(byCard.get(id).debits.concat(cancelled.filter(row => row.account === id)), postedFigure),
           pending: pendingObserved ? activity(pending.debits, pendingFigure) : null,
+          other: otherAccounts(id),
         } }) };
       if (issuerMinimums === undefined) return figures;
       if (issuerMinimums === null) return { ...figures, issuerMinimumRemaining: null };
@@ -1112,7 +1124,7 @@
         if (cancelledReceipts.has(card.posted[i])) cancelledReceipts.add(row);
         if (filedPayments.has(card.posted[i])) filedPayments.add(row); });
       allPending.forEach((row, i) => { if (lookalikeTwins.has(card.pending[i])) lookalikeTwins.add(row); });
-      const transactionOf = row => ({ date: row.date, name: row.displayName || row.payee,
+      const transactionOf = row => ({ date: row.date, name: row.displayName || row.payee, ...(row.displayName ? { itemNamed: true } : {}),
         amount: row.amount, kind: postedReturns.has(row) ? 'payment-return' : cancelledReceipts.has(row) ? 'payment' : row.kind,
         payment: row.kind === 'payment' || cancelledReceipts.has(row), pending: row.pending });
       const byDate = (a, b) => a.date.localeCompare(b.date) || (a.pending === b.pending ? 0 : a.pending ? 1 : -1);
@@ -1236,6 +1248,7 @@
         charges: showCharges ? rows.filter(outgoing).map(transactionOf).sort(byDate) : null,
         payments: card.payerActivity.posted,
         pendingPayments: pub.role === 'current' ? card.payerActivity.pending : null,
+        ...(card.payerActivity.other?.length ? { otherAccounts: card.payerActivity.other } : {}),
         cardSide: rows.filter(row => !outgoing(row)).map(transactionOf).sort(byDate),
       };
       return { id: card.id, label: card.label, paid, paidPosted, chargesCounted, creditBound, knownSpent, potFunded, lookalikeCents, spent, net, state,
@@ -2654,10 +2667,33 @@
     const total = Math.max(spent !== null && spent > 0 ? spent : 0, minimumDue);
     return { paid: byAmount !== null ? Math.min(byAmount, total) : byCategory ?? orZero(paid), total, held: false, exact };
   }
+  // What the card was paid back in all: the row's own figure and the payments from other own accounts (activity.otherAccounts). The row, its
+  // drawer and the heading print this one figure, so each is the sum of the payments listed. Display only, like the row itself.
+  function withOtherAccounts(line) {
+    const more = (line.activity?.otherAccounts || []).reduce((sum, row) => sum + cents(row.amount), 0);
+    if (!(more > 0) || line.id === 'heloc') return line;
+    const less = value => (cents(value) === null ? value : Math.max(0, cents(value) - more) / 100), still = line.stillToPayBack;
+    const paid = (Math.round((line.creditRow.paid || 0) * 100) + more) / 100;
+    return { ...line, creditRow: { ...line.creditRow, paid }, paidFromAnyAccount: { amount: paid, trust: 'estimated', reasons: [] },
+      ...(still ? { stillOwingShown: { ...still, amount: less(still.amount), ...(Object.hasOwn(still, 'owing') ? { owing: less(still.owing) } : {}) } } : {}) };
+  }
+  // A move of own money, or a bill the ledger ties the debit to, is no payment to a card: the page leaves it out of what is paid back and
+  // out of the list of unassigned payments. Only the figures the page prints; the rows themselves, and with them Surplus, its terms,
+  // the coverage and every saved figure, are read as before (unidentifiedPaymentCents).
+  const ownMoveCents = credit => (credit?.unconfirmedPayments || []).reduce((sum, row) => sum + (row?.ownMove === true && cents(row.amount) > 0 ? cents(row.amount) : 0), 0);
+  function cardPaymentsOnly(credit) {
+    const own = ownMoveCents(credit), all = cents(credit?.unassignedConfirmed?.amount);
+    if (!own || all === null) return credit;
+    const left = Math.max(0, all - own);
+    return { ...credit, unassignedConfirmed: { amount: left / 100, trust: left ? 'estimated' : 'calculated', reasons: [] },
+      totals: { ...credit.totals, combinedRepaid: creditHeadTotals(credit.lines, credit.unconfirmedPayments.filter(row => row?.ownMove !== true)).combinedRepaid } };
+  }
   // Amendment 3.1-3: `unnamedCents`, the posted card payments no card is known for (Surplus takes the same figure off), are on no row and
   // count once in the heading's paid side.
-  function publishCreditRows(credit, unnamedCents = 0) {
-    const lines = credit.lines.map(line => (line && typeof line === 'object' ? { ...line, creditRow: creditRowOf(line) } : line));
+  function publishCreditRows(credit, allUnnamedCents = 0) {
+    const unnamedCents = Math.max(0, allUnnamedCents - ownMoveCents(credit));
+    credit = cardPaymentsOnly(credit);
+    const lines = credit.lines.map(line => (line && typeof line === 'object' ? withOtherAccounts({ ...line, creditRow: creditRowOf(line) }) : line));
     const rows = lines.filter(line => line && line.creditRow).map(line => line.creditRow);
     const side = k => (rows.some(row => row[k] === null) ? null : rows.reduce((sum, row) => sum + Math.round(row[k] * 100), k === 'paid' ? unnamedCents : 0) / 100);
     return { ...credit, lines, totals: { ...(credit.totals || {}), rowTotals: { paid: side('paid'), total: side('total') } } };
@@ -2726,5 +2762,5 @@
       && !!period && spendingCycle(plan, payments[0].date)?.start === period;
   }
   const withoutHeldMinimums = (plan, row, dates, read) => dates.filter(occurrence => !minimumHeldByPayment(plan, row, occurrence, read));
-  return { continuedStatements, withoutHeldMinimums, payerCoverageRefOf, namesOneCard, publishCreditRows, creditDisplayView, creditDisplayKeys, currentPurchaseRemainder, collectStatementNote, publishStatementNotes, publish, stackCards, stackCreditLines, rememberMinimumBillRows, earlyMinimumPayments, creditHeadTotals, cardBalanceTotal, withIndependentProgress, hasOpenCreditTarget, heldCardIds, confirmedPaymentSent, minimumPayerFigure, closedPayer, payerCards };
+  return { continuedStatements, withoutHeldMinimums, payerCoverageRefOf, namesOneCard, publishCreditRows, cardPaymentsOnly, creditDisplayView, creditDisplayKeys, currentPurchaseRemainder, collectStatementNote, publishStatementNotes, publish, stackCards, stackCreditLines, rememberMinimumBillRows, earlyMinimumPayments, creditHeadTotals, cardBalanceTotal, withIndependentProgress, hasOpenCreditTarget, heldCardIds, confirmedPaymentSent, minimumPayerFigure, closedPayer, payerCards };
 });

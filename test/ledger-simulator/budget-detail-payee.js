@@ -23,8 +23,10 @@ async function proveBudgetDetailPayee() {
   assert.ok(category?.reconMatchesSpent);
   const html = page.sandbox.StackSheet.html(ctx, 'budget:' + category.id);
   const labels = [...html.matchAll(/class="stack-sheet-txl">([^<]*)</g)].map(match => match[1]);
-  assert.ok(labels.includes('Paper Kite Market') && labels.includes('CLOUD BASKET POS'), 'show the ledger payee and the original bank text');
-  assert.ok(!labels.includes('Blue ribbon') && !labels.includes('Green ribbon'), 'notes never name a Budget purchase');
+  // Owner, Dale, 2026-12-29 (#2739): what was bought names the purchase; a purchase without an item text keeps its payee.
+  assert.ok(labels.includes('Blue ribbon') && labels.includes('Green ribbon'), 'show what was bought');
+  assert.ok(!labels.includes('Paper Kite Market') && !labels.includes('CLOUD BASKET POS'), 'instead of the payee and the bank text');
+  assert.ok(labels.includes('Invented orchard'), 'a purchase without an item text keeps its payee');
 }
 
 module.exports = { proveBudgetDetailPayee };

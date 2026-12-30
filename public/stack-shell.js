@@ -106,6 +106,15 @@ try {
         .replace(/\s*posting unknown\s*/ig, ' ').replace(/\s+/g, ' ').trim();
       return name || raw;
     },
+    // The label a bill has in any period that names it, for a saved row that keeps none.
+    billLabel(recommendation, bill) {
+      if (typeof bill?.label === 'string' && bill.label.trim()) return bill.label;
+      const id = String(bill?.id).split('#carried@')[0];
+      for (const view of recommendation?.payPeriodViews || []) for (const row of view?.bills || []) {
+        if (row?.id === id && typeof row.label === 'string' && row.label.trim()) return row.label;
+      }
+      return '';
+    },
     // The one way the Stack page prints a published amount (design: whole dollars). Display only: the published value
     // is rounded to the dollar for printing (half away from zero, so $2.50 prints $3 and −$2.50 prints −$3) and is
     // never used again; no sum, status or decision reads the printed text. A true minus sign; with signed, a plus on a
@@ -259,9 +268,9 @@ try {
     return s && typeof s.amount === 'number' && Number.isFinite(s.amount) ? s.amount : null;
   };
 
-  // The quiet "Last updated" line: the same evidence and rule as the current Budget footer and glance (OD-3, OD-025;
-  // plan.js glanceUpdatedNote): the overlay's last successful sync instant; for a retained refresh with no sync instant,
-  // that refresh's own complete-observation instant (retainedRefresh.observedAt), never a failed attempt's time.
+  // The time beside the refresh icon: when the reading on the page was made (2026-12-29), the overlay's own or a retained refresh's
+  // complete observation (retainedRefresh.observedAt), never a failed attempt's time. The bank's last successful sync stands there
+  // instead when it is of an earlier day: this line alone says that the bank's figures are older than the reading (OD-3, OD-025).
   // Formatted by app.js formatCompleteRefreshTime. Dates only: no banner (owner, 2026-11-20).
   const instant = value => (typeof value === 'string' && value.includes('T') && Number.isFinite(Date.parse(value))
     && typeof Forecast !== 'undefined' && Forecast.financialDate(value) ? value : null);
@@ -367,8 +376,9 @@ try {
       const acceptedAt = instant(overlay.fetchedAt);
       if (acceptedAt) return acceptedAt;
     }
-    if (syncAt) return syncAt;
-    return overlay && overlay.retainedRefresh ? instant(overlay.retainedRefresh.observedAt) : null;
+    const readAt = overlay && instant(overlay.retainedRefresh ? overlay.retainedRefresh.observedAt : overlay.fetchedAt);
+    if (syncAt) return readAt && dayOf(readAt) === dayOf(syncAt) ? readAt : syncAt;
+    return overlay && overlay.retainedRefresh ? readAt : null;
   }
   // The same instant, said simply (owner, Dale, 2026-11-20: "as of Nov 20 3am"): the date and the hour in the
   // household's time zone, the same zone as app.js formatCompleteRefreshTime, with minutes only when they are not on the

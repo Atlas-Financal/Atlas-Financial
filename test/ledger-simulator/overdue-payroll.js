@@ -57,11 +57,7 @@ async function proveOverduePayroll() {
   assert.doesNotMatch(late.html, /Surplus after deductions<\/div>[^\n]*class="wf-dash"/u, 'a figure, not a dash');
   assert.equal(late.period.stackSummary.surplus.terms?.credit, late.period.stackSummary.creditBreakdown.total,
     'the overdue payroll hold keeps the independently published Credit deduction');
-  // The printed Credit line is paid / total, the sum of its rows, minimum included (D348). By hand each row's total is the larger of its
-  // purchases and its minimum: 34.37 (for 2.11), 11.03 and 80.90 (for 2.12 at most), together 126.30, and nothing is paid yet: $0.
-  // A fractional total prints with its cents.
-  const creditLine = late.html.match(/data-row="credit"[\s\S]*?<\/button>/)[0].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
-  assert.match(creditLine, /Credit \$0 \/ \$126\.30$/, 'nothing paid of 126.30');
+  require('../lib/credit-line').assertCreditLine(late.html, late.period, 'the line is that deduction');
 
   const short = await readStack(5, 200_000);
   assert.equal(short.payroll.actual, -2000);

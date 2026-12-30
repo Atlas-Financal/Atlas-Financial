@@ -104,14 +104,19 @@
       : pendingBillEvidence(bill) && !bill.stackBillPaid && entry?.amountBasis === 'schedule' ? null : shownAmount(entry, paid);
     return { list, identity, keyed, match, entry, amount };
   }
-  // Active fixed bills only. Forecast already proved the posting and the
-  // balance still due; never substitute today's proof into a saved close.
+  // Active fixed bills. Forecast already proved the posting and the
+  // balance still due; never substitute today's proof into a saved close:
+  // that one has the two figures it was saved with.
   function partialBillAmounts(bill, v) {
+    const print = value => Number.isInteger(value) ? money(value) : txMoney(value);
+    if (v?.capturedClose) {
+      return bill?.kind === 'bill' && bill.status === 'still due' && bill.settlement === 'represented' && num(bill.actual) && bill.actual > 0
+        && num(bill.remaining) && bill.remaining > 0 ? { paid: print(bill.actual), left: print(bill.remaining) } : null;
+    }
     if (v?.role !== 'active' || v.capturedClose || bill?.kind !== 'bill'
         || bill.partlyPaidRemainder !== true || bill.paymentState !== 'partly-paid' || bill.shortfallTrust !== 'calculated'
         || bill.stackBillPaid !== false || !num(bill.actual) || bill.actual <= 0
         || !num(bill.remaining) || bill.remaining <= 0) return null;
-    const print = value => Number.isInteger(value) ? money(value) : txMoney(value);
     return { paid: print(bill.actual), left: print(bill.remaining) };
   }
   function billConflictText(conflict) {
@@ -167,7 +172,8 @@
     const dates = dueDate && occurrenceDate && bill.scheduledDue !== bill.date
       ? '<dl>' + row('Due date', dueDate) + row('Occurrence date', occurrenceDate) + '</dl>'
       : observed?.date && observed.date === bill.date ? '' : plain(occurrenceDate, ' stack-n');
-    return head(kicker, (window.StackBlocks.billName ? window.StackBlocks.billName(bill.label) : bill.label) || '')
+    const label = window.StackBlocks.billLabel ? window.StackBlocks.billLabel(ctx?.recommendation, bill) : bill.label;
+    return head(kicker, (window.StackBlocks.billName ? window.StackBlocks.billName(label) : label) || 'Bill')
       + (partial ? '<dl>' + row('Paid', partial.paid) + row('Left', partial.left) + '</dl>'
         : observed ? plain('Planned')
           + `<div class="stack-sheet-big stack-n${est(observed.plannedTrust, v)}">${amountHtml(observed.planned)}</div>`
@@ -180,7 +186,7 @@
         : '') // CORE1-r4 R30 (M1): no "Payment not observed" or "Payment pending" sentence
       + ''
       + (partial ? dates + plain(bill.payerLabel || '')
-        : paidAtFirstEvidence(bill) || (paid && entry?.paidConfirmed === true) ? CHECK
+        : paidAtFirstEvidence(bill) || (paid && (v.capturedClose || entry?.paidConfirmed === true)) ? CHECK
         : paid ? '' : dates + plain(bill.payerLabel || ''))
       + (paidAtFirstEvidence(bill) && !v.capturedClose && num(bill.actual) && bill.actual > 0
           && num(headAmount) && bill.actual !== headAmount
@@ -227,7 +233,7 @@
     const spendOf = row => F?.savingsLinkTarget?.displaySpend(row, asOf, overlay);
     const displayName = tx => {
       const payee = tx.displayedPayee || tx.originalMerchant || '';
-      const label = window.DisplayName ? window.DisplayName.displayName(tx, payee) : payee;
+      const label = window.DisplayName ? window.DisplayName.purchaseHtml(tx, payee, esc) : esc(payee);
       // OD-089: a sorted pending purchase is an ordinary line, never marked Pending.
       return label;
     };
@@ -347,20 +353,7 @@
       // SEAM1-r2 D5 (principle 10): a target never set says what to fix, where the household sets it.
       + (figures ? '<dl>' + figures + '</dl>' : '')
       + budgetTransactionsHtml(item, v)
-      + (groupNotices ? '<dl data-stack-budget-group-status>' + groupNotices + '</dl>' : '')
-      + budgetAlsoCountedHtml(item, v);
-  }
-
-  // Purchases the ledger files under this category that Forecast counts toward a person's allowance instead (an owner
-  // tag; owner decision, Dale, 2026-11-30, #1760): listed apart, under that allowance's name, never in this row's Spent.
-  function budgetAlsoCountedHtml(item, v) {
-    if (!v || v.capturedClose || item.withheldReason || item.projected === true || !Array.isArray(item.alsoCounted)) return '';
-    const labels = [];
-    for (const r of item.alsoCounted) if (r && typeof r.countedInLabel === 'string' && !labels.includes(r.countedInLabel)) labels.push(r.countedInLabel);
-    return labels.map(label => {
-      const list = transactionList(item.alsoCounted.filter(r => r && r.countedInLabel === label), budgetPayee);
-      return list ? '<h3 class="stack-sheet-txh">' + esc('Also counted in ' + label) + '</h3>' + list : '';
-    }).join('');
+      + (groupNotices ? '<dl data-stack-budget-group-status>' + groupNotices + '</dl>' : '');
   }
 
   // The transactions Forecast counted into a category's Spent: the row's recon[], less the pending copy of a posted
@@ -369,20 +362,20 @@
   // shows a list that disagrees with the figure) and Spent is proven for this exact period: not a saved close (its
   // recon is borrowed from today's recomputed row), nothing withheld, not a projected period. Otherwise nothing, with
   // no explanation. Newest first (display order of rows Forecast already assigned, not categorisation); name, date
-  // and amount as published. The category sheet uses the ledger payee, then the original bank text.
+  // and amount as published. A purchase is named by DisplayName: what was bought, else the ledger payee, else the bank text.
   function budgetTransactionsHtml(item, v) {
     if (!v || v.capturedClose || item.reconMatchesSpent !== true || item.withheldReason || item.projected === true) return '';
-    return transactionList(item.recon, budgetPayee);
+    return transactionList(item.recon, budgetName);
   }
 
-  function budgetPayee(tx) {
-    const payee = typeof tx.displayedPayee === 'string' ? tx.displayedPayee.trim() : '';
-    // A linked refund shows its signed amount and only its published payee.
-    if (tx.amount < 0) return payee;
-    const original = typeof tx.originalMerchant === 'string' ? tx.originalMerchant.trim() : '';
-    return payee || original || '—';
+  function budgetName(tx) {
+    // Money back shows its signed amount and who sent it: the published payee, else the name kept for it.
+    if (tx.amount < 0) return esc([tx.displayedPayee, tx.refundName].map(name => (typeof name === 'string' ? name.trim() : '')).find(Boolean) || '');
+    const label = window.DisplayName.purchaseHtml(tx, '—', esc);
+    return label;
   }
 
+  // `name` gives a line's name as markup, escaped.
   function transactionList(recon, name) {
     const rows = (Array.isArray(recon) ? recon : [])
       .filter(r => r && typeof r === 'object' && num(r.amount)
@@ -391,7 +384,7 @@
       .sort((a, b) => (a.d < b.d ? 1 : a.d > b.d ? -1 : a.i - b.i));
     return rows.length ? '<ul class="stack-sheet-tx">' + rows.map(({ r }) => '<li>'
       + `<span class="stack-sheet-txd">${esc(date(r.date))}</span>`
-      + `<span class="stack-sheet-txl">${esc(name(r))}</span>`
+      + `<span class="stack-sheet-txl">${name(r)}</span>`
       + `<span class="stack-sheet-txa stack-n">${esc(txMoney(r.amount))}</span></li>`).join('') + '</ul>' : '';
   }
 

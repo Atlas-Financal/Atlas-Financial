@@ -165,7 +165,8 @@
     var list = get(buildCtx, ['data', 'liveOverlay', 'currentPeriodActuals', 'representedActuals']);
     if (!Array.isArray(list) || !r || r.id == null || typeof r.date !== 'string') return null;
     var hits = list.filter(function (a) { return a && a.id === r.id && a.date === r.date && a.pending !== true; });
-    return hits.length === 1 && typeof hits[0].postedOn === 'string' && day(hits[0].postedOn) ? hits[0].postedOn : null;
+    // A saved bill takes today's date of its payment only from a payment of the amount it was saved with.
+    return hits.length === 1 && !(r.savedClose && hits[0].actual !== r.actual) && typeof hits[0].postedOn === 'string' && day(hits[0].postedOn) ? hits[0].postedOn : null;
   }
   function billWhen(r, mark) {
     if (mark === 'paid') { var on = representedPostedOn(r); return on ? 'Paid ' + day(on) : ''; }
@@ -199,6 +200,26 @@
         : exact ? '<span class="sc-check" role="img" aria-label="Paid">\u2713</span>' : '') + '</span>' + (target ? RCV : '') + '</li>';
   }
 
+  // A saved close's bills, drawn as a running period's. The saved row says whether it was paid (Forecast's paidState, from the
+  // saved payment itself): a bill settled by its schedule alone was seen by nobody and has no check.
+  function savedBill(r) {
+    var known = isNum(r.movement) && ['calculated', 'estimated'].includes(r.displayAmountTrust), paid = r.paidState === 'paid';
+    return Object.assign({}, r, { savedClose: true, scheduledDue: undefined, stackBillAmount: known ? Math.abs(r.movement) : null,
+      stackBillAmountTrust: r.displayAmountTrust, stackBillPaid: paid, stackBillPaymentEvidence: paid ? 'posted-equal' : 'none' });
+  }
+  function savedBillRows(view, listed) {
+    return (Array.isArray(view.bills) ? view.bills : []).filter(function (r) {
+      return r && (!listed || listed.includes(r.id + '@' + r.date));
+    }).map(function (r) {
+      return stateRow(billName(billLabel(r)) || 'Bill', savedBill(r), billTarget('bill', r), view);
+    }).join('');
+  }
+  // A saved close keeps no name of a bill the ledger's own recurring item named (scripts/private-period-history.js): the plan of today does.
+  function billLabel(r) {
+    var sb = root.StackBlocks;
+    return r.label || (sb && typeof sb.billLabel === 'function' ? sb.billLabel(buildCtx?.recommendation, r) : '');
+  }
+
   // Bills only appear in the pay period that owns the occurrence. A yearly bill that is not on the Savings list (Forecast.upcomingAnnualBills) is
   // named below them until its own pay period, as a plain row: label, date, amount. It is in no total, and a finished period does not name it.
   function annualRows(view) {
@@ -218,7 +239,7 @@
     if (view.capturedClose) {
       var archived = split.atClose;
       // The same bills the head counts. Where today's plan cannot sort the saved rows, all of them.
-      var saved = root.StackWaterfall?.savedBillRows?.(view, archived?.listed);
+      var saved = savedBillRows(view, archived?.listed);
       var recordedPaid = money(archived?.paid), recordedTotal = money(archived?.total);
       if (recordedPaid != null && recordedTotal == null) recordedTotal = '—';
       var state = view.capturedClose.closingState;
@@ -543,8 +564,11 @@
     var a = txMoney(item.amount, incoming);
     var d = day(item.date);
     var when = d ? (pending ? d + ' \u00b7 Pending' : d) : (pending ? 'Pending' : '');
+    var printed = item.label || 'Transaction';
+    // The one naming rule of a purchase line (public/display-name.js), as in Budget. Money in is no purchase.
+    var label = !incoming && root.DisplayName ? root.DisplayName.purchaseHtml({ displayedPayee: printed, displayedNote: item.displayedNote, amount: item.amount }, '', esc) : esc(printed);
     return '<li class="sc-row sc-acct' + (pending ? ' sc-pending' : '') + '"><span><b class="sc-n">' +
-      esc(item.label || 'Transaction') + '</b>' + (when ? '<span class="sc-d">' + esc(when) + '</span>' : '') + '</span>' +
+      label + '</b>' + (when ? '<span class="sc-d">' + esc(when) + '</span>' : '') + '</span>' +
       '<span class="sc-a' + (incoming ? ' sc-in' : '') + '"' + (incoming && a != null ? ' aria-label="Money in ' + esc(a) + '"' : '') + '>' +
       (a == null ? DASH : esc(a)) + '</span></li>';
   }

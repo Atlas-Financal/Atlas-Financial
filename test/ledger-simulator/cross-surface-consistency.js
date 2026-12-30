@@ -100,21 +100,14 @@ function reconcileWaterfall(html, surplus, creditTotals, creditHtml) {
   const terms = Object.entries(surplus.terms).filter(([term]) => term !== 'income');
   const printed = terms.map(([term, value]) => {
     if (term === 'credit') {
-      // The Credit line is paid / total, the sum of the card rows (rowTotals), not the deduction, so the pair is checked against
-      // its published totals and against the printed rows, and the deduction itself enters the reconciliation from its published value.
-      const pairs = [...html.matchAll(/<span class="wf-of">([\s\S]*?)<\/button>/g)]
-        .map(([, cell]) => cell.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().match(/^(\S+) \/ (\S+)$/));
-      assert.equal(pairs.length, 1, 'one printed Credit line');
-      assert.ok(pairs[0], 'the Credit line is a pair of amounts');
-      const [paid, total] = pairs[0].slice(1).map(cell => printedCents(cell, term));
-      assert.deepEqual([paid, total], [dollarsToCents(creditTotals.rowTotals.paid, term), dollarsToCents(creditTotals.rowTotals.total, term)],
-        'printed Credit pair equals its published totals');
+      // The Credit line is the deduction, one amount, checked below like every other line. The pair, paid / total, is the Credit card's.
+      assert.doesNotMatch(html, /wf-of/, 'no pair on the Credit line');
       const cards = [...creditHtml.matchAll(/data-stack-sheet="card:[^"]+"[^>]*>([\s\S]*?)<\/button>/g)]
         .map(([, card]) => card.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().match(/(\S+) \/ (\S+)$/));
       assert.ok(cards.length > 0 && cards.every(Boolean), 'every Credit row prints a pair');
-      assert.deepEqual([1, 2].map(side => cards.reduce((sum, card) => sum + printedCents(card[side], term), 0)), [paid, total],
-        'the Credit rows add up to the Credit line');
-      return dollarsToCents(value, term);
+      assert.deepEqual([1, 2].map(side => cards.reduce((sum, card) => sum + printedCents(card[side], term), 0)),
+        [dollarsToCents(creditTotals.rowTotals.paid, term), dollarsToCents(creditTotals.rowTotals.total, term)],
+        'the Credit rows add up to their published totals');
     }
     const source = WATERFALL_DEDUCTIONS[term];
     assert.ok(source, 'the waterfall names the published term ' + term);

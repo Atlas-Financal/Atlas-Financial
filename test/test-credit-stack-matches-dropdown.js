@@ -20,6 +20,7 @@ const Live = require('../scripts/live-plan');
 const { inventedZeroCards } = require('./lib/invented-card-evidence');
 const agg = require('./fixtures/card-coverage-aggregate-world');
 const week = require('./fixtures/stack-card-week');
+const { taken } = require('./lib/credit-line');
 
 let checks = 0;
 const ok = (cond, label, detail = '') => { assert.ok(cond, label + (detail ? ' — ' + detail : '')); checks++; console.log('  PASS  ' + label); };
@@ -62,7 +63,8 @@ function page(sources, rec, world, start, F = real) {
   const lines = (view && view.stackSummary && view.stackSummary.credit && view.stackSummary.credit.lines) || [];
   out.unknownZero = new Set(lines.filter(l => l && l.target && l.target.amount === 0
     && Array.isArray(l.target.reasons) && l.target.reasons.includes('new-charges-unavailable')).map(l => l.id));
-  // The published planned-repayment figures the dropdown and the tile line must print (D3c), and their totals.
+  out.taken = taken(view); // what Surplus takes off for Credit, the one amount of the Credit line
+  // The published planned-repayment figures the dropdown and the Credit card's heading must print (D3c), and their totals.
   out.lineFig = new Map(lines.map(l => [l.id, {
     paid: l.minimumPaid ? l.minimumPaid.amount : undefined,
     paidBack: l.paidBack ? l.paidBack.amount : undefined,
@@ -102,10 +104,10 @@ function read2(card, wf) {
     dropIds.push(m[1]);
   }
   const line = (/<li class="wf-line wf-credit[\s\S]*?<\/button>/.exec(wf) || [''])[0];
-  const [linePaid, lineCredit] = text((/<span class="wf-of">([\s\S]*)$/.exec(line) || [, ''])[1]).split(' / ');
+  const [, lineAmount] = /^\u2212 Credit (\$[\d,.]+|\u2014)$/.exec(text(line)) || []; // one amount or a dash; anything else is undefined
   return { card, wf, head: text(headHtml), headPaid: headPaid === '—' ? null : dollars(headPaid), headTarget: dollars(headTarget),
     headGreen: /data-stack-credit-total><span class="stack-credit-x is-good"/.test(card), tiles, drop, dropIds,
-    descriptors: /Paid back|Target|Left|Minimum|Owed|✓/.test(text(wf)), line: text(line), linePaid: dollars(linePaid), lineCredit: dollars(lineCredit) };
+    descriptors: /Paid back|Target|Left|Minimum|Owed|✓/.test(text(wf)), line: text(line), lineCredit: lineAmount === '\u2014' ? null : lineAmount && dollars(lineAmount) };
 }
 // The agreement, read from the rendered page only, in cents.
 const cents = amount => (amount == null || Number.isNaN(amount) ? NaN : Math.round(amount * 100));
@@ -133,11 +135,13 @@ function agree(p, label, hand, expectedDropdownIds = Object.keys(hand), unnamed 
       `${label}: ${id}'s paid side is the published paid back`, JSON.stringify([fig, d]));
     if (fig) ok(cents(d.target) === Math.max(cents(fig.target || 0), cents(fig.spent || 0)), `${label}: ${id}'s total is the larger of its spending and its minimum`, JSON.stringify([fig, t]));
   }
-  // `unnamed`: what no card is known for stands once in the paid side of the head and the line, on no row (Amendment 3.1-3).
-  for (const [side, at, head, line] of [['paid', 0, p.headPaid, p.linePaid], ['target', 1, p.headTarget, p.lineCredit]]) {
+  // `unnamed`: what no card is known for stands once in the paid side of the head, on no row (Amendment 3.1-3).
+  for (const [side, at, head] of [['paid', 0, p.headPaid], ['target', 1, p.headTarget]]) {
     const sum = Object.values(hand).reduce((total, pair) => total + cents(pair[at]), 0);
-    ok(sum === [...p.drop.values()].reduce((total, t) => total + cents(t[side]), 0) && [head, line].every(shown => cents(shown) === sum + (side === 'paid' ? cents(unnamed) : 0)), `${label}: the rows' ${side} figures add up to the head and to the Credit line`, JSON.stringify([sum, head, line]));
+    ok(sum === [...p.drop.values()].reduce((total, t) => total + cents(t[side]), 0) && cents(head) === sum + (side === 'paid' ? cents(unnamed) : 0), `${label}: the rows' ${side} figures add up to the head`, JSON.stringify([sum, head]));
   }
+  // The Credit line is not that pair but the one amount Surplus takes off (2026-12-29).
+  ok(p.lineCredit === p.taken, `${label}: the Credit line prints what Surplus takes off for Credit`, JSON.stringify([p.line, p.taken]));
 }
 
 // 1. A completed pay period (invented world: periods 09-18..10-01 and 10-02..10-15; a 25.00 minimum due 09-25; 20.00 left
@@ -164,10 +168,10 @@ console.log('1. A completed pay period: the dropdown prints the remainder Foreca
     'the 09-18 period is completed and its Credit term is its minimums', JSON.stringify(v && v.stackSummary.creditBreakdown));
   const p = completed();
   // By hand: 20.00 went to the card, no spending is known, its minimum is 25.00. So 20 / max(0, 25) = $20 / $25; every other card has
-  // nothing known, $0 / $0; the head and the line are the sum, $20 / $25.
+  // nothing known, $0 / $0; the head is the sum, $20 / $25, and the line the 25.00 that is taken off.
   ok(p.tiles.get('travelvisa').paid === 20 && p.tiles.get('travelvisa').target === 25, 'the card row reads $20 / $25', JSON.stringify(p.tiles.get('travelvisa')));
   ok(!p.descriptors && p.drop.get('travelvisa').paid === 20 && p.drop.get('travelvisa').target === 25, 'the dropdown prints the card\'s $20 / $25, with no caption, remainder or descriptor', JSON.stringify([...p.drop]));
-  ok(p.line === '− Credit $20 / $25' && p.lineCredit === 25, 'the Credit line reads $20 / $25, the sum of its rows (the deduction stays in the Surplus)', p.line);
+  ok(p.line === '− Credit $25' && p.lineCredit === 25, 'the Credit line reads $25, the deduction', p.line);
   ok(/\$20 \/ \$25/.test(text(p.wf)) && !/Minimum|Left|≥/.test(text(p.wf)),
     'the completed dropdown shows paid over planned only, no descriptor and no left', text(p.wf));
   ok(p.head === '$20 / $25' && !p.headGreen, 'the stack head reads the same $20 / $25, plain', p.head);
@@ -198,8 +202,8 @@ console.log('2. A current pay period: the rows, the head, the dropdown and the C
   // on 114.20 spent with no minimum due, so 114.20 of it counts: $114.20 / $114.20. Together 214.20 / 350.20.
   ok(p.tiles.get('travelvisa').paid === 100 && p.tiles.get('travelvisa').target === 236 && p.drop.get('cashback').paid === 114.2 && p.drop.get('cashback').target === 114.2 && !/is-good/.test(p.card),
     'the rows read $100 / $236 and $114.20 / $114.20, none green', JSON.stringify([...p.tiles]));
-  ok(!p.descriptors && p.linePaid === 214.2 && p.lineCredit === 350.2 && p.headPaid === 214.2 && p.headTarget === 350.2,
-    'no caption in the dropdown; the Credit line and the head read $214.20 / $350.20', JSON.stringify([p.line, p.head]));
+  ok(!p.descriptors && p.headPaid === 214.2 && p.headTarget === 350.2,
+    'no caption in the dropdown; the head reads $214.20 / $350.20', JSON.stringify([p.line, p.head]));
   agree(p, 'current', CURRENT_HAND);
   // What is left, by hand: Travel 236 - 100 = 136.00, Cash Back 0. Two cards of this week have no feed, so Forecast publishes no breakdown for
   // the whole; once both answer with a zero balance dated today it does: 136.00.
@@ -227,10 +231,10 @@ console.log('3. A card over its limit');
   ok(Math.round(m.target.amount * 100) === 20000 && m.target.overLimitBy === 200, 'the over-limit card\'s target is its 200.00 over the limit', JSON.stringify(m.target));
   const p = page(read, rec, { debts: o.debts, asOf: w.asOf, plan: o.plan }, v.start);
   // By hand: the bank's text names this card, so the 60.00 is posted to it, once (Amendment 3.3(2)); its spending is unknown and its minimum is 25.00, so $60 / $25. The 200.00 over the
-  // limit is on the card's sheet, not in the pair, and the 165.00 deduction stays in the Surplus. The heading is the rows, 60, and no payment is left without a
+  // limit is on the card's sheet, not in the pair, and the deduction is on the Credit line alone. The heading is the rows, 60, and no payment is left without a
   // card (Amendment 3.1-3): $60 / $25.
-  ok(p.drop.get('mbna').paid === 60 && p.drop.get('mbna').target === 25 && p.line === '− Credit $60 / $25' && !/\$200|\$165/.test(p.head + p.line),
-    'the over-limit card reads $60 / $25, the 60 stands in the heading once, and neither the head nor the line prints the 200 or the 165', JSON.stringify([[...p.drop], p.line, p.head]));
+  ok(p.drop.get('mbna').paid === 60 && p.drop.get('mbna').target === 25 && p.head === '$60 / $25',
+    'the over-limit card reads $60 / $25, the 60 stands in the heading once, and the head does not print the 200 or the 165', JSON.stringify([[...p.drop], p.line, p.head]));
   agree(p, 'over limit', OVER_HAND);
 }
 
@@ -252,19 +256,19 @@ console.log('5. Mutants: each must fail a check above');
     return rel => (rel === file ? src.replace(from, to) : read(rel)); };
   const head = completed(real, swap('public/stack-credit.js', 't.rowTotals ? rowTotalsHtml(t.rowTotals)', 't.rowTotals ? rowTotalsHtml({ paid: 77, total: 66 })'));
   ok(rejects(head), 'MUTANT: a head that is not the sum of the rows is caught', head.head);
-  const line = completed(real, swap('public/stack-waterfall.js', 'ROW_SIDE(rowTotals.paid)', 'ROW_SIDE(rowTotals.total)'));
-  ok(rejects(line), 'MUTANT: a Credit line that prints its total twice is caught', line.line);
-  const past = completed(real, swap('public/stack-waterfall.js', "view.role === 'active' || view.role === 'lookback' ? view.stackSummary", "view.role === 'active' ? view.stackSummary"));
-  ok(rejects(past), 'MUTANT: a finished period without the pair on its Credit line is caught', past.line);
+  const line = completed(real, swap('public/stack-waterfall.js', "credit: 'stackSummary.surplus.deductions.credit'", "credit: 'stackSummary.credit.totals.minimumsPaidCapped.amount'"));
+  ok(rejects(line), 'MUTANT: a Credit line that prints what was paid is caught', line.line);
+  const past = completed(real, swap('public/stack-waterfall.js', "&& !isAmount(readPath(view, lineSource(view, 'credit')))\n      ? view", '? view'));
+  ok(rejects(past), 'MUTANT: a pair on the Credit line of a finished period that has its amount is caught', past.line);
   const row = completed(real, swap('public/stack-credit.js', 'x: row.paid, target: row.total', 'x: row.total, target: row.total'));
   ok(rejects(row), 'MUTANT: a card row that prints its total as paid is caught', JSON.stringify([...row.tiles]));
   // Two breaks that move every surface together, so the surfaces still agree with each other: only the hand figures and the published paid back see them.
   const everywhere = (from, to) => { const sources = swap('public/forecast-card-period.js', from, to); return current(engine(sources), sources); };
   const short = everywhere('byAmount !== null ? Math.min(byAmount, total) : byCategory ?? orZero(paid), total, held: false', 'byAmount !== null ? Math.min(byAmount, minimumDue || total) : byCategory ?? orZero(paid), total, held: false');
-  ok(short.drop.get('travelvisa').paid === 60 && short.tiles.get('travelvisa').paid === 60 && short.headPaid === short.linePaid && rejects(short, CURRENT_HAND),
+  ok(short.drop.get('travelvisa').paid === 60 && short.tiles.get('travelvisa').paid === 60 && rejects(short, CURRENT_HAND),
     'MUTANT: a paid side that stops at the minimum (60 for 100) on every surface at once is caught', JSON.stringify([short.head, short.line]));
   const uncapped = everywhere('byAmount !== null ? Math.min(byAmount, total) : byCategory ?? orZero(paid), total, held: false', 'byAmount !== null ? byAmount : byCategory ?? orZero(paid), total, held: false');
-  ok(uncapped.drop.get('cashback').paid === 250 && uncapped.headPaid === uncapped.linePaid && rejects(uncapped, CURRENT_HAND),
+  ok(uncapped.drop.get('cashback').paid === 250 && rejects(uncapped, CURRENT_HAND),
     'MUTANT: a payment given by its amount that counts above the card\'s total on every surface at once is caught', JSON.stringify([uncapped.head, uncapped.line]));
   // The published paid-back total summed over every card would be blanked by the quiet HELOC, which section 4 rejects (it reads $20).
   const mutantRec = engine(swap('public/forecast-card-period.js', 'const payments = coverageLines.map(line =>', 'const payments = lines.map(line =>')).recommend(...rolledArgs);
@@ -292,7 +296,7 @@ console.log('5. Mutants: each must fail a check above');
 }
 console.log('6. Review observations on 8125066b: a withheld deduction, and a reversal with nothing to pay back');
 {
-  // A Credit line is the sum of its rows. With none (this hand-written view) and its deduction withheld it is one dash, never a dangling slash.
+  // A running period whose deduction is withheld has one dash on its Credit line, never a dangling slash.
   const c = { console, URLSearchParams, Intl, Map, WeakMap, Number, String, Object, Array, JSON, Math, Date,
     document: { addEventListener: () => {}, getElementById: () => null } };
   c.window = c;
@@ -309,9 +313,11 @@ console.log('6. Review observations on 8125066b: a withheld deduction, and a rev
   const lineOf = page => text((/<li class="wf-line wf-credit[\s\S]*?<\/button>/.exec(page) || [''])[0]);
   const html = draw(view);
   ok(lineOf(html) === '− Credit —', 'a withheld deduction and no rows: one dash, not a dangling slash', lineOf(html));
-  // By hand: rows adding to 20 paid of 92. The withheld deduction belongs to the Surplus and takes nothing from the pair.
+  // By hand: rows adding to 20 paid of 92. A running period still has its dash; a finished one without the amount has the sum of its rows.
   const summed = { ...view, stackSummary: { ...view.stackSummary, credit: { totals: { ...view.stackSummary.credit.totals, rowTotals: { paid: 20, total: 92 } } } } };
-  ok(lineOf(draw(summed)) === '− Credit $20 / $92', 'a withheld deduction leaves the sum of the rows: $20 / $92', lineOf(draw(summed)));
+  ok(lineOf(draw(summed)) === '− Credit —', 'a withheld deduction in the running period is a dash, not the pair', lineOf(draw(summed)));
+  const finished = draw({ ...summed, role: 'lookback' });
+  ok(lineOf(finished) === '− Credit $20 / $92', 'a finished period without the amount keeps the sum of the rows: $20 / $92', lineOf(finished));
   ok(!/data-row="card"/.test(html) && !/92|Left/.test(text(html)), 'a breakdown row without a card line or a minimum is no card row, and its remainder (92) is never printed', text(html));
   // An unidentified return withholds the head's paid side even when no line has anything to pay back, as minimumsPaid does.
   const cp =(() => { const c2 = { console }; c2.window = c2; vm.createContext(c2); vm.runInContext(read('public/forecast-card-period.js'), c2); return c2.ForecastCardPeriod; })();
