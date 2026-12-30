@@ -54,6 +54,18 @@ const after = async (first, rows) => show(await open(first), await read(rows, T(
   check('with a new purchase of 25 in the same reading', await after(first, [...two, [720, 25, FOOD]]), [345, 180, 875, SHOWN]);
   // A part filed as a transfer is no spending, but the money has left: Groceries 290 + 40 = 330, Surplus 1,400 - 330 - 150 - 20 = 900.
   check('one part filed as a transfer', await after(first, [part(711, 40), part(712, 20, 'Transfers')]), [330, 150, 900, SHOWN]);
+  { // A part tagged for a goal is paid from Savings: Groceries 290 + 30 = 320, Surplus 1,400 - 320 - 150 = 930.
+    const goal = w => {
+      w.savingsPool = {}; w.tags = [{ id: 201, name: 'Invented trip' }];
+      w.commitments = [{ id: 'trip', label: 'Invented trip', date: '2026-12-10', amount: 400, confidence: 'confirmed', sinkingFund: true }];
+      w.links = [{ tagId: 201, goalRef: { kind: 'commitment', id: 'trip' }, occurrenceDate: '2026-12-10', effectiveFrom: '2026-09-01', effectiveThrough: '2026-12-31' }];
+    };
+    const rows = [part(711, 30), part(712, 30, FOOD, { tag_ids: [201] })], split = await read(rows, T('18:05'), goal);
+    check('one part tagged for a goal: a fresh server', await show(controller(split.o), split), [320, 150, 930, SHOWN]);
+    check('one part tagged for a goal', await show(await open(await read([whole()], T('18:00'), goal)), split), [320, 150, 930, SHOWN]);
+  }
+  // Money back from the same shop after the split: Groceries 320 - 20 = 300, Surplus 1,400 - 300 - 180 = 920.
+  check('split, and 20 back from the shop', await after(first, [...two, [721, -20, FOOD]]), [300, 180, 920, SHOWN]);
   for (const [name, fields] of [['cash, with the bank\'s number', { ...NUMBER, on: CASH }], ['cash, entered by hand', { on: CASH }], ['a card, entered by hand', {}]]) {
     const start = await read([whole(fields)], T('18:00'));
     const on = fields.on ? { on: fields.on } : {};

@@ -58,6 +58,19 @@ const tests = {
       assert.notEqual(r[1].saved, '[]', 'the close did not wait'); record(r);
     }
   },
+  async 'the timed save on payday morning, also when only the saved picture knew the purchase whole'() {
+    // Seen whole at noon of the last day, split in the evening, no refresh since: the timed save makes its own reading at 4:30.
+    for (const [list, again, hand] of [[[[711, 3000], [712, 3000, 'Fuel']], false, 'appended'], [[[711, 3000], [712, 3000, 'Fuel']], true, 'appended'],
+      [[[711, 3000]], false, 'history-closing-incomplete']]) {
+      const rows = rowsFor({ rows: () => [{ acct: 'chequing-b', date: '2026-09-25', cents: 82000, from: at('2026-09-25', 8) },
+        buy(6000, { until: at('2026-10-01', 20) }), ...parts(list, ['2026-10-01', 20])] });
+      const shared = { rows: [], picture: null }, session = driver.session(shared), noon = at('2026-10-01', 12), early = at('2026-10-02', 4.5);
+      await session.refresh(H.canonical(), H.iso(noon), H.snapshot(rows, noon - 600000), 'ok');
+      if (again) session.restart();
+      const closing = await session.timed(H.canonical(), H.iso(early), H.snapshot(rows, early - 600000), { start: P, end: '2026-10-01' });
+      assert.equal(closing, hand, JSON.stringify([list, again]));
+    }
+  },
   async 'a part gone on payday: the close waits, as for any purchase'() {
     const r = await play([buy(6000, { until: at('2026-10-01', 20) }), ...parts([[711, 3000]], ['2026-10-01', 20])], [['2026-10-01', 12], FIRST, ['2026-10-03', 12]]);
     assert.ok(r.slice(1).every(x => x.saved === '[]' && !x.closed), 'nothing saved');
