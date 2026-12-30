@@ -52,7 +52,12 @@ async function started(input, store, { saving = true } = {}) {
     ATLAS_PROVIDER_ACCOUNT_MAP_JSON: JSON.stringify({ ...input.accountMap, scope: 'live' }),
     ...(saving ? { [Pictures.FLAG]: 'on', [Pictures.URL_ENV]: 'postgresql://invented' } : {}) } });
   const ask = url => fetch(site.base + url, { headers: { cookie: site.cookie } });
-  return { site, bank, ask, async close() { await site.close(); await bank.close(); } };
+  const idle = () => until(async () => {
+    const answer = await ask('/data.json?refresh=status');
+    await answer.arrayBuffer();
+    return answer.headers.get('X-Atlas-Refresh-State') !== 'running';
+  });
+  return { site, bank, ask, idle, async close() { await site.close(); await bank.close(); } };
 }
 // The household's page. `server` can be another one later: the page stays open over a restart. Every Surplus it ever drew is kept.
 async function opened(server) {
@@ -62,15 +67,18 @@ async function opened(server) {
     fetch(url) {
       url = String(url);
       if (!url.startsWith('/data.json')) return Promise.resolve({ ok: true, json: async () => (url.endsWith('.json') ? null : {}) });
-      return it.server.ask(url).then(answer => { it.looks++; return answer; });
+      return it.server.ask(url).then(answer => { it.looks++; it.state = answer.headers.get('X-Atlas-Refresh-State'); return answer; });
     } } });
   it.app = vm.runInContext('App', page.sandbox);
   it.surplus = () => (it.app.data?.liveOverlay?.applied === true
     ? /data-row="surplus"[\s\S]*/.exec(page.blockHtml('waterfall'))?.[0].replace(/<[^>]*>/g, ' ').match(/[+-]?\$[\d,]+|\u2014/)?.[0] : null);
+  it.figures = () => it.app.data?.liveOverlay?.applied === true;
+  // The page is drawn, and neither the server's last answer nor its own arrow says that a refresh runs.
+  it.settled = () => !!it.app.data && !!page.blockHtml('timeline') && it.state !== 'running' && vm.runInContext('refreshSays', page.sandbox) !== 'updating';
   it.app.register(() => it.seen.push(it.surplus()));
   it.seen.push(it.surplus());
   it.says = () => page.document.created.filter(e => e.attributes && 'data-boot-notice' in e.attributes).at(-1)?.textContent.trim();
-  it.press = () => { for (const fn of page.document.created.find(e => e.attributes && 'data-manual-refresh' in e.attributes).listeners.click) fn({ preventDefault() {} }); };
+  it.press = () => { it.state = 'running'; for (const fn of page.document.created.find(e => e.attributes && 'data-manual-refresh' in e.attributes).listeners.click) fn({ preventDefault() {} }); };
   // Looked often enough that a picture the server has confirmed would long be on the page.
   it.looked = async () => { const from = it.looks; await until(() => it.looks >= from + 30); };
   return it;
@@ -110,7 +118,7 @@ const CASES = {
       server.bank.mode('laterFailure');
       const it = await opened(server);
       server.bank.release();
-      await until(async () => { const answer = await server.ask('/data.json?refresh=status'); await answer.arrayBuffer(); return answer.headers.get('X-Atlas-Refresh-State') !== 'running'; });
+      await server.idle();
       const again = await opened(server);
       assert.deepEqual([...new Set([...it.seen, ...again.seen])], [null], 'nor afterwards');
     } finally { await server.close(); }
@@ -153,23 +161,56 @@ const CASES = {
       await until(() => it.surplus() === RIGHT);
     } finally { await server.close(); }
   },
-  // A pay that came in two parts holds the whole reading: the server then goes back to the last full picture, if it has one.
-  async 'the kept picture is two pay periods old and the first reading is held'(store) {
-    const HELD = reading('2026-11-10', { pay: ['2026-10-09', '2026-10-23'] }, w => {
-      for (const [date, amount] of [['2026-11-06', -700], ['2026-11-07', -900]]) w.transactions.push(H.lm({ date, amount, account: 'chequing-a', category: 'Payroll', payee: 'Invented employer' }));
-    }), shown = [];
-    for (const kept of [false, true]) {
-      if (kept) await keptFrom(OLD, store);
-      const server = await started(HELD, store);
-      try {
-        const it = await opened(server);
-        await until(async () => { const answer = await server.ask('/data.json?refresh=status'); await answer.arrayBuffer(); return answer.headers.get('X-Atlas-Refresh-State') !== 'running'; });
-        const data = await (await server.ask('/data.json')).json(), again = await opened(server);
-        shown.push({ figures: [...new Set([...it.seen, ...again.seen])], day: data.meta.asOf, hold: data.liveOverlay.operatingPlan, page: again.page.blockHtml('waterfall') });
-      } finally { await server.close(); }
+  // A reading that is shown with something missing is weighed against the kept picture, and an old one weighs nothing: the page is, to the
+  // last word, the one of a server with nothing kept, on its own and after the household pressed Refresh.
+  async 'the kept picture is two pay periods old and the reading is held, or shown with a part left out'(store) {
+    const odd = (pay, change) => reading('2026-11-10', pay, w => change(tx => w.transactions.push(H.lm(tx))));
+    const READINGS = {
+      'a pay in two parts holds the whole reading': odd({ pay: ['2026-10-09', '2026-10-23'] }, add => {
+        for (const [date, amount] of [['2026-11-06', -700], ['2026-11-07', -900]]) add({ date, amount, account: 'chequing-a', category: 'Payroll', payee: 'Invented employer' });
+      }),
+      'one row without a readable amount': odd({ editPayload(payload) { payload.transactions.find(tx => tx.id === 7700).amount = null; } },
+        add => add({ id: 7700, date: '2026-11-09', amount: 5, category: 'Groceries', payee: 'Invented grocer' })),
+      'the bank has read its accounts the day before': reading('2026-11-10', { balanceAt: '2026-11-09T20:00:00.000Z' }),
+    };
+    for (const [name, input] of Object.entries(READINGS)) {
+      const shown = [];
+      for (const kept of [false, true]) {
+        if (kept) await keptFrom(OLD, store); else store.record = null;
+        const server = await started(input, store), text = async it => ({ figures: it.figures(), day: it.app.data.meta.asOf, says: it.says() ?? null,
+          surplus: it.surplus() ?? null, page: ['timeline', 'waterfall', 'cards'].map(block => it.page.blockHtml(block)) });
+        try {
+          const it = await opened(server), row = [];
+          await until(it.settled);
+          row.push(await text(it));
+          it.press();
+          await until(it.settled);
+          row.push(await text(it));
+          const again = await opened(server);
+          await until(again.settled);
+          row.push(await text(again));
+          assert.ok(!it.seen.includes(WAS));
+          shown.push(row);
+        } finally { await server.close(); }
+      }
+      assert.deepEqual(shown[1], shown[0], name + ': the same as with nothing kept');
+      if (!/holds/.test(name)) assert.equal(shown[1][0].figures, true, name + ': it is on the page');
     }
-    assert.equal(shown[0].hold, 'unavailable', 'control: this reading is held');
-    assert.deepEqual(shown[1], shown[0], 'the same as with nothing kept');
+  },
+  async 'the kept picture is two pay periods old, a first reading is refused and the next one is good'(store) {
+    await keptFrom(OLD, store);
+    const server = await started(NOW, store);
+    try {
+      server.bank.mode('noList'); // without the list of planned bills no reading counts
+      const it = await opened(server);
+      await until(it.settled);
+      assert.deepEqual([...new Set(it.seen)], [null]);
+      server.bank.mode('ok');
+      it.press();
+      await until(it.surplus);
+      assert.equal(it.surplus(), RIGHT);
+      assert.ok(!it.seen.includes(WAS));
+    } finally { await server.close(); }
   },
   async 'a page that is open over the restart keeps its own figures'(store) {
     await keptFrom(OLD, store);
