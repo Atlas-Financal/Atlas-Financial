@@ -43,8 +43,15 @@
         // On another card than the purchase: the credit repays what that card is owed, the purchase's own card stays owed whole.
         if (row.boughtOn && row.boughtOn !== row.card) { const bought = book(row.boughtOn); bought.away += lower(bought, row.cents - own); }
       }
+      // Savings buys the goals: its money repays them first, whichever payment left first.
+      const goalPart = new Map();
+      for (const pay of period.payments) if (pay.savings && pay.card) {
+        const card = book(pay.card), part = Math.min(pay.cents, card.goal);
+        card.goal -= part;
+        goalPart.set(pay, part);
+      }
       for (const pay of period.payments) {
-        let left = pay.cents;
+        let left = pay.cents - (goalPart.get(pay) || 0);
         if (!pay.card) { if (!pay.savings) unnamed += left; continue; }
         const card = book(pay.card), line = of(pay.card);
         if (pay.bounced) { if (!pay.savings) line.off += left; continue; } // the card sent it back and the bank has not returned it: gone, and it paid nothing
@@ -56,8 +63,7 @@
         const older = pay.olderStatement && !meets.length; // a newer statement has followed the one it names, and that one's minimum is met
         const take = key => { const part = Math.min(left, card[key]); card[key] -= part; left -= part; return part; };
         const repays = ask.payDownCardIsLikeAnyCard || !pay.payDown;
-        if (pay.savings) take('goal');
-        else {
+        if (!pay.savings) {
           if (repays && (!pay.namesMinimum || ask.namedMinimumRepaysOlder)) take('old');
           if (!older) { if (repays) take('now'); line.off += take('away'); }
         }
@@ -111,7 +117,7 @@
     const cents = [...byCard.values()].reduce((sum, value) => sum + value, 0);
     // `beyond`: what went past everything the card asked for, its own line in the Balance After Deductions.
     const beyond = Math.max(0, Math.min(cents, [...period.cards.values()].reduce((sum, line) => sum + line.beyond, 0)));
-    return { cents, adjustment: cents - minimumCents, beyond, byCard };
+    return { cents, adjustment: cents - minimumCents, beyond, byCard, beyondByCard: new Map([...period.cards].map(([id, line]) => [id, line.beyond])) };
   }
   function readBooks(plan, asOf, debts, opts, packet) {
     const txs = packet.transactions;

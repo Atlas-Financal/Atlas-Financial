@@ -2362,7 +2362,7 @@
         // Each card's own line says its part. One whose figure is withheld stays withheld.
         const lines = (cardCredit?.credit?.lines || []).map(line => {
           if (!Number.isFinite(line.deduction?.amount)) return line;
-          const cents = rule.byCard.get(String(line.id)) || 0, beyond = cents - savingsCents(line.deduction.amount, true);
+          const cents = rule.byCard.get(String(line.id)) || 0, beyond = rule.beyondByCard.get(String(line.id)) || 0;
           return { ...line, deduction: { ...line.deduction, amount: cents / 100, ...(beyond > 0 ? { paidBeyond: beyond / 100 } : {}) } };
         });
         if (cardCredit?.credit) cardCredit = { ...cardCredit, credit: { ...cardCredit.credit, lines, totals: { ...cardCredit.credit.totals,
