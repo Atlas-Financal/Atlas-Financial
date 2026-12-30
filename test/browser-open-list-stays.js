@@ -116,7 +116,7 @@ async function dragTo(s, id, { lift = true } = {}) {
   };
   // The browser makes a click of a tap, and tells of the opened list, after the tap itself has returned: the list is waited for.
   const tapOpen = async (s, id) => {
-    await s.page.locator(`[data-stack-card="${id}"] > summary`).tap();
+    await s.page.locator(`[data-stack-card="${id}"] > summary .sc-go`).tap();
     await s.page.locator(`[data-stack-card="${id}"][open] > summary[aria-expanded="true"]`).waitFor();
   };
   try {

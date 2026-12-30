@@ -91,7 +91,7 @@ async function geometry(page) {
         assert.ok(mutant.collision || mutant.clipped, 'restoring the old narrow layout must fail the geometry check');
         assert.deepEqual(mutant.amounts, got.amounts, 'layout must preserve every printed published figure');
       }
-      await page.click('[data-stack-credit-toggle]');
+      await page.click('[data-stack-credit-toggle]', { position: { x: 10, y: 20 } });
       assert.equal(await page.getAttribute('[data-stack-credit-toggle]', 'aria-expanded'), 'true', 'neighbouring Credit card remains operable');
       await page.close();
     }

@@ -65,7 +65,7 @@ async function serve(rows, extra = {}) {
   const view = page.context().recommendation.payPeriodViews.find(row => row.role === 'active');
   const totals = view.stackSummary.credit.totals;
   const html = page.blockHtml('credit');
-  const head = (/<button class="stack-credit-head"[\s\S]*?<\/button>/.exec(html) || [''])[0];
+  const head = (/<div class="stack-credit-head"[\s\S]*?<\/div>/.exec(html) || [''])[0];
   const pairText = (/data-stack-credit-total[^>]*>([\s\S]*?)<\/span><\/span>/.exec(head) || [])[1] || '';
   const printed = pairText.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
   const sub = totals.currentSubtotal;

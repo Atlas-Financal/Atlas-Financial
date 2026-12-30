@@ -7,6 +7,7 @@
  *   2. Every rule in public/stack.css and the four block stylesheets is scoped to html.stack-view.
  *   3. index.html loads the shell and then the four block files, after every other script.
  *   4. L-001: the shell prints money only from stackSummary.surplus.amount; it does no arithmetic on a figure.
+ *      One exception, held word for word: what is left of a card head's two amounts (StackBlocks.leftOf).
  *   5. StackBlocks.money, the page's one money format: whole dollars, half away from zero; cents only on a transaction
  *      line; no block formats money itself.
  * `node test/test-stack-shell.js`
@@ -86,7 +87,18 @@ console.log('4. index.html');
 
 console.log('5. L-001: no arithmetic on money in the shell');
 {
-  const src = read('public/stack-shell.js').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+  const whole = read('public/stack-shell.js').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+  // The one exception (owner, Dale, 2026-12-30): what is left of a card head's two amounts, on a tap. Its whole text is held here,
+  // with the one line that prints it; any other arithmetic, in it or beside it, is still found below.
+  const LEFT = `    leftOf({ part, whole, still, word = 'left', over = false }) {
+      const known = value => typeof value === 'number' && Number.isFinite(value);
+      if (!known(part) || !known(whole) || (still !== undefined && !known(still))) return null;
+      const cents = still !== undefined ? Math.round(still * 100) : Math.round(whole * 100) - Math.round(part * 100);
+      return over && cents < 0 ? { amount: -cents / 100, word: 'over' } : { amount: Math.max(0, cents) / 100, word };
+    },
+`, PRINTS = "      const printed = left ? StackBlocks.pairMoney(left.amount, 0) : '\\u2014';\n";
+  ok(whole.split(LEFT).length === 2 && whole.split(PRINTS).length === 2, 'the one difference of money is StackBlocks.leftOf, as written here, printed in one place');
+  const src = whole.replace(LEFT, '').replace(PRINTS, '');
   const lines = src.split('\n').filter(line => /\.amount\b/.test(line));
   // Tech lead ruling, 2026-12-22: the chip may also read Forecast's own estimated Surplus while the main one is blank. Exactly these three
   // lines read a figure: the published Surplus, whether the estimate stands in for it, and which of the two the chip prints.

@@ -97,7 +97,7 @@ const worlds = {
         return controls.length;
       }, world.stack === true);
       for (let i = 0; i < Math.min(n, 400); i++) {
-        await page.click(`[data-forecast-escape-probe="${i}"]`, { timeout: 200, force: true }).catch(() => {});
+        await page.click(`[data-forecast-escape-probe="${i}"]`, { timeout: 200, force: true, position: { x: 12, y: 12 } }).catch(() => {});
         if (world.stack) await page.keyboard.press('Escape').catch(() => {});
       }
       await page.waitForTimeout(50);
