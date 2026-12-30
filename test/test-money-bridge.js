@@ -456,6 +456,34 @@ const face = async r => ({ status: r.status, headers: Object.fromEntries([...r.h
     assert.ok(!inbox.some(m => m.body.includes('CANARY-balance')));
   });
 
+  await check('browser fate proof: unknown/moved list is not a delivery refusal', async () => {
+    require('./lib/money-chat-fate-proof')();
+  });
+  await check('a repeat needs the same running bridge and its proof', async () => {
+    const own = await serve(ENV), c = await signIn(own);
+    const mark = (await (await read(own, c)).json()).mark;
+    const unsent = message({ text: 'Invented unsent note', retryMark: mark, retryId: null });
+    let n = inbox.length;
+    const first = await (await post(own, c, unsent)).json();
+    assert.equal(inbox.length, n + 1, 'unchanged list proved that the first never arrived');
+    const other = await serve(ENV), c2 = await signIn(other);
+    n = inbox.length;
+    const repeat = { ...unsent, retryMark: first.mark, retryId: first.message.id };
+    const refused = await post(other, c2, repeat);
+    assert.equal(refused.status, 409);
+    assert.deepEqual(await refused.json(), { status: 'unknown' });
+    assert.equal(inbox.length, n, 'lost run never creates a new outbound id');
+    const same = await (await post(own, c, repeat)).json();
+    assert.equal(same.message.id, first.message.id);
+    assert.equal(inbox.length, n, 'known delivered message is not sent again');
+    const wrong = await post(own, c, { ...repeat, retryId: 'msg-' + 'a'.repeat(32) });
+    assert.equal(wrong.status, 409); assert.equal(inbox.length, n);
+    const moved = await post(own, c, message({ retryMark: mark, retryId: null }));
+    assert.equal(moved.status, 409); assert.equal(inbox.length, n, 'changed list cannot prove absence');
+    const fresh = await post(other, c2, message({ text: 'A deliberately new message' }));
+    assert.equal(fresh.status, 200); assert.equal(inbox.length, n + 1);
+  });
+
   await check('no key, no address and no word of a message was written to any log line; a page that keeps asking writes none', async () => {
     const lines = written.length;
     for (let i = 0; i < 3; i++) await read(base, cookie);
