@@ -433,6 +433,7 @@
     get cardPeriodMovements() { return cardPeriodMovements; },
     get carriedOnceJointCashOutflow() { return carriedOnceJointCashOutflow; },
     get carriedPayerReceipt() { return carriedPayerReceipt; },
+    get withCardNoteReads() { return withCardNoteReads; },
     get categorySpendingTrends() { return categorySpendingTrends; },
     get classifyCurrentPeriodTransaction() { return classifyCurrentPeriodTransaction; },
     get commitmentCashDate() { return commitmentCashDate; },
@@ -10776,6 +10777,14 @@
     }
     return [...found];
   }
+  // One observation asks about the same note many times. Which cards a text mentions depends on that text and the plan's labels alone, so it
+  // is read once for both while the observation runs, and dropped with it.
+  let noteReads = null;
+  function withCardNoteReads(ask) {
+    const outer = noteReads;
+    noteReads = new Map();
+    try { return ask(); } finally { noteReads = outer; }
+  }
   function cardPaymentNoteEvidence(tx, plan) {
     const raw = tx && (tx.notes ?? tx.note);
     if (typeof raw !== 'string') {
@@ -10793,7 +10802,10 @@
       if (mentioned) return mentioned;
       const labels = new Map((plan && Array.isArray(plan.debts) ? plan.debts : [])
         .filter(debt => debt && CARD_PAYMENT_NOTE_IDS.has(debt.id) && typeof debt.label === 'string').map(debt => [debt.id, [debt.label]]));
-      return mentioned = cardPaymentNoteMentions(tx, labels.size ? labels : null).filter(cardId => CARD_PAYMENT_NOTE_IDS.has(cardId));
+      const key = noteReads && JSON.stringify([raw, [...labels]]);
+      mentioned = noteReads?.get(key) || cardPaymentNoteMentions(tx, labels.size ? labels : null).filter(cardId => CARD_PAYMENT_NOTE_IDS.has(cardId));
+      noteReads?.set(key, mentioned);
+      return mentioned;
     };
     for (const segment of raw.split(/[;\n\r]/)) {
       const m = /^\s*card payment:\s*(.*)$/i.exec(segment);

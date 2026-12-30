@@ -7856,7 +7856,7 @@ function observeCore(input, capture) {
   const outer = [ruleLists, schedules, identityReadings, parsedNotes];
   parsedNotes = new Map();
   ruleLists = new WeakMap(); schedules = []; identityReadings = new WeakMap(); lastStamped = null;
-  try { return observeOnce(input, capture); } finally { [ruleLists, schedules, identityReadings, parsedNotes] = outer; lastStamped = null; }
+  try { return Forecast.withCardNoteReads(() => observeOnce(input, capture)); } finally { [ruleLists, schedules, identityReadings, parsedNotes] = outer; lastStamped = null; }
 }
 function observeOnce(input, capture) {
   provedPayerReceiptClaims = new WeakSet();
