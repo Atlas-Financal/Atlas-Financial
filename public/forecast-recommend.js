@@ -2530,6 +2530,12 @@
             || obligation.sentPayments.some(item => item?.scheduledDate === scheduledDate)));
         if (nativeMinimum) {
           const key = row.id + '@' + scheduledDate;
+          // Sent, but not what of it left in this period: the card rule knows both.
+          if (!sends.length && past && complete && cardRuled(obligation)) {
+            known++;
+            evidence.push({ id: row.id, date: row.date, scheduledDate, actual: 0, unpaid: row.planned, kind: 'minimum-carried' });
+            continue;
+          }
           // Never add legacy actual as well, reuse a bank debit, or turn an
           // invalid/pending allocation into its scheduled minimum amount.
           if (!sends.length || countedMinimums.has(key)
