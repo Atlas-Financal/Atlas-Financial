@@ -856,6 +856,7 @@ function projectSavingsItems(data, advice) {
       ? { status: 'known', amount: spend.amount,
         ...(spend.retainedAsOf ? { retainedAsOf: spend.retainedAsOf } : {}) }
       : { status: spend?.status === 'withheld' ? 'withheld' : 'unpublished', amount: null };
+    if (spend?.breakdown) spent.breakdown = { ...spend.breakdown };
     // The sheet exposes Remaining alongside known or withheld Spent, not on the Paid path.
     const remaining = !detail?.ownerPaid && (spend?.status === 'known' || spend?.status === 'withheld')
       ? detail?.itemFunding?.remaining : null;

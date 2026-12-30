@@ -113,7 +113,9 @@ async function evidenceDay() {
       && manual.status() === 'rendered', 'cold pages share their browser worker');
     const chosen = '2026-08-28';
     assert.equal(manual.selectPeriod(chosen), chosen, 'a second tab explicitly selects a different period');
-    assert.equal(page.selectedKey(), '2026-07-31', 'cold boot initially has only its dated canonical plan');
+    assert.equal(page.selectedKey(), PAYDAY, 'cold boot stands on today\'s period, not on the old plan\'s');
+    assert.equal(page.context().data.meta.asOf, '2026-08-10', 'the calendar day never becomes the date of the figures');
+    assert.ok(page.context().recommendation.payPeriodViews.every(row => row.stackSummary?.surplus?.amount == null), 'no figure before a reading');
     const pending = await get('?refresh=status');
     assert.equal(pending.headers.get('X-Atlas-Refresh-State'), 'running');
     assert.equal((await pending.json()).liveOverlay.applied, false);
