@@ -51,11 +51,15 @@ const FAULTS = {
 };
 const december = db => db.world.committed.map(row => JSON.parse(row.record).content).filter(item => item.kind === 'closing' && item.period.start === DEC.start);
 const NEW_SERVER = '2027-01-03';
+// The page reads the archive after a save too, over the same one connection, and nobody waits for it: a read that never ends keeps the connection until its own
+// time limit. The next step of a play is a day later, so that read has long ended.
+const free = async db => { do await new Promise(resolve => setTimeout(resolve, 20)); while (db.active); };
 // A household with December 4 to 17 saved, or with nothing saved; then a new server without a kept picture.
 async function household(filled) {
   const db = database(), shared = { rows: db.world.committed, picture: null, archive: db.open }, server = session(shared);
   if (filled) await server.refresh(...step([], '2026-12-18', 12), 'ok', true);
   assert.equal(db.world.committed.length > 0, filled);
+  await free(db);
   shared.picture = null; server.restart(); db.reads.length = 0;
   return { db, save: { refresh: async day => (await server.refresh(...step([], day, 12), 'ok', true)).cap.at(-1)?.closing, timer: day => server.timed(...step([], day, 12), DEC) } };
 }
@@ -76,6 +80,7 @@ for (const saver of ['refresh', 'timer']) {
     assert.match(String(said), /^history-(store-unavailable|io-failed|integrity-failed)$/);
     assert.deepEqual(db.reads, [], 'no list arrives at the saver, and so none without rows');
     assert.deepEqual([db.world.committed.length, december(db)], [before, []], 'nothing is written');
+    await free(db);
     // The database is back: the archive has its rows, and the save waits.
     db.fault = null;
     assert.equal(await save[saver]('2027-01-04'), 'history-closing-incomplete');
