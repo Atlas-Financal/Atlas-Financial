@@ -1,7 +1,7 @@
 'use strict';
 // Invented cases. Every expected figure is worked out by hand in test-refresh-and-closes.js.
 // Oct 2 period: 2400 pay - 155 bills - 1300 mortgage - larger of 790 budget and spending - 60 line-of-credit minimum.
-const { day } = require('./house');
+const { day, dstr, iso, ACCT, START } = require('./house');
 const due = (id, date) => e => e.econ && e.econ.id === id && e.econ.due === day(date);
 const big = at => ({ acct: 'chequing-b', date: '2026-10-10', cents: 100000, from: at('2026-10-11', 8) });
 const phone = (date, at, more) => ({ acct: 'chequing-a', date, cents: 7000, cat: 'Phone', payee: 'Invented Phone Co', from: at(date, 8), ...more });
@@ -86,6 +86,18 @@ module.exports = {
     { id: 9101, acct: 'chequing-b', date: '2026-10-01', cents: 8000, from: at('2026-10-03', 8), until: at('2026-10-04', 8) },
     { id: 9101, acct: 'chequing-b', date: '2026-10-01', cents: 3000, from: at('2026-10-04', 8) }],
     reads: [['2026-10-02', 7.5], ['2026-10-03', 12], ['2026-10-04', 12]] },
+  // #2793: a card bill of 120 on the 20th that Atlas knows only from Lunch Money's list of planned bills. `state` adds that list and the tag.
+  plannedList: { rows: at => [{ id: 9101, acct: 'travelvisa', date: '2026-10-20', cents: 12000, cat: 'Misc', payee: 'Invented Club', tag: 803, raw: { recurring_id: 7002 }, from: at('2026-10-20', 8) }],
+    state(state, t) {
+      const last = dstr(day(iso(t).slice(0, 10)) + 31), due = ['2026-10-20', '2026-11-20', '2026-12-20'].filter(date => date <= last), paid = state.vis.some(row => row.id === 9101);
+      return { ...state, tags: [...state.tags, { id: 803, name: 'bill verified' }], recurring: [{ id: 7002, description: 'Invented club', status: 'reviewed', overrides: {}, created_by: 1,
+        created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z', source: 'manual',
+        transaction_criteria: { start_date: '2026-10-20', end_date: null, granularity: 'month', quantity: 1, anchor_date: '2026-10-20', payee: 'Invented Club', amount: '120.0000', to_base: 120,
+          currency: 'cad', plaid_account_id: ACCT.travelvisa, manual_account_id: null },
+        matches: { request_start_date: START, request_end_date: last, expected_occurrence_dates: due, found_transactions: paid ? [{ date: '2026-10-20', transaction_id: 9101 }] : [],
+          missing_transaction_dates: paid ? due.slice(1) : due } }] };
+    },
+    reads: [['2026-10-20', 10], ['2026-10-20', 12, 'nolist'], ['2026-10-20', 13, 'nolist'], ['2026-10-20', 14, 'nolist'], ['2026-10-20', 16]] },
   // Finding 4: one check answers with an empty list. 200 of groceries is already spent.
   emptied: { rows: at => [groceries(20000, '2026-10-20', at)],
     reads: [['2026-10-20', 12], ['2026-10-21', 13, 'empty'], ['2026-10-21', 17]] },

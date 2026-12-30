@@ -167,6 +167,7 @@ async function runtimeFixture(real = false, recipe = instruction) {
     else if (endpoint === '/manual_accounts') data = { manual_accounts: [] };
     else if (endpoint === '/categories') data = { categories: state.inputs.payload.categories };
     else if (endpoint === '/tags') data = { tags: state.inputs.payload.tags };
+    else if (endpoint === '/recurring_items') data = { recurring_items: [] };
     else if (endpoint === '/transactions') data = { transactions: state.incompletePending && url.searchParams.get('is_pending') === 'true' ? []
       : state.inputs.payload.transactions.filter(tx =>
       url.searchParams.get('is_pending') === 'true' ? tx.is_pending === true

@@ -455,6 +455,7 @@ const closingRow = (start, end) => ({ kind: 'closing', period: { start, end } })
       if (url.pathname === '/v2/manual_accounts') return send({ manual_accounts: [] });
       if (url.pathname === '/v2/categories') return send({ categories: payload.categories });
       if (url.pathname === '/v2/tags') return send({ tags: [] });
+      if (url.pathname === '/v2/recurring_items') return send({ recurring_items: [] });
       if (url.pathname === '/v2/transactions') {
         const pending = url.searchParams.get('is_pending') === 'true';
         return send({ has_more: false, transactions: payload.transactions.filter(tx => !pending || tx.is_pending) });
