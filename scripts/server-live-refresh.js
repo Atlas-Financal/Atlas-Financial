@@ -474,6 +474,13 @@ if (!isMainThread) {
     return ObservationMemory.planWithheld(data)
       && Forecast.incomeReconciliationState(data.plan, data.meta?.asOf).issues.length > 0;
   }
+  // A picture restored at boot can be weeks old: only one without a hold is kept (#2811). On the page it stands for today only while the
+  // pay period it was read in still runs. The slot keeps it, for whatever a save or a calculation reads of it.
+  function outOfPeriod(picture) {
+    if (!observations.wasRestored(picture)) return false;
+    const start = day => Forecast.paydayPeriodOrigin(picture.data.plan, day), read = start(picture.data.meta.asOf);
+    return !read || read !== start(financialDay());
+  }
   function retainedDisplay(canonical, env, accountId, attempt, persist = true, preferClear = true, page = false) {
     try {
       // Lead ruling: the normal production provider environment is assumed
@@ -489,11 +496,13 @@ if (!isMainThread) {
       // shown instead (under the banner), if this process still holds it.
       // Precedence checks (preferClear false) read the newest held cohort.
       const newest = observations.readDisplay(context);
+      if (page && newest && outOfPeriod(newest)) return null;
       const holds = page ? ObservationMemory.displayHoldCodes(newest?.data) : [];
       const scoped = holds.length === 1 && holds[0] === 'card-purchase-coverage-unconfirmed'
         && newest?.data.liveOverlay.scopedCardRefresh === true;
-      const clear = preferClear && newest && ObservationMemory.displayWithheld(newest.data)
+      let clear = preferClear && newest && ObservationMemory.displayWithheld(newest.data)
         ? observations.readClearDisplay(context) : null;
+      if (page && clear && outOfPeriod(clear)) clear = null;
       const admitted = !holds.length || scoped || !clear;
       let current = false;
       const age = page ? Date.now() - Date.parse(newest?.checkedAt) : NaN;

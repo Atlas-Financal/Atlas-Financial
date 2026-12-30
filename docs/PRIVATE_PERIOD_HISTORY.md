@@ -453,6 +453,8 @@ public output.
   process already holds is never replaced. It carries no evidence, so it never
   replays and is never fresh: it is dated display, shown with its own "Last
   updated" date.
+  The page shows it only while the pay period it was read in still runs (#2811);
+  an older one stays in memory and is not shown.
 - **Identity**: it is never loaded or written in demo mode, and the demo server refuses to start with either key present. The saved text is stamped `source: live` and carries the account map and category mapping it was computed under; at boot it is installed only if those equal this process's own. Even then it is not served until a current read confirms the same household account; a different account drops it for good. Anything that cannot be confirmed is ignored (memory-only).
 - **Failure**: switch off, no URL, no table, the database down, the one archive
   session busy, or a missing, corrupt, foreign or oversized row all leave the

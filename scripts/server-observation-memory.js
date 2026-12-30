@@ -801,7 +801,7 @@ function create() {
   let captureDay;
   // A picture restored at boot (restoreClear) has no history in this process: it is not served, and not exported, until a
   // current read confirms the same household account (observeBudget). A different account drops it for good.
-  let pending = null;
+  let pending = null, restoredAt = null;
   const unconfirmed = entry => !!pending && !!entry && (entry === pending.display || entry === pending.clear);
   // TL s22 rulings 3 and 4: the newest session-only delivery (shown to its caller, never kept as a picture).
   let accepted = null;
@@ -1046,6 +1046,8 @@ function create() {
     // True when memory already holds a picture (restored or published): nothing saved can replace it, so a boot load
     // that has not succeeded stops retrying.
     holdsPicture() { return !!(slot?.display || slot?.clearDisplay); },
+    // Whether this is the picture that was restored at boot, and not one this process has read itself.
+    wasRestored(picture) { return restoredAt !== null && picture?.checkedAt === restoredAt; },
     exportClear() {
       return slot?.clearDisplay && !unconfirmed(slot.clearDisplay) ? structuredClone(slot.clearDisplay) : null;
     },
@@ -1054,6 +1056,7 @@ function create() {
       slot = { context: null, evidence: null, postedBills: null, sourceHouseholdAccountId: null,
         display: structuredClone(saved), clearDisplay: structuredClone(saved), cardActivity: null, savingsItemOpenings: null };
       pending = { display: slot.display, clear: slot.clearDisplay, accountId: saved.householdAccountId };
+      restoredAt = saved.checkedAt;
       noteSavings(saved);
       return true;
     },
