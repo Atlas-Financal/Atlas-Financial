@@ -158,20 +158,29 @@ test('Credit: a payment with no card named is on no row and lowers nothing', () 
   assert.deepEqual([own.pair, own.left], ['$300 / $300', '$300 left']);
 });
 
-test('Credit: one card with an unknown or held figure leaves what is left unknown', () => {
-  const NO_READING = unknown('account-transaction-evidence-unavailable'), full = card('b', 100, 100);
-  for (const [name, line] of Object.entries({
-    held: card('a', 0, 0, { cardActivityHold: true }),
-    'held, its spending known': card('a', 100, 300, { cardActivityHold: true }),
-    'spending not read': card('a', 0, 0, { spent: NO_READING }),
-    'a movement nobody can name': card('a', 0, 0, { spent: NO_READING, displaySpent: { ...figure(80, 'estimated'), reasons: ['card-movement-unconfirmed'] } }),
-    'minimum withheld': card('a', 0, 20, { minimum: unknown('bills-split-unavailable') }),
-    'payments not read': card('a', 0, 20, { currentPurchaseRepayment: unknown('current-purchase-allocation-unavailable'), paidBack: unknown('paid-unavailable', 'paying-account-not-observed') }),
-    'the line of credit\'s payments not read': { ...loc(0, 60), paidBack: unknown('paid-unavailable', 'paying-side-coverage-incomplete') },
-    'the line of credit\'s minimum withheld': { ...loc(0, 60), minimum: unknown('bills-split-unavailable') },
-  })) {
-    const published = publish([line, full]);
-    assert.equal(published.totals.rowsLeft, null, name);
-    assert.equal(head('credit', view({ credit: published })).left, '\u2014', name);
-  }
+test('Credit: what a row prints counts, whatever is not known about the card', () => {
+  const NO_READING = unknown('account-transaction-evidence-unavailable'), UNREAD = unknown('paid-unavailable', 'paying-account-not-observed');
+  for (const [name, line, left] of [
+    ['kept by hand, without a feed: $0 / $0', card('a', 0, 0, { noFeed: true, spent: NO_READING, currentPurchaseRepayment: UNREAD, paidBack: UNREAD }), 0],
+    ['spending not read: its minimum', card('a', 0, 0, { spent: NO_READING, minimum: figure(35), currentPurchaseRepayment: UNREAD, paidBack: UNREAD }), 35],
+    ['payments not read: $0 / $20', card('a', 0, 20, { currentPurchaseRepayment: UNREAD, paidBack: UNREAD }), 20],
+    ['held, its spending known: $100 / $300', card('a', 100, 300, { cardActivityHold: true }), 200],
+  ]) assert.equal(publish([line, card('b', 0, 100)]).totals.rowsLeft, 100 + left, name);
+});
+
+test('Credit: a row that prints a dash, or no row at all, leaves what is left unknown', () => {
+  const row = (paid, total) => ({ id: 'x', label: 'Invented x', creditRow: { paid, total, held: false, exact: false } });
+  assert.deepEqual([[row(0, 50), row(null, 20)], [row(0, 50), row(10, null)], [row(0, 50), { id: 'y' }], []].map(lines => Period.creditRowsLeft(lines)), [null, null, null, null]);
+  assert.equal(Period.creditRowsLeft([row(0, 50), row(30, 20)]), 50, 'control');
+});
+
+test('Credit: the reviewer\'s page, from the real Forecast: two cards unpaid, one without a feed paid $600', () => {
+  const Forecast = require('../public/forecast'), data = structuredClone(require('./fixtures/figures-inputs/stack-card-summary.json').data);
+  const answer = Forecast.recommend(data.plan, data.meta.asOf, Forecast.budgetRecommendInputs(data, { periods: null, settlementEvidence: null }));
+  const now = answer.payPeriodViews.find(row => row.role === 'active').stackSummary.credit;
+  assert.deepEqual([now.totals.rowTotals, now.totals.rowsLeft], [{ paid: 0, total: 385.2 }, 385.2], 'the fixture as it is: 271 and 114.20');
+  const manual = now.lines.find(line => line.noFeed), paid = figure(600);
+  const again = publish(now.lines.map(line => (line === manual ? { ...line, creditDisplay: { paid: 'postedPaymentSent', spent: 'spent' }, postedPaymentSent: paid, paidBack: paid } : line)));
+  const own = head('credit', view({ credit: again }));
+  assert.deepEqual([own.pair, own.left], ['$600 / $385', '$385 left']);
 });
