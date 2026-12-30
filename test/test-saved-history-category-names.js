@@ -21,7 +21,8 @@ const world = (name, day, more = {}) => household({ day, spend: SPEND, ...more, 
 const taken = (input, kind, periodStart) => { const { payload, ...rest } = structuredClone(input);
   return History.capture({ ...rest, payload, kind, ...(periodStart ? { periodStart } : {}) }, { now: clockOf(input) }); };
 const saved = candidate => { try { return Pg.project(candidate).schema === Pg.PROJECTION_SCHEMA ? 'saved' : 'odd'; } catch (error) { return error.code; } };
-const reseal = c => { const { schema, capturedAt, content } = c; return { schema, capturedAt, content, captureId: History.contract.digest({ schema, capturedAt, content }) }; };
+// A copy has no receipt for its engine commit, so it gets one no invented id is a piece of.
+const reseal = c => { const { schema, capturedAt, content } = c; content.engine.commit = 'f'.repeat(40); return { schema, capturedAt, content, captureId: History.contract.digest({ schema, capturedAt, content }) }; };
 
 // 1. Real captures, whole path, for the names most likely to clash.
 for (const name of ['Me', 'TV', 'Pay', 'Oct', 'Eat', 'Pending', 'Other', 'Other spending', 'This Pay Period']) {

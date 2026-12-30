@@ -50,21 +50,21 @@ jobs:
   # Separate jobs get independent GitHub-hosted workspaces. Within each job
   # the explicit manifest remains serial: suites mutate shared checkout files.
   #
-  # The standard group runs as twelve parallel shards. test/test.js computes the
+  # The standard group runs as twenty-two parallel shards. test/test.js computes the
   # split (shardSuites): every standard suite is in exactly one shard, and
   # test-ci-split.js proves it. The shard count here must equal SHARD_COUNT.
   standard-shard:
-    name: standard shard ${{ matrix.shard }}/12
+    name: standard shard ${{ matrix.shard }}/22
     if: ${{ !github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'full-tests') }}
     runs-on: ubuntu-latest
     # A truly hung shard fails on its own, with a reason, instead of waiting
-    # for a hand cancel. The slowest shard takes about 17 minutes.
+    # for a hand cancel. The slowest shard takes about 4 minutes.
     timeout-minutes: 45
     strategy:
       # Every shard runs to completion, so one red shard never hides another.
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -92,7 +92,7 @@ jobs:
 
       - name: Run the correctness suite
         env:
-          ATLAS_CI_SHARD: ${{ matrix.shard }}/12
+          ATLAS_CI_SHARD: ${{ matrix.shard }}/22
         run: bash scripts/ci-test.sh standard
 
       # Local commits run .githooks/pre-commit, which delegates to
