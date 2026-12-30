@@ -190,6 +190,9 @@
       cost.taggedSpend = { ...cost.taggedSpend, sheetOnly: true,
         ...(members.some(member => member.commitmentCost?.taggedSpend?.trust === 'estimated') ? { trust: 'estimated' } : {}) };
     }
+    // #2755: only one goal has a from-pay tag, so a group carries that member's part as it is.
+    const fromPay = members.map(member => member.commitmentCost?.taggedSpend?.fromPay).find(Boolean);
+    if (cost.taggedSpend?.status === 'known' && fromPay) cost.taggedSpend = { ...cost.taggedSpend, fromPay };
     return cost;
   }
 
@@ -199,8 +202,37 @@
     return { status: 'known', amount: tally.cents / 100, range: null,
       ...(tally.pendingCents > 0 ? { pendingAmount: tally.pendingCents / 100 } : {}),
       ...(tally.pendingRefundCents > 0 ? { pendingRefundAmount: tally.pendingRefundCents / 100 } : {}),
-      ...(tally.recon.length ? { recon: tally.recon, hasPurchases: tally.recon.some(row => row.amount > 0) } : {}) };
+      ...(tally.recon.length ? { recon: tally.recon, hasPurchases: tally.recon.some(row => row.amount > 0) } : {}),
+      ...(tally.fromPay ? { fromPay: tally.fromPay } : {}) };
   }
+  // #2755: what the goal's purchases with the from-pay tag cost, less what came back. They were paid out of their pay period, so this
+  // stands beside the Savings tally and never in it: no need, share, balance or Remaining reads it, only the displayed Spent below.
+  // An amount that nothing settles is unknown (cents null).
+  function savingsFromPayTally(link, txById, packet) {
+    const own = (packet.savingsLinks.fromPay || []).filter(row => row?.linkRef === link.ref && savingsDate(row.date)
+      && row.date >= link.effectiveFrom && row.date <= link.effectiveThrough);
+    const rows = own.map(row => ({ row, tx: txById.get(row.transactionRef) })).filter(({ tx }) => !(tx && (tx.representedBill === true
+      || tx.cardMinimumOwned === true || isInternalTransferIdentity(tx) || isTdCardPaymentCredit(tx) || isTdRewardsRedemptionCredit(tx)
+      || payingSidePayment(tx)?.cardId || provenInternalMovementForTx(tx, { currentPeriodActuals: packet }))));
+    if (!rows.length) return null;
+    let cents = 0;
+    const recon = [];
+    for (const { row, tx } of rows) {
+      const amount = savingsCents(tx?.amount, true);
+      if (amount == null || !['posted', 'pending'].includes(row.state)) return { cents: null, recon: [] };
+      const pending = row.state === 'pending';
+      if (amount > 0 || !pending) cents += amount;
+      recon.push({ date: row.date, amount: amount / 100, pending, fromPay: true, ...reconTxFrom(tx, null, { displayIdentityOnly: true }) });
+    }
+    return { cents: Number.isSafeInteger(cents) ? cents : null, recon };
+  }
+  // The one Spent of a goal on its row, its sheet and in the assistant: what Savings paid and what was paid from pay.
+  savingsLinkTarget.withFromPay = function (spend) {
+    if (spend?.status !== 'known' || !spend.fromPay) return spend;
+    const { fromPay, ...own } = spend, total = fromPay.cents == null ? null : savingsCents(spend.amount) + fromPay.cents;
+    return Number.isSafeInteger(total) && total >= 0 ? { ...own, amount: total / 100, recon: [...(own.recon || []), ...fromPay.recon] }
+      : { status: 'withheld', amount: null, range: null, reason: 'tag-tally-withheld' };
+  };
   function savingsCommitmentTaggedSpend(plan, row, asOf, opts) {
     const tallies = savingsTaggedTalliesFor(plan, asOf, currentPeriodActualsPacket(opts))?.tallies;
     return savingsTaggedSpendFact(tallies?.get(row.id + '@' + commitmentCashDate(row)));
@@ -1168,8 +1200,9 @@
       const known = recon.length === rows.length && refunds <= charges
         && (charges !== refunds || packet.savingsLinks.asOf === asOf)
         && [charges, refunds, pendingCharges, pendingRefunds].every(Number.isSafeInteger);
+      const fromPay = known ? savingsFromPayTally(link, txById, packet) : null;
       tallies.set(key, known ? { ...ledgerFact(charges - refunds, 'calculated'),
-        pendingCents: pendingCharges, pendingRefundCents: pendingRefunds, recon } : withheld);
+        pendingCents: pendingCharges, pendingRefundCents: pendingRefunds, recon, ...(fromPay ? { fromPay } : {}) } : withheld);
     }
     return tallies;
   }
@@ -2569,7 +2602,7 @@
       // SG1 owner rule: a retired owner-closed goal stays closed (need 0, never in the pour), but a valid tagged
       // tagged purchase against it is shown once -- after, on, or before the close (SG2 pre/at-close orphan fix). No known tagged purchase: it retires as before.
       if (life.paymentRetired && !(paidCost.taggedSpend?.status === 'known'
-          && (paidCost.taggedSpend.recon || []).some(row => row.amount > 0 && savingsDate(row.date)))) continue;
+          && [...(paidCost.taggedSpend.recon || []), ...(paidCost.taggedSpend.fromPay?.recon || [])].some(row => row.amount > 0 && savingsDate(row.date)))) continue;
       const key = c.id + '@' + date; if (seen.has(key)) continue; seen.add(key);
       paidDisplay.push({ key, id: c.id, label: c.label, date, scheduledDate: date, when: c.when || null, group: null,
         groupLabel: null, source: null, rank: Number.MAX_SAFE_INTEGER,
