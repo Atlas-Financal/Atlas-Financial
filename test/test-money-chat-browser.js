@@ -412,6 +412,21 @@ const stop = s => new Promise(resolve => { s.close(resolve); s.closeAllConnectio
       await s.context.close();
     });
 
+    await check('the writing field grows to four lines, then scrolls; a message that is too long says so and is not cut', async () => {
+      await anew(); const s = await open(phone), { page } = s, field = page.locator('#money-msg'), high = async () => (await field.boundingBox()).height; await page.locator('#money-bot').tap();
+      const one = await high(); await field.pressSequentially('A line that is longer than thirty characters'); const more = await high(); assert.ok(more > one + 15, one + ' ' + more);
+      assert.equal(await field.evaluate(e => e.scrollHeight <= e.clientHeight + 1), true, 'all of it is in sight'); await s.half();
+      await page.fill('#money-msg', 'word '.repeat(60)); const full = await high(); assert.ok(full > more && full <= 107, String(full)); assert.ok(await field.evaluate(e => e.scrollHeight > e.clientHeight), 'then it scrolls'); await s.half();
+      await page.fill('#money-msg', 'x'.repeat(512)); assert.equal(await page.locator('#money-long').textContent(), '12 characters too long. Please shorten it.'); assert.equal((await field.inputValue()).length, 512, 'nothing is cut away');
+      await page.press('#money-msg', 'Enter'); await page.locator('#money-send').tap({ force: true }); await wait(300); assert.equal(inbox.length, 0); assert.equal((await field.inputValue()).length, 512, 'and nothing is lost');
+      await page.fill('#money-msg', 'x'.repeat(500)); assert.ok(!(await page.locator('#money-long').isVisible()));
+      const submits = await page.evaluateHandle(() => { const seen = []; document.getElementById('money-bar').addEventListener('submit', () => seen.push(1)); return seen; });
+      await page.fill('#money-msg', 'First line'); await page.press('#money-msg', 'Shift+Enter'); await field.pressSequentially('second line'); assert.equal(inbox.length, 0); await page.press('#money-msg', 'Enter');
+      await until(() => inbox.length === 1, 'sent'); assert.equal(inbox[0].text, 'First line\nsecond line'); assert.equal((await submits.jsonValue()).length, 1, 'through the form, for whoever listens to it');
+      assert.equal(await field.inputValue(), ''); assert.ok(Math.abs(await high() - one) < 2, 'one line again');
+      await s.context.close();
+    });
+
     await check('another device sees a message on its way fail; and after five minutes without an answer there is one plain line', async () => {
       const at = server.address().port; await stop(server); server = await listen(app(ENV), at);
       let release; const held = new Promise(resolve => { release = resolve; }); slow = held; reply = () => null;

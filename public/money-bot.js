@@ -198,14 +198,15 @@ el.picks = h('div', { id: 'money-picks', role: 'group', 'aria-label': 'Selected'
 el.hints = h('div', { id: 'money-hints', class: 'money-quick', role: 'group', 'aria-label': 'Suggestions', hidden: true });
 el.whoMark = h('span');
 el.who = h('button', { id: 'money-who', type: 'button' }, el.whoMark);
-el.msg = h('input', { id: 'money-msg', type: 'text', autocomplete: 'off', autocapitalize: 'sentences', enterkeyhint: 'send', maxlength: '500' });
+el.msg = h('textarea', { id: 'money-msg', rows: '1', autocomplete: 'off', autocapitalize: 'sentences', enterkeyhint: 'send' });
+el.long = h('p', { id: 'money-long', role: 'status', hidden: true });
 el.gear = h('button', { id: 'money-gear', class: 'money-rb', type: 'button', 'aria-label': 'Settings' }, h('span', {},
   s('svg', { viewBox: '0 0 18 18', 'aria-hidden': 'true', ...stroke(1.8) }, s('path', { d: 'M2 5h6M13 5h3M2 13h3M10 13h6' }),
     s('circle', { cx: '10.5', cy: '5', r: '2.3' }), s('circle', { cx: '7.5', cy: '13', r: '2.3' }))));
 el.send = h('button', { id: 'money-send', class: 'money-rb', type: 'submit', 'aria-label': 'Send' }, h('span', {},
   s('svg', { viewBox: '0 0 20 20', 'aria-hidden': 'true', ...stroke(2.4) }, s('path', { d: 'M10 16V4M5 9l5-5 5 5' }))));
 el.bar = h('form', { id: 'money-bar' }, el.who, el.msg, el.gear, el.send);
-el.comp = h('section', { id: 'money-comp', hidden: true }, el.handle, el.log, el.picks, el.hints, el.bar);
+el.comp = h('section', { id: 'money-comp', hidden: true }, el.handle, el.log, el.picks, el.hints, el.long, el.bar);
 const INK = '#0f2417', GREEN = '#22d45c';
 el.eyes = s('g', { class: 'money-eyes', fill: INK }, s('ellipse', { cx: '39', cy: '60', rx: '4.6', ry: '8.6' }), s('ellipse', { cx: '61', cy: '60', rx: '4.6', ry: '8.6' }));
 el.bot = h('button', { id: 'money-bot', type: 'button', 'data-mood': 'idle' }, h('span', { id: 'money-kid' },
@@ -462,7 +463,15 @@ for (const end of ['pointerup', 'pointercancel']) document.addEventListener(end,
 // How tall the bar is once every movement has ended: never more than half of what is visible.
 const tall = () => Math.min(el.stage.offsetHeight / 2, [...el.comp.children].reduce((t, e) => t + (e === el.log ? (e.hidden ? 0 : e.scrollHeight) : e.offsetHeight), 0));
 const pad = () => { if (ui.comp) root.style.setProperty('--money-pad', tall() + 44 + 'px'); };
-const ready = () => { const empty = !el.msg.value.trim(); el.send.setAttribute('aria-disabled', String(empty)); el.gear.hidden = !empty; };
+const MAX_TEXT = 500; // as the server takes it (scripts/money-bridge.js)
+function ready() {
+  const text = el.msg.value.trim(), over = text.length - MAX_TEXT, h0 = el.comp.offsetHeight;
+  el.send.setAttribute('aria-disabled', String(!text || over > 0)); el.gear.hidden = !!text;
+  el.long.hidden = over <= 0; el.long.textContent = over > 0 ? (over === 1 ? '1 character' : over + ' characters') + ' too long. Please shorten it.' : '';
+  // The field grows with the text up to four lines, then it scrolls (money-bot.css, max-height).
+  el.msg.style.height = 'auto'; el.msg.style.height = el.msg.scrollHeight + 'px';
+  if (ui.comp && el.comp.offsetHeight !== h0) pad();
+}
 const setBox = open => { if (ui.box !== open) { ui.box = open; drawComp(); } };
 // Bring something into the part of the screen that the bar leaves free.
 function reveal(node) {
@@ -475,7 +484,9 @@ function reveal(node) {
 el.bot.addEventListener('click', () => (ui.set ? closeSet() : ui.comp ? closeComp() : openComp()));
 el.who.addEventListener('click', () => { mine.who = mine.who === 'dale' ? 'amanda' : 'dale'; keep(); drawComp(); el.msg.placeholder = PEOPLE[mine.who] + ' is writing'; if (fine.matches) el.msg.focus(); });
 el.msg.addEventListener('input', ready);
-el.bar.addEventListener('submit', e => { e.preventDefault(); const t = el.msg.value.trim(); if (!t) return el.msg.focus(); el.msg.value = ''; say(t); });
+// Enter sends, as the key says; Shift and Enter begin a new line. A word still being composed is not sent by the Enter that ends it.
+el.msg.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); el.bar.requestSubmit(); } });
+el.bar.addEventListener('submit', e => { e.preventDefault(); const t = el.msg.value.trim(); if (!t || t.length > MAX_TEXT) return el.msg.focus(); el.msg.value = ''; say(t); });
 {
   let y0 = null, moved = false; const k = el.handle;
   k.addEventListener('pointerdown', e => { y0 = e.clientY; moved = false; k.setPointerCapture(e.pointerId); });
