@@ -252,12 +252,14 @@ try {
   // The server has figures but has not read the saved periods since it started (#2797). What a bill cost beyond what its saved period took
   // then comes off nowhere, so the running period's Surplus could be too high: it has a dash like the finished ones beside it, until the
   // saved periods are there. An archive that is on hold, or that there is none of, is no such wait.
+  const SURPLUS_LINES = ['terms', 'deductions', 'budgetReserve', 'unassignedPayments', 'basis', 'incomeBasis', 'projected'];
   function withholdRunning(data, recommendation) {
     if (!StackBlocks.periodsMissing(data) || !Array.isArray(recommendation?.payPeriodViews)) return recommendation;
     return { ...recommendation, payPeriodViews: recommendation.payPeriodViews.map(view => {
       if (view?.role !== 'active' || view.capturedClose || !view.stackSummary?.surplus) return view;
-      const { planningEstimate, ...surplus } = view.stackSummary.surplus;
-      return { ...view, stackSummary: { ...view.stackSummary, surplus: { ...surplus, amount: null, trust: 'unavailable' } } };
+      // Its lines stay; the figure, and an estimate that would stand in for it, do not.
+      const lines = Object.fromEntries(Object.entries(view.stackSummary.surplus).filter(([key]) => SURPLUS_LINES.includes(key)));
+      return { ...view, stackSummary: { ...view.stackSummary, surplus: { ...lines, amount: null, trust: 'unavailable' } } };
     }) };
   }
   // The server holds no picture at all: what Forecast has then is the plan alone, run on from its old opening date. No period shows a

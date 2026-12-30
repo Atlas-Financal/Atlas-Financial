@@ -1045,7 +1045,7 @@ const App = (() => {
     function awaitPeriods() {
       clearTimeout(periodsTimer);
       periodsTimer = null;
-      if (publicationFailed || !(periodsOwed || periodsMissing(DATA))) return;
+      if (!(periodsOwed || periodsMissing(DATA)) || publicationFailed) return;
       periodsTimer = setTimeout(async () => {
         if (!document.hidden) await comeBack(null, '/data.json?refresh=status');
         awaitPeriods();
