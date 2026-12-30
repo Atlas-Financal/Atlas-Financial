@@ -119,7 +119,7 @@ async function run(browser) {
     {
       const s = await open(browser, viewport);
       await s.night(); await s.page.locator('[data-stack-refresh]').first().evaluate(e => e.click());
-      await s.until(async () => (await s.look()).current === NEW, 'the refresh'); const after = await s.look();
+      await s.until(async () => (await s.look()).chosen === NEW, 'the refresh'); const after = await s.look();
       ok(right(after), 'the new period stands there by its name', JSON.stringify(after)); await s.done();
     }
 
@@ -137,14 +137,14 @@ async function run(browser) {
     {
       const s = await open(browser, viewport), past = await s.page.evaluate(ended => [...document.querySelectorAll('[data-stack-period]')].map(e => e.dataset.stackPeriod).filter(day => day < ended).at(-1), ENDED);
       ok(past < ENDED, 'an older period is there to choose', past); await s.page.locator(`[data-stack-period="${past}"]`).evaluate(e => e.click());
-      await s.away(); await s.night(); await s.back(); await s.until(async () => (await s.look()).current === NEW, 'the new reading');
+      await s.away(); await s.night(); await s.back(); await s.until(async () => { const l = await s.look(); return l.current === NEW && l.old === null; }, 'the new reading');
       const after = await s.look(); ok(after.chosen === past && after.name !== 'This pay period' && after.old === null, 'it still stands there', JSON.stringify(after));
       await s.page.locator(`[data-stack-period="${ENDED}"]`).evaluate(e => e.click()); ok((await s.look()).name === 'Last pay period', 'and the ended one is the last pay period'); await s.done();
     }
 
     console.log(name + ': 5. the running period, tapped before payday, is a choice too (#2242): it stays, and is called what it is now');
     {
-      const s = await open(browser, viewport); await s.page.locator(`[data-stack-period="${ENDED}"]`).evaluate(e => e.click()); await s.away(); await s.night(); await s.back(); await s.until(async () => (await s.look()).current === NEW, 'the new reading');
+      const s = await open(browser, viewport); await s.page.locator(`[data-stack-period="${ENDED}"]`).evaluate(e => e.click()); await s.away(); await s.night(); await s.back(); await s.until(async () => { const l = await s.look(); return l.current === NEW && l.old === null; }, 'the new reading');
       const after = await s.look(); ok(after.chosen === ENDED && after.name === 'Last pay period' && after.old === null, 'the last pay period', JSON.stringify(after)); await s.done();
     }
 
@@ -159,7 +159,7 @@ async function run(browser) {
       const s = await open(browser, viewport); s.refresh = 'bad'; s.down = how; await s.away(); await s.night(); await s.back();
       if (how === 'nobody') { await s.until(async () => s.asked.includes('open') && s.asked.filter(a => a === 'open').length === 2, 'the first read'); await s.away(); }
       await s.until(async () => (await s.look()).says, 'what the refresh said'); const after = await s.look();
-      ok(/^Refresh withheld\. This page has not been updated\./.test(after.says) && after.old === LAST_DAY && after.chosen === ENDED && after.name === null, how + ': nothing came, and it is said', JSON.stringify(after));
+      ok(/^Refresh withheld\. This page has not been updated\./.test(after.says) && after.old === LAST_DAY && after.chosen === ENDED && after.name === 'Last pay period', how + ': nothing came, and it is said', JSON.stringify(after));
       ok(s.asked.slice(1).filter(a => a === 'open').length === reads, how + ': ' + reads + ' read(s)', s.asked.join());
       if (how === 'nobody') { s.down = null; await s.back(); await s.until(async () => (await s.look()).chosen === NEW, 'back again'); const later = await s.look(); ok(right(later) && later.says === null, 'whoever comes back later gets the right period, and the old sentence is gone', JSON.stringify(later)); }
       await s.done();
