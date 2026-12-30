@@ -44,7 +44,7 @@ async function proveUnconfirmedBillDetail() {
   assert.equal(untied.other?.spent, 41.27);
   assert.deepEqual(figures(untied), [0, 90, 1551.27]);
   assert.match(untied.html, /stack-sheet-big[^>]*>\$90</);
-  assert.doesNotMatch(untied.html, /Unassigned payment/);
+  assert.doesNotMatch(untied.html, /Payment\u00a0\*/);
   assert.equal(untied.row.unconfirmedPaymentDetail, undefined);
   // With the recurring link it is paid in full at the posted amount (OD-050): 90 - 41.27 = 48.73 comes back.
   const partial = await read([pay(41.27, recurring)]);
@@ -53,13 +53,13 @@ async function proveUnconfirmedBillDetail() {
   assert.equal(partial.other?.spent, baseline.other?.spent);
   assert.match(partial.html, /stack-sheet-big[^>]*>\$41</);
   assert.match(partial.html.split('<ul')[0], /aria-label="Paid"/);
-  assert.doesNotMatch(partial.html, /Unassigned payment/);
+  assert.doesNotMatch(partial.html, /Payment\u00a0\*/);
   assert.equal(partial.row.unconfirmedPaymentDetail, undefined);
   assert.equal(partial.row.paymentState, undefined);
   const excess = await read([pay(102.34)]);
   assert.equal(excess.row.excess, 12.34);
   assert.match(excess.html, /stack-sheet-big[^>]*>\$102</);
-  assert.doesNotMatch(excess.html, /Unassigned payment/);
+  assert.doesNotMatch(excess.html, /Payment\u00a0\*/);
   assert.equal(excess.row.unconfirmedPaymentDetail, undefined);
   // Over plan is paid at the actual, so the sheet carries the Paid mark and Bills counts the excess 12.34.
   assert.match(excess.html.split('<ul')[0], /aria-label="Paid"/);
@@ -74,32 +74,32 @@ async function proveUnconfirmedBillDetail() {
   assert.equal(mismatch.other.spent, 41.27, 'keeps counting the rejected debit where it already counted');
   assert.deepEqual(figures(mismatch), [0, 90, 1551.27]);
   assert.doesNotMatch(mismatch.html.split('<ul')[0], /aria-label="Paid"/);
-  assert.match(mismatch.html, /Unassigned payment<\/dt><dd[^>]*>\$41\.27 · Oct 12/,
+  assert.match(mismatch.html, /Payment\u00a0\*<\/dt><dd[^>]*>\$41\.27 · Oct 12/,
     'the amount-refused posting appears as unassigned in the actual bill sheet');
   assert.doesNotMatch((await read([pay(41.27, recurring), pay(42.26, recurring)], { exact: true })).html,
-    /Unassigned payment/, 'two candidates do not pick a payment');
+    /Payment\u00a0\*/, 'two candidates do not pick a payment');
   const equal = await read([pay(90)]);
   assert.match(equal.html, /aria-label="Paid"/);
-  assert.doesNotMatch(equal.html, /Unassigned payment/);
+  assert.doesNotMatch(equal.html, /Payment\u00a0\*/);
   assert.deepEqual(figures(equal), [90, 90, 1600]);
   // "bill verified" is only a tag beside a link; alone it ties nothing.
   const tagOnly = await read([pay(41.27, { notes: 'bill verified' })]);
   assert.equal(tagOnly.row.stackBillPaid, false);
   const verified = await read([pay(41.27, { notes: 'bill verified', ...recurring })]);
   assert.equal(verified.row.stackBillPaid, true);
-  assert.doesNotMatch(verified.html, /Unassigned payment/);
+  assert.doesNotMatch(verified.html, /Payment\u00a0\*/);
   const twin = await read([pay(90, { id: 8801, pending: true, ...recurring }),
     pay(90, { id: 8802, raw: { recurring_id: 8811, pending_id: 8801 } })]);
   assert.equal(twin.row.stackBillPaid, true);
   assert.deepEqual(figures(twin), [90, 90, 1600]);
-  assert.doesNotMatch(twin.html, /Unassigned payment/);
+  assert.doesNotMatch(twin.html, /Payment\u00a0\*/);
   const first = await read([pay(19.46, { payee: 'Invented first-time service' })]);
-  assert.doesNotMatch(first.html, /Unassigned payment/);
+  assert.doesNotMatch(first.html, /Payment\u00a0\*/);
   assert.equal(first.other.spent, 19.46, 'unrelated first-time charge stays in Other');
   const pending = await read([pay(41.27, { pending: true, ...recurring })]);
-  assert.doesNotMatch(pending.html, /Unassigned payment/);
+  assert.doesNotMatch(pending.html, /Payment\u00a0\*/);
   const acrossCutoff = await read([pay(41.27, { ...recurring, date: '2026-10-08' })], { exact: true });
-  assert.doesNotMatch(acrossCutoff.html, /Unassigned payment/);
+  assert.doesNotMatch(acrossCutoff.html, /Payment\u00a0\*/);
   // Last, so the checks above always run: the linked pending 41.27 counts as paid (OD-089).
   assert.equal(pending.row.stackBillPaid, true);
 }

@@ -562,6 +562,14 @@
   function txMoney(v, signed) {
     return isNum(v) ? root.StackBlocks.money(v, { cents: true, signed: !!signed }) : null;
   }
+  // The card a payment went to, where the ledger's note or category says it: its label, from the served row. Display only.
+  function paidTo(item) {
+    var tx = (get(buildCtx, ['data', 'liveOverlay', 'currentPeriodActuals', 'transactions']) || []).filter(function (row) { return row && row.id === item.id; });
+    if (tx.length !== 1) return '';
+    var id = [tx[0].cardPaymentNoteDestination, tx[0].cardPaymentDestination, tx[0].minimumCategoryDebt].filter(function (v) { return v && v !== 'unknown'; })[0];
+    var card = (get(buildCtx, ['data', 'debts']) || []).filter(function (row) { return row && row.id === id; })[0];
+    return card && typeof card.label === 'string' ? card.label.trim() : '';
+  }
   function accountRow(item) {
     var incoming = item.direction === 'in';
     var pending = item.pending === true;
@@ -570,7 +578,8 @@
     var when = d ? (pending ? d + ' \u00b7 Pending' : d) : (pending ? 'Pending' : '');
     var printed = item.label || 'Transaction';
     // The one naming rule of a purchase line (public/display-name.js), as in Budget. Money in is no purchase.
-    var label = !incoming && root.DisplayName ? root.DisplayName.purchaseHtml({ displayedPayee: printed, displayedNote: item.displayedNote, amount: item.amount }, '', esc) : esc(printed);
+    var label = root.DisplayName && !root.DisplayName.itemName(item) ? root.DisplayName.wordsHtml(printed, esc, { incoming: incoming, paidTo: paidTo(item) }) : null;
+    if (label === null) label = !incoming && root.DisplayName ? root.DisplayName.purchaseHtml({ displayedPayee: printed, displayedNote: item.displayedNote, amount: item.amount }, '', esc) : esc(printed);
     return '<li class="sc-row sc-acct' + (pending ? ' sc-pending' : '') + '"><span><b class="sc-n">' +
       label + '</b>' + (when ? '<span class="sc-d">' + esc(when) + '</span>' : '') + '</span>' +
       '<span class="sc-a' + (incoming ? ' sc-in' : '') + '"' + (incoming && a != null ? ' aria-label="Money in ' + esc(a) + '"' : '') + '>' +

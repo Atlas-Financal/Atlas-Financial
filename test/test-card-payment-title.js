@@ -36,7 +36,6 @@ const TITLE = 'Payment - thank you';
 const OLD = 'Card transaction';
 const RECEIPT = 'PAYMENT - THANK YOU'; // the ledger payee of the card-side receipt (L1b: a ledger payee is kept, CORE1-r4 R10b s1, rule 17)
 const INTEREST = 'Interest charge'; // L1b: a card's own interest charge prints 'Interest charge'
-const SUBTITLE = 'Card-side receipt';
 
 // --- Invented world: one card purchase, one interest charge, and the issuer's receipt paired with a Bills "TFR-TO C/C" debit.
 const transfer = { category_name: 'Transfer' };
@@ -127,10 +126,10 @@ console.log('\n3. Every published payment row on a card, and nothing else (hand-
   // L3 (CORE1-r4 R10b s2): newest day first, so the rows read 03-05, 03-04, 03-03, 03-02.
   ok(li.length === 4, 'four rows are listed');
   ok(titleOf(li[3]) === 'Invented shop', 'a charge keeps its name (oldest, last)');
-  ok(titleOf(li[2]) === TITLE && li[2].includes(`<small>${SUBTITLE}</small>`), 'a payment with a ledger name is titled too; subtitle unchanged');
-  ok(titleOf(li[1]) === TITLE && li[1].includes('<small>Card-side entry</small>'),
-    'a pending payment is titled too; its subtitle unchanged');
-  ok(titleOf(li[0]) === OLD, 'a credit Forecast did not publish as a payment is not renamed (the renderer infers nothing); newest first');
+  ok(titleOf(li[2]) === TITLE && !li[2].includes('<small>'), 'a payment with a ledger name is titled too, with nothing under it (#2806)');
+  ok(titleOf(li[1]) === TITLE && !li[1].includes('<small>'),
+    'a pending payment is titled too, with nothing under it');
+  ok(titleOf(li[0]) === 'Unknown credit', 'a credit Forecast did not publish as a payment is not called one (the renderer infers nothing); newest first');
 }
 
 console.log(`\n${checks} checks passed`);

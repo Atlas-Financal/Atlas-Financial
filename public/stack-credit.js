@@ -260,7 +260,7 @@
 
   function holdNote(line, date) {
     if (line.independentSpend) return '';
-    if (line.independentPurchaseProgress) return 'Unassigned payments excluded';
+    if (line.independentPurchaseProgress) return 'Unknown card not counted';
     if (line.cardActivityHold !== true) return '';
     return typeof line.cardActivityAsOf === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(line.cardActivityAsOf)
       ? 'As of ' + date(line.cardActivityAsOf) : '';
@@ -387,9 +387,9 @@
     const issues = (Array.isArray(payments) ? payments : []).filter(p => p && num(p.amount) && p.ownMove !== true);
     if (!issues.length) return '';
     const when = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
-    return '<details class="stack-credit-issues" data-stack-unconfirmed-payments><summary>Unassigned payments</summary>'
+    return '<details class="stack-credit-issues" data-stack-unconfirmed-payments><summary>Unknown card</summary>'
       + issues.map(p => {
-        const label = p.amount < 0 ? 'Reversal' : esc(p.name || 'Card payment'); // named plainly, with no explanation on the page; the reason stays in the data
+        const name = p.name || 'Card payment', label = p.amount < 0 ? 'Reversal' : window.DisplayName?.wordsHtml(name, esc) ?? esc(name); // named plainly, with no explanation on the page; the reason stays in the data
         const time = Date.parse(p.date + 'T12:00:00Z');
         return '<p>' + (Number.isFinite(time) ? esc(when.format(time)) + ' · ' : '') + label + ' ' + esc(progressMoney(p.amount, true)) + '</p>';
       }).join('') + '</details>';
@@ -400,20 +400,17 @@
     const paymentTitle = window.DisplayName && window.DisplayName.CARD_PAYMENT_TITLE;
     // A published row has its final name; `itemNamed` says that an item text gave it.
     const chargeName = t => {
-      const label = t.itemNamed === true || !window.DisplayName ? escape(t.name || '') : window.DisplayName.purchaseHtml({ displayedPayee: t.name, amount: t.amount }, '', escape);
+      const label = t.itemNamed === true || !window.DisplayName ? escape(t.name || '') : t.name === 'Transaction' ? 'Unknown' : window.DisplayName.purchaseHtml({ displayedPayee: t.name, amount: t.amount }, '', escape);
       return label;
     };
     const heading = '<h4 class="stack-sheet-txh" aria-label="Card transactions">Transactions</h4>';
     const item = (t, payer = false) => {
-      // Paying-side rows carry no ledger text. Card-side receipts still show their
-      // existing evidence type, never as a second payment in the main list.
+      // Paying-side rows carry no ledger text.
       const printed = txMoney(t.amount);
       const shown = payer ? '+' + printed : t.payment ? printed.replace(/^−/, '+') : printed;
-      const paymentLabel = t.amount < 0 && !t.pending ? 'Card-side receipt' : 'Card-side entry';
       return `<li class="${payer ? 'is-sent' : t.payment ? 'is-pay' : ''}${t.pending ? ' is-pending' : ''}">`
         + `<span class="stack-sheet-txd">${escape(formatDate(t.date))}</span><span class="stack-sheet-txl">`
-        + `${t.pending ? PENDING_DOT : ''}${payer || t.payment ? escape(payer ? 'Payment sent' : t.payment && paymentTitle ? paymentTitle : t.name || '') : chargeName(t)}`
-        + (!payer && t.payment ? `<br><small>${paymentLabel}</small>` : '') + '</span>'
+        + `${t.pending ? PENDING_DOT : ''}${payer ? 'Payment sent' : t.payment && t.amount < 0 ? escape(paymentTitle || t.name || '') : chargeName(t)}</span>`
         + `<span class="stack-sheet-txa stack-n">${escape(shown)}</span></li>`;
     };
     // CORE1-r4 R10b (L3, owner decision): newest first; rows of one day keep their published order.
@@ -424,7 +421,7 @@
     // Saved lines from before D10 do not have a payer list. Don't manufacture one
     // from their card receipts, or claim they establish the current movements.
     if (!activity) return heading + (line.cardActivityHold === true
-      ? '<p>' + dash + '</p>' + (tx.length ? '<details><summary>Earlier card-side evidence</summary>' + list(tx) + '</details>' : '')
+      ? '<p>' + dash + '</p>' + (tx.length ? '<details><summary>Earlier</summary>' + list(tx) + '</details>' : '')
       : list(tx));
     const paymentsAdvanced = activity.paymentsAsOf && activity.paymentsAsOf !== activity.asOf;
     const dated = line.activityObservedAt && !line.cardActivityHold && activity.asOf
@@ -452,7 +449,7 @@
     const withheld = (Array.isArray(activity.charges) ? '' : '<p>' + dash + '</p>')
       + (Array.isArray(activity.payments) ? '' : '<p>' + dash + '</p>');
     const none = !entries.length && !withheld
-      ? '<p>No charges recorded.</p><p>No attributed posted payments.</p>' : '';
+      ? '<p>Nothing yet</p>' : '';
     return `<section data-credit-activity="transactions">${heading}${dated}`
       + (entries.length ? '<ul class="stack-sheet-tx">' + entries.map(entry => item(entry.row, entry.payer)).join('') + '</ul>' : '')
       + withheld + none + '</section>';

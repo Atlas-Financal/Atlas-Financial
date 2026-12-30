@@ -439,7 +439,7 @@ console.log('5. the sheet');
   const ctx = context(TOTALS.complete);
   const visa = text(win.StackSheet.html(ctx, 'card:travelvisa'));
   ok(visa === 'Credit · Mar 1 – 14 Blue Visa Spent $400 Paid back $300 Still owing $100'
-    + ' Transactions Mar 10 Pending Cafe $12.50 Mar 9 Payment thank you Card-side receipt +$400'
+    + ' Transactions Mar 10 Pending Cafe $12.50 Mar 9 Payment thank you +$400'
     + ' Mar 3 Corner Grocer $150', 'card sheet', visa);
   const tx = win.StackSheet.html(ctx, 'card:travelvisa');
   ok(/class="is-pay"><span class="stack-sheet-txd">Mar 9/.test(tx) && /class=" is-pending"/.test(tx), 'a payment row is marked bold and a pending row dimmed');
@@ -456,11 +456,11 @@ console.log('5. the sheet');
   issuerOnly.Forecast.stackCreditLines = () => ({ lines: withTargets([issuerLine]), totals: TOTALS.complete });
   const issuerSheet = win.StackSheet.html(issuerOnly, 'card:travelvisa');
   ok(text(issuerSheet).includes('Paid back $0') && rowsOf(issuerSheet).map(text).join('\n') === [
-    'Mar 9 PAYMENT – THANK YOU Card-side receipt +$43',
-    'Mar 9 Debit adjustment Card-side entry $11',
-    'Mar 9 Processing Card-side entry +$43',
+    'Mar 9 PAYMENT – THANK YOU +$43',
+    'Mar 9 Debit adjustment $11',
+    'Mar 9 Processing +$43',
     'Mar 9 Shop return −$43',
-  ].join('\n'), 'the card-side receipt is identified beside zero Paid back; a debit, pending payment and refund keep their own meanings');
+  ].join('\n'), 'the card-side receipt stands beside zero Paid back; a debit, pending payment and refund keep their own meanings');
   const pendingRows = rows => rows.filter(r => /^<li class="[^"]*is-pending/.test(r));
   const txRows = rowsOf(tx.slice(tx.indexOf('stack-sheet-tx"')));
   ok(txRows.length === 3 && pendingRows(txRows).length === 1 && pendingRows(txRows).every(r => r.includes(DOT))
