@@ -187,6 +187,8 @@ function transaction(row, fetchedAt) {
   // A replay can use the observer's pending absence only on the exact reading
   // it came from. The same stamp on another evidence date never qualifies.
   if (out.is_pending === true && row.atlasPendingAbsentAt === fetchedAt) out.atlasPendingAbsentAt = fetchedAt;
+  // #2622: the other side of a move the bank names on both rows (provider-observe markBankNamedMoves). The account digits stay out.
+  if (typeof row.atlasNamedMove === 'string') out.atlasNamedMove = row.atlasNamedMove;
   if (Object.hasOwn(row, 'children')) {
     if (!Array.isArray(row.children)) throw new Error('observation-input-invalid');
     out.children = row.children.map(child => pick(child, CHILD_ACCOUNT));

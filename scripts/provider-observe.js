@@ -1112,6 +1112,44 @@ async function liveParallelReads(tasks, outerSignal) {
   return results;
 }
 
+// #2622: a move the bank itself makes between two of the household's accounts carries no TFR reference. It names the other account by
+// number on each side ("PTS TO: ...8391" out of the account ending 5274, "PTS FRM: ...5274" into the one ending 8391). A pair needs all
+// of it: the bank's own two texts and no other, whole, each ending in the other account's last digits, on one day, for exactly opposite
+// amounts, both posted, and no second row fits either side. Other words with the same endings can be two payments of their own.
+// Known limit: the ledger knows only the last digits, so two outside accounts with the endings of both of ours would pass.
+// Returns transaction id -> the id of its other side, for both rows. Whose accounts they are is asked where the pair is used.
+const BANK_MOVE_TEXT_RE = /^PTS (TO|FRM):\s*(\d+)$/i;
+function bankNamedMoves(accounts, transactions) {
+  const endings = new Map(), moves = new Map(), legs = [];
+  for (const account of accounts || []) {
+    const ending = typeof account?.mask === 'string' ? account.mask.trim() : '';
+    if (account?.id != null && /^\d{3,}$/.test(ending)) endings.set(String(account.id), ending);
+  }
+  for (const raw of transactions || []) {
+    const text = typeof raw?.original_name === 'string' && BANK_MOVE_TEXT_RE.exec(raw.original_name.trim());
+    if (!text || raw.id == null || raw.is_pending !== false || raw.is_group_parent === true || raw.is_group === true || raw.group_parent_id != null) continue;
+    const named = [...endings].filter(([, ending]) => text[2].endsWith(ending));
+    const cents = Math.round(lunchMoneyDebitAmount(raw.amount) * 100), from = raw.plaid_account_id ?? raw.manual_account_id;
+    if (named.length !== 1 || from == null || !cents || (text[1].toUpperCase() === 'TO') !== cents > 0) continue;
+    legs.push({ id: String(raw.id), account: String(from), other: named[0][0], date: raw.date, cents, currency: raw.currency });
+  }
+  const fits = (a, b) => a !== b && a.cents === -b.cents && a.date === b.date && a.currency === b.currency && a.account === b.other && b.account === a.other;
+  for (const leg of legs) {
+    const [other, second] = legs.filter(row => fits(leg, row));
+    if (other && !second && legs.filter(row => fits(other, row)).length === 1) moves.set(leg.id, other.id);
+  }
+  return moves;
+}
+// The mark a bank read leaves on both rows. A kept reading holds no account digits, so it reads the move from there.
+function markBankNamedMoves(accounts, transactions) {
+  const moves = bankNamedMoves(accounts, transactions);
+  return transactions.map(raw => {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return raw;
+    const { atlasNamedMove, ...row } = raw; // never the provider's own word
+    return moves.has(String(raw.id)) ? { ...row, atlasNamedMove: moves.get(String(raw.id)) } : atlasNamedMove === undefined ? raw : row;
+  });
+}
+
 async function fetchLunchMoneyLive(token, now, historyDays, options) {
   if (!token) fail('Live observation has no Lunch Money credential.');
   const env = options && options.env ? options.env : process.env;
@@ -1199,13 +1237,14 @@ async function fetchLunchMoneyLive(token, now, historyDays, options) {
       && !activePlaidIds.has(plaidTransactionIdFromRaw(tx));
     return absent ? { ...tx, atlasPendingAbsentAt: now } : tx;
   });
+  const accounts = accountsFromLivePayloads(plaid, manuals);
   return {
     provider: 'lunchmoney',
     fetchedAt: now,
-    accounts: accountsFromLivePayloads(plaid, manuals),
+    accounts,
     categories: (categoriesPayload && (categoriesPayload.categories || categoriesPayload)) || [],
     tags: (tagsPayload && (tagsPayload.tags || tagsPayload)) || [],
-    transactions,
+    transactions: markBankNamedMoves(accounts, transactions),
     transactionWindow: {
       startDate: txUrl.startDate,
       endDate: txUrl.endDate,
@@ -8344,6 +8383,8 @@ function observeOnce(input, capture) {
     asOf: dateOnly(normalized.fetchedAt),
     // N2: account sync fields reach the coverage stamp without joining the public report.
     accounts: normalized.accounts,
+    bankNamedMoves: new Map((input.payload?.transactions || []).filter(raw => raw?.atlasNamedMove != null)
+      .map(raw => [String(raw.id), String(raw.atlasNamedMove)])),
     ambiguousAccountTransactions: normalized.ambiguousAccountTransactions,
     recurringItems: recurringWithoutPrivatePayroll(input.payload?.recurringItems,
       matchingRules !== identityRules ? input.payload.payrollRecurringItemId : null),
@@ -9971,6 +10012,31 @@ function restampCardMinimumOwnership(packet, join, plan, evidence) {
   return packet;
 }
 
+// #2622: both rows of a move the bank names on each side (bankNamedMoves) get what a transfer with a reference has: one reference of their
+// own and the direction. Forecast's own pairing then decides, by the rules it has for every transfer. Where it does not join the two (a bill,
+// a card note, an account that is not the household's), both rows go back to what they were. A move out of the Bills account is left alone:
+// around a payday Forecast reads such a transfer as the finished period's Surplus, and this small move is not that.
+function stampBankNamedMoves(txs, moves, providerIdOf) {
+  if (!moves?.size) return;
+  const byProviderId = new Map(txs.map(row => [String(providerIdOf(row)), row]));
+  const used = new Set(txs.map(row => row.tfrReference).filter(Boolean));
+  for (const [id, otherId] of moves) {
+    const debit = byProviderId.get(id), credit = byProviderId.get(otherId);
+    if (!debit || !credit || moves.get(otherId) !== id || !(debit.amount > 0) || debit.atlasAccountId === 'chequing-a' || debit.tfrReference || credit.tfrReference) continue;
+    // Steady from one reading to the next: made from the two rows, not from their place in the list.
+    const start = parseInt(crypto.hash('sha256', id + '/' + otherId).slice(0, 8), 16);
+    const reference = Array.from({ length: 1000 }, (_, i) => 'ZZ' + String((start + i) % 1000).padStart(3, '0')).find(code => !used.has(code));
+    if (!reference) continue;
+    const before = [debit, credit].map(row => ({ internalTransferIdentity: row.internalTransferIdentity, tfrReference: row.tfrReference, tfrDirection: row.tfrDirection }));
+    Object.assign(debit, { internalTransferIdentity: true, tfrReference: reference, tfrDirection: 'TO' });
+    Object.assign(credit, { internalTransferIdentity: true, tfrReference: reference, tfrDirection: 'FR', bankTfrReceipt: true });
+    const joined = Forecast.householdInternalMovements(null, { currentPeriodActuals: { transactions: txs.slice() } })
+      .some(move => move.sourceTransactionId === String(debit.id) && move.destinationTransactionId === String(credit.id));
+    if (joined) used.add(reference);
+    else { Object.assign(debit, before[0]); Object.assign(credit, before[1]); delete credit.bankTfrReceipt; }
+  }
+}
+
 function sanitizedCurrentPeriodActuals(report, opts) {
   return sanitizedCurrentPeriodActualsPass(report, opts).packet;
 }
@@ -11224,6 +11290,7 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
       }
     }
   }
+  stampBankNamedMoves(txs, opts.bankNamedMoves, row => providerRowOfEmitted.get(row)?.providerTransactionId);
   const classifyPacket = { transactions: txs, representedActuals };
   qualifyCashPurchaseReplacements(cashPurchaseRawRows, opts.plan, classifyPacket, {
     window, pendingCoverage: report?.pendingCoverage, asOf, linkHits,
