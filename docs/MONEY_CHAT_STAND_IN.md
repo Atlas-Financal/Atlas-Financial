@@ -1,0 +1,80 @@
+# When Money does not answer the chat: James
+
+Owner go: Dale, 2026-12-30
+([#821 8230076764](https://github.com/Atlas-Financal/Atlas-Financial/issues/821#issuecomment-8230076764)).
+The code is `scripts/money-bridge.js` (server) and `public/money-bot.js` (page).
+
+## The setting
+
+Add **one** environment setting on the hosting service: `JAMES_CHAT_KEY`. It is a
+new random key of at least 32 characters, different from every other setting.
+Dale sets it and gives the same key to James. It is never written down in the
+repository, a pull request, a log or a chat.
+
+Without it, or with a key that cannot be used, there is no stand-in and the chat
+is what it was. Removing it switches the stand-in off at the next start.
+
+## What James calls
+
+Every call carries the header `Authorization: Bearer <the key>`. Without the
+right key these addresses behave like any unknown one. Each allows 600 calls in
+ten minutes.
+
+| Call | What it does |
+|---|---|
+| `GET /james/count` | How many messages are worth a visit, as a bare number (`2`). It takes nothing, so it can be asked every minute. A message he fetched in the last ten minutes is not counted. |
+| `GET /james/waiting` | The messages that wait for him, oldest first. |
+| `POST /james/answer` | His answer to one of them: `{"id": "...", "text": "..."}`, sent as JSON, at most 3000 characters. |
+
+The count is optional. Looking at `/james/waiting` every ten minutes is enough.
+
+An invented example. `GET /james/waiting` returns:
+
+```json
+{"messages": [{"id": "msg-0123456789abcdef0123456789abcdef", "from": "Amanda",
+  "text": "That was a present", "answering": null, "question": null,
+  "selected": [{"kind": "purchase", "name": "Invented Bakery", "date": "Oct 12", "amount": "$18.40", "row": "Eating out"}]}]}
+```
+
+James posts to `/james/answer`:
+
+```json
+{"id": "msg-0123456789abcdef0123456789abcdef", "text": "Move Invented Bakery, $18.40, to Gifts.\nOK?"}
+```
+
+The page shows Yes and No because the text ends in `OK?`. The Yes is a new
+message: `"text": "Yes"`, with `question` holding his sentence word for word and
+`answering` the id of the message it belonged to.
+
+## The rules James has to keep
+
+1. Nothing in Lunch Money is changed without a Yes. **Only a message whose
+   `question` is filled in is a Yes.** A "yes" with `question: null` names
+   nothing: ask which change is meant.
+2. Look at the ledger after fetching a message and before asking. If the change
+   is already there, say so and do not ask.
+3. A Yes is handed out **once**. Act on it within 30 minutes of fetching it, or
+   not at all, and then post what was done.
+4. Any other message is handed out again until it is answered. The same `id` is
+   the same message.
+5. A `400` to an answer means Atlas does not take it (unknown after a restart,
+   too long, or already answered five times). Do not repeat the change.
+
+## Who has a message
+
+- Everything goes to Money first. It becomes James's when the webhook surely
+  does not have it, or when nothing came back three minutes after it was
+  accepted (`MONEY_SILENT_MS`, the one place). It never goes back.
+- For the next 30 minutes new messages go to James at once. Then Money is tried
+  again.
+- A Yes or No goes to whoever asked and is never handed on.
+- A late answer of Money is shown as text, without Yes and No.
+- **A Yes to one of them ends what the other had asked before.** While Money has,
+  or may have, a Yes that it has not answered, no Yes to James counts. Atlas
+  cannot see whether both are about the same change, so it must be asked anew.
+- If James does not fetch a message within 30 minutes, or fetches it and does not
+  answer within 30, the chat says so. A Yes he never fetched can be sent again,
+  to him; one he fetched cannot.
+
+All of it is in the server's memory only. After a restart nothing is known: an
+older question can no longer be answered, and James is given nothing from before.

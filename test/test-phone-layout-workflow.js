@@ -25,7 +25,7 @@ const { IF_NOT_DRAFT, PR_TYPES } = require('./lib/workflow-graph');
 const ROOT = path.join(__dirname, '..');
 const PARTS = {
   layout: ['browser-stack-credit-phone-head', 'browser-stack-long-bill-name', 'browser-page-day-notice-contrast', 'browser-answer-aside'],
-  chat: ['test-money-chat-browser'],
+  chat: ['test-money-chat-browser', 'test-money-chat-stand-in-browser'],
   'page-1': [
     'browser-stack-shell', 'browser-stack-layout', 'browser-stack-last-card-full-height',
     'browser-stack-sheet-scroll', 'browser-stack-reorder', 'browser-open-list-stays', 'browser-stack-card-motion',

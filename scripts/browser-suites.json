@@ -4,6 +4,7 @@
   "browser-page-day-notice-contrast": "PASS the page-day notice is readable, and the refresh notice moves nothing",
   "browser-answer-aside": " pay periods alike, no run on the page",
   "test-money-chat-browser": "ALL MONEY CHAT BROWSER CHECKS PASSED (",
+  "test-money-chat-stand-in-browser": "ALL MONEY STAND-IN BROWSER CHECKS PASSED (",
   "browser-stack-shell": "PASS Stack shell browser checks (",
   "browser-stack-layout": "PASS Stack layout on a phone (",
   "browser-stack-last-card-full-height": "PASS last stack card full height (",

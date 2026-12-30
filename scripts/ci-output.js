@@ -11,7 +11,7 @@ const COMMAND_IDS = new Set(['figures-base-checkout', 'figures-head-snapshot', '
   'privacy-guard', 'risk-label-gate', 'acceptance-scoreboard',
   'browser-forecast-text-escaping', 'browser-page-renderer-escaping',
   'browser-stack-credit-phone-head', 'browser-stack-long-bill-name', 'browser-page-day-notice-contrast',
-  'test-money-chat-browser', 'browser-answer-aside',
+  'test-money-chat-browser', 'test-money-chat-stand-in-browser', 'browser-answer-aside',
   'browser-stack-shell', 'browser-stack-layout', 'browser-stack-last-card-full-height', 'browser-stack-sheet-scroll',
   'browser-stack-reorder', 'browser-open-list-stays', 'browser-stack-card-motion', 'browser-stack-refresh-feedback', 'browser-routes-render',
   'browser-stale-evidence-never-now', 'test-stack-phone-browser', 'test-browser-stack-page-day-labels',
