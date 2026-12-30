@@ -9,12 +9,12 @@ const Forecast = require('../public/forecast');
 const { captureOnce } = require('../scripts/period-history-refresh-capture');
 const { START, END, NEXT, input } = require('./fixtures/private-period-history-input');
 
-async function save(day, rows) {
+async function save(day, rows, later = 60000) {
   const raw = input({ day, kind: 'closing', income: true }), kinds = [], added = [], real = History.capture;
   for (const key of ['kind', 'periodStart', 'capturedAt']) delete raw[key];
   History.capture = (given, options) => { kinds.push(given.kind); return real(given, options); };
   const store = { read: async () => rows, append: async ({ candidate }) => { added.push(candidate.content); return { status: 'appended' }; } };
-  const now = () => new Date(Date.parse(raw.payload.fetchedAt) + 60000), said = console.error;
+  const now = () => new Date(Date.parse(raw.payload.fetchedAt) + later), said = console.error;
   console.error = () => {};
   try { return { result: await captureOnce({ input: raw, store, now }), kinds, added }; }
   finally { History.capture = real; console.error = said; }
@@ -39,4 +39,9 @@ test('a period without one gets it, as before: another period\'s opening, or a c
     assert.deepEqual(openings(kinds), ['first-observed']);
     assert.deepEqual(added.filter(content => content.kind === 'first-observed').map(content => content.period.start), [running(day).start]);
   }
+});
+test('a reading of the old period, saved after payday, still opens the old period when only the new one has its opening', async () => {
+  const { result, added } = await save(END, [opening('first-observed', running(NEXT))], 86400000);
+  assert.equal(result.opening, 'appended');
+  assert.deepEqual(added.filter(content => content.kind === 'first-observed').map(content => content.period.start), [START]);
 });

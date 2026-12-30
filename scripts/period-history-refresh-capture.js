@@ -200,7 +200,9 @@ async function captureOnce({ input, store, transferPeriods = [], closeWaits = fa
     const cycle = Forecast.spendingCycle(input.data?.plan, today);
     // A running period that has its opening gets no second one: the calendar and the archive say so before a page is worked out for it.
     // That page stood on top of the close's, and the host was killed for memory there (#2805).
-    if (cycle && opened(cycle)) result.opening = 'already-captured';
+    // A reading from before payday that is saved after it opens the period it was read in, not the one that runs by now.
+    const readIn = Forecast.spendingCycle(input.data?.plan, Forecast.financialDate(input.payload.fetchedAt));
+    if (cycle && readIn?.start === cycle.start && opened(cycle)) result.opening = 'already-captured';
     else {
       let candidate = null;
       if (cycle?.start === today) {
