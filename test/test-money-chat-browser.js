@@ -438,6 +438,23 @@ const stop = s => new Promise(resolve => { s.close(resolve); s.closeAllConnectio
       await s.write('Now me'); await until(async () => await gap() <= 40, 'to the end'); await s.context.close();
     });
 
+    await check('only a person leaves the end of the conversation: opening the chat again and a growing field do not', async () => {
+      await anew(); const s = await open({ ...phone, reducedMotion: 'no-preference' }), { page } = s, log = page.locator('#money-log'), bot = page.locator('#money-bot'); await bot.tap();
+      for (const n of [1, 2, 3, 4, 5, 6]) { await s.write('Question ' + n); await until(() => inbox.length === n, 'sent ' + n); } // one stays open to the end, so the page keeps asking
+      const id = n => inbox.find(m => m.text === 'Question ' + n).id, long = n => 'Line ' + n + ' of a long talk, with enough words in it to fill two or three lines on a phone.';
+      for (const n of [1, 2, 3]) { await post(id(n), long(n)); await until(async () => (await s.lines('it')).length === n, 'line ' + n); }
+      const inView = async text => { await page.locator('.money-it p', { hasText: text }).waitFor(); await wait(700); assert.deepEqual(await log.evaluate(e => { const l = e.getBoundingClientRect(), p = [...e.querySelectorAll('.money-it p')].at(-1).getBoundingClientRect(); return [p.bottom <= l.bottom + 1, e.scrollHeight - e.scrollTop - e.clientHeight <= 40, e.scrollHeight > e.clientHeight + 100]; }), [true, true, true], text); };
+      await page.reload(); await bot.waitFor(); await wait(1500); await bot.tap(); await wait(900); // opened for the first time, with all of it there
+      await post(id(4), 'After opening.'); await inView('After opening.');
+      await bot.tap(); await page.locator('#money-comp').waitFor({ state: 'hidden' }); await wait(200); await bot.tap(); await wait(900); await post(id(4), 'After opening again.'); await inView('After opening again.');
+      await page.locator('#money-msg').pressSequentially('These are quite a few more words than a single line can hold, so the field grows to four lines while they are typed.'); assert.ok((await page.locator('#money-msg').boundingBox()).height > 80, 'four lines');
+      await post(id(5), 'After typing four lines.'); await inView('After typing four lines.');
+      await page.locator('#money-msg').press('x'); await wait(200); await post(id(5), 'After one more letter.'); await inView('After one more letter.');
+      await page.fill('#money-msg', ''); await wait(300); await log.evaluate(e => { e.scrollTop = 20; }); await wait(200); await page.fill('#money-msg', 'word '.repeat(24)); await wait(300);
+      await post(id(1), 'Unseen for now.'); await page.locator('.money-it p', { hasText: 'Unseen for now.' }).waitFor({ state: 'attached' }); await wait(700); assert.equal(await log.evaluate(e => e.scrollTop), 20, 'who reads stays where they are');
+      await s.context.close();
+    });
+
     await check('the figure never rests on an amount or an arrow, on the page and in a drawer, on a small phone too', async () => {
       for (const [side, viewport] of [['right', phone.viewport], ['right', { width: 375, height: 553 }], ['left', phone.viewport]]) {
         const s = await open({ ...phone, viewport }), { page } = s, bot = page.locator('#money-bot'); await bot.waitFor();

@@ -126,7 +126,7 @@ const ASK_AGAIN_MS = 60 * 1000;  // so may a delivered yes or no that has had no
 const HOLD_MS = 5 * 60 * 1000;
 const WAITS = new Set(['sending', 'sent', 'maybe']);
 const WORD = /^(?:y|yes|yep|yeah|yup|ok|okay|sure|do it|go ahead|please do|no|nope|nah)[\s.!]*$/i;
-const STOP = /^(?:no|nope|nah|not that one|stop|cancel|wait|hold on|dont|don['\u2019]t)\b/i; // a typed no after a yes is meant to overtake it
+const STOP = /^(?:no|nope|nah|not that one|stop|cancel|leave it|wait|hold on|dont|don['\u2019]t)\b/i; // a typed no after a yes is meant to overtake it
 const ASKS = /(?:^|\s)OK\?$/;
 function createConversation(clock) {
   const run = crypto.randomBytes(8).toString('hex'); // another run is another conversation: the page then stops waiting

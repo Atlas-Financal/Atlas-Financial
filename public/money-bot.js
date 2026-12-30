@@ -466,7 +466,13 @@ let finger = false, missed = false;
 // Nor while somebody reads further up: only from the end itself (within 40 px), or for what was just written here.
 let atEnd = true;
 function toEnd() { if (!atEnd) return; if (finger) missed = true; else el.log.scrollTop = el.log.scrollHeight; }
-el.log.addEventListener('scroll', () => { atEnd = el.log.scrollHeight - el.log.scrollTop - el.log.clientHeight <= 40; }, { passive: true });
+const nearEnd = () => el.log.scrollHeight - el.log.scrollTop - el.log.clientHeight <= 40;
+// Only a person leaves the end. The box itself changes size when the bar opens, the field grows or the keyboard comes: a scroll event
+// from before that has been taken in (logBox) says nothing about the reader, and who was at the end is kept there.
+let logBox = '';
+const boxNow = () => el.log.clientWidth + 'x' + el.log.clientHeight;
+el.log.addEventListener('scroll', () => { if (boxNow() === logBox) atEnd = nearEnd(); }, { passive: true });
+new ResizeObserver(() => { logBox = boxNow(); if (!ui.comp) return; if (nearEnd()) atEnd = true; else toEnd(); }).observe(el.log);
 el.log.addEventListener('pointerdown', () => { finger = true; });
 for (const end of ['pointerup', 'pointercancel']) document.addEventListener(end, () => { if (finger && missed) setTimeout(toEnd, 60); finger = missed = false; }, true);
 // How tall the bar is once every movement has ended: never more than half of what is visible.
@@ -474,11 +480,13 @@ const tall = () => Math.min(el.stage.offsetHeight / 2, [...el.comp.children].red
 const pad = () => { if (ui.comp) root.style.setProperty('--money-pad', tall() + 44 + 'px'); };
 const MAX_TEXT = 500; // as the server takes it (scripts/money-bridge.js)
 function ready() {
-  const text = el.msg.value.trim(), over = text.length - MAX_TEXT, h0 = el.comp.offsetHeight;
+  const text = el.msg.value.trim(), over = text.length - MAX_TEXT, h0 = el.comp.offsetHeight, read = el.log.scrollTop;
   el.send.setAttribute('aria-disabled', String(!text || over > 0)); el.gear.hidden = !!text;
   el.long.hidden = over <= 0; el.long.textContent = over > 0 ? (over === 1 ? '1 character' : over + ' characters') + ' too long. Please shorten it.' : '';
   // The field grows with the text up to four lines, then it scrolls (money-bot.css, max-height).
   el.msg.style.height = 'auto'; el.msg.style.height = el.msg.scrollHeight + 'px';
+  // Measuring it moved the conversation: back to where it was read, or to the end.
+  if (atEnd) toEnd(); else el.log.scrollTop = read;
   if (ui.comp && el.comp.offsetHeight !== h0) pad();
 }
 const setBox = open => { if (ui.box !== open) { ui.box = open; drawComp(); } };
