@@ -37,11 +37,16 @@ html.stack-view .stack-root button {
 html.stack-view .stack-root button:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; border-radius: 12px; }
 html.stack-view .stack-root .stack-sheet-close:focus-visible { outline-color: var(--stack-on); border-radius: 50%; }
 
-/* The title, and on its row, small and to the right, "as of" with a refresh icon (a 44px tap target). */
-html.stack-view .stack-top { padding-top: 4px; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-html.stack-view .stack-top h1 { margin: 0; font-size: 46px; font-weight: 800; letter-spacing: -.03em; line-height: 1; }
-html.stack-view .stack-asof { margin: 0 -10px 0 0; display: flex; align-items: center; gap: 0; min-width: 0; font-size: 12.5px; color: var(--stack-muted); white-space: nowrap; }
-html.stack-view .stack-updated { min-width: 0; overflow-wrap: anywhere; white-space: normal; text-wrap: balance; }
+/* One line: the refresh icon (a 44px tap target) with its time, and at the right "Now" and the cash details. The page's title is
+ * for a screen reader only. */
+html.stack-view .stack-top { margin: 0 -8px -8px; position: relative; display: flex; align-items: center; min-height: 44px; }
+html.stack-view .stack-top h1 { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+html.stack-view .stack-updated { flex: 1; min-width: 0; margin-left: -4px; font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Large text in Safari makes the page narrower than any phone: the dates of the period stay in one piece. */
+@media (max-width: 339px) {
+  html.stack-view .stack-period-head { flex-wrap: wrap; }
+  html.stack-view .stack-period-range { white-space: nowrap; }
+}
 html.stack-view [data-boot-notice][data-force-refresh].is-loading {
   font-size: 1rem; color: #f4f3ef; text-shadow: 0 1px 4px #070a17, 0 1px 8px #070a17;
 }
@@ -91,19 +96,20 @@ html.stack-view .stack-block:empty { display: none; }
  * (stack-cards.css) so Credit covers only that padding, never the card's head. */
 
 /* Block 1, the timeline. */
-html.stack-view .stack-tl { background: var(--stack-t-bg); color: var(--stack-t-fg); padding: 16px 12px 52px; }
+html.stack-view .stack-tl { color: var(--stack-t-fg); padding: 0 0 50px; }
 html.stack-view .stack-tl:last-child { padding-bottom: 16px; }
-html.stack-view .stack-tl-head { display: flex; justify-content: flex-end; align-items: center; gap: 10px; padding: 0 6px 10px; }
 html.stack-view .stack-root .stack-now {
-  font-size: 12px; font-weight: 700; color: var(--stack-t-fg); border-radius: 999px; padding: 4px 11px;
+  position: relative; flex: none; font-size: 13px; font-weight: 700; color: var(--stack-t-fg); border-radius: 999px; padding: 5px 14px;
   box-shadow: inset 0 0 0 1.5px var(--stack-t-chip);
 }
+/* It is drawn small and takes a finger on 44px. */
+html.stack-view .stack-root .stack-now::after { content: ""; position: absolute; inset: -8px -4px; }
 /* Clean edges (owner, Dale, 2026-11-20: chips at the edges looked cut off): the row fades out over its last 24px at
  * each end, chips settle on whole snap positions, and 24px of padding lets the first and last chip sit clear of the
  * fade. */
 html.stack-view .stack-chips {
   display: flex; gap: 5px; overflow-x: auto; scrollbar-width: none; scroll-snap-type: x mandatory;
-  margin: 0 -12px; padding: 2px 24px; scroll-padding-inline: 24px;
+  padding: 2px 24px; scroll-padding-inline: 24px;
   -webkit-mask-image: linear-gradient(to right, transparent, #000 24px, #000 calc(100% - 24px), transparent);
   mask-image: linear-gradient(to right, transparent, #000 24px, #000 calc(100% - 24px), transparent);
 }
@@ -199,6 +205,10 @@ html.stack-view .stack-retry p { margin: 0 0 20px; font-size: 15px; line-height:
 html.stack-view .stack-retry button { font: inherit; font-weight: 700; padding: 12px 28px; border-radius: 999px; border: 0;
   background: var(--stack-ink); color: var(--stack-bg); cursor: pointer; }
 html.stack-view .stack-retry button:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
+
+/* A finger on the chat's writing bar (money-bot.css draws it) does not take the page behind it along. Sideways stays: a long
+ * message is moved in its field. */
+html.stack-view #money-stage #money-bar, html.stack-view #money-stage #money-bar * { touch-action: pan-x pinch-zoom; }
 
 /* The page column, the cash-details panel and its info button. These rules were in the previous page's stylesheets
  * (budget-blend.css, budget-polish.css, budget-surface.css) and are what the Stack page used from them; moved here when

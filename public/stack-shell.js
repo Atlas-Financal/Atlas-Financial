@@ -409,7 +409,9 @@ try {
     const when = new Date(at), old = typeof oldTablesZone === 'function' ? oldTablesZone(when) : null;
     const say = parts => new Intl.DateTimeFormat('en-CA', { timeZone: AS_OF_ZONE, ...parts, ...old }).format(when);
     const onTheHour = Number(say({ minute: 'numeric' })) === 0;
-    return 'as of ' + say({ month: 'short', day: 'numeric' }) + ', ' + say(onTheHour ? { hour: 'numeric' } : { hour: 'numeric', minute: '2-digit' });
+    // Today is the page's own (app.js); without it the date is printed.
+    const isToday = typeof householdDayNow === 'function' && typeof householdDayOf === 'function' && householdDayNow() !== null && householdDayOf(when) === householdDayNow();
+    return (isToday ? 'Today' : say({ month: 'short', day: 'numeric' })) + ', ' + say(onTheHour ? { hour: 'numeric' } : { hour: 'numeric', minute: '2-digit' });
   }
 
   function timelineHtml(hideCash) {
@@ -439,8 +441,7 @@ try {
         + value
         + '</button>';
     }).join('');
-    return '<div class="stack-tl-head"><button class="stack-now" type="button" data-stack-now>Now</button></div>'
-      + `<div class="stack-chips" data-stack-chips>${chips}</div>`;
+    return `<div class="stack-chips" data-stack-chips>${chips}</div>`;
   }
 
   // The design's period chip (owner, Dale, 2026-11-20: "Follow the design"): "This pay period" on the current period,
@@ -563,13 +564,15 @@ try {
     el = document.createElement('main');
     el.id = 'stack-root';
     el.className = 'stack-root';
-    // The top (owner, Dale, 2026-11-20: "declutter the top"): the title, and on its row a small "as of" time with a
-    // refresh icon. The site's own header bar is hidden on the Stack page (stack.css).
-    el.innerHTML = '<header class="stack-top"><h1>Budget</h1><div class="stack-asof"><span class="stack-updated" data-stack-updated></span>'
+    // The top (owner, Dale, 2026-12-29: "streamline the top"): one line with the refresh icon and its time, "Now" while the
+    // current period is not the one shown, and the cash details. The title is there for a screen reader only. The site's own
+    // header bar is hidden on the Stack page (stack.css).
+    el.innerHTML = '<header class="stack-top"><h1>Budget</h1>'
       + '<button type="button" class="stack-refresh" data-stack-refresh aria-label="Refresh">'
       + '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M19 9a7 7 0 1 0 0 6M19 4v5h-5"'
       + ' fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>'
-      + '<span data-stack-cash-info></span></div></header>'
+      + '<span class="stack-updated" data-stack-updated></span>'
+      + '<button class="stack-now" type="button" data-stack-now hidden>Now</button><span data-stack-cash-info></span></header>'
       + '<p class="stack-refresh-status" data-stack-refresh-status role="status"></p>'
       + '<p class="stack-payday-marker" data-stack-payday-marker role="status"></p>'
       + '<section id="' + CASH_EVIDENCE_ID + '" class="stack-cash-evidence" aria-label="Cash forecast, balance and bills" hidden></section>'
@@ -609,12 +612,20 @@ try {
       // A pressed period chip is the household's choice and survives the swap from the cold shell to live data; the
       // "now" control goes back to following today.
       state.chose = !!chip;
+      returnTo = null;
+      // Kept for a reload unless the page opens there by itself: the current period is a choice too while a saved close is shown.
+      visit({ period: key !== currentKey() || state.savedBudgetClose ? key : undefined });
       if (key !== state.selectedPeriodKey) state.selectedPeriodKey = key;
       renderAll();
       const pressed = el.querySelector(`[data-stack-period="${CSS.escape(key)}"]`);
       if (pressed) pressed.focus({ preventScroll: true });
       if (pressed && motion) motion();
     });
+    el.addEventListener('scroll', () => showNow(el), true); // the row of periods
+    // "Today" stays true on a page that is left open over midnight, or comes back from the background the next morning.
+    const readTime = () => { if (state.ready && !document.hidden) drawTime(el); };
+    document.addEventListener?.('visibilitychange', readTime);
+    if (typeof setInterval === 'function') setInterval(readTime, 60000);
     el.addEventListener('click', slideCard, true); // before the Credit card's own listener changes it
     el.addEventListener('keydown', event => {
       if (event.key !== 'Escape' || !event.target.closest('#' + CASH_EVIDENCE_ID)) return;
@@ -622,6 +633,20 @@ try {
       showCashEvidence(el, false);
     });
     return el;
+  }
+
+  const savedShown = () => (state.savedBudgetClose?.start === state.selectedPeriodKey ? state.savedBudgetClose : null);
+  function drawTime(el) {
+    const line = el.querySelector('[data-stack-updated]'), text = savedShown() ? '' : lastUpdated(state.data);
+    if (line && line.textContent !== text) line.textContent = text;
+  }
+  // "Now" is there only while it has something to do: another period is shown, or the current one is scrolled out of its row.
+  function showNow(el) {
+    const now = el.querySelector('[data-stack-now]'), key = currentKey();
+    if (!now) return;
+    const row = el.querySelector('[data-stack-chips]')?.getBoundingClientRect?.();
+    const chip = key && el.querySelector('[data-stack-period][aria-current]')?.getBoundingClientRect?.();
+    now.hidden = !key || (key === state.selectedPeriodKey && !(row?.width && chip && (chip.left < row.left || chip.right > row.right)));
   }
 
   // Where the chip row sits (owner, Dale, 2026-11-20: the current period was off-screen). Until the household scrolls
@@ -785,8 +810,8 @@ try {
   function drawAll(refreshCashEvidence) {
     const el = mount();
     for (const card of el.querySelectorAll('.is-sliding')) slides.get(card)?.stop();
-    const saved = state.savedBudgetClose?.start === state.selectedPeriodKey ? state.savedBudgetClose : null;
-    el.querySelector('[data-stack-updated]').textContent = saved ? '' : lastUpdated(state.data);
+    const saved = savedShown();
+    drawTime(el);
     const overlay = state.data?.liveOverlay;
     const affected = overlay?.scopedCardRefresh === true
       ? state.recommendation?.payPeriodViews?.find(view => view.role === 'active')?.stackSummary?.credit?.lines
@@ -813,6 +838,7 @@ try {
     const anchor = anchorOf(timeline.querySelector('[data-stack-chips]'));
     timeline.innerHTML = timelineHtml(hideCash || !!overlay?.retainedRefresh || state.heldPaydayKey != null);
     placeRow(timeline.querySelector('[data-stack-chips]'), anchor);
+    showNow(el);
     el.querySelector('[data-stack-period-head]').innerHTML = periodHeadHtml();
     const operating = el.querySelector('#' + CASH_EVIDENCE_ID).querySelector('[data-stack-operating-cash]');
     if (operating) {
@@ -1178,6 +1204,76 @@ try {
     return answer;
   }
 
+  // What a reload must not lose, kept for this tab only and gone when it closes: the chosen pay period (its first day, for the
+  // day it was chosen on) and a message to Money that is not sent yet. No figure, and nothing of a message once it is sent.
+  const VISIT_KEY = 'atlas.stackVisit.v1';
+  const today = () => (typeof householdDayNow === 'function' ? householdDayNow() : null);
+  function visited() {
+    try {
+      const kept = JSON.parse(window.sessionStorage.getItem(VISIT_KEY)) || {}, out = {};
+      if (/^\d{4}-\d\d-\d\d$/.test(kept.period) && kept.day && kept.day === today()) { out.period = kept.period; out.day = kept.day; }
+      if (typeof kept.draft === 'string' && kept.draft) out.draft = kept.draft.slice(0, 2000);
+      return out;
+    } catch (error) { return {}; }
+  }
+  function visit(change) {
+    const { period, draft } = { ...visited(), ...change };
+    try {
+      if (!period && !draft) window.sessionStorage.removeItem(VISIT_KEY);
+      else window.sessionStorage.setItem(VISIT_KEY, JSON.stringify({ period, day: period && today(), draft }));
+    } catch (error) { /* this page only */ }
+  }
+  let returnTo = visited().period || null;
+
+  // Back closes what lies over the page, the uppermost first, and leaves the page only when nothing does. Each layer is one
+  // step in the browser's history, pushed as it opens and taken back when it is closed by hand. The chat (money-bot.js) is
+  // read by its marks on the page and closed the way Escape closes it: its settings, its bar, then the sheet.
+  function backCloses() {
+    if (typeof MutationObserver !== 'function' || !window.history?.pushState || typeof KeyboardEvent !== 'function') return;
+    const page = document.documentElement, steps = window.history;
+    const settings = () => document.getElementById('money-set');
+    const layers = () => page.classList.contains('stack-sheet-open') + page.classList.contains('money-picking') + (settings()?.hidden === false);
+    const depth = () => steps.state?.atlasLayers || 0;
+    let leaving = false, settingsSeen = false;
+    function follow() {
+      if (!settingsSeen && settings()) { settingsSeen = true; new MutationObserver(follow).observe(settings(), { attributes: true, attributeFilter: ['hidden'] }); }
+      if (leaving) return;
+      const open = layers();
+      if (open > depth()) {
+        // The page keeps its place itself: the browser must not put it back where it was when the layer opened.
+        steps.scrollRestoration = 'manual';
+        while (depth() < open) steps.pushState({ ...steps.state, atlasLayers: depth() + 1 }, '');
+      } else if (open < depth()) { leaving = true; steps.go(open - depth()); }
+      else if (!open) steps.scrollRestoration = 'auto';
+    }
+    window.addEventListener('popstate', () => {
+      if (leaving) leaving = false;
+      else for (let left = 3; left && layers() > depth(); left--) document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      follow();
+    });
+    new MutationObserver(follow).observe(page, { attributes: true, attributeFilter: ['class'] });
+    follow();
+  }
+
+  // The unsent message is put back once the chat has set its field on the page.
+  function keepDraft() {
+    if (typeof MutationObserver !== 'function') return;
+    const isField = event => event.target?.id === 'money-msg';
+    document.addEventListener('input', event => { if (isField(event)) visit({ draft: event.target.value.trim() ? event.target.value : undefined }); });
+    document.addEventListener('submit', event => { if (event.target?.id === 'money-bar') visit({ draft: undefined }); }, true);
+    const { draft } = visited();
+    if (!draft) return;
+    const wait = new MutationObserver(() => {
+      const field = document.getElementById('money-msg');
+      if (!field) return;
+      wait.disconnect();
+      if (field.value) return;
+      field.value = draft;
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    wait.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
+  }
+
   function render(d, periods, history, unchangedFrom) {
     if (failed) return;
     try { prepare(d, periods, unchangedFrom); } catch (error) { fallBack(error); return; }
@@ -1261,6 +1357,12 @@ try {
     } else if ((held && wasFollowingNow) || !views().some(v => keyOf(v) === state.selectedPeriodKey)) {
       state.selectedPeriodKey = state.heldPaydayKey || state.savedBudgetClose?.start || currentKey(list) || list[0]?.start || null;
     }
+    // After a reload on the same day the page comes back to the period the household had chosen.
+    if (returnTo && views().some(v => keyOf(v) === returnTo)) {
+      state.selectedPeriodKey = returnTo;
+      state.chose = returnTo !== currentKey(); // back on the current period the page follows today again
+      returnTo = null;
+    }
     state.ready = true;
   }
 
@@ -1282,6 +1384,8 @@ try {
     }
   }
   try { applyChrome(); } catch (error) { fallBack(error); return; }
+  // Neither may cost the page: without them it is the page as it was.
+  for (const extra of [backCloses, keepDraft]) try { extra(); } catch (error) { console.error('stack: ' + extra.name, error); }
   // Web fonts widen the chips when they arrive (and a cold iOS Safari load lays out late): re-centre then too, while the
   // row is still the page's to place.
   if (document.fonts && document.fonts.ready && typeof document.fonts.ready.then === 'function') document.fonts.ready.then(autoCentre);

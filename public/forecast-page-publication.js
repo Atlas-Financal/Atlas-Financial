@@ -610,7 +610,11 @@
         ? cardCredit?.independentTerms : null;
       // SEAM1 (Amendment 3.1-2): under a hold the supported plan terms still publish the deduction lines.
       // The amount built from them is withheld below; only an independent proof may keep one.
-      const heldPlanTerms = !actual && !planTerms && view.role === 'active' && !view.capturedClose
+      // #2743: a later period's too, while Bills' cash is the only doubt. They are that period's own income less its own deductions: what
+      // Bills lacks today was taken off the period that bought it, so it is no part of them, and filling Bills up again moves nothing here.
+      const coverageIssues = result?.cardPurchaseCoverage?.issues || [];
+      const backingOnly = coverageIssues.length > 0 && coverageIssues.every(issue => issue?.code === 'coverage-bills-backing-unconfirmed');
+      const heldPlanTerms = !actual && !planTerms && (view.role === 'active' || (view.role === 'future' && backingOnly)) && !view.capturedClose
         ? planTermsUnderHold.get(view) || null : null;
       keepBesideBudget(view, bills, credit, result?.cardPurchaseCoverage, opts);
       const saved = actual || closedLessUnidentified(view, lastDaySurplus(view, stackSurplus(view, bills, planTerms || heldPlanTerms, payDownExtraCents(view, credit, result?.cardPurchaseCoverage)), opts), credit, opts);
@@ -642,9 +646,7 @@
       // SEAM1 (Amendment 3.1-2): a hold whose only issue is the Bills cash backing touches no card
       // and no deduction. Cash (available now, sweep, permissions) stays withheld upstream; the
       // projected Surplus built from the supported plan terms stays.
-      const coverageIssues = result?.cardPurchaseCoverage?.issues || [];
-      const cashOnlyHold = result?.cardCoverageUnavailable === true && view.role === 'active' && !view.capturedClose
-        && coverageIssues.length > 0 && coverageIssues.every(issue => issue?.code === 'coverage-bills-backing-unconfirmed')
+      const cashOnlyHold = result?.cardCoverageUnavailable === true && ['active', 'future'].includes(view.role) && !view.capturedClose && backingOnly
         && Array.isArray(result.cardPurchaseCoverage?.holdAffectedCards) && result.cardPurchaseCoverage.holdAffectedCards.length === 0
         && !result.sharedCardRefresh && Number.isFinite(surplus.amount) && surplus.terms?.credit != null;
       // The kept plan terms are the view's own; their trust is the one they carried before cash was withheld.

@@ -2165,7 +2165,8 @@
         if ((competing || unassigned) && !lagOpening && view.role === 'future') continue;
         // SEAM1 (Amendment 3.1-2): the active period's plan terms are not cash. Keep a private copy
         // for the page's deduction lines; balanceAfterDeductions and every permission stay withheld.
-        if (view === period && !laggedPeriodTerms.has(view) && view.predictedEndingBalanceTerms?.closes === true)
+        // #2743: so are a later period's, which no balance of today enters.
+        if ((view === period || view.role === 'future') && !laggedPeriodTerms.has(view) && view.predictedEndingBalanceTerms?.closes === true)
           planTermsUnderHold.set(view, { ...view.predictedEndingBalanceTerms,
             sourceTrust: view.balanceAfterDeductionsTrust || 'calculated' });
         for (const key of ['available', 'afterHouseholdBudget', 'balanceAfterDeductions', 'predictedEndingBalance',
