@@ -137,8 +137,8 @@ console.log('2. The Credit stack\'s open rows: the same, plus no check, balance 
 console.log('3. Mutants: each returned descriptor is caught');
 {
   const wf = read('public/stack-waterfall.js');
-  const withLeft = wf.replace("${ROW_SIDE(line.creditRow.total)}</span></span></li>`;",
-    "${ROW_SIDE(line.creditRow.total)}</span></span><small class=\"wf-card-detail\"><span>Minimum</span><span>Left</span></small></li>`;");
+  const withLeft = wf.replace("${ROW_SIDE(line.creditRow.total, line.creditRow.paid)}</span></span></li>`;",
+    "${ROW_SIDE(line.creditRow.total, line.creditRow.paid)}</span></span><small class=\"wf-card-detail\"><span>Minimum</span><span>Left</span></small></li>`;");
   assert.notEqual(withLeft, wf, 'the Minimum / Left mutant applies');
   const caption = wf.replace('    return lines.map((line, index) => {', "    return '<li class=\"wf-card wf-caption\" data-row=\"paid-caption\"><span class=\"wf-name\">Paid back / Target</span></li>' + lines.map((line, index) => {");
   assert.notEqual(caption, wf, 'the caption mutant applies');

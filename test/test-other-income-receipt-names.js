@@ -43,6 +43,9 @@ const publish = data => {
   return adv.payPeriodViews.find(p => p.timelineRole === 'current' || p.role === 'active');
 };
 
+const picture0 = () => ({ context: { accountMap: { invented: true }, categoryMapping: [] }, householdAccountId: 7, lastBudgetAccountId: 7,
+  credentialSource: 'env', checkedAt: Fixture.payload().fetchedAt, data: Fixture.served() });
+
 (async () => {
   const data = served();
   const receipts = data.liveOverlay.otherIncomeReceipts;
@@ -128,9 +131,34 @@ const publish = data => {
     assert.ok(!html.includes(hidden), 'page never shows ' + hidden);
   }
 
+  // 4b. the receipts of a finished period have their names too: delivered beside the current ones and read by the page alone, so no
+  // question to Forecast (and no answer prepared for the page) holds them; gone from every retained, withheld and saved view.
+  {
+    const w = world();
+    w.transactions.push(H.lm({ date: '2026-09-28', amount: -18.25, category: 120, account: 'chequing-a', payee: 'Invented insurer' }),
+      H.lm({ date: '2026-09-29', amount: -207.5, category: 120, account: 'chequing-a', payee: 'INVENTED INS CO', notes: 'item: Invented repayment' }),
+      H.lm({ date: '2026-09-30', amount: -41, category: 'Groceries', account: 'chequing-a', payee: 'Invented earlier refund' }));
+    const run = H.dataOf(w); assert.ifError(run.error);
+    const earlier = run.data.liveOverlay.finishedIncomeReceipts, texts = ['Invented insurer', 'INVENTED INS CO', 'Invented repayment'];
+    assert.deepEqual(earlier.map(e => [e.name, e.note]), [['Invented insurer', undefined], ['INVENTED INS CO', 'Invented repayment']]);
+    assert.equal(run.data.liveOverlay.otherIncomeReceipts.length, 3, 'the current list is as before');
+    const asked = JSON.stringify(F.budgetRecommendInputs(run.data, { periods: null }));
+    // A saved close keeps no list (this harness saves one when the checkout is clean).
+    const { periodHistory, ...unsaved } = run.data, finished = await loadStackPage({ data: unsaved }), before = finished.context().recommendation.payPeriodViews.find(p => p.start <= '2026-09-28' && p.end >= '2026-09-30');
+    for (const text of texts) assert.ok(!asked.includes(text) && !JSON.stringify(finished.context().recommendation).includes(text), 'no answer holds ' + text);
+    finished.selectPeriod(before.start);
+    const names = [...finished.blockHtml('waterfall').matchAll(/data-row="other-item"><span class="wf-name"[^>]*>([^<]*)</g)].map(m => m[1]);
+    assert.deepEqual(names, ['Invented insurer', 'Invented repayment']);
+    const Live = require('../scripts/live-plan');
+    for (const view of [Live.withLatestCompleteRefresh({ data: run.data, checkedAt: '2026-10-14T12:00:00Z', attempt: null }, null), Live.withoutCompleteRefresh(run.data)]) {
+      for (const text of texts) assert.ok(!JSON.stringify(view).includes(text), 'no kept or withheld view holds ' + text);
+    }
+    const kept = structuredClone(picture0()); kept.data.liveOverlay.finishedIncomeReceipts = [{ id: 'tx-9', name: 'Invented saved name' }];
+    assert.ok(!Pictures.encode(kept).includes('Invented saved'), 'no saved picture holds them');
+  }
+
   // 5. a saved picture never holds the projection, saved or restored
-  const picture = { context: { accountMap: { invented: true }, categoryMapping: [] }, householdAccountId: 7, lastBudgetAccountId: 7,
-    credentialSource: 'env', checkedAt: Fixture.payload().fetchedAt, data: Fixture.served() };
+  const picture = picture0();
   picture.data.liveOverlay.otherIncomeReceipts = [{ id: 'tx-9', name: 'Invented saved name', note: 'Invented saved note' }];
   const saved = Pictures.encode(picture);
   assert.ok(typeof saved === 'string', 'the picture encodes');

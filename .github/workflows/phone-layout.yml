@@ -4,6 +4,11 @@
 #   test/browser-stack-credit-phone-head.js    the open Credit total fits a phone, nothing cut
 #   test/browser-stack-long-bill-name.js       a long bill name wraps, no sideways scroll
 #   test/browser-page-day-notice-contrast.js   the page-day notice is readable on the dark page
+#   test/browser-answer-aside.js               a changed reading does not stop the open page; without a worker the page takes over
+#   test/test-money-chat-browser.js            the chat with Money, every case (a part of its own: it takes minutes)
+#
+# `npm test` has no browser, and a suite registered there skips itself without one. Here every suite is started by
+# scripts/run-browser-suite.js: no Playwright, or no browser opened, is a failure, never a silent green.
 #
 # Kept out of the acceptance scoreboard job, which can reach its time limit
 # before its browser step. Not a required status check; making it required is a
@@ -31,10 +36,14 @@ permissions:
 
 jobs:
   phone-layout:
-    name: phone layout browser tests
+    name: phone layout browser tests (${{ matrix.part }})
     if: ${{ !github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'full-tests') }}
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [layout, chat]
     steps:
       - uses: actions/checkout@v4
 
@@ -53,19 +62,33 @@ jobs:
 
       # Every test runs even when an earlier one fails.
       - name: Run the phone layout browser tests
+        env:
+          PART: ${{ matrix.part }}
         run: |
           set -uo pipefail
+          case "${PART}" in
+            layout)
+              suites=(
+                browser-stack-credit-phone-head
+                browser-stack-long-bill-name
+                browser-page-day-notice-contrast
+                browser-answer-aside
+              ) ;;
+            chat)
+              suites=(
+                test-money-chat-browser
+              ) ;;
+            *)
+              echo "unknown part"
+              exit 1 ;;
+          esac
           status=0
           ran=0
-          for suite in \
-            browser-stack-credit-phone-head \
-            browser-stack-long-bill-name \
-            browser-page-day-notice-contrast
+          for suite in "${suites[@]}"
           do
             node scripts/ci-output.js --identity "${suite}" -- \
-              node "test/${suite}.js" || status=1
+              node scripts/run-browser-suite.js "${suite}" || status=1
             ran=$((ran + 1))
           done
-          echo "phone layout tests run: ${ran} of 3"
-          [ "${ran}" -eq 3 ] || status=1
+          echo "phone layout tests run: ${ran} of ${#suites[@]}"
           exit "${status}"

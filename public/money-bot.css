@@ -32,9 +32,8 @@ html.money-picking .wf-slab.money-picked { background: #14361f; outline-color: #
 #money-stage > * { pointer-events: auto; }
 #money-perch { position: absolute; right: 12px; bottom: calc(12px + var(--m-sb)); width: 60px; height: 60px; pointer-events: none !important; }
 .money-left #money-perch { right: auto; left: 12px; }
-/* The page's own notices stand at the foot of the screen: the corner is above them, so that their buttons stay in reach. */
-body:has([data-boot-notice].note-box:not(.is-loading):not(.crit)) #money-perch { bottom: calc(84px + var(--m-sb)); }
-body:has(> .app-release-notice) #money-perch { bottom: calc(170px + var(--m-sb)); }
+/* On a page without figures the refresh notice stands at the foot of the screen: the corner is above it, so that its button stays in reach. */
+body:has([data-boot-notice]:not([data-said-above]).note-box:not(.is-loading):not(.crit)) #money-perch { bottom: calc(84px + var(--m-sb)); }
 #money-comp {
   position: absolute; bottom: calc(12px + var(--m-sb)); left: 12px; right: 12px; max-height: 50%; display: flex; flex-direction: column; justify-content: flex-end;
   overflow: hidden; border-radius: 27px; background: var(--m-comp); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .17), 0 14px 40px rgba(0, 0, 0, .55);

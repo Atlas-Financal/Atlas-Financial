@@ -9,7 +9,7 @@
     BILLS_ACCOUNT_ID, householdCashLocationId, addDays, billCashPayingAccount, billFundingAccount, billIsHouseholdObligation, billNeedsDate,
     billOffPaydayWaterfall, billPaymentVerified, billScheduleDisplayTrust, calendarBillScheduleDate,
     capitalisingCashMinimumOccurrences, cardCoverageHolderFor, cardCoverageHolderMatches,
-    cardMinimumPendingKeys, CardPeriodMovement, cardPeriodMovements, confidenceOrEstimated,
+    cardMinimumPendingKeys, CardPeriodMovement, cardPeriodMovements, recommendationPayerReads, confidenceOrEstimated,
     coveringSpan, coverageRowCard, currentPeriodActualsPacket, EPSILON, expandEvents, glanceBillStatus,
     householdMovement, isCardPaidBill, isRevolvingCardAccount, isSavingsFundedPaydayBill, isSavingsFundedPaydayBillEvent,
     minimumPaymentFor, observedActual, observedPostedOn, observedSettlementBasis, occurrenceTrustFields,
@@ -338,13 +338,27 @@
     holder.helocPaid = holder.helocPaid || new Map();
     holder.cardsPaid = holder.cardsPaid || new Map();
     if (!holder.helocPaid.has(cycle.start)) {
-      let debits = [];
-      const publication = cardPeriodMovements(plan, opts.debts, asOf, { start: cycle.start, end: cycle.end }, {
-        currentPeriodActuals: opts.currentPeriodActuals,
-        cardPeriodBalanceEvidence: opts.cardPeriodBalanceEvidence || null,
-        liveOverlay: opts.cardLiveOverlay || null,
-      }, rows => { debits = rows; });
-      const cards = publication && Array.isArray(publication.cards) ? publication.cards.filter(row => row) : [];
+      // Each simulation owns a new coverage holder. The payer question
+      // depends only on these inputs, never the simulated removal amount.
+      // Keep one completed reading for identical questions in this call.
+      const packet = opts.currentPeriodActuals;
+      const reads = recommendationPayerReads(plan, packet);
+      const { start, end } = cycle;
+      const debts = opts.debts;
+      const balance = opts.cardPeriodBalanceEvidence || null;
+      const overlay = opts.cardLiveOverlay || null;
+      let answer = reads?.last;
+      if (!answer || answer.debts !== debts || answer.asOf !== asOf || answer.start !== start
+          || answer.end !== end || answer.balance !== balance || answer.overlay !== overlay) {
+        let debits = [];
+        const publication = cardPeriodMovements(plan, debts, asOf, { start, end }, {
+          currentPeriodActuals: packet, cardPeriodBalanceEvidence: balance, liveOverlay: overlay,
+        }, rows => { debits = rows; });
+        const cards = Array.isArray(publication?.cards) ? publication.cards.filter(row => row) : [];
+        answer = { debts, asOf, start, end, balance, overlay, cards, debits };
+        if (reads) reads.last = answer;
+      }
+      const { cards, debits } = answer;
       const card = cards.filter(row => row.id === 'heloc');
       holder.helocPaid.set(cycle.start, { paid: card.length === 1 ? card[0].payerPaid : null, debits });
       holder.cardsPaid.set(cycle.start, cards);

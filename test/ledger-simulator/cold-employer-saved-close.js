@@ -205,16 +205,17 @@ async function proveColdEmployerSavedClose() {
       assert.match(html, /data-budget-captured-close/);
       assert.match(html, /Jul 31|2026-07-31/);
       // These face values were recorded from the old renderer on this invented
-      // close. Multiplicity depends on layout (for example its separate hero
-      // and step). Every distinct amount, including explicit zero, must stay.
-      const amounts = [...new Set(html.replace(/<[^>]*>/g, ' ').match(/\$[\d,]+\.\d{2}/g))].sort();
+      // close, printed in whole dollars since 2026-12-29 (Dale). Multiplicity depends on
+      // layout (for example its separate hero and step). Every distinct amount, including
+      // explicit zero, must stay; the saved bill of 193.11 keeps its cents in the list.
+      const amounts = [...new Set(html.replace(/<[^>]*>/g, ' ').match(/\$[\d,]+(?:\.\d{2})?/g))].sort();
       assert.deepEqual(amounts, [
-        '$0.00', '$1,949.83', '$100.10', '$193.11', '$2,207.14', '$2,400.25', '$200.19', '$257.31', '$81.17',
+        '$0', '$1,950', '$100', '$193', '$193.11', '$2,207', '$2,400', '$200', '$257', '$81',
       ]);
-      assert.match(html, /data-bad-term="periodIncome" data-bad-term-trust="estimated"[^]*?\$2,400\.25/);
-      assert.match(html, /data-bad-term="householdBudgetHold" data-bad-term-trust="estimated"[^]*?\$257\.31/);
-      assert.match(html, /data-budget-result-trust="estimated"[^]*?\$1,949\.83/);
-      assert.doesNotMatch(html, /733\.11|3,333\.11|6,789\.12|\$2,600\.00|data-live-current-balance|data-account-last-updated/);
+      assert.match(html, /data-bad-term="periodIncome" data-bad-term-trust="estimated"[^]*?\$2,400\b/);
+      assert.match(html, /data-bad-term="householdBudgetHold" data-bad-term-trust="estimated"[^]*?\$257\b/);
+      assert.match(html, /data-budget-result-trust="estimated"[^]*?\$1,950\b/);
+      assert.doesNotMatch(html, /\$733\b|\$3,333\b|\$6,789\b|\$2,600\b|data-live-current-balance|data-account-last-updated/);
       // An older archive can omit the redundant available field while
       // keeping the qualified income term and the receipt on its saved close.
       const sparse = structuredClone(data);
@@ -223,9 +224,9 @@ async function proveColdEmployerSavedClose() {
       assert.equal(sparsePage.selectedKey(), start);
       assertArchivedChip(sparsePage);
       const sparseHtml = sparsePage.blockHtml('waterfall');
-      assert.match(sparseHtml, /<span class="lab">Income<\/span><span class="n">\$2,400\.25<\/span>/);
+      assert.match(sparseHtml, /<span class="lab">Income<\/span><span class="n">\$2,400<\/span>/);
       assert.match(sparseHtml, /Invented payroll/);
-      assert.match(sparseHtml, /data-budget-result-trust="estimated"[^]*?\$1,949\.83/);
+      assert.match(sparseHtml, /data-budget-result-trust="estimated"[^]*?\$1,950\b/);
 
       const missingTerm = structuredClone(sparse);
       delete missingTerm.periodHistory[0].content.publication.predictedEndingBalanceTerms.periodIncome;
@@ -243,10 +244,10 @@ async function proveColdEmployerSavedClose() {
       const cardHtml = cardPage.blockHtml('waterfall');
       const printedCardRows = cardHtml.match(/data-bad-term="manualCardPaymentBeyondMinimum"[^>]*>/g) || [];
       assert.equal(printedCardRows.length, 1);
-      assert.match(cardHtml, /data-bad-term="manualCardPaymentBeyondMinimum" data-bad-term-trust="estimated"[^]*?\$35\.00/);
+      assert.match(cardHtml, /data-bad-term="manualCardPaymentBeyondMinimum" data-bad-term-trust="estimated"[^]*?\$35\b/);
       assert.doesNotMatch(html, /data-bad-term="manualCardPaymentBeyondMinimum"/);
       page.selectPeriod(activeStart);
-      assert.doesNotMatch(page.blockHtml('waterfall'), /\$1,949\.83|733\.11/);
+      assert.doesNotMatch(page.blockHtml('waterfall'), /\$1,950\b|\$733\b/);
       const calls = mock.calls.length;
       const replay = await read();
       assertHeld(replay);
@@ -263,7 +264,7 @@ async function proveColdEmployerSavedClose() {
         assert.equal(page.status(), 'rendered');
         assert.equal(page.context().selectedPeriodKey, activeStart);
         assert.match(page.blockHtml('waterfall'), /wf-dash/);
-        assert.doesNotMatch(page.blockHtml('waterfall'), /\$1,949\.83|data-budget-captured-close/);
+        assert.doesNotMatch(page.blockHtml('waterfall'), /\$1,950\b|data-budget-captured-close/);
         console.log('PASS ' + (history === 'empty' ? 'never-known' : 'incomplete') + ' close keeps the withheld-plan view');
       });
     }
@@ -292,7 +293,7 @@ async function proveColdEmployerSavedClose() {
       assert.equal(warmPage.status(), 'rendered');
       assert.equal(warmPage.context().selectedPeriodKey, activeStart);
       assert.match(warmPage.blockHtml('waterfall'), /\$2,600/);
-      assert.doesNotMatch(warmPage.blockHtml('waterfall'), /data-budget-captured-close|\$1,949\.83/);
+      assert.doesNotMatch(warmPage.blockHtml('waterfall'), /data-budget-captured-close|\$1,950\b/);
     });
   } finally { await mock.close(); }
 }

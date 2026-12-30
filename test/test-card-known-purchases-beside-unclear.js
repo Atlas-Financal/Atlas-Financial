@@ -6,6 +6,7 @@
 // minimum (amendment 3.8). Paid = every payment sent, never cut to the purchases. What is still owed can include the 37: unknown.
 // Surplus does not move: 1000 of income - 150 budgeted (the 80 is inside) - the unclear 37 = 813, low and never high.
 const assert = require('node:assert/strict');
+const { pairInDollars } = require('./lib/whole-dollars');
 const { test } = require('node:test');
 const Live = require('../scripts/live-plan');
 const { world } = require('./fixtures/card-coverage-aggregate-world');
@@ -31,7 +32,7 @@ async function read({ paid = 25, bought = [80], category = 'Transfer', extra = {
       pairOf(page.sandbox.StackWaterfall.html(ctx, { creditOpen: true }).match(/<li[^>]*data-debt-id="travelvisa"[\s\S]*?<\/li>/)[0])],
     list: plain(sheet), sheet: Object.fromEntries([...sheet.matchAll(/<dt>([^<]*)<\/dt><dd[^>]*>([\s\S]*?)<\/dd>/g)].map(m => [m[1], plain(m[2])])) };
 }
-const all = pair => [pair, pair, pair]; // the row, the heading, the dropdown
+const all = pair => [pair, pairInDollars(pair), pairInDollars(pair)]; // the row to the cent, the heading and the dropdown in whole dollars
 
 (async () => {
   for (const [name, world, pair, spent] of [

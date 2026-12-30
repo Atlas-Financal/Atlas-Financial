@@ -58,7 +58,7 @@ const cards = (() => {
   const sandbox = { window: {}, location: { search: '' }, URLSearchParams, Intl, Map, Number, String, Object, Array, JSON, Math, console };
   vm.runInNewContext(read('public/stack-shell.js'), sandbox);
   const shell = sandbox.window.StackBlocks;
-  globalThis.StackBlocks = { register: () => {}, isEstimated: shell.isEstimated, estClass: shell.estClass, budgetTrust: shell.budgetTrust, barWidth: shell.barWidth, money: shell.money };
+  globalThis.StackBlocks = { register: () => {}, isEstimated: shell.isEstimated, estClass: shell.estClass, budgetTrust: shell.budgetTrust, barWidth: shell.barWidth, money: shell.money, pairMoney: shell.pairMoney };
   return require('../public/stack-cards.js');
 })();
 // An invented 90 monthly hydro bill due on the 12th; as of 2026-10-14. September paid 90 (posted). October's payment varies.

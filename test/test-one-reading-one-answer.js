@@ -64,7 +64,7 @@ const CASES = {
       assert.equal(page.selectedKey(), RUNNING, day);
       assert.deepEqual([shown[ENDED], shown[RUNNING]], ['+$385', '+$2,195'], day);
       const said = everything(page);
-      assert.match(said[RUNNING], /Credit \$0 \/ \$70 .*Surplus after deductions \+\$2,195/, day);
+      assert.match(said[RUNNING], /Credit \$70 .*Surplus after deductions \+\$2,195/, day);
       assert.match(said[RUNNING + ' savings:commitment:trip'], /Goal \$600 Funded \$600 Spent \$130 Remaining \$470/, day);
       assert.match(said[RUNNING + ' savings:commitment:gifts'], /Goal \$400 Funded \$400 Spent \$200 Remaining \$200/, day);
       assert.deepEqual(said, first, day + ': the whole page as on the payday');

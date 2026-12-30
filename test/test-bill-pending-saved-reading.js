@@ -21,6 +21,7 @@ const path = require('node:path');
 if (!require('node:fs').existsSync(path.join(__dirname, '..', '.git'))) Object.assign(process.env, { RENDER: 'true', RENDER_GIT_COMMIT: 'a'.repeat(40) });
 const Atlas = require('./release-replay/atlas');
 const { readPage, facts } = require('./release-replay/page');
+const { wholeCents } = require('./lib/whole-dollars');
 const { World } = Atlas;
 const Live = require('../scripts/live-plan');
 const History = require('../scripts/private-period-history');
@@ -116,7 +117,7 @@ for (const [name, paid, tie, both] of [['linked and tagged', LINKED, {}], ['know
       else {
         assert.deepEqual(row.paid ? [row.amount, null] : [row.part.paid, row.part.left], phone, day + ': the phone, ' + row.text);
         assert.deepEqual([sub.amount, sub.paid], [streaming, true], day + ': streaming, ' + sub.text);
-        assert.deepEqual([open.lines.bills, open.lines.surplus], [all, surplus], day + ': all bills, and Surplus');
+        assert.deepEqual([open.lines.bills, open.lines.surplus], [all, surplus].map(wholeCents), day + ': all bills, and Surplus, in whole dollars');
         // The Bills card counts a pending piece as a posted one: 50 of the 88, never 138. Its two figures are whole dollars.
         for (const [part, value] of [['a', all - owed], ['b', all]]) assert.ok(Math.abs(open.heads.bills[part] - value) < 100, `${day}: the Bills card, ${value} by hand, prints ${open.heads.bills.text}`);
       }

@@ -23,12 +23,19 @@ const ROOT = path.join(__dirname, '..');
 let checks = 0;
 const check = (cond, msg) => { assert.ok(cond, msg); checks++; };
 
-// 1. What the observer emits, read from billPaymentHistory's source.
+// 1. What the observer emits, read from the history builder's source.
 const observerSrc = readProviderObserveSource(require.resolve('../scripts/provider-observe-bills.js'));
-const start = observerSrc.indexOf('function billPaymentHistory(');
-check(start >= 0, 'billPaymentHistory is in provider-observe.js');
-const end = observerSrc.indexOf('\nfunction ', start + 1);
-const historySrc = observerSrc.slice(start, end);
+const bodyOf = name => {
+  const start = observerSrc.indexOf('function ' + name + '(');
+  check(start >= 0, name + ' is in provider-observe-bills.js');
+  return observerSrc.slice(start, observerSrc.indexOf('\nfunction ', start + 1));
+};
+// The history is built by historyFromPayments, from payments identified once for both published views.
+// billPaymentHistory and historyProjections must both go through it, so no second builder can emit a reason unseen.
+for (const [caller, call] of [['billPaymentHistory', 'return historyFromPayments('], ['historyProjections', 'billPaymentHistory: historyFromPayments(']]) {
+  check(bodyOf(caller).includes(call), caller + ' builds the history with historyFromPayments');
+}
+const historySrc = bodyOf('billPaymentHistory') + bodyOf('historyFromPayments');
 // Series-level reasons: the default `reason: '...'` on `out` and every
 // `out.reason = '...'`. Per-bill reasons: `reason: '...'` on pushed bill rows.
 const seriesReasons = new Set([
@@ -40,7 +47,7 @@ check(seriesReasons.size >= 1 && perBillReasons.size >= 1, 'the observer emits s
 // Every `reason` literal in the function is one of the two kinds, so nothing is missed.
 const allLiterals = new Set([...historySrc.matchAll(/reason(?: =|:) '([^']+)'/g)].map(m => m[1]));
 check([...allLiterals].every(r => seriesReasons.has(r) || perBillReasons.has(r)),
-  `every reason literal in billPaymentHistory is classified (${[...allLiterals].join(', ')})`);
+  `every reason literal in the history builder is classified (${[...allLiterals].join(', ')})`);
 
 // 2. What the page explains, read from bill-detail.js.
 const pageSrc = fs.readFileSync(path.join(ROOT, 'public', 'bill-detail.js'), 'utf8');

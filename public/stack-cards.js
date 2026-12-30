@@ -44,6 +44,10 @@
   function money(v) {
     return isNum(v) ? root.StackBlocks.money(v) : null;
   }
+  // One side of a pair (a head, a category, a goal), with its other side: whole dollars, cents only where the two differ but round alike.
+  function pairMoney(v, beside) {
+    return isNum(v) ? root.StackBlocks.pairMoney(v, beside) : null;
+  }
 
   // Forecast's trust word travels with its figure (CLAUDE.md: tag every figure). Only
   // 'estimated' needs a mark; 'unavailable' figures are null and print nothing.
@@ -165,11 +169,12 @@
     var list = get(buildCtx, ['data', 'liveOverlay', 'currentPeriodActuals', 'representedActuals']);
     if (!Array.isArray(list) || !r || r.id == null || typeof r.date !== 'string') return null;
     var hits = list.filter(function (a) { return a && a.id === r.id && a.date === r.date && a.pending !== true; });
-    return hits.length === 1 && typeof hits[0].postedOn === 'string' && day(hits[0].postedOn) ? hits[0].postedOn : null;
+    // A saved bill takes today's date of its payment only from a payment of the amount it was saved with.
+    return hits.length === 1 && !(r.savedClose && hits[0].actual !== r.actual) && typeof hits[0].postedOn === 'string' && day(hits[0].postedOn) ? hits[0].postedOn : null;
   }
   function billWhen(r, mark) {
     if (mark === 'paid') { var on = representedPostedOn(r); return on ? 'Paid ' + day(on) : ''; }
-    var due = typeof r.scheduledDue === 'string' && day(r.scheduledDue) ? r.scheduledDue : r.date;
+    var due = !r.savedClose && typeof r.scheduledDue === 'string' && day(r.scheduledDue) ? r.scheduledDue : r.date;
     return day(due) ? 'Due ' + day(due) : '';
   }
   function stateRow(label, r, target, view) {
@@ -199,6 +204,26 @@
         : exact ? '<span class="sc-check" role="img" aria-label="Paid">\u2713</span>' : '') + '</span>' + (target ? RCV : '') + '</li>';
   }
 
+  // A saved close's bills, drawn as a running period's. The saved row says whether it was paid (Forecast's paidState, from the
+  // saved payment itself): a bill settled by its schedule alone was seen by nobody and has no check.
+  function savedBill(r) {
+    var known = isNum(r.movement) && ['calculated', 'estimated'].includes(r.displayAmountTrust), paid = r.paidState === 'paid';
+    return Object.assign({}, r, { savedClose: true, stackBillAmount: known ? Math.abs(r.movement) : null,
+      stackBillAmountTrust: r.displayAmountTrust, stackBillPaid: paid, stackBillPaymentEvidence: paid ? 'posted-equal' : 'none' });
+  }
+  function savedBillRows(view, listed) {
+    return (Array.isArray(view.bills) ? view.bills : []).filter(function (r) {
+      return r && (!listed || listed.includes(r.id + '@' + r.date));
+    }).map(function (r) {
+      return stateRow(billName(billLabel(r)) || 'Bill', savedBill(r), billTarget('bill', r), view);
+    }).join('');
+  }
+  // A saved close keeps no name of a bill the ledger's own recurring item named (scripts/private-period-history.js): the plan of today does.
+  function billLabel(r) {
+    var sb = root.StackBlocks;
+    return r.label || (sb && typeof sb.billLabel === 'function' ? sb.billLabel(buildCtx?.recommendation, r) : '');
+  }
+
   // Bills only appear in the pay period that owns the occurrence. A yearly bill that is not on the Savings list (Forecast.upcomingAnnualBills) is
   // named below them until its own pay period, as a plain row: label, date, amount. It is in no total, and a finished period does not name it.
   function annualRows(view) {
@@ -218,8 +243,8 @@
     if (view.capturedClose) {
       var archived = split.atClose;
       // The same bills the head counts. Where today's plan cannot sort the saved rows, all of them.
-      var saved = root.StackWaterfall?.savedBillRows?.(view, archived?.listed);
-      var recordedPaid = money(archived?.paid), recordedTotal = money(archived?.total);
+      var saved = savedBillRows(view, archived?.listed);
+      var recordedPaid = pairMoney(archived?.paid, archived?.total), recordedTotal = pairMoney(archived?.total, archived?.paid);
       if (recordedPaid != null && recordedTotal == null) recordedTotal = '—';
       var state = view.capturedClose.closingState;
       // CORE1-r4 R30 (M1): "At close" only; no "Provisional" or "Status unknown".
@@ -233,8 +258,8 @@
     // checked Bills rows) over the Bills total, as Budget prints spent / budget, and the bar is the shell's one
     // shared drawing ratio of the two, as Budget's. An unpublished paid is a dash and an empty bar, never $0.
     var display = split.minimumGapDisplay && split.minimumGapDisplay.other;
-    var paid = money(split.paid === 0 && split.paidTrust === 'unavailable' ? null : split.paid);
-    var total = money(display ? display.amount : split.other);
+    var paidFigure = split.paid === 0 && split.paidTrust === 'unavailable' ? null : split.paid, totalFigure = display ? display.amount : split.other;
+    var paid = pairMoney(paidFigure, totalFigure), total = pairMoney(totalFigure, paidFigure);
     var annual = annualRows(view);
     var body = '<ul class="sc-list">' + rows.map(function (r) {
       return stateRow(billName(r.label || r.name) || 'Bill', r, billTarget('bill', r), view);
@@ -290,7 +315,7 @@
       reserveFigure = view.stackSummary.budgetEstimate.amount;
     }
     var reserve = isNum(reserveFigure) && !(noHistory && reserveFigure === 0 && reserveSource === 'budgetHold')
-      ? root.StackBlocks.money(reserveFigure, { cents: true }) : null;
+      ? money(reserveFigure) : null;
     var reserveRow = !showReserve ? '' : '<li class="sc-row" data-row="budget-reserve"><span class="sc-n">' + 'Budget' + '</span>' +
       '<span class="sc-a" data-source="' + reserveSource + '">' +
       (reserve == null ? DASH : esc(reserve)) + '</span></li>';
@@ -304,7 +329,8 @@
     // CORE1-r4 R14 (B2a, owner ruling): the block shows only its heading and the category rows; the Budget deduction is the
     // Income list's Budget line.
     var body = '<ul class="sc-list">' + cats.map(function (c) {
-      var s = money(noHistory && c.spent === 0 && !c.recon?.length && !c.pendingRecon?.length ? null : c.spent);
+      var target = c.withheldReason !== 'ledger-budget-unavailable' && (planPublished || view.capturedClose?.source === 'period-history') ? c.planned : null;
+      var s = pairMoney(noHistory && c.spent === 0 && !c.recon?.length && !c.pendingRecon?.length ? null : c.spent, target);
       if (s == null && c.pendingAllocation) s = DASH; // CORE1-r4 R30 (M1): a dash where "Payment pending" stood
       var rowLive = !view.capturedClose && !view.lookback && (view.timelineRole == null || view.timelineRole === 'current');
       var dashNA = false;
@@ -312,9 +338,9 @@
         s = DASH;
         dashNA = rowLive;
       }
-      var p = planPublished ? money(c.planned) : null;
+      var p = planPublished ? pairMoney(c.planned, c.spent) : null;
       // A captured category can have its own target even if the period-wide plan is withheld.
-      var capturedTarget = view.capturedClose?.source === 'period-history' ? money(c.planned) : null;
+      var capturedTarget = view.capturedClose?.source === 'period-history' ? pairMoney(c.planned, c.spent) : null;
       var targetText = c.withheldReason === 'ledger-budget-unavailable' ? '—' : p ?? capturedTarget;
       var est = budgetEst(c);
       var tgt = c.id != null ? 'budget:' + c.id : null;
@@ -329,15 +355,15 @@
     if (!isNum(subtotal)) subtotal = get(hh, ['knownSubtotal', 'amount']);
     if (isNum(subtotal) && isNum(unsorted)) subtotal = Math.round((subtotal + unsorted) * 100) / 100; // CORE1-r4 R14 (B2b)
     if (!isNum(spent) && isNum(subtotal) && view.role === 'active' && !view.capturedClose)
-      return strip('budget', 'Budget', 'Subtotal', money(subtotal), money(planned), 0, body, ' / ', null, true, true, 'known spending / budget', true);
+      return strip('budget', 'Budget', 'Subtotal', pairMoney(subtotal, planned), pairMoney(planned, subtotal), 0, body, ' / ', null, true, true, 'known spending / budget', true);
     // SEAM1-r2 D5 (Manual p.8): a category with no target from any source leaves the plan total unresolved, so the
     // head is a labelled Subtotal with a dash for the plan; the category rows keep their own figures.
     if (view.role === 'active' && !view.capturedClose && !isNum(planned) && cats.some(function (c) { return c.targetMissing === true; }))
       return strip('budget', 'Budget', 'Subtotal', head, DASH, 0, body, ' / ', null, hhEst, true, 'spent / budget subtotal', true);
-    var planText = money(planned);
+    var planText = pairMoney(planned, spent);
     // No visible descriptor under the name (Dale, 2026-11-20); the words stay for a screen reader only.
-    if (adjusted) return strip('budget', 'Budget', 'Spent / set aside', head, reserve, fill(spent, reserveFigure), body, ' / ', null, hhEst, true);
-    return strip('budget', 'Budget', '', head, planText, fill(spent, planned), cats.length ? body : '', ' / ', null, hhEst, true, 'spent / budget');
+    if (adjusted) return strip('budget', 'Budget', 'Spent / set aside', pairMoney(spent, reserveFigure), reserve == null ? reserve : pairMoney(reserveFigure, spent), fill(spent, reserveFigure), body, ' / ', null, hhEst, true);
+    return strip('budget', 'Budget', '', pairMoney(spent, planned), planText, fill(spent, planned), cats.length ? body : '', ' / ', null, hhEst, true, 'spent / budget');
   }
 
   // Savings (owner rule, Dale 2026-11-20): the savings balance poured into the goals, nearest due first. Forecast
@@ -360,13 +386,13 @@
     var rowDetails = new Map((sv.rowDetails || []).map(function (item) { return [item.key, item]; }));
     var paid = [...details.values()].filter(function (item) { return item.ownerPaid || item.linkedPaid; });
     var t = sv.totals || {};
-    var saved = money(t.saved), needed = money(t.needed);
+    var saved = pairMoney(t.saved, t.needed), needed = pairMoney(t.needed, t.saved);
     var known = saved != null && needed != null;
     // SAVF: the head is gross funded money (incl. the spent portion) over the sum of
     // goal targets, as published (totals.fundedGross / totals.goal). A null gross
     // prints a dash while a known goal stays shown; pool-left (totals.balance) is a
     // separate detail below, never the head numerator.
-    var fundedGross = money(t.fundedGross), goalTotal = money(t.goal);
+    var fundedGross = pairMoney(t.fundedGross, t.goal), goalTotal = pairMoney(t.goal, t.fundedGross);
     var headGrossKnown = fundedGross != null || goalTotal != null;
     var headEst = (headGrossKnown ? fundedGross != null : known) && isEst(t.trust);
     var row = function (label, f, n, trust, width, target, isPaid, plainText, sep) {
@@ -420,16 +446,15 @@
       // or not. Spent and what remains are in the opened item.
       var sheetDetail = details.get(i.id), target = sheetDetail ? 'savings:' + i.id : null;
       var detail = sheetDetail || rowDetails.get(i.id);
-      var n = money(i.needed);
       // One format on every item (lead brief, Savings blitz S2, 2026-12-09): '$funded of $goal'. Funded is the opened sheet's Funded
       // (the item's own funding when tagged spending is linked, else the pour's share); the goal is Forecast's published planned
       // cost (fundingBasis, #2249), or, with nothing tagged, the goal the row itself carries. Both are read as published, never computed. A figure
       // that is not published is a dash, with no badge, label or descriptor (#2005); Spent and what remains are in the opened item.
       var facts = detail && detail.itemFunding ? itemFacts(detail) : null;
-      var funded = detail && detail.itemFunding ? (facts ? facts.fundingText : null) : money(i.saved);
-      var goal = facts && facts.plannedText != null ? facts.plannedText
-        : detail && detail.itemFunding && !(dated && detail.goalDisplay) ? null
-        : detail && detail.goalDisplay ? money(detail.goalDisplay.plannedCost) : n;
+      var funded = detail && detail.itemFunding ? (facts ? facts.fundingText : null) : pairMoney(i.saved, detail && detail.goalDisplay ? detail.goalDisplay.plannedCost : i.needed);
+      var goalAmount = detail && detail.itemFunding && !(dated && detail.goalDisplay) ? null
+        : detail && detail.goalDisplay ? detail.goalDisplay.plannedCost : i.needed;
+      var goal = facts && facts.plannedText != null ? facts.plannedText : pairMoney(goalAmount, facts ? facts.spent ?? facts.funding : i.saved);
       if (detail && detail.completed) {
         finishedGoals.push(fundedRow(i.label, detail.completed.trust, completedCaption(detail), target, 'Completed'));
         return '';
@@ -442,7 +467,7 @@
           && current.members.every(function (key, index) { return key === detail.members[index]; });
         if (sameMembers) {
           var currentFacts = itemFacts(current);
-          if (currentFacts && currentFacts.spent === facts.spent && currentFacts.plannedText === goal) spentState = currentFacts.spentGoalLabel;
+          if (currentFacts && currentFacts.spent === facts.spent && currentFacts.plannedText === (facts.plannedText ?? money(goalAmount))) spentState = currentFacts.spentGoalLabel;
         }
       }
       if (spentState && goal != null) {
@@ -454,7 +479,7 @@
       }
       if (funded == null) {
         // The sheet may publish Spent and a same-roster Goal even when Funded is withheld, and it does for a goal wholly spent earlier.
-        var sheetGoal = facts?.plannedText ?? money(sheetDetail?.goalDisplay?.plannedCost) ?? facts?.spentOutText;
+        var sheetGoal = facts?.plannedText ?? pairMoney(sheetDetail?.goalDisplay?.plannedCost, facts?.spent) ?? facts?.spentOutText;
         var spentOfGoal = sheetDetail && !facts?.mixedRoster && facts?.spentText != null && sheetGoal != null
           ? facts.spentText + ' spent of ' + sheetGoal : null;
         return row(i.label, null, null, null, null, target, false,
@@ -513,7 +538,7 @@
     // CORE1-r4 R10b (S3, owner decision): the big number is the actual dated Savings balance (the Balance figure below), over the
     // goals still to be covered: Forecast's published totals.needed (each goal of the roster less what its spending has met; a dash
     // when withheld). The bar is that ratio, capped at 100% (full when nothing is left to cover). Rows, badges, Over goal, Spent and Still to fund are unchanged.
-    if (headGrossKnown) return strip('savings', 'Savings', balanceLabel, money(t.balance), needed != null ? needed : DASH,
+    if (headGrossKnown) return strip('savings', 'Savings', balanceLabel, pairMoney(t.balance, t.needed), needed != null ? pairMoney(t.needed, t.balance) : DASH,
       isNum(t.balance) && isNum(t.needed) ? (t.needed > 0 ? fill(t.balance, t.needed) : 100) : 0, detailLine + body, ' / ', null,
       isEst(t.trust), true);
     if (headGrossKnown) return strip('savings', 'Savings', balanceLabel, fundedGross, goalTotal,
@@ -543,8 +568,11 @@
     var a = txMoney(item.amount, incoming);
     var d = day(item.date);
     var when = d ? (pending ? d + ' \u00b7 Pending' : d) : (pending ? 'Pending' : '');
+    var printed = item.label || 'Transaction';
+    // The one naming rule of a purchase line (public/display-name.js), as in Budget. Money in is no purchase.
+    var label = !incoming && root.DisplayName ? root.DisplayName.purchaseHtml({ displayedPayee: printed, displayedNote: item.displayedNote, amount: item.amount }, '', esc) : esc(printed);
     return '<li class="sc-row sc-acct' + (pending ? ' sc-pending' : '') + '"><span><b class="sc-n">' +
-      esc(item.label || 'Transaction') + '</b>' + (when ? '<span class="sc-d">' + esc(when) + '</span>' : '') + '</span>' +
+      label + '</b>' + (when ? '<span class="sc-d">' + esc(when) + '</span>' : '') + '</span>' +
       '<span class="sc-a' + (incoming ? ' sc-in' : '') + '"' + (incoming && a != null ? ' aria-label="Money in ' + esc(a) + '"' : '') + '>' +
       (a == null ? DASH : esc(a)) + '</span></li>';
   }
@@ -552,8 +580,7 @@
     var ba = get(view, ['stackSummary', 'billsAccount']);
     if (!ba || typeof ba !== 'object' || !ba.now) return '';
     var amount = ba.now.amount;
-    var now = isNum(amount) && amount !== 0 && amount > -0.5 && amount < 0.5
-      ? root.StackBlocks.money(amount, { cents: true }) : money(amount);
+    var now = money(amount);
     var sub = now == null ? '' : 'Bank reading ' + day(ba.now.asOf);
     var body;
     if (ba.status !== 'ready' || !Array.isArray(ba.transactions)) {

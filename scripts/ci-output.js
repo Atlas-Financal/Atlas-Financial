@@ -10,7 +10,8 @@ const COMMAND_IDS = new Set(['figures-base-checkout', 'figures-head-snapshot', '
   'figures-comment', 'install-runtime', 'install-test',
   'privacy-guard', 'risk-label-gate', 'acceptance-scoreboard',
   'browser-forecast-text-escaping', 'browser-page-renderer-escaping',
-  'browser-stack-credit-phone-head', 'browser-stack-long-bill-name', 'browser-page-day-notice-contrast']);
+  'browser-stack-credit-phone-head', 'browser-stack-long-bill-name', 'browser-page-day-notice-contrast',
+  'test-money-chat-browser', 'browser-answer-aside']);
 const SUITE_FILE = /^(?:test|probe)-[a-z0-9-]+\.js$/;
 const SIGNALS = new Set(['SIGABRT', 'SIGALRM', 'SIGBUS', 'SIGHUP', 'SIGINT',
   'SIGKILL', 'SIGPIPE', 'SIGQUIT', 'SIGSEGV', 'SIGTERM']);
