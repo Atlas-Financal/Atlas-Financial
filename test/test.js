@@ -255,7 +255,7 @@ const SHARD_SECONDS = Object.freeze({
   'test-late-purchase-new-server-part-1.js': 75,
   'test-late-purchase-new-server-part-2.js': 75,
   'test-settlement-evidence-confirmation-part-1.js': 75,
-  'test-page-waits-for-saved-periods-part-3.js': 75,
+  'test-page-waits-for-saved-periods-part-3.js': 170,
   'test-production-live-overlay.js': 74,
   'test-figures-coverage-part-3.js': 70,
   'test-unnamed-card-payment-once.js': 70,

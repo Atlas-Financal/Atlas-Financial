@@ -598,16 +598,17 @@ function say(text, question = null) {
 const AGAIN_MS = 2 * 60 * 1000;
 let refreshed = -Infinity, refreshing = 0;
 const awaitingRefresh = new Set();
-let recoveringYes = false;
 function pressRefresh() {
   clearTimeout(refreshing);
   for (const id of awaitingRefresh) if (mine.refreshedYes.includes(id)) awaitingRefresh.delete(id);
   if (!awaitingRefresh.size) return;
+  // A quiet status follower is still following an earlier refresh. A manual
+  // click would merely wake it and lose this decision's own completion.
   const left = refreshed + AGAIN_MS - Date.now(), button = document.querySelector('[data-manual-refresh]');
   if (!button) return;
-  if (left > 0 || button.disabled || document.hidden || recoveringYes && (button.moneyRefreshBusy?.() || root.getAttribute('data-refresh-says') === 'updating')) { refreshing = setTimeout(pressRefresh, Math.max(left, 5000)); return; }
+  if (left > 0 || button.disabled || document.hidden || button.moneyRefreshBusy?.() || root.getAttribute('data-refresh-says') === 'updating') { refreshing = setTimeout(pressRefresh, Math.max(left, 5000)); return; }
   refreshed = Date.now();
-  const included = [...awaitingRefresh]; awaitingRefresh.clear(); recoveringYes = false;
+  const included = [...awaitingRefresh]; awaitingRefresh.clear();
   // The ordinary button captures this callback for this particular attempt.
   // A failed or interrupted refresh leaves the IDs unrecorded.
   button.moneyRefreshFinished = () => {
@@ -616,12 +617,11 @@ function pressRefresh() {
   };
   try { button.click(); } finally { delete button.moneyRefreshFinished; }
 }
-function afterYes(m, recovering = false) {
+function afterYes(m) {
   const yes = m.to && chat.find(x => x.id === m.to);
   if (!yes || !yes.decides || /^n/i.test(yes.text)) return;
   if (mine.refreshedYes.includes(yes.id)) return;
   awaitingRefresh.add(yes.id);
-  recoveringYes ||= recovering;
   if (chat.findLast(x => x.who !== 'money') === yes) { picks = []; mark(); } // not what is picked for a newer message meanwhile
   clearTimeout(refreshing); refreshing = setTimeout(pressRefresh, 1500); // the answer can be read first
 }
@@ -732,7 +732,7 @@ function take({ mark: now, messages }) {
       && messages.some(yes => yes.id === m.to && yes.state === 'answered' && yes.decides
         && !/^n/i.test(yes.text)));
     if (savedSettings && answered && Number.isFinite(answered.ago) && answered.ago >= 0
-      && answered.ago < 10 * 60 * 1000 && !mine.refreshedYes.includes(answered.to) && keep()) afterYes(answered, true);
+      && answered.ago < 10 * 60 * 1000 && !mine.refreshedYes.includes(answered.to) && keep()) afterYes(answered);
     ui.unseen = !ui.comp && !!fresh.findLast(m => m.who === 'money') && fresh.findLast(m => m.who === 'money').id !== mine.seen;
     if (ui.comp) { ui.box = true; seen(); }
     el.log.replaceChildren(); drawComp(true);

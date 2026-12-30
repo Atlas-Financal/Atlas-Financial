@@ -15,7 +15,7 @@ const answer = { id:id('b'), who:'money', to:yes.id, text:'Done.', ago:50 };
 const list = { mark:'synthetic.2.0', messages:[yes,answer] };
 const storage = (data = {seen:answer.id}) => ({ value:data == null ? null : JSON.stringify(data), denied:false });
 function world(store, initialMark='') {
-  let nextTimer=0, updating=false, completion=null;
+  let nextTimer=0, updating=false, busy=false, completion=null;
   const timers=new Map();
   const c=vm.createContext({Date, console, clicks:0, PEOPLE:{dale:'Dale'}, ui:{comp:true}, chat:[], seenMark:initialMark, picks:[],
     localStorage:{getItem(){return store.value;},setItem(k,value){if(store.denied)throw Error('blocked');store.value=value;}},
@@ -24,11 +24,11 @@ function world(store, initialMark='') {
     setTimeout(fn,ms){const id=++nextTimer;timers.set(id,{fn,ms});return id;},clearTimeout(id){timers.delete(id);},
     open(){return false}, sameWindow(){return true}
   });
-  const button={disabled:false,click(){c.clicks++;completion=button.moneyRefreshFinished;}};
+  const button={disabled:false,moneyRefreshBusy:()=>busy,click(){c.clicks++;completion=button.moneyRefreshFinished;}};
   vm.runInContext(code,c);
   return {c, take(page){c.page=page;vm.runInContext('take(page)',c);},
     run(){const pending=[...timers];timers.clear();for(const [,t] of pending)t.fn();},
-    finish(){completion?.();}, setUpdating(v){updating=v;}};
+    finish(){completion?.();}, setUpdating(v){updating=v;}, setBusy(v){busy=v;}};
 }
 const recorded = store => JSON.parse(store.value)?.refreshedYes || [];
 const ready = store => {const w=world(store);w.take(list);w.run();return w;};
@@ -53,6 +53,21 @@ console.log('PASS absent/blocked storage: initial recovery disabled, live unchan
 w=world(storage());w.setUpdating(true);w.take(list);w.run();assert.equal(w.c.clicks,0);
 w.setUpdating(false);w.run();assert.equal(w.c.clicks,1);
 console.log('PASS active ordinary refresh delays recovery, no overlap');
+// A quiet follower reports failure rather than 'updating', but is still
+// polling its earlier job. Clicking the manual button during it only wakes
+// that job and drops the new chat completion. Both live and recovered Yes wait.
+store=storage();w=world(store,'synthetic.1.0');w.setBusy(true);
+w.take(list);w.run();assert.equal(w.c.clicks,0,'live Yes must wait for quiet follower');
+w.run();assert.equal(w.c.clicks,0,'still busy: no overlapping force');
+w.setBusy(false);w.run();assert.equal(w.c.clicks,1,'live Yes starts its own force after quiet follower ends');
+assert.deepEqual(recorded(store),[],'not recorded on click');
+w.setBusy(true);
+const extra={...list,mark:'synthetic.3.0',messages:[yes,answer,{...answer,id:id('c'),text:'Also done.'}]};
+w.take(extra);w.run();assert.equal(w.c.clicks,1,'second answer part cannot start another force');
+w.finish();w.setBusy(false);assert.deepEqual(recorded(store),[yes.id]);
+w.take(extra);w.run();assert.equal(w.c.clicks,1,'completed live Yes cannot repeat');
+console.log('PASS live Yes waits for quiet follower, starts once and records completion only');
+
 store=storage();w=world(store);w.take({...list,messages:[yes,answer,{...yes,id:id('c')},{...answer,id:id('d'),to:id('c')}]});w.run();assert.equal(w.c.clicks,1);
 w.finish();assert.deepEqual(recorded(store),[id('c')]);
 console.log('PASS initial list containing two recent decisions schedules only newest once');
