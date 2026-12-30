@@ -1,4 +1,5 @@
 'use strict';
+const workerFree = require('./lib/worker-free');
 // Capture-on-refresh writer (#818, PR-A). Invented finances and identities
 // only; no data.json, live credential or provider write.
 //   C1 off by default: no flag, no worker, nothing captured
@@ -234,7 +235,7 @@ test('C7 a qualified refresh is served while capture is still running', async ()
         super("require('node:worker_threads').parentPort.once('message', m => require('node:worker_threads').parentPort.postMessage(m))", { eval: true });
       } else super(file, options);
       if (capture) captures.push(this);
-      workers.push(new Promise(r => this.once('exit', r)));
+      workers.push(workerFree(this));
     }
   };
   const fresh = () => {

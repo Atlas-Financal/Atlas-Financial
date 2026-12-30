@@ -224,7 +224,7 @@ function work(workerData, recordReads) {
           // The parent checks the disk witness at publication. On a miss
           // continue with this very fetch. A hit ends the job.
           await new Promise((resolve, reject) => {
-            parentPort.once('message', message => { if (message?.compute) resolve(); else reject(unavailable('live-refresh-cancelled')); });
+            parentPort.once('message', message => { if (message?.compute) resolve(); else reject(unavailable('live-refresh-enough')); });
             parentPort.postMessage({ type: 'unchanged', liveKey, fetchedAt: inputs.payload.fetchedAt,
               lastFetch: inputs.payload.accounts.map(account => account.last_fetch) });
           });

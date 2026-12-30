@@ -1,0 +1,75 @@
+'use strict';
+// The calculator that stays loaded between refreshes (scripts/refresh-engine.js): lent again only while nothing it stands on has changed,
+// and gone the moment anything goes wrong in it or an archive save needs the room. Invented workers; no household data.
+const assert = require('node:assert/strict');
+const { EventEmitter } = require('node:events');
+const { create } = require('../scripts/refresh-engine');
+class Worker extends EventEmitter {
+  constructor() { super(); this.threadId = 7; this.asked = []; }
+  postMessage(message) { this.asked.push(message); }
+  unref() {}
+  async terminate() { this.ended = true; this.threadId = -1; this.emit('exit', 1); }
+}
+function setUp(stays = true) {
+  const now = { current: true, saving: false, onSave: null };
+  const gate = { onSave(tell) { now.onSave = tell; }, archiveSaving: () => now.saving };
+  return { now, worker: new Worker(), engine: create({ gate, current: reads => now.current && reads.length === 1, stays: () => stays }) };
+}
+const READS = [['invented.js', 1]];
+let checks = 0;
+const check = (value, wanted, what) => { assert.deepEqual(value, wanted, what); checks++; };
+(async () => {
+  { const { engine, worker } = setUp();
+    engine.keep(worker, 'A', READS);
+    const loan = engine.take('A');
+    check(loan.worker === worker && !worker.ended, true, 'the same settings: the same worker again');
+    check(engine.take('A'), null, 'lent to one at a time');
+    loan.giveBack(READS); loan.giveBack(READS); loan.stop();
+    check(engine.take('A').worker === worker && !worker.ended, true, 'given back once; what comes after that counts for nothing'); }
+  for (const [what, change, settings] of [
+    ['other settings', () => {}, 'B'],
+    ['a file it read has changed', ({ now }) => { now.current = false; }, 'A'],
+    ['an archive save has begun', ({ now }) => now.onSave('archive'), 'A'],
+    ['it failed while it waited', ({ worker }) => { worker.emit('error', new Error('invented')); worker.threadId = -1; }, 'A'],
+    ['it ended while it waited', ({ worker }) => worker.terminate(), 'A'],
+  ]) {
+    const all = setUp();
+    all.engine.keep(all.worker, 'A', READS);
+    change(all);
+    check(all.engine.take(settings), null, what + ': it is not lent');
+    if (all.worker.threadId !== -1) check(all.worker.ended, true, what + ': and it is ended');
+  }
+  { const { engine, worker, now } = setUp();
+    engine.keep(worker, 'A', READS); now.onSave('picture');
+    check(engine.take('A')?.worker === worker, true, 'saving the last picture leaves it loaded'); }
+  { const { engine, worker, now } = setUp();
+    now.saving = true; engine.keep(worker, 'A', READS);
+    check([worker.ended, engine.take('A')], [true, null], 'none is kept beside an archive save'); }
+  { const { engine, worker } = setUp();
+    engine.keep(worker, 'A', null);
+    check([worker.ended, engine.take('A')], [true, null], 'none is kept without the list of the files it read'); }
+  { const { engine, worker } = setUp(false);
+    engine.keep(worker, 'A', READS);
+    check([worker.ended, engine.take('A')], [true, null], 'switched off: every worker ends with its refresh'); }
+  { const { engine, worker } = setUp(), second = new Worker();
+    engine.keep(worker, 'A', READS); engine.keep(second, 'A', READS);
+    check([worker.ended, second.ended], [undefined, true], 'never two that wait'); }
+  { const { engine, worker } = setUp();
+    engine.keep(worker, 'A', READS);
+    const answer = engine.ask({ question: 1 }, message => message.done === true, 1000);
+    check(engine.take('A'), null, 'it is not lent while it works');
+    worker.emit('message', { type: 'other' }); worker.emit('message', { done: true, reads: READS, figure: 3 });
+    check((await answer).figure, 3, 'its answer');
+    check(engine.take('A')?.worker === worker, true, 'and it waits again'); }
+  for (const [what, act, limit] of [['a refresh does not wait for it', ({ engine }) => engine.interrupt(), 1000],
+    ['it fails', ({ worker }) => worker.emit('error', new Error('invented')), 1000],
+    ['it ends', ({ worker }) => worker.terminate(), 1000], ['it takes too long', () => new Promise(resolve => setTimeout(resolve, 40)), 10]]) {
+    const all = setUp();
+    all.engine.keep(all.worker, 'A', READS);
+    const answer = all.engine.ask({ question: 1 }, message => message.done === true, limit);
+    await act(all);
+    check([await answer, all.worker.ended, all.engine.take('A')], [null, true, null], what + ': no answer, and it is gone');
+  }
+  check(await setUp().engine.ask({}, () => true, 10), null, 'nobody to ask');
+  console.log('PASS the calculator that stays loaded: ' + checks + ' checks');
+})().catch(error => { console.error(error); process.exitCode = 1; });

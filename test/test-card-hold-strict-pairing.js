@@ -1,4 +1,5 @@
 'use strict';
+const workerFree = require('./lib/worker-free');
 // #1711 (LEAD 15 under Dale's B5, 2026-11-29, within Grok Bot's rank-3 boundary): a pending card charge is taken as
 // the same purchase as a posted one only with the bank's identical original description, an exactly equal amount,
 // the posting 0 to 3 days later, and one candidate on each side; never for a fuel row. The old rule (same merchant,
@@ -25,7 +26,7 @@ const FUEL = { payee: 'Synthetic fuel bar', original_name: 'SYNTH FUEL 7', categ
   const F = require('../public/forecast');
   const exits = [], RealWorker = threads.Worker;
   threads.Worker = class extends RealWorker {
-    constructor(...args) { super(...args); exits.push(new Promise(resolve => this.once('exit', resolve))); }
+    constructor(...args) { super(...args); exits.push(workerFree(this)); }
   };
   const originalNow = Date.now;
   Date.now = () => Date.parse(Helpers.CLOCK);

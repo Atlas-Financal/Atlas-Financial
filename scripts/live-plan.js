@@ -2588,6 +2588,7 @@ async function applyForServer(canonical, env, options) {
       ...(cashEvidenceAt ? { cashEvidenceAt } : {}) });
     return datedView || data;
   } catch (err) {
+    if (err?.code === 'live-refresh-enough') throw err; // the bank said nothing new and the reading before stands: no picture is made
     const message = err && err.message ? err.message : 'overlay-failed';
     noteCoverage(CoverageDiagnostics.overlayFailure(sanitizeLiveFailureReason(message)));
     // /me may have proved the household before a later provider leg failed.

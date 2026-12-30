@@ -1,4 +1,5 @@
 'use strict';
+const workerFree = require('./lib/worker-free');
 // Actual live workers and Stack status install, invented household and loopback GETs only.
 const assert = require('node:assert/strict');
 const threads = require('node:worker_threads');
@@ -21,7 +22,7 @@ if (threads.isMainThread) {
   threads.Worker = class extends Worker {
     constructor(file, options) {
       super(file, { ...options, execArgv: ['--require', __filename] });
-      exits.push(new Promise(resolve => this.once('exit', resolve)));
+      exits.push(workerFree(this));
     }
   };
   require('../scripts/period-history-refresh-capture').create = () => ({ offer: input => offers.push(input) });
