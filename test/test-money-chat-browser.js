@@ -63,7 +63,8 @@ const stop = s => new Promise(resolve => { s.close(resolve); s.closeAllConnectio
     const presses = [];
     await context.route(u => u.pathname === '/data.json' && u.searchParams.has('refresh'), async route => {
       const force = route.request().url().endsWith('force'); if (force) presses.push(Date.now());
-      const now = await route.fetch({ url: at + '/data.json' }); await route.fulfill({ response: now, status: force ? 202 : 200, headers: { ...now.headers(), 'x-atlas-refresh-state': 'running' } });
+      const now = await route.fetch({ url: at + '/data.json' }); if (now.status() !== 200) return route.fulfill({ response: now });
+      await route.fulfill({ response: now, status: force ? 202 : 200, headers: { ...now.headers(), 'x-atlas-refresh-state': 'running' } });
     });
     await before(context, page);
     await page.goto(at + '/');
@@ -404,12 +405,99 @@ const stop = s => new Promise(resolve => { s.close(resolve); s.closeAllConnectio
       await chips('Move the bakery').locator('.money-yes').tap(); const yesA = (await sentAfter(2, 'Yes to A')).id;
       await s.write('Wait, first the garage'); const b = (await sentAfter(3, 'request B')).id;
       await post(yesA, 'The bakery is moved.'); await heard('is moved'); assert.deepEqual(await note('The bakery is moved.').allTextContents(), ['Yes to \u201cMove the bakery on Main Street to Gifts\u2026\u201d']);
-      await post(b, 'Move the garage to Fuel. OK?'); await heard('Move the garage'); assert.equal(await note('Move the garage to Fuel').count(), 0, 'this one follows its question'); assert.equal(await chips('Move the garage').count(), 1);
+      await post(b, 'Move the garage to Fuel. OK?'); await heard('Move the garage'); assert.deepEqual(await note('Move the garage to Fuel').allTextContents(), ['About \u201cWait, first the garage\u201d'], 'the late one stands between'); assert.equal(await chips('Move the garage').count(), 1);
       await post(yesA, 'I also noted it.'); await heard('also noted'); assert.equal(await note('I also noted it.').count(), 1); assert.equal(await chips('Move the garage').count(), 1, 'still open'); await wait(1200);
       await chips('Move the garage').locator('.money-yes').tap(); const sent = await sentAfter(4, 'Yes to B'); assert.deepEqual([sent.answering, sent.question], [b, 'Move the garage to Fuel. OK?']);
       await s.write('One more'); await post(sent.id, 'The garage is moved.'); await sentAfter(5, 'after it'); await page.reload(); await page.locator('#money-bot').tap(); await heard('also noted');
       assert.equal(await note('I also noted it.').count(), 1, 'after a reload too');
       await s.context.close();
+    });
+
+    await check('the writing field grows to four lines, then scrolls; a message that is too long says so and is not cut', async () => {
+      await anew(); const s = await open(phone), { page } = s, field = page.locator('#money-msg'), high = async () => (await field.boundingBox()).height; await page.locator('#money-bot').tap();
+      const one = await high(); await field.pressSequentially('A line that is longer than thirty characters'); const more = await high(); assert.ok(more > one + 15, one + ' ' + more);
+      assert.equal(await field.evaluate(e => e.scrollHeight <= e.clientHeight + 1), true, 'all of it is in sight'); await s.half();
+      await page.fill('#money-msg', 'word '.repeat(60)); const full = await high(); assert.ok(full > more && full <= 107, String(full)); assert.ok(await field.evaluate(e => e.scrollHeight > e.clientHeight), 'then it scrolls'); await s.half();
+      await page.fill('#money-msg', 'x'.repeat(512)); assert.equal(await page.locator('#money-long').textContent(), '12 characters too long. Please shorten it.'); assert.equal((await field.inputValue()).length, 512, 'nothing is cut away');
+      const submits = await page.evaluateHandle(() => { const seen = []; document.addEventListener('submit', () => seen.push(1), true); return seen; });
+      await page.press('#money-msg', 'Enter'); await page.locator('#money-send').tap({ force: true }); await wait(300); assert.equal(inbox.length, 0); assert.equal((await submits.jsonValue()).length, 0, 'no submit, so no one forgets the text'); assert.equal((await field.inputValue()).length, 512, 'and nothing is lost');
+      await page.fill('#money-msg', 'x'.repeat(500)); assert.ok(!(await page.locator('#money-long').isVisible()));
+      await page.fill('#money-msg', 'First line'); await page.press('#money-msg', 'Shift+Enter'); await field.pressSequentially('second line'); assert.equal(inbox.length, 0); await page.press('#money-msg', 'Enter');
+      await until(() => inbox.length === 1, 'sent'); assert.equal(inbox[0].text, 'First line\nsecond line'); assert.equal((await submits.jsonValue()).length, 1, 'through the form, for whoever listens to it');
+      assert.equal(await field.inputValue(), ''); assert.ok(Math.abs(await high() - one) < 2, 'one line again');
+      await s.context.close();
+    });
+
+    await check('the conversation stays where somebody reads; what is written here brings it to the end', async () => {
+      await anew(); reply = m => 'Answer to ' + m.text + '. '.repeat(1) + 'More words to fill a line or two of the conversation.'; const s = await open(phone), { page } = s, log = page.locator('#money-log'); await page.locator('#money-bot').tap();
+      for (const n of [1, 2, 3, 4]) { await s.write('Message ' + n); await until(async () => (await s.lines('it')).length === n, 'answer ' + n); }
+      reply = () => null; await s.write('A slow one'); await until(() => inbox.length === 5, 'sent'); const gap = () => log.evaluate(e => e.scrollHeight - e.scrollTop - e.clientHeight);
+      assert.ok(await gap() <= 40, 'at the end after writing'); await log.evaluate(e => { e.scrollTop = 0; }); await wait(200);
+      await post(inbox[4].id, 'Here it is.'); await until(async () => (await s.lines('it')).length === 5, 'the answer'); await wait(500); assert.equal(await log.evaluate(e => e.scrollTop), 0, 'the answer does not take the place away');
+      await page.evaluate(() => { visualViewport.dispatchEvent(new Event('resize')); dispatchEvent(new Event('resize')); }); await wait(200); assert.equal(await log.evaluate(e => e.scrollTop), 0, 'nor does the keyboard');
+      await s.write('Now me'); await until(async () => await gap() <= 40, 'to the end'); await s.context.close();
+    });
+
+    await check('only a person leaves the end of the conversation: opening the chat again and a growing field do not', async () => {
+      await anew(); const s = await open({ ...phone, reducedMotion: 'no-preference' }), { page } = s, log = page.locator('#money-log'), bot = page.locator('#money-bot'); await bot.tap();
+      for (const n of [1, 2, 3, 4, 5, 6]) { await s.write('Question ' + n); await until(() => inbox.length === n, 'sent ' + n); } // one stays open to the end, so the page keeps asking
+      const id = n => inbox.find(m => m.text === 'Question ' + n).id, long = n => 'Line ' + n + ' of a long talk, with enough words in it to fill two or three lines on a phone.';
+      for (const n of [1, 2, 3]) { await post(id(n), long(n)); await until(async () => (await s.lines('it')).length === n, 'line ' + n); }
+      const inView = async text => { await page.locator('.money-it p', { hasText: text }).waitFor(); await wait(700); assert.deepEqual(await log.evaluate(e => { const l = e.getBoundingClientRect(), p = [...e.querySelectorAll('.money-it p')].at(-1).getBoundingClientRect(); return [p.bottom <= l.bottom + 1, e.scrollHeight - e.scrollTop - e.clientHeight <= 40, e.scrollHeight > e.clientHeight + 100]; }), [true, true, true], text); };
+      await page.reload(); await bot.waitFor(); await wait(1500); await bot.tap(); await wait(900); // opened for the first time, with all of it there
+      await post(id(4), 'After opening.'); await inView('After opening.');
+      await bot.tap(); await page.locator('#money-comp').waitFor({ state: 'hidden' }); await wait(200); await bot.tap(); await wait(900); await post(id(4), 'After opening again.'); await inView('After opening again.');
+      await page.locator('#money-msg').pressSequentially('These are quite a few more words than a single line can hold, so the field grows to four lines while they are typed.'); assert.ok((await page.locator('#money-msg').boundingBox()).height > 80, 'four lines');
+      await post(id(5), 'After typing four lines.'); await inView('After typing four lines.');
+      await page.locator('#money-msg').press('x'); await wait(200); await post(id(5), 'After one more letter.'); await inView('After one more letter.');
+      await page.fill('#money-msg', ''); await wait(300); await log.evaluate(e => { e.scrollTop = 20; }); await wait(200); await page.fill('#money-msg', 'word '.repeat(24)); await wait(300);
+      await post(id(1), 'Unseen for now.'); await page.locator('.money-it p', { hasText: 'Unseen for now.' }).waitFor({ state: 'attached' }); await wait(700); assert.equal(await log.evaluate(e => e.scrollTop), 20, 'who reads stays where they are');
+      await s.context.close();
+    });
+
+    await check('the figure never rests on an amount or an arrow, on the page and in a drawer, on a small phone too', async () => {
+      for (const [side, viewport] of [['right', phone.viewport], ['right', { width: 375, height: 553 }], ['left', phone.viewport]]) {
+        const s = await open({ ...phone, viewport }), { page } = s, bot = page.locator('#money-bot'); await bot.waitFor();
+        await page.evaluate(v => localStorage.setItem('atlas.money.v1', JSON.stringify({ side: v })), side); await page.reload(); await bot.waitFor(); await wait(900);
+        const hidden = () => page.evaluate(() => { const b = document.getElementById('money-bot').getBoundingClientRect(), seen = document.querySelectorAll('#stack-root .n, #stack-root .stack-n, #stack-root .sc-a, #stack-root .sc-f, #stack-root .sc-go, #stack-root .stack-credit-go, .stack-sheet-txa');
+          return [...seen].filter(e => { const r = e.getBoundingClientRect(); return r.width && e.textContent.trim() !== '' && r.left < b.right - 4 && r.right > b.left + 4 && r.top < b.bottom - 3 && r.bottom > b.top + 3 && (document.elementsFromPoint(Math.min(r.right - 1, innerWidth - 1), Math.min(Math.max(r.top + r.height / 2, 0), innerHeight - 1)).some(x => x === e || e.contains(x))); }).map(e => e.className + ' ' + e.textContent.trim().slice(0, 20)); });
+        assert.deepEqual(await hidden(), [], side + ' as the page opens'); await page.locator('[data-stack-card="budget"] .sc-go').evaluate(e => e.click()); await wait(700);
+        const end = await page.evaluate(() => document.documentElement.scrollHeight - innerHeight);
+        for (let y = 0; y <= end; y += 140) { await page.evaluate(y => scrollTo(0, y), y); await wait(620); assert.deepEqual(await hidden(), [], side + ' ' + viewport.width + ' at ' + y); }
+        await page.locator('[data-stack-sheet="budget:groceries"]').evaluate(e => e.click()); await page.locator('.stack-sheet-txa').first().waitFor(); await wait(900); assert.deepEqual(await hidden(), [], side + ' in a drawer');
+        const inDrawer = await bot.boundingBox(), free = await page.evaluate(b => ![...document.querySelectorAll('.stack-sheet .stack-sheet-txa')].some(e => e.getBoundingClientRect().bottom > b), inDrawer.y);
+        if (free) assert.ok(inDrawer.x >= 0 && inDrawer.x + inDrawer.width <= viewport.width + 1, 'amounts behind the drawer do not push it aside');
+        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'the page is no wider for it');
+        const box = await bot.boundingBox(); await page.touchscreen.tap(side === 'left' ? Math.max(8, box.x + box.width - 12) : Math.min(viewport.width - 8, box.x + 12), box.y + 44); await page.locator('#money-comp').waitFor(); // in reach all the same
+        await s.context.close();
+      }
+    });
+
+    await check('signed out: the chat offers the way to the sign-in, not a button an app has not got', async () => {
+      await anew(); const s = await open(phone), { page } = s; await page.locator('#money-bot').tap(); await s.context.clearCookies(); await s.write('Hello');
+      await page.locator('.money-note', { hasText: 'You are signed out.' }).waitFor(); await page.locator('.money-note button', { hasText: 'Sign in' }).tap(); await page.waitForURL('**/login'); await s.context.close();
+    });
+
+    await check('an answer names its message as soon as anything stands between them, a line of Money\'s too', async () => {
+      await anew(); const s = await open(phone), { page } = s; await page.locator('#money-bot').tap(); const heard = text => page.locator('.money-it p', { hasText: text }).waitFor();
+      const quotes = () => page.locator('.money-it').evaluateAll(all => all.filter(e => e.querySelector('p')).map(e => e.querySelector('small:not(.money-sr)')?.textContent || ''));
+      await s.write('The bakery'); await s.write('The garage'); await until(() => inbox.length === 2, 'both'); const [a, b] = ['The bakery', 'The garage'].map(t => inbox.find(m => m.text === t).id);
+      await post(a, 'Move the bakery. OK?'); await heard('Move the bakery'); await wait(1200); await page.locator('.money-yes').tap(); const yes = (await sentAfter(3, 'Yes')).id;
+      await post(b, 'Move the garage. OK?'); await heard('Move the garage'); await post(yes, 'Done.'); await heard('Done.'); await post(yes, 'Noted too.'); await heard('Noted too.');
+      const expected = ['About \u201cThe bakery\u201d', 'About \u201cThe garage\u201d', 'Yes to \u201cMove the bakery. OK?\u201d', '']; assert.deepEqual(await quotes(), expected);
+      await page.reload(); await page.locator('#money-bot').tap(); await heard('Noted too.'); assert.deepEqual(await quotes(), expected, 'the same after a reload'); await s.context.close();
+    });
+
+    await check('an answering module is asked once, before Money, with what the page shows; silence, nonsense or an error goes to Money, a tapped Yes past it', async () => {
+      await anew(); const s = await open(phone), { page } = s; await page.locator('#money-bot').tap();
+      await page.evaluate(() => { window.offered = []; window.AtlasMoneyAnswers = { answer(given) { offered.push({ keys: Object.keys(given).sort(), text: given.text, who: given.who, picks: given.picks.length, stale: given.stale, savedClose: given.savedClose, period: typeof given.ctx.selectedPeriodKey });
+        if (/one/.test(given.text)) return '<b>From</b> the module.'; if (/two/.test(given.text)) return null; if (/three/.test(given.text)) return Promise.resolve('late'); if (/four/.test(given.text)) throw new Error('broken'); return ' '; } }; });
+      await s.write('Question one'); await until(async () => (await s.lines('it')).length === 1, 'the module'); assert.deepEqual([await s.lines('it'), inbox.length], [['<b>From</b> the module.'], 0], 'as text, and Money hears nothing');
+      for (const [n, word] of [[1, 'two'], [2, 'three'], [3, 'four'], [4, 'surplus']]) { await s.write('Question ' + word); await until(() => inbox.length === n, word); assert.equal(inbox.at(-1).text, 'Question ' + word); }
+      const offered = await page.evaluate(() => window.offered); assert.equal(offered.length, 5, 'once each');
+      assert.deepEqual(offered[0], { keys: ['billName', 'ctx', 'money', 'picks', 'savedClose', 'stale', 'text', 'when', 'who'], text: 'Question one', who: 'dale', picks: 0, stale: false, savedClose: false, period: offered[0].period });
+      await post(inbox.at(-1).id, 'Move it. OK?'); await page.locator('.money-yes').waitFor(); await wait(1200); await page.locator('.money-yes').tap(); await sentAfter(5, 'the Yes'); assert.equal(await page.evaluate(() => window.offered.length), 5);
+      assert.deepEqual(s.errors, []); await s.context.close();
     });
 
     await check('another device sees a message on its way fail; and after five minutes without an answer there is one plain line', async () => {

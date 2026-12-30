@@ -199,7 +199,7 @@ const face = async r => ({ status: r.status, headers: Object.fromEntries([...r.h
     assert.equal((await (await say({ text: 'And another thing' })).json()).message.state, 'held');
     assert.equal((await (await say({ text: 'Amanda here', who: 'amanda' }, 'session-b')).json()).message.state, 'held');
     assert.equal(inbox.length, n, 'nothing overtakes the yes');
-    assert.equal((await (await say({ text: 'No wait, not that one' })).json()).message.state, 'sent', 'but a typed no is meant to'); n = inbox.length;
+    for (const text of ['No wait, not that one', 'Hold on', 'not that one!', 'Leave it']) assert.equal((await (await say({ text })).json()).message.state, 'sent', 'but a typed no is meant to: ' + text); n = inbox.length;
     await answer(own, { id: yes.id, text: 'Done.' }); await sent('Amanda here');
     assert.deepEqual(told().slice(n).map(m => m.text), ['And another thing', 'Amanda here']); assert.equal(await state('And another thing'), 'sent');
     // A second yes waits like any other message; what was asked about has changed meanwhile: it is not sent at all.
