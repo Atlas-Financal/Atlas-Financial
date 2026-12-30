@@ -480,7 +480,8 @@ const stop = s => new Promise(resolve => { s.close(resolve); s.closeAllConnectio
       await ask(1, 'one'); trouble = 'reply lost'; await chips.tap(); await sentAfter(2, 'Money has the Yes'); trouble = null; await wait(1500);
       assert.deepEqual([await note.count(), await chips.count(), inbox.length], [0, 0, 2]); assert.ok(!(await page.evaluate(() => [...notes])).includes('Not delivered.'), 'it never said so');
       await post(inbox[1].id, 'Done.'); await page.locator('.money-it p', { hasText: 'Done.' }).waitFor();
-      await ask(3, 'two'); trouble = 'never sent'; await chips.tap(); await note.locator('span', { hasText: /^Not delivered\.$/ }).waitFor(); assert.deepEqual([await chips.count(), inbox.length], [1, 3], 'the server never heard of it: the question is open again');
+      await ask(3, 'two'); trouble = 'never sent'; await chips.tap(); await note.locator('span', { hasText: /^Maybe not delivered\.$/ }).waitFor(); assert.deepEqual([await chips.count(), inbox.length], [0, 3], 'the server has not heard of it yet; its fate is unknown');
+      await note.locator('button', { hasText: 'Send again' }).waitFor();
       trouble = null; accept = 500; await wait(1200); await note.locator('button').tap(); await note.locator('span', { hasText: 'Maybe not delivered.' }).waitFor(); await sentAfter(4, 'Money can have it'); assert.equal(await chips.count(), 0); await wait(3500); await saw();
       trouble = 'offline'; await note.locator('button').tap(); await wait(1000); const maybe = async () => assert.deepEqual([await note.locator('span').allTextContents(), await chips.count(), inbox.length], [['Maybe not delivered.'], 0, 4]);
       await maybe(); trouble = null; await wait(4000); await maybe(); assert.ok(!(await page.evaluate(() => [...notes])).includes('Not delivered.'));
