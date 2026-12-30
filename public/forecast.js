@@ -11536,12 +11536,13 @@
       plans: new Map([[plan, planReads()]]), cardAnswers: [], duplicateReads: { index: null } };
   }
   // One question over a packet that nothing changes meanwhile shares its row answers as a recommend does, only while it is asked.
+  // Asked inside a run it is that run's question, answered from that run's memory.
   function withPacketReads(plan, packet, ask) {
-    const outer = recommendationReads;
+    if (recommendationReads) return ask();
     try {
       recommendationReads = openRecommendationReads(plan, null, { currentPeriodActuals: packet });
       return ask();
-    } finally { recommendationReads = outer; }
+    } finally { recommendationReads = null; }
   }
   const planReads = () => ({ classifications: new Map(), payerReads: [] });
   // The exported recommend(): opens the scope above around one recommend()

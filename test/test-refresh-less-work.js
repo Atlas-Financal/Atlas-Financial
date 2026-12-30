@@ -66,9 +66,16 @@ async function refreshes(off) {
       { id, plaid_account_id: H.ACCT['chequing-b'], manual_account_id: null, group_parent_id: 700006 })) } }));
   let count = 0;
   // In the running period by day, on the payday before the bank's first delivery, and in the new period with the last one finished.
-  for (const [date, hour, sync] of [['2026-10-27', 14, ['2026-10-27', 13]], ['2026-10-30', 1, ['2026-10-29', 21]], ['2026-10-31', 14, ['2026-10-31', 13]]]) {
+  // Then the same day again in this same process with an owner setting, a rule and a plan option changed: no answer may outlive its reading.
+  const DAY = ['2026-10-27', 14, ['2026-10-27', 13]], hydro = H.identity.rules.find(rule => rule.eventId === 'hydro'), pattern = hydro.payeePattern;
+  const asked = [DAY, ['2026-10-30', 1, ['2026-10-29', 21]], ['2026-10-31', 14, ['2026-10-31', 13]],
+    [...DAY, plan => { delete plan.savingsEarmarks.allocationPolicy; }], [...DAY, () => { hydro.payeePattern = 'Nobody'; }],
+    [...DAY, plan => { hydro.payeePattern = pattern; plan.defaults.targetBuffer = 250; plan.budget.categories[0].plannedPayday += 60; }], DAY];
+  for (const [date, hour, sync, change] of asked) {
+    const canonical = H.canonical();
+    change?.(canonical.plan);
     const at = (day, h) => G.at(H.day(day), h), shot = H.snapshot(rows, at(...sync));
-    const ask = () => driver.session().refresh(H.canonical(), H.iso(at(date, hour)), shot, 'ok', false);
+    const ask = () => driver.session().refresh(structuredClone(canonical), H.iso(at(date, hour)), shot, 'ok', false);
     // In one process the first reading loads modules, which reads as a changed program: not counted.
     if (!answers.length) { await ask(); for (const name of Object.keys(work)) work[name] = 0; }
     count += shot.transactions.length;
@@ -77,6 +84,9 @@ async function refreshes(off) {
     answers.push([got.data, got.check, got.adm, driver.advise(got.data)]);
   }
   driver.close();
+  const [first, , , ...changed] = answers.map(([data, , , advice]) => JSON.stringify([data, advice]));
+  assert.equal(changed.pop(), first, 'the first question again gets the first answer');
+  assert.equal(new Set([first, ...changed]).size, 4, 'each changed setting shows');
   return { answers: JSON.stringify(answers), work, rows: count };
 }
 
@@ -95,7 +105,7 @@ if (process.argv[2] === '--child') {
     return { ...JSON.parse(out.split('\nWORK ')[1]), answers: fs.readFileSync(file, 'utf8') };
   };
   // What one refresh may cost here: each limit is passed when a shortcut it counts is taken out (the two searches for parents and children are only compared).
-  const within = ({ work, rows }) => Object.entries({ classified: 90 * rows, creditScans: 1000, payerReadings: 200, rulesTried: 4 * rows })
+  const within = ({ work, rows }) => Object.entries({ classified: 85 * rows, creditScans: 2000, payerReadings: 450, rulesTried: 4 * rows })
     .filter(([name, limit]) => work[name] > limit).map(([name]) => name);
   try {
     const now = run([]);
