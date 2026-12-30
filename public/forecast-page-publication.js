@@ -3202,7 +3202,14 @@
         if (!row || typeof row !== 'object' || typeof row.id !== 'string' || !row.id) continue;
         if (typeof row.date !== 'string' || row.paidState === 'carried') continue;
         latest.set(billOccurrenceIdentity(row), row);
-        if (view.capturedClose) closed.add(row);
+        if (view.capturedClose) {
+          closed.add(row);
+          // A selected saved mortgage can be older than the occurrence's
+          // latest history entry. Keep its own published payment proof
+          // for the drawer, independent of today's copy. Display only;
+          // this is on the forecast row, never written into its record.
+          row.savedBillPaymentProven = billHistoryEntry(row, true).paidConfirmed === true;
+        }
       }
     }
     // A Map, then own data properties: a bill id such as 'constructor' or

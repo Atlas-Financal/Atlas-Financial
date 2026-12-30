@@ -147,6 +147,10 @@
     }
     const pending = pendingBillEvidence(bill), payer = payerText(bill);
     const paid = !observed && !showBillSchedule(bill) && bill.paidState === 'paid';
+    // #2742: a saved mortgage's headline reads its own captured proof,
+    // just like a historical row. A PAID status alone does not prove the
+    // whole payment; today's history cannot supply this older tick.
+    const savedMortgage = kicker === 'Mortgage' && !!v.capturedClose;
     // This occurrence's entry, found by identity (a statement may have moved its date; a coinciding date never borrows
     // another occurrence). Only a history that publishes no identity at all falls back to the date. The entry is shown
     // only when it describes this same copy of the occurrence: the row's own date and paid state. A saved close's copy
@@ -191,7 +195,8 @@
         : '') // CORE1-r4 R30 (M1): no "Payment not observed" or "Payment pending" sentence
       + ''
       + (partial ? dates + plain(payer)
-        : paidAtFirstEvidence(bill) || (paid && (v.capturedClose || entry?.paidConfirmed === true)) ? CHECK
+        : (savedMortgage ? paid && bill.savedBillPaymentProven === true
+          : paidAtFirstEvidence(bill) || (paid && (v.capturedClose || entry?.paidConfirmed === true))) ? CHECK
         : paid ? '' : dates + plain(payer))
       + (paidAtFirstEvidence(bill) && !v.capturedClose && num(bill.actual) && bill.actual > 0
           && num(headAmount) && bill.actual !== headAmount
