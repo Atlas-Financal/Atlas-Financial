@@ -231,7 +231,7 @@
     const unconfirmedPayments = [];
     const fromSavings = tx => tx.accountRole === 'household-reserve' || (tx.atlasAccountId || tx.account || tx.accountId) === primitives.savingsAccountId;
     // The HELOC is paid from Bills like a card (Dale, #821 7161929211), so it has a paying-side bucket too.
-    const byCard = new Map(cardIdentities.concat([['heloc']]).map(([id]) => [id, { cents: 0, reasons: new Set(), gaps: new Set(), debits: [] }]));
+    const byCard = new Map(cardIdentities.concat([['heloc']]).map(([id]) => [id, { cents: 0, reasons: new Set(), gaps: new Set(), debits: [], back: [] }]));
     const inFlight = new Map([...byCard.keys()].map(id => [id, { cents: 0, gaps: new Set(), debits: [] }]));
     const partPayments = new Map();
     const globalGaps = new Set();
@@ -343,11 +343,12 @@
           unassigned.push({ tx, value, destination });
         } else if (value < 0) {
           bucket.gaps.add('payment-direction-unresolved');
+          bucket.back?.push({ date: tx.date, cents: -value, payer: aliases[0] });
         } else {
           bucket.cents += value;
           if (!Number.isSafeInteger(bucket.cents)) bucket.gaps.add('transaction-amount-unqualified');
           if (destination.trust === 'estimated') bucket.reasons.add(destination.reason || 'card-payment-by-amount');
-          bucket.debits?.push({ date: tx.date, cents: value, ref: tx.coverageRef,
+          bucket.debits?.push({ date: tx.date, cents: value, ref: tx.coverageRef, payer: aliases[0],
             bills: aliases[0] === primitives.billsAccountId,
             // SEAM1-r2 W16: the debit's own ledger note names this card (Amendments 3.1-3, 3.2).
             noted: primitives.cardPaymentNoteCard?.(tx) === destination.cardId });
@@ -519,6 +520,22 @@
       const known = rows.every(tx => primitives.money(tx) > 0) && new Set(rows.map(tx => tx.id)).size === rows.length;
       return known ? rows.map(tx => ({ date: tx.date, amount: primitives.money(tx) / 100 })).sort((a, b) => a.date.localeCompare(b.date)) : [];
     };
+    // The household's own payments to a card of which some came back: a page figure alone, like the ones above. The figures stay withheld
+    // while a return is open. Known only where every return is one earlier payment of the same amount from the same account, one for one
+    // (the card's ledger may have taken that payment out already), and nothing else is in doubt.
+    const keptPayments = (id, pending) => {
+      const { gaps, reasons, back, debits } = byCard.get(id);
+      if (!back.length || globalGaps.size || gaps.size !== 1 || !gaps.has('payment-direction-unresolved') || reasons.size
+        || pending.cents || pending.gaps.size) return null;
+      const left = debits.slice(), gone = cancelled.filter(row => row.account === id);
+      for (const row of back.slice().sort((a, b) => a.date.localeCompare(b.date))) {
+        const undone = [gone, left].find(list => list.some(debit => debit.cents === row.cents && debit.date <= row.date
+          && (!debit.payer || debit.payer === row.payer)));
+        if (!undone) return null;
+        undone.splice(undone.findLastIndex(debit => debit.cents === row.cents && debit.date <= row.date && (!debit.payer || debit.payer === row.payer)), 1);
+      }
+      return left.sort((a, b) => a.date.localeCompare(b.date)).map(row => ({ date: row.date, amount: row.cents / 100 }));
+    };
     const activity = (rows, figure) => figure.amount === null ? null
       : rows.slice().sort((a, b) => a.date.localeCompare(b.date)).map(row => {
         const shown = { date: row.date, amount: row.cents / 100 };
@@ -545,6 +562,7 @@
           posted: activity(byCard.get(id).debits.concat(cancelled.filter(row => row.account === id)), postedFigure),
           pending: pendingObserved ? activity(pending.debits, pendingFigure) : null,
           other: otherAccounts(id),
+          kept: keptPayments(id, pending),
         } }) };
       if (issuerMinimums === undefined) return figures;
       if (issuerMinimums === null) return { ...figures, issuerMinimumRemaining: null };
@@ -1269,6 +1287,7 @@
         payments: card.payerActivity.posted,
         pendingPayments: pub.role === 'current' ? card.payerActivity.pending : null,
         ...(card.payerActivity.other?.length ? { otherAccounts: card.payerActivity.other } : {}),
+        ...(pub.role === 'current' && card.payerActivity.kept ? { keptPayments: card.payerActivity.kept } : {}),
         cardSide: rows.filter(row => !outgoing(row)).map(transactionOf).sort(byDate),
       };
       return { id: card.id, label: card.label, paid, paidPosted, chargesCounted, creditBound, knownSpent, potFunded, lookalikeCents, spent, net, state,
@@ -2469,6 +2488,10 @@
     const own = Array.isArray(line.paidBack?.reasons) ? line.paidBack.reasons.filter(reason => !NO_CARD_DOUBT.includes(reason)) : [];
     if (own.length === 1 && own[0] === 'includes-pending' && ['calculated', 'estimated'].includes(line.paidBack.trust)
       && displayAmount(line.paidBack) > (displayAmount(line[paid]) ?? 0)) paid = 'paidBack';
+    // The card's own feed being late says nothing about the payments: they are read on the paying side, today. The row prints them all,
+    // never the part a late feed lets be matched to purchases.
+    if (line.activityObservedAt != null && ['calculated', 'estimated'].includes(line.paidBack?.trust) && Array.isArray(line.paidBack.reasons)
+      && line.paidBack.reasons.every(reason => NO_CARD_DOUBT.includes(reason)) && displayAmount(line.paidBack) > (displayAmount(line[paid]) ?? 0)) paid = 'paidBack';
     return { paid, spent };
   }
   function stampCreditDisplay(line) {
@@ -2689,13 +2712,18 @@
     return { paid: byAmount !== null ? Math.min(byAmount, total) : byCategory ?? orZero(paid), total, held: false, exact };
   }
   // What the card was paid back in all: the row's own figure and the payments from other own accounts (activity.otherAccounts). The row, its
-  // drawer and the heading print this one figure, so each is the sum of the payments listed. Display only, like the row itself.
-  function withOtherAccounts(line) {
+  // drawer and the heading print this one figure, so each is the sum of the payments listed. Display only, like the row itself. The
+  // household's own part is all it is known to have paid (paidBack, or what is left after a return), never the part a purchase was matched to.
+  function withOtherAccounts({ paidFromAnyAccount: _earlier, stillOwingShown: _then, ...line }) { // an earlier reading's figures go
     const more = (line.activity?.otherAccounts || []).reduce((sum, row) => sum + cents(row.amount), 0);
-    if (!(more > 0) || line.id === 'heloc') return line;
+    const kept = line.id !== 'heloc' && rowAmount(line.paidBack) === null ? line.activity?.keptPayments : null;
+    if (!(more > 0 || kept) || line.id === 'heloc') return line;
+    const own = kept ? kept.reduce((sum, row) => sum + cents(row.amount), 0)
+      : Math.max(Math.round((line.creditRow.paid || 0) * 100), (line.paidBack?.reasons || []).every(reason => NO_CARD_DOUBT.includes(reason)
+        || reason === 'includes-pending') ? cents(displayAmount(line.paidBack)) || 0 : 0);
     const less = value => (cents(value) === null ? value : Math.max(0, cents(value) - more) / 100), still = line.stillToPayBack;
-    const paid = (Math.round((line.creditRow.paid || 0) * 100) + more) / 100;
-    return { ...line, creditRow: { ...line.creditRow, paid }, paidFromAnyAccount: { amount: paid, trust: 'estimated', reasons: [] },
+    const paid = (own + more) / 100;
+    return { ...line, ...(kept ? { activity: { ...line.activity, payments: kept } } : {}), creditRow: { ...line.creditRow, paid }, paidFromAnyAccount: { amount: paid, trust: 'estimated', reasons: [] },
       ...(still ? { stillOwingShown: { ...still, amount: less(still.amount), ...(Object.hasOwn(still, 'owing') ? { owing: less(still.owing) } : {}) } } : {}) };
   }
   // A move of own money, or a bill the ledger ties the debit to, is no payment to a card: the page leaves it out of what is paid back and
