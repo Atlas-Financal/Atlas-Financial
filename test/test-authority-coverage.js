@@ -59,6 +59,7 @@ const FORECAST_NON_AUTHORITY = new Set([
   'budgetSettlementIndependentFacts', // Read-only page disclosure of already-qualified receipt and category facts.
   'publishedSpendType',
   'rollupSpending',
+  'withCardNoteReads', // Says how long a card note's text is remembered: one observation. No amount, no card, no paid state.
   'EPSILON',
   'STEP',
   'startingCashAmount',

@@ -474,6 +474,18 @@ if (!isMainThread) {
     return ObservationMemory.planWithheld(data)
       && Forecast.incomeReconciliationState(data.plan, data.meta?.asOf).issues.length > 0;
   }
+  // A picture restored at boot can be weeks old: only one without a hold is kept (#2811). It is shown while the pay period it was read in
+  // still runs, and in the first days of the next one: a bank that delivers late over a payday and a long weekend (Friday to Monday) must
+  // not empty the page. After that it is as if nothing were kept, for every answer: it is not shown, and it is not preferred to a newer
+  // reading either. Only retainedDisplay asks this. The slot keeps the picture for the guards that compare a reading with it, and for the saves.
+  const LATE_BANK_DAYS = 4;
+  function outOfPeriod(picture) {
+    if (!observations.wasRestored(picture)) return false;
+    const start = day => Forecast.paydayPeriodOrigin(picture.data.plan, day), today = financialDay();
+    const read = start(picture.data.meta.asOf), running = start(today);
+    if (!read || !running) return true;
+    return read !== running && (today >= Forecast.addDays(running, LATE_BANK_DAYS) || read !== start(Forecast.addDays(running, -1)));
+  }
   function retainedDisplay(canonical, env, accountId, attempt, persist = true, preferClear = true, page = false) {
     try {
       // Lead ruling: the normal production provider environment is assumed
@@ -489,11 +501,13 @@ if (!isMainThread) {
       // shown instead (under the banner), if this process still holds it.
       // Precedence checks (preferClear false) read the newest held cohort.
       const newest = observations.readDisplay(context);
+      if (newest && outOfPeriod(newest)) return null;
       const holds = page ? ObservationMemory.displayHoldCodes(newest?.data) : [];
       const scoped = holds.length === 1 && holds[0] === 'card-purchase-coverage-unconfirmed'
         && newest?.data.liveOverlay.scopedCardRefresh === true;
-      const clear = preferClear && newest && ObservationMemory.displayWithheld(newest.data)
+      let clear = preferClear && newest && ObservationMemory.displayWithheld(newest.data)
         ? observations.readClearDisplay(context) : null;
+      if (clear && outOfPeriod(clear)) clear = null;
       const admitted = !holds.length || scoped || !clear;
       let current = false;
       const age = page ? Date.now() - Date.parse(newest?.checkedAt) : NaN;
@@ -1515,6 +1529,10 @@ if (!isMainThread) {
   function pageViews(canonical, env) {
     return [true, 'pending'].map(slot => retainedDisplay(canonical, env, null, null, false, true, slot)?.data);
   }
+  // The page without any picture is worked out at every status poll, and its few words need a whole recommendation. That one is kept while
+  // there is no picture: its evaluation compares the complete input each time (plan, day, options, saved periods), so another question is
+  // asked anew, and hands out copies. The document itself is built afresh for each poll. Dropped with the first picture.
+  let noPictureEvaluation = null;
   function servePage(canonical, env, options = {}) {
     const Live = require('./live-plan');
     if (Live.overlayModeFromEnv(env) !== 'live') return serve(canonical, env, options);
@@ -1600,6 +1618,7 @@ if (!isMainThread) {
         });
     }
     if (pageRefresh) options.onBackgroundRefresh?.();
+    if (picture || dated) noPictureEvaluation = null;
     if (picture) {
       options.onCheck?.(picture.current ? picture.check : { ...picture.check, retained: true });
       options.onServedPath?.(picture.current ? 'replay' : 'retained');
@@ -1621,7 +1640,8 @@ if (!isMainThread) {
     // A pending persisted picture cannot be served before the provider has
     // confirmed its household, even on cold boot. Render an unavailable shell.
     options.onServedPath?.('canonical');
-    const data = Live.withoutCompleteRefresh(Live.failedOverlay(canonical, retry?.reason || 'current-observation-unavailable', { quiet: true }));
+    const data = Live.withoutCompleteRefresh(Live.failedOverlay(canonical, retry?.reason || 'current-observation-unavailable', { quiet: true,
+      operatingEvaluation: noPictureEvaluation ||= require('./operating-answer').createRefreshEvaluation() }));
     logPageSlot('none', 'no-compatible-picture', null, env);
     return data;
   }

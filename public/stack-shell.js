@@ -199,6 +199,20 @@ try {
   // Figures without the saved pay periods: the server has not been able to read them since it started (scripts/period-history-read.js).
   StackBlocks.periodsMissing = d => d?.liveOverlay?.applied === true && d.periodHistoryStatus?.status === 'unavailable'
     && d.periodHistoryStatus.reason !== 'history-held' && !d.periodHistory;
+  const instant = value => (typeof value === 'string' && value.includes('T') && Number.isFinite(Date.parse(value))
+    && typeof Forecast !== 'undefined' && Forecast.financialDate(value) ? value : null);
+  // The household's day of an instant, right also on a phone with old time tables (app.js, #2562).
+  const dayOf = value => (typeof householdDayOf === 'function' ? householdDayOf(value) : Forecast.financialDate(value));
+  // A period between a kept reading's own and the calendar's was never observed (calendarPeriodRecommendation).
+  const skipped = (view, held) => view.start > held.priorStart && view.start < held.cycle.start;
+  // Of the running and the coming periods of a reading, those the page gives no Surplus for although Forecast has one, and whether that is
+  // for want of the saved periods. The assistant's packet asks it, so that it never says a figure the page leaves out (assistant-packet.js).
+  StackBlocks.unshown = (data, list) => {
+    const d = onPayday(data), missing = StackBlocks.periodsMissing(d), held = heldPayday(d, list);
+    const running = d?.liveOverlay?.paydayViewAsOf || list.find(view => view.role === 'active')?.start;
+    return list.filter(view => (missing && view.start <= running) || (held && skipped(view, held)))
+      .map(view => ({ start: view.start, periodsMissing: missing && view.start <= running }));
+  };
   // The reorderable stacks' order rule (below), readable by tests without a page.
   StackBlocks.orderOf = (defaults, saved) => orderOf(defaults, saved);
   if (typeof window !== 'undefined') window.StackBlocks = StackBlocks;
@@ -291,10 +305,6 @@ try {
   // complete observation (retainedRefresh.observedAt), never a failed attempt's time. The bank's last successful sync stands there
   // instead when it is of an earlier day: this line alone says that the bank's figures are older than the reading (OD-3, OD-025).
   // Formatted by app.js formatCompleteRefreshTime. Dates only: no banner (owner, 2026-11-20).
-  const instant = value => (typeof value === 'string' && value.includes('T') && Number.isFinite(Date.parse(value))
-    && typeof Forecast !== 'undefined' && Forecast.financialDate(value) ? value : null);
-  // The household's day of an instant, right also on a phone with old time tables (app.js, #2562).
-  const dayOf = value => (typeof householdDayOf === 'function' ? householdDayOf(value) : Forecast.financialDate(value));
   // A refused check does not move the bank evidence date, and it does not stop the calendar: the pay period rolls on
   // the household's own payday schedule, however many paydays the old evidence is behind (owner, OD-092). The server's
   // attempt time only locates the calendar's current period (Forecast.spendingCycle); it cannot promote the old
@@ -379,7 +389,7 @@ try {
     for (const v of recommendation.payPeriodViews) {
       if (v.start === held.cycle.start) continue;
       if (v.start === held.priorStart) rows.push(endedPeriod(v));
-      else if (v.start > held.priorStart && v.start < held.cycle.start) rows.push({ ...identity(v), role: 'past', timelineRole: 'past' });
+      else if (skipped(v, held)) rows.push({ ...identity(v), role: 'past', timelineRole: 'past' });
       else rows.push(v);
     }
     rows.push(withoutOldBalances(view));

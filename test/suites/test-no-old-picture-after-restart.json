@@ -1,0 +1,1 @@
+["After a restart the page never draws the kept picture of a pay period that is over (cold page, open page, held or failed first reading, day after a payday): it says that current data is not available yet until the refresh brings the figures; a picture of the running period is shown as before, and with saving switched off nothing is loaded"]

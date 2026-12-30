@@ -211,11 +211,12 @@ const CASES = {
 };
 
 (async () => {
+  const cases = require('./lib/case-share').share(Object.entries(CASES)); // its parts are test-page-waits-for-saved-periods-part-*.js
   const book = archive();
   await visit(reading('2026-10-23'), book);
   assert.equal(book.closes('2026-10-09')[0].content.publication.bills.find(row => row.id === 'hydro').actual, 140);
   saved = JSON.parse(JSON.stringify(await book.store.read({ withRecords: true })));
-  const names = Object.keys(CASES).filter(name => !process.argv[2] || name.includes(process.argv[2]));
+  const names = cases.map(([name]) => name).filter(name => !process.argv[2] || name.includes(process.argv[2]));
   assert.ok(names.length, 'no such case');
   let failed = 0;
   for (const name of names) {

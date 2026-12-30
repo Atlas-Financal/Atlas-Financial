@@ -323,6 +323,31 @@ function applyCardEstimate(packet, advice) {
   return packet;
 }
 
+// The packet never says a Surplus that the page leaves out (#2810). The page itself is asked, once for all periods here
+// (public/stack-shell.js unshown): the running one while the server has not read the saved pay periods since it started, for what a bill cost
+// beyond what its saved period took then comes off nowhere and it could be too high; and one that a kept reading never saw.
+const PERIODS_MISSING = 'saved-periods-not-read';
+function withholdUnshown(packet, data) {
+  if (data.periodHistoryStatus?.status !== 'unavailable' && !data.liveOverlay?.retainedRefresh) return;
+  const rules = require('./page-answer').pageRules(), periods = packet.forecast?.payPeriodTotals?.periods || [];
+  const list = periods.map(period => ({ start: period.periodStart, end: period.periodEnd, role: period.offset === 0 ? 'active' : 'future' }));
+  for (const { start, periodsMissing } of rules.unshown(data, list)) {
+    const period = periods.find(row => row.periodStart === start);
+    for (const [key, reason] of [['balanceAfterDeductions', 'balance-after-deductions-unavailable'], ['stackSurplus', 'stack-surplus-unavailable']]) {
+      if (period[key].status !== 'unavailable') period[key] = unavailable(periodsMissing ? PERIODS_MISSING : reason);
+    }
+  }
+  if (!rules.periodsMissing(data)) return;
+  packet.metadata.savedPeriods = { status: 'unavailable', reason: PERIODS_MISSING };
+  const { forecast, actuals, uncertainty } = packet, reason = PERIODS_MISSING;
+  if (forecast?.predictedEndingBalance && forecast.predictedEndingBalance.status !== 'unavailable') {
+    forecast.predictedEndingBalance = { ...unavailable(reason), source: 'Forecast.calendarPeriodWaterfalls' };
+  }
+  for (const part of [forecast?.currentPeriodAction, actuals?.exclusionsCoverageConfidence, uncertainty?.incompleteCategoryCoverage]) {
+    if (part?.categoryRemainingClaim === 'precise') part.categoryRemainingClaim = 'classified-incomplete';
+  }
+}
+
 function operatingPlanNote(data, advice) {
   const overlay = data && data.liveOverlay;
   return (advice && advice.operatingPlanNote)
@@ -2150,6 +2175,7 @@ function buildPacket(opts) {
     uncertainty: uncertaintyBlock(data, periods, questionsMarkdown, advice),
   };
   applyCardEstimate(packet, advice);
+  withholdUnshown(packet, data);
   return finishPacket(packet, {
     now: opts.now || new Date().toISOString(),
     version: versionIdentifier(opts.env || process.env),
