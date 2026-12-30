@@ -603,6 +603,7 @@
       // The one qualified TD rewards redemption (Grok Bot ruling, rule 17, 2026-11-17; #1839): a known non-payment credit,
       // read by the card publication for a posted card-side row only, exactly as card purchase coverage reads it.
       tdRewardsRedemptionCredit: isTdRewardsRedemptionCredit,
+      moneyBackShare, // the Budget's canonical return proof, for display only
       ...reconcileCardPurchases.payerEvidence(plan, opts, debts, reconciliation),
       // Stack credit balance snapshot: Forecast's statement-cycle verdict on
       // the snapshot's own published date, never re-derived in the module.
