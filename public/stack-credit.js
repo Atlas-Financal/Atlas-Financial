@@ -48,6 +48,20 @@
   const readings = new WeakMap();
   // Forecast's creditDisplayView adds the {paid, total} pairs to a finished or upcoming period, whose published record has none.
   const drawn = v => (typeof ForecastCardPeriod !== 'undefined' && ForecastCardPeriod.creditDisplayView ? ForecastCardPeriod.creditDisplayView(v) : v);
+  // #2492: mark the card whose own transaction feed is at least two days
+  // behind a proved peer, not the age of the page or the card's balance.
+  // All accounts quiet together get no mark. The close guard is independent.
+  function staleCardIds(view, data) {
+    const packet = data?.liveOverlay?.currentPeriodActuals, day = packet?.observationAsOf;
+    if (view?.role !== 'active' || view.capturedClose || !day || day < view.start || day > view.end
+        || !Array.isArray(packet.syncEvidence)) return new Set();
+    const rows = packet.syncEvidence.filter(row => row?.syncEvidence === 'proven' && !row.reason
+      && typeof row.id === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(row.transactionSyncDay || '')
+      && row.transactionSyncDay <= day && packet.syncEvidence.filter(other => other?.id === row.id).length === 1);
+    const latest = rows.reduce((a, row) => Math.max(a, Date.parse(row.transactionSyncDay)), -Infinity);
+    return new Set(rows.filter(row => row.role === 'revolving-credit'
+      && latest - Date.parse(row.transactionSyncDay) >= 2 * 86400000).map(row => row.id));
+  }
   function read(ctx) {
     if (!ctx || typeof ctx !== 'object') return null;
     if (readings.has(ctx)) return readings.get(ctx);
@@ -62,7 +76,9 @@
       // Each line's name: its Lunch Money account's (StackBlocks.cardName), else Forecast's label.
       const name = line => window.StackBlocks && typeof window.StackBlocks.cardName === 'function'
         ? window.StackBlocks.cardName(d, line.id, line.label) : line.label;
-      out = { lines: result.lines.map(line => (line && typeof line === 'object' ? { ...line, label: name(line) } : line)), totals: result.totals, view };
+      const stale = staleCardIds(view, d);
+      out = { lines: result.lines.map(line => (line && typeof line === 'object'
+        ? { ...line, label: name(line), ...(stale.has(line.id) ? { staleActivity: true } : {}) } : line)), totals: result.totals, view };
     }
     readings.set(ctx, out);
     return out;
@@ -284,8 +300,9 @@
     // The HELOC prints its own Paid back over its supported minimum like every other line: a proved $0 with no minimum due
     // reads "$0 / $0" (the waterfall's parent row says the same). Only an unknown repayment or an absent minimum prints a dash.
     const progress = line.creditRow ? creditRowHtml(line, view) : minimumOnlyRow(line) ? minimumFigureHtml(line, view) : figureHtml(r, true);
+    const star = line.staleActivity === true ? '<span data-card-activity-stale role="img" aria-label="card activity delayed">\u00a0*</span>' : '';
     return `<li><button class="stack-credit-line" type="button" data-stack-sheet="card:${esc(line.id)}">`
-      + `<span class="stack-credit-name"><span class="stack-credit-top"><b>${esc(line.label)}</b></span>`
+      + `<span class="stack-credit-name"><span class="stack-credit-top"><b>${esc(line.label)}${star}</b></span>`
       + balanceLineHtml(line, view)
       + '</span>'
       // The figure sits on the right, centred on the row, as in the design.
