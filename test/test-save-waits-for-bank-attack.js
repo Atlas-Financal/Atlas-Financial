@@ -112,6 +112,17 @@ it('10. the same card, and an archive that never held a record: it waits all the
   await saves([], [1700, 1700], '2027-01-01', { days: cold, unsaved: '2027-01-01' });
 });
 
+// Ten days without any reading, from December 24 to January 2. Both saves wait for five more days of the bank after January 3, and what was hidden in the gap
+// is in the figure. Saved at once on January 3, the first two would be 1,700 for good (8225800685 on #2781).
+it('11. nobody read the bank around the end of the period: saved later, and never too high', async () => {
+  const days = ['2026-12-23', ...span('2027-01-03', '2027-01-10'), '2027-01-14', '2027-01-15', '2027-01-16'], first = addDays('2027-01-03', LIMIT);
+  await saves([held(100, { until: at('2027-01-02', 5) }), posts(DAY, 100, '2027-01-05', LINK)], [1600, 1700], first, { days, restart: ['2027-01-04'] });
+  await saves([posts(DAY, 80, '2027-01-05', {}, 'travelvisa')], [1620, 1700], first, { days, restart: ['2027-01-04'] });
+  await saves([], [1700, 1700], first, { days, restart: ['2027-01-04'] });
+  // One reading on the last day, and the first one after it saves.
+  await saves([], [1700, 1700], '2027-01-03', { days: [days[0], DAY, ...days.slice(1)], restart: ['2027-01-04'] });
+});
+
 // The list itself. A reading: the account's own sync day, and what it lists.
 const reading = (checked, day, refs = [], more = {}) => ({ checkedAt: checked + 'Z', listStart: DEC.start, asOf: checked.slice(0, 10), synced: new Map([['a', day], ['b', checked.slice(0, 10)]]), present: new Set(),
   rows: refs.map(ref => ({ ref, account: 'a', date: DAY, amount: 60 })), ...more });

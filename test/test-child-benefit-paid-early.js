@@ -154,9 +154,21 @@ const OPEN = '1600 / 1200 / 12-20 plan';
 check('the 200-day read is cut short', is => household([benefit('2026-12-11')], async h => {
   const seen = async stop => { stop(true); const view = await h.read('2027-01-02'); stop(false); return view(DEC18); };
   is('a first start', await seen(h.feed.cut), 'no picture'); is('a first start without the rows', await seen(h.feed.fail), 'no picture');
-  h.restart(); await h.read('2026-12-23');
+  h.restart(); await h.read('2026-12-23'); await h.read('2026-12-31');
   is('Dec 18 to 31 on Jan 2 as without the rows', await seen(h.feed.cut), await seen(h.feed.fail)); is('Dec 18 to 31, saved', saved(h.store, DEC18), 'not saved');
   is('Dec 18 to 31 on Jan 3', (await h.read('2027-01-03'))(DEC18), OVER); is('Dec 18 to 31, saved on Jan 3', saved(h.store, DEC18), OVER + FINAL); }));
+// The same, and ten days without any reading, from Dec 24 to Jan 2. Nobody can say what came and went at the end of the period, so the save waits until the bank
+// has delivered on five more days (scripts/period-open-rows.js). The page has the figure from the first reading on, and that figure is what is saved.
+check('the 200-day read is cut short after ten days without a reading', is => household([benefit('2026-12-11')], async h => {
+  const { LIMIT_DAYS } = require('../scripts/period-open-rows'), saves = F.addDays('2027-01-03', LIMIT_DAYS);
+  await h.read('2026-12-23'); h.feed.cut(true); await h.read('2027-01-02'); h.feed.cut(false); is('Dec 18 to 31, saved on Jan 2', saved(h.store, DEC18), 'not saved');
+  for (let day = '2027-01-03'; day <= F.addDays(saves, 1); day = F.addDays(day, 1)) {
+    is('Dec 18 to 31 on ' + day, (await h.read(day))(DEC18), OVER); is('Dec 18 to 31, saved by ' + day, saved(h.store, DEC18), day < saves ? 'not saved' : OVER + FINAL); }
+  is('one record', h.store.rows.filter(r => r.content.kind === 'closing' && r.content.period.start === DEC18).length, 1); }));
+// And with one ordinary reading on the last day the period is saved by the first reading after it, as before this wait: the same day, the same figure.
+check('one reading on the last day, then the first after payday', is => household([benefit('2026-12-11')], async h => {
+  await h.read('2026-12-23'); await h.read('2026-12-31'); is('Dec 18 to 31, saved on Dec 31', saved(h.store, DEC18), 'not saved');
+  is('Dec 18 to 31 on Jan 2', (await h.read('2027-01-02'))(DEC18), OVER); is('Dec 18 to 31, saved on Jan 2', saved(h.store, DEC18), OVER + FINAL); }));
 // An earlier reading's own picture of the period stays up, still open and with the benefit planned; nothing is saved.
 for (const [name, rows] of [['another amount', [benefit('2026-12-11', { amount: 190 })]], ['another account', [benefit('2026-12-11', { account: 'bills' })]],
   ['pending', [benefit('2026-12-11', { pending: true })]], ['the month before', [benefit('2026-11-30')]]])
