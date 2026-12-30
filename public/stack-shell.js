@@ -323,10 +323,48 @@ try {
   function withholdPlanOnly(data, recommendation, periods) {
     const live = data?.liveOverlay;
     if (live?.applied !== false || live.operatingPlan !== 'unavailable' || !Array.isArray(recommendation?.payPeriodViews)) return recommendation;
-    const day = dayOf(new Date().toISOString()), bare = { ...data, meta: { ...data.meta, asOf: day } };
+    // Only the server's explicit cold-shell calendar is a new timeline
+    // identity, not bank evidence. Dated refusals and direct plan-only reads
+    // keep their existing period identities.
+    const calendarDay = typeof live.calendarAsOf === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(live.calendarAsOf) ? live.calendarAsOf : null;
+    let calendar = null;
+    try { if (calendarDay) calendar = Forecast.spendingCycle(data.plan, calendarDay); } catch (_) { /* no current calendar proof */ }
+    const day = calendarDay || dayOf(new Date().toISOString()), bare = { ...data, meta: { ...data.meta, asOf: day } };
     delete bare.liveOverlay;
     const saved = Array.isArray(data.periodHistory) && data.periodHistory.length && day >= data.meta?.asOf ? withholdUnavailableHistory(Forecast.recommend(data.plan, day,
       Forecast.budgetRecommendInputs(bare, { periods, settlementEvidence: null })))?.payPeriodViews || [] : [];
+    const active = recommendation.payPeriodViews.find(v => v.role === 'active');
+    if (calendarDay && !calendar || calendar && (active?.start !== calendar.start || active.end !== calendar.end)) {
+      // Include the old buttons AND today's real calendar windows. A prior
+      // saved close keeps its own evidence; every other button is identity
+      // only. No old active/future role survives under a new calendar day.
+      const original = recommendation.payPeriodViews;
+      const windows = calendar ? [calendar] : [];
+      if (calendar) {
+        const next = calendar.nextPayday && Forecast.spendingCycle(data.plan, calendar.nextPayday);
+        if (next && next.start > calendar.start) windows.push(next);
+        let cursor = calendar.start;
+        for (let i = 0; i < 6; i++) {
+          const prior = Forecast.spendingCycle(data.plan, Forecast.addDays(cursor, -1));
+          if (!prior || !prior.start || prior.start >= cursor) break;
+          windows.push(prior); cursor = prior.start;
+        }
+      }
+      const rows = new Map();
+      const empty = (row, kept = []) => Object.fromEntries(Object.keys(row || {}).map(key => [key, kept.includes(key) ? row[key] : null]));
+      const roleOf = v => calendar && v.start === calendar.start ? 'active' : v.end < (calendar?.start || calendarDay) ? 'past' : 'future';
+      for (const view of [...original, ...windows, ...saved.filter(v => v?.capturedClose || provedSurplus(v))]) {
+        if (!view || typeof view.start !== 'string' || typeof view.end !== 'string') continue;
+        const role = roleOf(view), timelineRole = role === 'active' ? 'current' : role;
+        const proved = [view, ...saved, ...original].find(v => v?.start === view.start && v.end === view.end
+          && role === 'past' && (v.capturedClose || provedSurplus(v)));
+        if (proved) rows.set(view.start, { ...proved, role, timelineRole, lookback: true });
+        else rows.set(view.start, { ...empty(view, HISTORY_IDENTITY_KEYS), id: view.id || [role, view.start].join(':'),
+          start: view.start, end: view.end, role, timelineRole, lookback: role === 'past', operatingPlanUnavailable: true,
+          stackSummary: { ...empty(view.stackSummary), surplus: { amount: null, terms: null, trust: 'unavailable', projected: false } } });
+      }
+      return { ...recommendation, payPeriodViews: [...rows.values()].sort((a,b) => a.start.localeCompare(b.start)) };
+    }
     return { ...recommendation, payPeriodViews: recommendation.payPeriodViews.map(view => {
       if (view.capturedClose || provedSurplus(view)) return view;
       const row = saved.find(other => other?.start === view.start && other.end === view.end);
@@ -1365,8 +1403,10 @@ try {
     if (recoveringNow && !state.savedBudgetClose && currentKey()) {
       state.selectedPeriodKey = currentKey();
       state.chose = false;
-    } else if ((held && wasFollowingNow) || !views().some(v => keyOf(v) === state.selectedPeriodKey)) {
-      state.selectedPeriodKey = state.heldPaydayKey || state.savedBudgetClose?.start || currentKey(list) || list[0]?.start || null;
+    } else if ((held && wasFollowingNow) || !views().some(v => keyOf(v) === state.selectedPeriodKey)
+      || (d.liveOverlay?.calendarAsOf && wasFollowingNow && !state.chose && state.selectedPeriodKey !== currentKey())) {
+      const coldCurrent = d.liveOverlay?.calendarAsOf && !state.chose && currentKey();
+      state.selectedPeriodKey = state.heldPaydayKey || coldCurrent || state.savedBudgetClose?.start || currentKey(list) || list[0]?.start || null;
     }
     // After a reload on the same day the page comes back to the period the household had chosen.
     if (returnTo && views().some(v => keyOf(v) === returnTo)) {
