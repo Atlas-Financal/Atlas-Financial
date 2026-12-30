@@ -9,8 +9,8 @@
   else root.ForecastCardRule = factory;
 })(typeof window !== 'undefined' ? window : globalThis, function createForecastCardRule({
   BILLS_ACCOUNT_ID, CardPeriodMovement, DESIGNATED_RESERVE_ID, addDays, billAssignedAmount, calendarBillSections, calendarHouseholdBudget, cardPeriodMovements, cardStatementDateForDue,
-  classifyCurrentPeriodTransaction, currentPeriodActualsPacket, householdCashLocationId, isRevolvingCardAccount, obligationOccurrences, payingSidePayment, savingsCents,
-  savingsDate, spendingCycle, statementPaymentsReflectedThrough,
+  classifyCurrentPeriodTransaction, currentPeriodActualsPacket, householdCashLocationId, isRevolvingCardAccount, normalizeCategoryLabel, obligationOccurrences, payingSidePayment, recommendationCardAnswers,
+  savingsCents, savingsDate, spendingCycle, statementPaymentsReflectedThrough, TRANSFER_CATEGORY_LABELS, utilisation,
 }) {
   // Four questions that stand open for the owner. Each is answered here and nowhere else (test/lib/cards-one-rule/RULE.md).
   const QUESTIONS = Object.freeze({
@@ -70,8 +70,12 @@
         const card = book(id), most = Math.max(0, ...open.filter(row => row.card === id && row.due <= period.end).map(row => row.left));
         const line = of(id);
         line.open = most;
-        line.held = period.ended ? 0 : Math.max(0, most - card.old - card.now);
+        // A credit nobody can explain may be a refund: the purchases it could take back do not stand against the minimum.
+        const bought = period.charges.reduce((sum, row) => sum + (row.card === id ? row.cents : 0), 0);
+        line.held = period.ended ? 0 : Math.max(0, most - Math.max(0, card.old + card.now - Math.min(period.unclear?.get(id) || 0, bought)));
       }
+      // What a card is over its limit today has to be paid back as well (OD-033): the larger of that and the minimum, less what was paid already.
+      if (!period.ended) for (const [id, cents] of period.over || []) { const line = of(id), card = book(id); line.held = Math.max(line.held, cents - card.old - card.now - line.paidBack); }
       if (period.ended && !ask.partPaidPlannedMinimumRolls) for (const row of open) if (row.planned && row.left < row.cents && row.due <= period.end) row.left = 0;
       for (const [id, card] of cards) Object.assign(of(id), { owed: card.old + card.now });
       const sum = key => [...out.values()].reduce((total, line) => total + line[key], 0);
@@ -80,15 +84,16 @@
   }
 
   // The events, from what Forecast already identified: the Budget's and Bills' own rows, each payment's proved card, each charge's kind.
-  // One reading is walked once, whatever asks for it.
+  // Within one answer of Forecast a reading is walked once, whatever asks for it.
   const walked = new WeakMap();
   function cardRuleBooks(plan, asOf, debts, opts = {}) {
     const packet = currentPeriodActualsPacket(opts);
     if (!packet || !Array.isArray(debts)) return null;
-    const mine = walked.get(packet) || [], same = mine.find(one => one.plan === plan && one.asOf === asOf && one.debts === debts);
+    const run = recommendationCardAnswers(), mine = run && walked.get(run) || [];
+    const same = mine.find(one => one.packet === packet && one.plan === plan && one.asOf === asOf && one.debts === debts);
     if (same) return same.books;
     const books = readBooks(plan, asOf, debts, opts, packet);
-    walked.set(packet, [...mine, { plan, asOf, debts, books }]);
+    if (run) walked.set(run, [...mine, { packet, plan, asOf, debts, books }]);
     return books;
   }
   // Doubts that change no figure: which receipt a payment belongs to, or whether the card has shown it. The debit names its card itself, or it
@@ -123,6 +128,8 @@
       const window = { ...cycle, id: cycle.start, role: cycle.end < asOf ? 'lookback' : 'active' };
       sectionOf.set(cycle.start, calendarBillSections(plan, asOf, { ...opts, periodWindows: [window], cardCoverageReuse: undefined }).bills || []);
     }
+    const over = new Map((utilisation(debts, opts.extraFacilities || opts.revolvingExtra, plan)?.rows || [])
+      .filter(row => row && row.id !== 'heloc' && isCard(row.id) && cents(row.overLimitBy) > 0).map(row => [String(row.id), cents(row.overLimitBy)]));
     const periodOf = date => cycles.find(cycle => date >= cycle.start && date <= cycle.end)?.start ?? null;
     // A bill stands on its card's list from the day Bills counts it or the card shows it, whichever is first.
     for (const cycle of cycles) for (const row of sectionOf.get(cycle.start)) {
@@ -144,13 +151,14 @@
       const counted = new Map((budget?.items || []).flatMap(item => item.recon || []).filter(row => isCard(row.account)).map(row => [row.id, row]));
       const movement = cardPeriodMovements(plan, debts, asOf, { start: cycle.start, end: cycle.end }, { currentPeriodActuals: opts.currentPeriodActuals,
         cardPeriodBalanceEvidence: opts.cardPeriodBalanceEvidence || null, liveOverlay: opts.cardLiveOverlay || null });
-      const charges = (chargedAt.get(cycle.start) || []).filter(row => row.cents > 0), uncounted = [], goals = [], returns = [];
+      const charges = (chargedAt.get(cycle.start) || []).filter(row => row.cents > 0), uncounted = [], goals = [], returns = [], unclear = new Map();
       for (const row of counted.values()) {
         if (row.amount > 0) charges.push({ card: String(row.account), cents: cents(row.amount) });
         else returns.push({ card: String(row.account), cents: -cents(row.amount) });
       }
       for (const card of movement?.cards || []) for (const row of [...(card.posted || []), ...(ended ? [] : card.pending || [])]) {
         if (counted.has(row.id) || billTx.has(row.id)) continue;
+        if (CardPeriodMovement.unclearCredit(row)) unclear.set(card.id, (unclear.get(card.id) || 0) - cents(row.amount));
         const tx = byId.get(row.id), goal = tx && classifyCurrentPeriodTransaction(tx, plan, { ...opts, packet, currentPeriodActuals: packet })?.tagged === true;
         if (goal) (row.amount > 0 ? goals : returns).push({ card: card.id, cents: Math.abs(cents(row.amount)), goal: true });
         else if (row.amount > 0 && (row.kind === 'interest' ? !INTEREST_WHEN_PAID[kind(card.id)] : kind(card.id) !== 'heloc' && bought(row, tx))) uncounted.push({ card: card.id, cents: cents(row.amount) });
@@ -161,13 +169,13 @@
       const nameless = (movement?.unconfirmedPayments || []).map(row => ({ date: row.date, cents: cents(row.amount), savings: !!row.fromSavings }));
       const sent = txs.filter(tx => tx.amount > 0 && (tx.pending === false || !ended && tx.pending === true && tx.pendingPostedDuplicate !== true) && tx.date >= cycle.start && tx.date <= cycle.end && !isCard(accountOf(tx))
         && ['household-cash', 'household-reserve'].includes(tx.accountRole) && tx.representedBill !== true).sort((a, b) => a.date.localeCompare(b.date));
-      const cameBack = [];
+      const cameBack = [], credits = new Set();
       // One that came back in the same period never left: each credit takes the last payment of its amount from that account to that card with it.
       const cardOf = tx => payingSidePayment(tx)?.cardId || (isCard(tx.minimumCategoryDebt) ? tx.minimumCategoryDebt : null), pays = tx => tx.cardPaymentIdentity === true || !!cardOf(tx);
       for (const back of txs.filter(tx => tx.amount < 0 && tx.pending === false && tx.date >= cycle.start && tx.date <= cycle.end && ['household-cash', 'household-reserve'].includes(tx.accountRole) && pays(tx))) {
         const at = sent.findLastIndex(tx => tx.amount === -back.amount && accountOf(tx) === accountOf(back) && tx.date <= back.date && pays(tx)
           && (!cardOf(back) || !cardOf(tx) || cardOf(tx) === cardOf(back)));
-        if (at >= 0) cameBack.push(sent.splice(at, 1)[0]);
+        if (at >= 0) { cameBack.push(sent.splice(at, 1)[0]); credits.add(back); }
       }
       const bounced = new Set();
       for (const card of movement?.cards || []) for (const row of card.posted || []) {
@@ -175,7 +183,19 @@
         const same = tx => cents(tx.amount) === cents(row.amount) && tx.date <= row.date && cardOf(tx) === card.id, back = cameBack.findIndex(same);
         if (back >= 0) { cameBack.splice(back, 1); continue; }
         const kept = sent.findLast(tx => same(tx) && !bounced.has(tx));
-        if (kept) bounced.add(kept);
+        if (!kept) continue;
+        // The bank's own credit may not say whose payment it gives back: beside the card's return, amount and account do.
+        const credit = txs.find(tx => tx.amount === -kept.amount && accountOf(tx) === accountOf(kept) && tx.pending === false && !tx.isIncome && !tx.representedBill && !credits.has(tx)
+          && tx.internalTransferIdentity !== true && tx.externalCashDeposit !== true && tx.date >= kept.date && tx.date <= cycle.end && !cardOf(tx)
+          && (!tx.categoryLabel || TRANSFER_CATEGORY_LABELS.has(normalizeCategoryLabel(tx.categoryLabel))));
+        if (credit) { credits.add(credit); sent.splice(sent.indexOf(kept), 1); } else bounced.add(kept);
+      }
+      // A pending payment and its posted copy without a link between them are one payment.
+      const posted = sent.filter(tx => tx.pending === false && (pays(tx) || nameless.some(row => row.date === tx.date && row.cents === cents(tx.amount))));
+      for (const tx of sent.filter(row => row.pending === true && pays(row))) {
+        const copy = posted.findIndex(row => row.amount === tx.amount && accountOf(row) === accountOf(tx) && row.date >= tx.date && row.date <= addDays(tx.date, 3)
+          && (!cardOf(row) || !cardOf(tx) || cardOf(row) === cardOf(tx)));
+        if (copy >= 0) { posted.splice(copy, 1); sent.splice(sent.indexOf(tx), 1); }
       }
       const named = new Map(sent.map(tx => [tx, payingSidePayment(tx)?.cardId || null]));
       for (const [tx, id] of named) if (id) claim(tx, id);
@@ -188,7 +208,7 @@
         payments.push({ id: tx.id, card: found, bounced: bounced.has(tx), date: tx.date, cents: cents(tx.amount), savings, weekly: !savings && householdCashLocationId(tx) !== BILLS_ACCOUNT_ID, payDown: payDown.has(found),
           statement: tx.cardMinimumStatement || null, olderStatement: tx.cardMinimumOlderStatement === true, namesMinimum: tx.cardMinimumNamed === true });
       }
-      return { start: cycle.start, end: cycle.end, ended, charges, uncounted, goals, returns, payments };
+      return { start: cycle.start, end: cycle.end, ended, charges, uncounted, goals, returns, payments, unclear, over };
     });
     const first = cycles[0].start, last = addDays(cycles.at(-1).end, 45);
     const minimums = (plan.obligations || []).filter(row => row?.effect === 'payment' && row.debtId != null && !row.nonCash && isCard(row.debtId)).flatMap(row =>

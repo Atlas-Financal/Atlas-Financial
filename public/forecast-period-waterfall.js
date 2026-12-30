@@ -2360,8 +2360,11 @@
           { ...opts, periodWindows: completedPayPeriodWindows(plan, asOf, 6).filter(past => past.start === period.start) }).calendarPeriods[0]);
         for (const [id, cents] of late) { rule.cents += cents; rule.adjustment += cents; rule.byCard.set(id, (rule.byCard.get(id) || 0) + cents); }
         // Each card's own line says its part. One whose figure is withheld stays withheld.
-        const lines = (cardCredit?.credit?.lines || []).map(line => (Number.isFinite(line.deduction?.amount)
-          ? { ...line, deduction: { ...line.deduction, amount: (rule.byCard.get(String(line.id)) || 0) / 100 } } : line));
+        const lines = (cardCredit?.credit?.lines || []).map(line => {
+          if (!Number.isFinite(line.deduction?.amount)) return line;
+          const cents = rule.byCard.get(String(line.id)) || 0, beyond = cents - savingsCents(line.deduction.amount, true);
+          return { ...line, deduction: { ...line.deduction, amount: cents / 100, ...(beyond > 0 ? { paidBeyond: beyond / 100 } : {}) } };
+        });
         if (cardCredit?.credit) cardCredit = { ...cardCredit, credit: { ...cardCredit.credit, lines, totals: { ...cardCredit.credit.totals,
           ...(Number.isFinite(cardCredit.credit.totals?.deduction?.amount) ? { deduction: { ...cardCredit.credit.totals.deduction, amount: rule.cents / 100 } } : {}) } } };
         beyondMinimum = { ...beyondMinimum, cents: lookback ? Math.max(0, rule.adjustment) : 0, rows: [], spendingCardExcess: 0 };
