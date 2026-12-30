@@ -1314,7 +1314,7 @@ try {
     for (const [i, finished] of periodViews.entries()) {
       if (!running || !(finished?.end < running)) continue;
       // Without the saved periods its figure while it ran is no better than the one today's plan gives: a dash (#2797, withholdUnavailableHistory).
-      if (StackBlocks.periodsMissing(d) && historyUnavailable(finished)) continue;
+      if (historyUnavailable(finished) && (StackBlocks.periodsMissing(d) || finished.savedHistoryUnavailable.reason === 'history-held')) continue;
       const late = StackBlocks.asItRan(Forecast, d, finished.start), last = Forecast.addDays(finished.end, 1) === running;
       const blank = last && (late || payday) && (surplusOf(finished) === null || finished.stackSummary.surplus.basis === 'last-recorded-snapshot');
       const open = late && !finished.capturedClose && !provedSurplus(finished);

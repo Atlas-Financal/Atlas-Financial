@@ -2594,6 +2594,8 @@
       .reduce((sum, tx) => sum + stackCents(tx.amount), 0) - (reads.at(-1)?.beyond || 0));
     // All of a category the record has no row for is late: too much at most, where the record's Budget held some of it without a row.
     const labels = new Map(reads.flatMap(read => read.rows.map(([id, , label]) => [id, label || id])));
+    // #2787: the first read after a timer's save may be the only reading of an intermediate category.
+    for (const read of reads) for (const [id] of read.then || []) if (!labels.has(id)) labels.set(id, id === 'other-spending' ? 'Other spending' : id);
     if (rest && !labels.has('other-spending')) labels.set('other-spending', 'Other spending');
     for (const id of labels.keys()) if (!counted.some(row => row.id === id)) { before.set(id, 0); record.set(id, 0); }
     const whole = reads.filter(read => read.asOf <= asOf);
