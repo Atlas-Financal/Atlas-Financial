@@ -2383,8 +2383,9 @@
         if (lookback) cardAdjustmentCents = overlap ? -overlap : 0;
         else {
           cardAdjustmentCents = beside;
-          cardCredit = { ...cardCredit, adjustmentCents: beside, creditCents: rule.cents, unnamedCents: rule.unnamed, ruled: true };
+          cardCredit = { ...cardCredit, adjustmentCents: beside, creditCents: rule.cents, ruled: true };
         }
+        if (cardCredit) cardCredit = { ...cardCredit, namedRefs: rule.namedRefs };
       }
       const remainderWith = adjustment => afterBills != null && itemSpend != null && heldSpend != null && beyondMinimum != null
         && budget.hold != null && adjustment != null
@@ -3077,7 +3078,7 @@
       if (cardCredit) periodCardCreditByPeriod.set(periods[periods.length - 1], { ...cardCredit, adjusts: cardAdjusts,
         ...(cardAdjusts && beyondMinimum?.rows.length ? { extraRows: beyondMinimum.rows } : {}),
         // In a finished period that extra is only what a card gave back and the bank has not: gone all the same (3.11).
-        ...(beyondMinimum?.cents > extraCents ? { payDownCents: beyondMinimum.cents - extraCents, payDownRows: beyondMinimum.rows } : {}), ...(overlap ? { closedMinimumOffset: overlap } : {}), ...(justEnded ? { justEnded } : {}),
+        ...(beyondMinimum?.cents > extraCents && !cardCredit.ruled ? { payDownCents: beyondMinimum.cents - extraCents, payDownRows: beyondMinimum.rows } : {}), ...(overlap ? { closedMinimumOffset: overlap } : {}), ...(justEnded ? { justEnded } : {}),
         ...(independentTerms ? { independentTerms } : {}),
         ...(displayBudgetReserve !== null ? { displayBudgetReserve } : {}),
         ...(displayPlan ? { displayPlan } : {}),

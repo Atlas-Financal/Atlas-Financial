@@ -945,8 +945,11 @@
   // Not one from Savings: that was never this plan's cash (Amendment 3.11). The minimum stays held until the ledger names a card.
   // The Credit heading shows it all the same (`savingsToo`, Amendment 3.1-3).
   function unidentifiedPaymentCents(credit, savingsToo = false, view, opts) {
-    const sum = rows => rows.filter(p => p?.amount > 0).reduce((total, p) => total + stackCents(p.amount), 0), rows = credit?.unconfirmedPayments || [];
-    const gross = (Number.isFinite(credit?.postedSent?.unassigned) ? stackCents(credit.postedSent.unassigned) : sum(rows)) - (savingsToo ? 0 : sum(rows.filter(p => p?.fromSavings)));
+    const sum = rows => rows.filter(p => p?.amount > 0).reduce((total, p) => total + stackCents(p.amount), 0), named = view && periodCardCreditByPeriod.get(view)?.namedRefs;
+    // One the card rule put on its card is no payment without a card, whatever the card's own page still asks.
+    const rows = (credit?.unconfirmedPayments || []).filter(p => !named?.has(CardPeriodMovement.payerCoverageRefOf(p)));
+    const known = named ? sum((credit?.unconfirmedPayments || []).filter(p => !rows.includes(p))) : 0;
+    const gross = (Number.isFinite(credit?.postedSent?.unassigned) ? stackCents(credit.postedSent.unassigned) : sum(rows)) - known - (savingsToo ? 0 : sum(rows.filter(p => p?.fromSavings)));
     if (!(gross > 0) || !view?.lookback || view.capturedClose) return gross;
     // The debit may have come off already. Follow the payer's unique bank
     // reference to the exact transaction.
@@ -990,7 +993,7 @@
   // saves it lower and never higher. A saved close, a posted payday transfer and a recorded snapshot are read as they stand.
   function closedLessUnidentified(view, figure, credit, opts) {
     if (!(view.timelineRole === 'past' || view.lookback === true) || view.capturedClose || figure.basis
-        || !Number.isFinite(figure.amount) || !(unidentifiedPaymentCents(credit) > 0)) return figure;
+        || !Number.isFinite(figure.amount) || !(unidentifiedPaymentCents(credit, false, view, opts) > 0)) return figure;
     const cents = unidentifiedPaymentCents(credit, false, view, opts);
     // Counting the debit in Other does not establish which card received it.
     return cents > 0 ? { ...figure, amount: (stackCents(figure.amount) - cents) / 100, trust: 'estimated', unassignedPayments: cents / 100 }
@@ -1040,7 +1043,7 @@
   function balanceLessUnidentified(view, credit, coverage, opts) {
     const carried = payDownUnidentifiedCents(stackCents(view.predictedEndingBalanceTerms?.manualCardPaymentBeyondMinimum || 0), credit, coverage, view);
     if (!Number.isFinite(view.balanceAfterDeductions) || view.balanceAfterDeductionsTrust === 'unavailable'
-        || !(unidentifiedPaymentCents(credit) > carried)) return;
+        || !(unidentifiedPaymentCents(credit, false, view, opts) > carried)) return;
     view.balanceAfterDeductionsTrust = 'estimated';
     const cents = unidentifiedPaymentCents(credit, false, view, opts) - carried;
     if (!(cents > 0)) return;
@@ -1210,7 +1213,7 @@
         && !['revolving-credit', 'heloc', 'household-reserve'].includes(t.accountRole) && (t.atlasAccountId || t.account || t.accountId) !== DESIGNATED_RESERVE_ID
         && !(typeof t.cardPaymentNoteDestination === 'string' && t.cardPaymentNoteDestination && t.cardPaymentNoteByAmount === false))
         .reduce((sum, t) => sum + cents(t.amount), 0)
-      : ruled !== null ? periodCardCreditByPeriod.get(view).unnamedCents : unidentifiedPaymentCents(credit);
+      : unidentifiedPaymentCents(credit, false, view, opts);
 
     // Surplus terms: the engine's own published (or kept) terms; Budget and Credit replaced by the core figures.
     const base = surplus.terms || keptTerms || null;
