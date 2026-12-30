@@ -65,6 +65,13 @@ async function read(rows) {
   for (const s of [timed, pressed]) await s.refresh(...step(PERIOD.end, 12), 'ok', false);
   await timed.timed(...step(PERIOD.day, 0), PERIOD);
   const finished = shown((await pressed.refresh(...step(PERIOD.day, 12))).data);
+  // A pending row is waited for (#2781). It posts the next day, and that is what both save.
+  if (rows.some(r => r.pending)) {
+    if (closes(timed).length || closes(pressed).length) return ['saved before the bank had decided'];
+    for (const r of rows) all[all.indexOf(r)] = { ...r, pending: false };
+    await timed.timed(...step(day('19'), 0), PERIOD);
+    await pressed.refresh(...step(day('19'), 12));
+  }
   return [running, finished, ...closes(timed), ...closes(pressed)];
 }
 const wait = r => ({ ...r, pending: true }), FOOD = 'Invented food';

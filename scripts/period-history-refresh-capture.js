@@ -22,6 +22,7 @@
 // Forecast remains the only calculator.
 const { Worker, isMainThread, parentPort, workerData } = require('node:worker_threads');
 const SessionGate = require('./period-history-session-gate');
+const OpenRows = require('./period-open-rows');
 
 const FLAG = 'ATLAS_PERIOD_HISTORY_CAPTURE';
 const RETRY_MS = 10 * 60 * 1000;
@@ -237,12 +238,18 @@ async function runWorker({ canonical, payload, priorPostedBillReceipts, transfer
   let store = null;
   try {
     // Before the archive is opened: the role allows one session.
-    let olderCheck;
+    let olderCheck, undecided = null, overdue = false;
     if (closeWaits?.known) {
       const memory = require('./server-observation-memory');
       const stored = await (readShared || require('./retained-picture-store').readShared)(env);
       const older = memory.olderCloseGap(closeWaits, stored);
       if (closeWaits.older) olderCheck = { period: closeWaits.older.period, tracked: older !== undefined, wait: older };
+      try {
+        const { current, known: { scope }, known: latest } = closeWaits, judged = row => (current && row?.period ? memory.openJudged(row, current, stored, scope) : null);
+        undecided = judged(latest);
+        // The period before that too: only a refresh still tries to save it.
+        overdue = undecided?.overdue || judged(closeWaits.older)?.overdue;
+      } catch (_) { /* Only the log's words. */ }
       closeWaits = memory.closeGap(closeWaits.known, closeWaits.current, stored);
     }
     let input;
@@ -254,7 +261,9 @@ async function runWorker({ canonical, payload, priorPostedBillReceipts, transfer
       const c = code(error, 'history-store-unavailable'); const d = diagnosticOf(error);
       return d ? { closing: c, opening: c, diagnostic: d } : { closing: c, opening: c };
     }
-    return await captureOnce({ input, store, transferPeriods, closeWaits, olderCheck, now });
+    const outcome = await captureOnce({ input, store, transferPeriods, closeWaits, olderCheck, now });
+    const note = overdue ? OpenRows.NOTES.overdue : outcome.closing === 'appended' && undecided?.without.length ? OpenRows.NOTES.without : null;
+    return note ? { ...outcome, note } : outcome;
   } catch (_) {
     return { closing: 'history-capture-failed', opening: 'history-capture-failed' };
   } finally {
@@ -337,6 +346,7 @@ function create({ log = line => console.log(line), clock = () => Date.now(), spa
           log(JSON.stringify({ type: 'period-history-capture',
             closing: known(outcome?.closing), opening: known(outcome?.opening),
             ...(outcome?.remaining === true ? { remaining: true } : {}),
+            ...(Object.values(OpenRows.NOTES).includes(outcome?.note) ? { note: outcome.note } : {}),
             ...(diagnostic ? { diagnostic } : {}) }));
           if (outcome?.closing !== YIELDED) return;
           lastAttempt = -Infinity;

@@ -46,13 +46,16 @@ const shown = (page, start) => {
     cards: Object.fromEntries(Object.entries(p.cards).map(([id, card]) => [id, card.text])) };
 };
 
+// The server of Dec 21 starts without a kept picture, so nobody can say what was pending when the period ended: it is saved once the limit has passed.
+const SAVED = require('../public/forecast').addDays('2026-12-17', require('../scripts/period-open-rows').LIMIT_DAYS + 1);
+
 test('a finished period shows the same figures past its second and third payday, warm and after a restart', async () => {
   const feed = await Atlas.World.provider(), store = Atlas.archive(), first = {}, wrong = [];
   // Every difference is collected, so that one does not hide the next.
   const same = (now, expected, what) => { try { assert.deepEqual(now, expected, what); } catch (error) { wrong.push(error.message); } };
   let server = Atlas.server(feed.base, store);
   try {
-    for (const [day, restart] of [['2026-11-19'], ['2026-11-21'], ['2026-12-04'], ['2026-12-21', true], ['2027-01-01'], ['2027-01-15', true]]) {
+    for (const [day, restart] of [['2026-11-19'], ['2026-11-21'], ['2026-12-04'], ['2026-12-21', true], [SAVED], ['2027-01-01'], ['2027-01-15', true]]) {
       if (restart) {
         server = Atlas.server(feed.base, store);
         for (const [start, seen] of Object.entries(first)) Object.assign(seen, AGAIN[start]);
@@ -63,6 +66,7 @@ test('a finished period shows the same figures past its second and third payday,
         if (day < (start === FIRST ? '2026-11-21' : '2026-12-21')) continue;
         const now = shown(page, start);
         same([now.bills, now.budget, now.lines.surplus], HAND[start], `${start} on ${day}`);
+        if (start === SECOND && day < SAVED) continue; // not saved yet: the plan of its categories is not kept
         if (first[start]?.credit === AGAIN[start].credit) for (const [id, own] of Object.entries(OWN)) if (own.includes(now.cards[id])) now.cards[id] = AGAIN[start].cards[id];
         if (!first[start]) same(now.credit, CREDIT[start], `${start} on ${day}: Credit`);
         same(now, first[start] ??= now, `${start} on ${day}: nothing changed`);

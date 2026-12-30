@@ -108,6 +108,7 @@ for (const [when, older, open, over] of [
     if (when < DEC18) { const early = await h.read(when < DEC4 ? DEC4 : when); is('Dec 18 to 31, still to come', early(DEC18) === 'not shown' ? NONE : early(DEC18), NONE); }
     is('Dec 4 to 17 on Dec 18', (await h.read(DEC18))(DEC4), older); is('Dec 4 to 17, saved', saved(h.store, DEC4), older + FINAL);
     const mid = await h.read('2026-12-23'); is('Dec 18 to 31 on Dec 23', mid(DEC18), open); is('Jan 1 to 14 on Dec 23', mid(JAN1), NONE); is('lines of 200 on Dec 23', mid.lines, when < DEC18 ? when.slice(5) : '12-20');
+    await h.read('2026-12-31'); // seen on its last day: nothing can have gone unseen, so Jan 2 saves (scripts/period-open-rows.js)
     const next = await h.read('2027-01-02'); is('the ledger read on Jan 2 starts on', [...new Set(h.feed.starts)].join(), DEC18);
     is('Dec 18 to 31, saved on Jan 2', saved(h.store, DEC18), over + FINAL); is('Dec 18 to 31 on Jan 2', next(DEC18), over); is('Jan 1 to 14 on Jan 2', next(JAN1), NONE); is('lines of 200 on Jan 2', next.lines, when < DEC18 ? when.slice(5) : '12-20');
     h.restart();
@@ -116,16 +117,16 @@ for (const [when, older, open, over] of [
 check('not deposited yet: planned as today', is => household([], async h => { is('Dec 18 to 31 on Dec 19', (await h.read('2026-12-19'))(DEC18), '1600 / 1200 / 12-20 plan'); }));
 check('January has its own deposit; that of Dec 11 never pays it', is => household([benefit('2026-12-11'), benefit('2027-01-20')], async h => {
   is('Jan 15 to 28 on Jan 2', (await h.read('2027-01-02'))(JAN15), '1600 / 1200 / 01-20 plan');
-  const before = await h.read('2027-01-16'); is('Jan 15 to 28 on Jan 16', before(JAN15), '1600 / 1200 / 01-20 plan'); is('Jan 1 to 14, saved', saved(h.store, JAN1), OVER + FINAL);
+  await h.read('2027-01-14'); const before = await h.read('2027-01-16'); is('Jan 15 to 28 on Jan 16', before(JAN15), '1600 / 1200 / 01-20 plan'); is('Jan 1 to 14, saved', saved(h.store, JAN1), OVER + FINAL);
   is('Jan 15 to 28 on Jan 21', (await h.read('2027-01-21'))(JAN15), '1600 / 1200 / 01-20 200');
-  await h.read('2027-01-30'); is('Jan 15 to 28, saved', saved(h.store, JAN15), '1600 / 1600 / 01-20 200' + FINAL); }));
+  await h.read('2027-01-28'); await h.read('2027-01-30'); is('Jan 15 to 28, saved', saved(h.store, JAN15), '1600 / 1600 / 01-20 200' + FINAL); }));
 
 // 2. The later period is right whatever the archive holds of the earlier one.
 check('nothing saved before: first reading on Jan 2', is => household([benefit('2026-12-11')], async h => {
   is('Dec 18 to 31 on Jan 2', (await h.read('2027-01-02'))(DEC18), OVER); is('Dec 18 to 31, saved', saved(h.store, DEC18), OVER + FINAL); }));
 check('Dec 4 to 17 saved without it', is => household([{ ...benefit('2026-12-11'), late: '2026-12-22' }], async h => {
   await h.read(DEC18); is('Dec 4 to 17, saved', saved(h.store, DEC4), OVER + FINAL);
-  is('Dec 18 to 31 on Dec 23', (await h.read('2026-12-23'))(DEC18), NONE);
+  is('Dec 18 to 31 on Dec 23', (await h.read('2026-12-23'))(DEC18), NONE); await h.read('2026-12-31');
   is('Dec 18 to 31 on Jan 2', (await h.read('2027-01-02'))(DEC18), OVER); is('Dec 18 to 31, saved', saved(h.store, DEC18), OVER + FINAL); }));
 check('Dec 4 to 17 first saved on Dec 28', is => household([benefit('2026-12-11')], async h => {
   is('Dec 18 to 31 on Dec 28', (await h.read('2026-12-28'))(DEC18), NONE); is('Dec 4 to 17, saved', saved(h.store, DEC4), '1600 / 1600 / 12-11 200' + FINAL); }));

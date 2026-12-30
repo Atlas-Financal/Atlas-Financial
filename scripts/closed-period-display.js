@@ -13,7 +13,7 @@
 // itself, its figures no longer match a review's original and the page ignores the review.
 const { isDeepStrictEqual } = require('node:util');
 const Forecast = require('../public/forecast');
-const pendingCloseTransfer = require('./closing-pending-transfer');
+const { openIn } = require('./period-open-rows');
 
 const KEPT_PERIODS = 12;
 const starting = rows => new Map((Array.isArray(rows) ? rows : []).map(row => [row.start, row]));
@@ -36,7 +36,8 @@ function lastReading(data, start) {
         ...(Number.isFinite(surplus.terms.credit) && Number.isFinite(view.budgetHold) && held >= 0 ? { beside: cents(surplus.terms.credit) + unnamed + held, held } : {}) } : null };
     };
     const { credit, figures } = read(data), packet = data.liveOverlay.currentPeriodActuals, rows = packet?.transactions || [];
-    const open = figures ? rows.filter(row => pendingCloseTransfer(row) && row.date >= period.start && row.date <= period.end && typeof row.coverageRef === 'string') : [];
+    // Money out only: what comes in later under a new row is not added to a kept reading.
+    const open = figures ? openIn(packet, period).filter(row => row.amount > 0 && typeof row.coverageRef === 'string') : [];
     const decided = open.length ? read({ ...data, liveOverlay: { ...data.liveOverlay,
       currentPeriodActuals: { ...packet, transactions: rows.filter(row => !open.includes(row)) } } }).figures : null;
     return { start: period.start, at: data.liveOverlay.fetchedAt, back: { paid: credit?.totals?.rowTotals?.paid ?? null,

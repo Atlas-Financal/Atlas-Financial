@@ -66,6 +66,7 @@ async function live(period, days) {
   return { out, pressed, late };
 }
 
+const LET_GO = require('../public/forecast').addDays('2026-12-05', require('../scripts/period-open-rows').LIMIT_DAYS);
 const tests = {
   async 'a payment to another card that shows days later: the period waits, then is saved with its figure'() {
     const first = [...household, unnamed('2026-12-08')], then = [...first, shown('2026-12-08')];
@@ -77,9 +78,10 @@ const tests = {
     const r = await live(NOVEMBER, [['2026-12-04', first], ['2026-12-05', then]]);
     assert.deepEqual(r.out, [['2026-12-04', null, [], []], ['2026-12-05', 715, [715], [715]]]);
   },
+  // Gone, but it can come back, so it is waited for to the limit (scripts/period-open-rows.js).
   async 'a pending credit nobody explained on another card, gone the next day'() {
-    const r = await live(NOVEMBER, [['2026-12-04', [...household, row('cashback', '2026-12-01', -25, 'Invented credit', 'Transfer', { pending: true })]], ['2026-12-05', household]]);
-    assert.deepEqual(r.out, [['2026-12-04', null, [], []], ['2026-12-05', 740, [740], [740]]]);
+    const r = await live(NOVEMBER, [['2026-12-04', [...household, row('cashback', '2026-12-01', -25, 'Invented credit', 'Transfer', { pending: true })]], ['2026-12-05', household], [LET_GO, household]]);
+    assert.deepEqual(r.out, [['2026-12-04', null, [], []], ['2026-12-05', 740, [], []], [LET_GO, 740, [740], [740]]]);
   },
   async 'only an unknown Surplus holds it: a doubt about the next period does not'() {
     const r = await live(DECEMBER, [['2026-12-28', [...household, unnamed('2026-12-19')]]]);

@@ -155,8 +155,8 @@ Object.assign(tests, {
     // X is a hold of 80. It goes, and first Y posts, its equal in shop, card and day: nothing tells Y from the posting of X, so 820 + 80 = 900
     // and 1,868, and that is saved. X posts afterwards: 980 and 1,788 on the page, and the record stays as it was.
     const buy = more => shop(8000, { acct: 'travelvisa', ...more });
-    // Gone before payday, the close waits three days for X; still there on payday, it is saved at once.
-    for (const [gone, saved] of [['2026-10-02', '2026-10-05'], ['2026-10-03', '2026-10-02']]) {
+    // Gone before payday, the close waits three days for X; still there on payday, it is saved once X is gone and Y, its only look-alike, has posted (#2781).
+    for (const [gone, saved] of [['2026-10-02', '2026-10-05'], ['2026-10-03', '2026-10-03']]) {
       const r = await play(world([buy({ id: 9101, pending: true, plaid: 'P1', from: at('2026-10-01', 9), until: at(gone, 6) }), buy({ id: 9102, plaid: 'S1', from: at(gone, 6) }), buy({ id: 9103, plaid: 'S2', pplaid: 'P1', from: at('2026-10-06', 8) })],
         [['2026-10-01', 12], FIRST, SECOND, ['2026-10-05', 12], ['2026-10-06', 12], ['2026-10-07', 12, 'ok', 'restart'], ['2026-10-16', 12, 'ok', 'restart']]));
       assert.deepEqual(r.map(x => old(x)), [...Array(4).fill([1868, 900]), ...Array(3).fill([1788, 980])], gone);
