@@ -226,15 +226,19 @@ for (const key of keys) {
 }
 cashDeltas.sort();
 const expectedDeltas = [
+  // The three 2027 summer tournaments: owner-requested savings items (Dale, 2026-12-30).
   'box-lacrosse-registration-2027@2027-01-25|null->-750.9',
   'box-lacrosse-team-fees-2027@2027-05-01|null->-800',
   'burrards-linden-team-fee@2026-10-20|null->-340',
   'burrards-logan-team-fee-nov@2026-11-01|null->-202.87',
   'burrards-logan-team-fee-oct@2026-10-16|null->-202.88',
   'burrards-team-fees@2026-09-15|-700->null',
+  'cascade-summer-shootout-2027@2027-07-26|null->-1500',
   'christmas-2026@2026-12-25|-3500->-4300',
   'fusion-west-spring-2027@2027-04-06|null->-3600',
+  'legends-fast-break-2027@2027-06-14|null->-3500',
   'linden-birthday@2026-12-09|null->-500',
+  'northwest-summer-open-2027@2027-06-19|null->-1500',
   'san-diego@2027-01-09|null->-3000',
   'seattle-dec@2026-12-04|null->-1500',
   'seattle-dec@2026-12-09|-1200->null',
