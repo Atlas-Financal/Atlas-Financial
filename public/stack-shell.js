@@ -323,10 +323,23 @@ try {
   function withholdPlanOnly(data, recommendation, periods) {
     const live = data?.liveOverlay;
     if (live?.applied !== false || live.operatingPlan !== 'unavailable' || !Array.isArray(recommendation?.payPeriodViews)) return recommendation;
-    const day = dayOf(new Date().toISOString()), bare = { ...data, meta: { ...data.meta, asOf: day } };
+    const day = dayOf(new Date().toISOString()), cycle = day && Forecast.spendingCycle(data.plan, day);
+    if (!cycle) return { ...recommendation, payPeriodViews: [] };
+    const bare = { ...data, meta: { ...data.meta, asOf: day } };
     delete bare.liveOverlay;
     const saved = Array.isArray(data.periodHistory) && data.periodHistory.length && day >= data.meta?.asOf ? withholdUnavailableHistory(Forecast.recommend(data.plan, day,
       Forecast.budgetRecommendInputs(bare, { periods, settlementEvidence: null })))?.payPeriodViews || [] : [];
+    const active = recommendation.payPeriodViews.find(v => v.role === 'active');
+    if (active?.start !== cycle.start || active.end !== cycle.end) {
+      // The opening date of the plan is not today. Keep genuine finished
+      // records, but do not promote the plan's stale estimates into today.
+      const history = new Map([...recommendation.payPeriodViews, ...saved]
+        .filter(v => v && v.end < cycle.start && (v.capturedClose || provedSurplus(v)))
+        .map(v => [v.start, { ...v, role: 'past', timelineRole: 'past', lookback: true }]));
+      const now = { id: 'this-pay-period', start: cycle.start, end: cycle.end, role: 'active', timelineRole: 'current',
+        stackSummary: { surplus: { amount: null, terms: null, trust: 'unavailable', projected: false } } };
+      return { ...recommendation, payPeriodViews: [...history.values()].sort((a,b) => a.start.localeCompare(b.start)).concat(now) };
+    }
     return { ...recommendation, payPeriodViews: recommendation.payPeriodViews.map(view => {
       if (view.capturedClose || provedSurplus(view)) return view;
       const row = saved.find(other => other?.start === view.start && other.end === view.end);
