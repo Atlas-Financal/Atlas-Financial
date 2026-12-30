@@ -18,7 +18,7 @@
   publishBudgetPeriodFundingCore, savingsClosingWalks, cashAssessmentByPeriod, laggedPeriodTerms, planTermsUnderHold, billsAccountReadingByPublication,
   BILLS_ACCOUNT_ID, CALENDAR_MONTH_DAYS, CARD_BILLS_SHORTFALL_ESTIMATE_BASIS, CARD_ESTIMATE_CAUSE, CARD_PURCHASE_TWIN_ESTIMATE_BASIS,
   DALE_PAYROLL_REGIME_FROM, EPSILON, EXTRA_FACILITY_HEADROOM, HOUSEHOLD_CHEQUING_IDS, LUNCH_MONEY_BUDGET_CARRIED,
-  REFUND_LABELS, actualsCoverageState, addDays, cardMinimumPaidFrom, applyCapturedPeriodHistory, assetRows, atLeast, below,
+  REFUND_LABELS, actualsCoverageState, addDays, cardMinimumPaidFrom, cardRuleBooks, applyCapturedPeriodHistory, assetRows, atLeast, below,
   billBelongsOnPaydayWaterfall, billInPeriodAssignedLoad, billOccurrenceCashAmount, billPaymentVerified, billScheduleDisplayTrust,
   billsAccountRowEstimated, budgetAllowanceDays, budgetBreakdown, budgetSavingsCashSeed, calendarBillSections, calendarIncomeSections,
   canAutoCoverOpeningGap, capturedHistoryRecords, cardCoverageNoAdvice, cardCoverageState, cardCoverageTrust, coverageRowCard,
@@ -2453,6 +2453,8 @@
         && !(packet.representedActuals || []).some(entry => entry?.id === row.id && [row.date, row.scheduledDate].includes(entry.date))
         && !couldBePaid(row, left);
     };
+    const cardRuled = obligation => (opts.debts || []).some(debt => String(debt?.id) === String(obligation.debtId))
+      && !!cardRuleBooks(plan, asOf, opts.debts, opts)?.some(one => one.start === period.start && one.ended);
     const settledActual = (rows, direction) => {
       if (!readable || invalidEvidence || !Array.isArray(rows)) return unknown(actualReason || 'Actual evidence unavailable.');
       let amount = 0, missing = 0, known = 0, trust = 'calculated';
@@ -2578,6 +2580,11 @@
           evidence.push({ id: row.id, date: row.date, scheduledDate, actual: row.planned, kind: 'minimum-cash-sent-early' });
         } else if (!contradiction && row.date > through && !settled) {
           known++; // no actual receipt/payment after the observation boundary
+        } else if (obligation && past && complete && cardRuled(obligation)) {
+          // Paid or not, what this minimum takes off and what of it goes on into the next period is the card rule's one answer
+          // (forecast-card-rule.js): the period waits for nobody (OD-055).
+          known++;
+          evidence.push({ id: row.id, date: row.date, scheduledDate, actual: 0, unpaid: row.planned, kind: 'minimum-carried' });
         } else if (direction === 'bills' && unpaidBill(row)) {
           known++;
           evidence.push({ id: row.id || null, date: row.date, actual: 0, unpaid: row.planned });
