@@ -210,7 +210,7 @@ async function assertStack(data, scenario) {
   const p = await H.openBudget(data, { view: 'stack' });
   try {
     assert.equal(await p.page.locator('[data-row="savings-item"]').count(), 0, scenario.name + ': no Stack Savings items deduction (#1804)');
-    await p.page.locator('[data-stack-card="savings"] > summary').click();
+    await p.page.locator('[data-stack-card="savings"] > summary .sc-go').click();
     await p.page.locator('[data-stack-sheet="savings:commitment:trip"]').click();
     const detail = p.page.locator('.stack-sheet[role="dialog"]');
     assert.equal(await detail.locator('dt:text-is("Spent") + dd').innerText(), '$' + scenario.spent, scenario.name);

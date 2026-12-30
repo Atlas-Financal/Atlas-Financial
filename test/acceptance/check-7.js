@@ -33,7 +33,7 @@ const dayOf = d => (d.startsWith('Sep') ? 900 : 1000) + Number(d.split(' ')[1]);
 // amounts stay at cent precision while the category headline uses whole dollars.
 async function checkLinkedRefund(p, { id, label, payee, purchase, refund, surplus, surplusText }) {
   const card = p.page.locator('#stack-root [data-stack-card="budget"]');
-  await card.locator('summary').click();
+  await card.locator('summary .sc-go').click();
   const target = card.locator(`[data-stack-sheet="budget:${id}"]`);
   assert.ok(await target.isVisible(), 'the category is visible in the open Budget card');
   assert.equal(await target.locator('.sc-n').innerText(), label);

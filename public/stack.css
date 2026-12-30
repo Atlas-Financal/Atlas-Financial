@@ -37,6 +37,20 @@ html.stack-view .stack-root button {
 html.stack-view .stack-root button:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; border-radius: 12px; }
 html.stack-view .stack-root .stack-sheet-close:focus-visible { outline-color: var(--stack-on); border-radius: 50%; }
 
+/* The two amounts in a card's head, and the button over them that switches them to what is left (StackBlocks.headAmounts). It
+ * takes no room of its own and a finger has at least 44px. While what is left shows, the two amounts stay in the same place unseen. */
+html.stack-view .stack-amounts { grid-area: f; position: relative; display: flex; justify-self: end; min-width: 0; max-width: 100%; pointer-events: auto; }
+html.stack-view [open] > summary .stack-amounts, html.stack-view .is-open > .stack-credit-head .stack-amounts { justify-self: start; }
+html.stack-view .stack-turn {
+  position: absolute; top: 50%; left: 50%; width: 100%; height: 100%; min-width: 44px; min-height: 44px;
+  transform: translate(-50%, -50%); touch-action: manipulation;
+}
+html.stack-view .stack-amounts > [data-stack-turned] { display: grid; align-items: center; }
+html.stack-view .stack-amounts > [data-stack-turned] > * { grid-area: 1 / 1; min-width: 0; }
+html.stack-view .stack-amounts > [data-stack-turned] > :first-child { justify-self: end; white-space: nowrap; }
+html.stack-view [open] > summary [data-stack-turned] > :first-child, html.stack-view .is-open > .stack-credit-head [data-stack-turned] > :first-child { place-self: start; }
+html.stack-view .stack-unseen { visibility: hidden; }
+
 /* One line: the refresh icon (a 44px tap target) with its time, and at the right "Now". The page's title is for a screen
  * reader only. */
 html.stack-view .stack-top { margin: 0 0 -8px -8px; position: relative; display: flex; align-items: center; min-height: 44px; }
@@ -235,8 +249,8 @@ html.stack-view .stack-root .stack-waterfall .wf-slab.neg {
 @media (prefers-reduced-motion: no-preference) {
   html.stack-view .stack-root .sc-go,
   html.stack-view .stack-root .stack-credit-go { transition:scale .18s; }
-  html.stack-view .stack-root summary:active .sc-go,
-  html.stack-view .stack-root .stack-credit-head:active .stack-credit-go { scale:.89; }
+  html.stack-view .stack-root summary:active:not(:has(.stack-turn:active)) .sc-go,
+  html.stack-view .stack-root .stack-credit-toggle:active ~ .stack-credit-go { scale:.89; }
   html.stack-view .stack-root .sc-chev,
   html.stack-view .stack-root .stack-chev { transition-timing-function:cubic-bezier(.21,.82,.27,1.045); }
   /* stack-shell.js (slideCard) moves an opening or closing card; its rows stay drawn while it closes. */

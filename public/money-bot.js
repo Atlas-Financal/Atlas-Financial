@@ -241,7 +241,7 @@ const busy = () => ui.answering > 0 || waiting();
 
 /* ---------------------------------------------------------------- what can be pointed at: what the page shows, read from the page */
 const TAPS = '.stack-sheet-tx > li, .sc-acct, #stack-root [data-stack-sheet], #stack-root .wf-card, #stack-root .wf-line:not(:has(> .wf-toggle)), #stack-root .wf-line > .wf-toggle, #stack-root .wf-slab, '
-  + '#stack-root [data-stack-card] > summary, #stack-root [data-stack-credit-toggle]';
+  + '#stack-root [data-stack-card] > summary, #stack-root .stack-credit-head';
 const KIND = { budget: 'budget row', bill: 'bill', mortgage: 'mortgage', savings: 'savings goal', card: 'credit card' };
 // The printed text of an element, without its decoration (aria-hidden marks and drawings).
 function printed(node) {
@@ -267,7 +267,7 @@ function thing(node) {
     put(kind, { name: at('.sc-n') || at('.stack-credit-top') || at('.lab') || at('.wf-name b'),
       date: kind === 'bill' ? at('.sc-when') : '', amount: kind === 'bill' || kind === 'budget row' ? at('.sc-a') : '' });
     if (/^[a-z]+:[\w@:.-]{1,100}$/.test(ref)) out.ref = ref;
-  } else if (node.matches('summary, [data-stack-credit-toggle]')) put('card', { name: at('.sc-t') || at('.stack-credit-title') });
+  } else if (node.matches('summary, .stack-credit-head')) put('card', { name: at('.sc-t') || at('.stack-credit-title') });
   // A line that opens into its cards is its own head: never the name of one of them.
   else put('line', { name: node.matches('.wf-card') ? at('.wf-name b') || at('.wf-name') : at('.lab') || at('.sl') });
   if (!out.name) return null;
