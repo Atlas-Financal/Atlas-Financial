@@ -47,6 +47,7 @@ const FORECAST_NON_AUTHORITY = new Set([
   'addDays',
   'diffDays',
   'businessDaysAfter',
+  'bankHoliday', // A date only: whether the banks are closed that day. No amount, no paid state.
   'occurrences',
   'commitmentSettledOn',
   'commitmentSettledBy',

@@ -135,6 +135,22 @@ const CASES = {
       }
     }
   },
+  // #2787 blocker 2: a retained Nov 5 reading must not turn a finished view's history-held dash into $1,100.
+  async 'a finished period with the archive held'() {
+    const savedRecords = await rows(saved), bytes = JSON.stringify(savedRecords);
+    for (const tried of ['2026-11-06','2026-11-10']) {
+      const kept = Live.withLatestCompleteRefresh({ data: live('2026-11-05'), checkedAt: '2026-11-05T20:00:00.000Z' }, {
+        source:null, qualified:false, checkedAt:null, attemptedAt:tried+'T21:00:00.000Z', reason:'current-observation-unavailable' });
+      for (const [history, expected] of [[{periodHistoryStatus:{status:'unavailable', reason:'history-held'}},null],[{periodHistory:savedRecords},1082.63]]) {
+        const page = await loadStackPage({data:structuredClone({...kept,...history})});
+        const view = page.context().recommendation.payPeriodViews.find(row=>row.start===RUNNING);
+        const chip = [...page.blockHtml('timeline').matchAll(/data-stack-period="([^"]*)"[\s\S]*?data-stack-chip-amount[^>]*>([^<]*)</g)].find(row=>row[1]===RUNNING)?.[2];
+        assert.equal(view.stackSummary?.surplus?.amount ?? null,expected,tried+' finished Surplus');
+        assert.equal(chip,expected===null?DASH:'+$1,083',tried+' finished timeline');
+      }
+      assert.equal(JSON.stringify(savedRecords),bytes,'saved record bytes unchanged');
+    }
+  },
   async 'the real server, the archive is there'() {
     const it = await server(saved);
     try {
