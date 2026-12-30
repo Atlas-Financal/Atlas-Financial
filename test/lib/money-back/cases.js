@@ -157,6 +157,8 @@ c('an exchange a period later', [diner(C, '10', 100), diner(C, '22', -100), dine
 asks([6], { later: 800 }, 'back in January, and another card used', [diner(C, '19', 100), diner(C, J('05'), -100), row(M, J('06'), 70, 'Invented Cafe', 'Restaurants')], { running: 700, finished: 700, later: 830 });
 asks([6], { finished: 800 }, 'more comes back than the period spends', [diner(C, '10', 400), diner(C, '22', -400)], { before: 400, finished: 1200 });
 asks([6], { finished: 730 }, 'part of a paid bill given back', [phone('2026-11-22'), phone('22'), phone('27', { amount: -20 })], { running: 670, finished: 750 }, PHONE);
+for (const [name, first] of [['the second charge and its return in one group', {}], ['both charges and the return in one group', { group: 1 }]]) c('a bill charged twice and given back once, ' + name,
+  [phone('2026-11-22'), phone('22', first), phone('23', { group: 1 }), phone('24', { amount: -70, group: 1 })], { running: 670, finished: 730 }, PHONE);
 c('a purchase and its return at a shop that is a bill too', [phone('2026-11-22'), phone('22'), row(C, '19', 50, 'Invented Phone Co', 'Hobby'), row(C, '27', -50, 'Invented Phone Co', 'Hobby')],
   { running: 670, finished: 730 }, PHONE);
 
