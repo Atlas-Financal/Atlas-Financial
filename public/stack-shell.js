@@ -405,8 +405,8 @@ try {
         stackSummary: { ...empty(view.stackSummary), surplus: { amount: null, terms: null, trust: 'unavailable', projected: false } } };
     }) };
   }
-  const surplusOf = view => {
-    const s = view && view.stackSummary && (view.stackSummary.finishedPendingSurplus || view.stackSummary.surplus);
+  const surplusOf = (view, canonical = false) => {
+    const s = view && view.stackSummary && (canonical ? view.stackSummary.surplus : view.stackSummary.finishedPendingSurplus || view.stackSummary.surplus);
     return s && typeof s.amount === 'number' && Number.isFinite(s.amount) ? s.amount : null;
   };
 
@@ -543,11 +543,12 @@ try {
   function timelineHtml(hideCash) {
     const list = views(), now = todayKey(list);
     const chips = list.map(view => {
-      const key = keyOf(view), published = view.stackSummary?.finishedPendingSurplus || view.stackSummary?.surplus;
+      const key = keyOf(view), published = view.stackSummary?.surplus;
       const estimate = view.role === 'active' && !view.capturedClose && !view.lookback
         && published?.amount === null && Number.isFinite(published.planningEstimate?.amount);
       const surplus = estimate ? published.planningEstimate : published;
       const amount = estimate ? surplus.amount : surplusOf(view);
+      const trust = view.stackSummary?.finishedPendingSurplus?.trust || surplus?.trust;
       const printed = amount == null ? '' : StackBlocks.money(amount, { signed: true }), neg = printed.startsWith('\u2212'); // $0 has no sign and no colour
       const risk = !hideCash && !view.lookback && !view.capturedClose
         && ['shortfall', 'temporary'].includes(view.stackSummary?.cashAssessment?.status);
@@ -560,7 +561,7 @@ try {
         ? '<span class="stack-chip-value" data-stack-chip-amount role="img" aria-label="not available">\u2014</span>'
         // CORE1-r3: one Surplus figure, one home. The chip prints the published figure in the Surplus row's own format
         // (stack-waterfall.js exactMoney: whole dollars), so the selected chip reads exactly what the row reads.
-        : `<span class="stack-chip-value${neg ? ' is-neg' : ''}${StackBlocks.estClass(surplus && surplus.trust, view)}" data-stack-chip-amount>${esc(printed)}</span>`;
+        : `<span class="stack-chip-value${neg ? ' is-neg' : ''}${StackBlocks.estClass(trust, view)}" data-stack-chip-amount>${esc(printed)}</span>`;
       return `<button class="stack-chip${neg ? ' is-neg' : ''}${current ? ' is-now' : ''}" type="button"`
         + ` data-stack-period="${esc(key)}" aria-pressed="${key === state.selectedPeriodKey}"`
         + `${current ? ' aria-current="date"' : ''}>`
@@ -1464,14 +1465,14 @@ try {
     const actuals = d?.liveOverlay?.currentPeriodActuals;
     if (d?.liveOverlay?.applied && state.recommendation?.payPeriodViews?.some(view => !view.capturedClose && view.end < d.meta?.asOf
           && actuals?.transactions?.some(tx => tx?.pending === true && tx.date >= view.start && tx.date <= view.end
-            && tx.accountRole === 'household-cash' && tx.amount > 0))) {
+            && tx.accountRole === 'household-cash'))) {
       const display = Forecast.recommend(d.plan, d.meta.asOf,
         { ...Forecast.budgetRecommendInputs(d, { periods, settlementEvidence }), finishedPendingPage: true });
       state.recommendation = { ...state.recommendation, payPeriodViews: state.recommendation.payPeriodViews.map(view => {
         if (view.capturedClose) return view;
         const candidate = display.payPeriodViews.find(other => other.start === view.start && other.end === view.end);
         const pending = candidate?.stackSummary?.finishedPendingSurplus;
-        if (!pending || candidate.stackSummary.surplus.amount !== view.stackSummary?.surplus?.amount) return view;
+        if (!pending || surplusOf(candidate, true) !== surplusOf(view, true)) return view;
         return { ...view, stackSummary: { ...view.stackSummary, finishedPendingSurplus: pending } };
       }) };
     }
