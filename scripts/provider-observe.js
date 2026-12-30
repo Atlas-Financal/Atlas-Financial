@@ -6177,7 +6177,7 @@ function reopeningSettlements(plan, candidates, ordinary, ambiguous, nameOnly, r
 // Unproved dates, split/contradictory receipts and the old matchers' other cases
 // stay exactly where they were. Never select a nearest occurrence by amount.
 const NATIVE_BILL_CLAIM = Symbol('atlas.nativeBillClaim');
-function nativeBillClaims(input, rules, postedIdCount) {
+function nativeBillClaims(input, rules, postedIdCount, returnOnly = new Map()) {
   const { plan, transactions, accountMap, transactionWindow: window } = input;
   const read = input.recurringItems?.status === 'read' ? input.recurringItems.read : null;
   const claims = new Map(), candidates = [];
@@ -6264,16 +6264,16 @@ function nativeBillClaims(input, rules, postedIdCount) {
       if ((plan.opening?.representedEvents || []).some(event => event?.id === id && event.date === due
         && Forecast.representedEventEffectiveBy(event, tx.date)
         && (event.effectiveAsOf || plan.opening.priorAsOf || plan.opening.asOf || due) < tx.date)) continue;
-      // A returned or potentially returned debit cannot use the new authority.
-      // A subsequently posted replacement must have its own paired occurrence.
-      if (originals.some(other => other && other.providerAccountId === tx.providerAccountId && other.date >= tx.date
+      // A potential return is not a paid tie. Preserve its unique native identity
+      // solely for a later exact bank-return pair; a replacement needs its own proof.
+      const possibleReturn = originals.some(other => other && other.providerAccountId === tx.providerAccountId && other.date >= tx.date
         && lunchMoneyDebitAmount(other.amount) < 0 && (nativeId(other) === link
           || foundUnder(other) === link || /^(?:RETURNED ITEM|NSF RETURN|PAD RETURN|PAYMENT RETURNED)(?:\s|$)/i.test(String(other.originalName || '').trim())
-            && Math.abs(lunchMoneyDebitAmount(other.amount) + amount) < IDENTITY_AMOUNT_EPSILON))) continue;
+            && Math.abs(lunchMoneyDebitAmount(other.amount) + amount) < IDENTITY_AMOUNT_EPSILON));
       const key = id + '@' + due;
       const txKeys = keysByTx.get(txId) || new Set(); txKeys.add(key); keysByTx.set(txId, txKeys);
       const keyTxs = txsByKey.get(key) || new Set(); keyTxs.add(txId); txsByKey.set(key, keyTxs);
-      candidates.push({ key, txId, hit: {
+      candidates.push({ key, txId, possibleReturn, hit: {
         [NATIVE_BILL_CLAIM]: true, id, date: due, postingDate: tx.date,
         postingDateRelation: LM_MATCHED_RELATION, direction: 'debit',
         providerTransactionId: tx.providerTransactionId, providerAccountId: tx.providerAccountId,
@@ -6282,8 +6282,8 @@ function nativeBillClaims(input, rules, postedIdCount) {
       } });
     }
   }
-  for (const { key, txId, hit } of candidates) {
-    if (keysByTx.get(txId).size === 1 && txsByKey.get(key).size === 1) claims.set(key, hit);
+  for (const { key, txId, hit, possibleReturn } of candidates) {
+    if (keysByTx.get(txId).size === 1 && txsByKey.get(key).size === 1) (possibleReturn ? returnOnly : claims).set(key, hit);
   }
   return claims;
 }
@@ -6351,7 +6351,8 @@ function representedEventHitGroups(input) {
     const id = String(tx.providerTransactionId);
     postedIdCount.set(id, (postedIdCount.get(id) || 0) + 1);
   }
-  const firstNativeClaims = nativeBillClaims(input, rules, postedIdCount);
+  const nativeReturns = new Map();
+  const firstNativeClaims = nativeBillClaims(input, rules, postedIdCount, nativeReturns);
   const firstNativeReceipts = new Set([...firstNativeClaims.values()].map(hit => String(hit.providerTransactionId)));
   for (const [key, hit] of firstNativeClaims) eventHits.set(key, [hit]);
   for (const tx of input.transactions || []) {
@@ -6683,7 +6684,7 @@ function representedEventHitGroups(input) {
   }
   const nearShared = new Set([...nearKeysByTx.values()].filter(keys => keys.size > 1).flatMap(keys => [...keys]));
   // A payment the bank returned pays nothing, alone or beside the payment made again for that due date.
-  const returnsIn = hits => returnedBillPairs(input.transactions || [], hits, input.plan, rules, input.transactionWindow, input.asOf, nameOnlyByTx);
+  const returnsIn = hits => returnedBillPairs(input.transactions || [], hits, input.plan, rules, input.transactionWindow, input.asOf, nameOnlyByTx, nativeReturns);
   const billReturns = returnsIn([...eventHits.values()].flat());
   for (const [key, found] of eventHits) {
     const hits = found.filter(hit => !billReturns.has(hit?.providerTransactionId));
@@ -8138,7 +8139,7 @@ function observe(input) {
 // A posted bank return is different from a merchant credit. Require
 // one unambiguous posted debit, the same account and recurring bill,
 // and a qualified occurrence. A retry must earn its own existing proof.
-function returnedBillPairs(transactions, hits, plan, rules, window, asOf, nameOnlyByTx = new Map()) {
+function returnedBillPairs(transactions, hits, plan, rules, window, asOf, nameOnlyByTx = new Map(), nativeReturns = new Map()) {
   const mates = new Map();
   if (!postedWindowIsComplete(window) || !realIsoDay(window.endDate) || !realIsoDay(asOf) || window.endDate < asOf) return mates;
   const returns = transactions.filter(tx => tx?.amount < 0 && typeof tx.originalName === 'string'
@@ -8146,13 +8147,14 @@ function returnedBillPairs(transactions, hits, plan, rules, window, asOf, nameOn
   if (!returns.length) return mates;
   if (!plan || !Array.isArray(plan.bills)) return mates;
   if (!realIsoDay(window.startDate)) return mates;
-  const eligible = tx => hasPostedReceipt(tx) && realIsoDay(tx.date) && tx.date >= window.startDate && tx.date <= asOf
+  const eligible = (tx, native) => hasPostedReceipt(tx) && realIsoDay(tx.date) && tx.date >= window.startDate && tx.date <= asOf
     && tx.currency === 'cad' && !tx.coverageCurrencyConflict && !tx.currencySettlementUnconfirmed
     && !tx.isGroup && !tx.parentId && !tx.splitIdentity && !tx.pendingPostedAmbiguous
     && !tx.minimumCategoryDebt && !transactionIsTransfer(tx) && !provedPayerReceiptClaims.has(tx)
     && Number.isFinite(tx.amount) && !!tx.providerTransactionId && !tx.pendingPostedDuplicate
     && !LM_FOUND_AMBIGUOUS.has(tx) && !conflictingBillLinks.has(tx)
-    && (!LM_FOUND_ITEM.has(tx) || LM_FOUND_ITEM.get(tx) === tx.recurringId)
+    && (!LM_FOUND_ITEM.has(tx) || LM_FOUND_ITEM.get(tx) === tx.recurringId
+      || native?.[NATIVE_BILL_CLAIM] && native.providerTransactionId === tx.providerTransactionId)
     && transactions.filter(row => row.providerTransactionId === tx.providerTransactionId).length === 1;
   for (const credit of returns) {
     if (!eligible(credit) || /\b(?:FEE|REFUND|REBATE)\b/i.test(credit.originalName)) continue;
@@ -8172,8 +8174,13 @@ function returnedBillPairs(transactions, hits, plan, rules, window, asOf, nameOn
       if (!bankName || normalize(credit.payee) !== bankName) continue;
       const earlier = transactions.filter(tx => tx.providerAccountId === credit.providerAccountId
         && tx.amount === -credit.amount && tx.date <= credit.date && normalize(tx.originalName) === bankName);
-      if (earlier.length !== 1 || !eligible(earlier[0]) || earlier[0].date === credit.date) continue;
+      if (earlier.length !== 1 || earlier[0].date === credit.date) continue;
       const debit = earlier[0], start = paydayFromPlan(plan, debit.date);
+      const [native, otherNative] = [...nativeReturns.values()].filter(hit => hit[NATIVE_BILL_CLAIM]
+        && hit.providerTransactionId === debit.providerTransactionId && hit.providerAccountId === debit.providerAccountId
+        && hit.observedAmount === debit.amount && hit.postingDate === debit.date
+        && ['chequing-a', 'chequing-b'].includes(hit.atlasAccountId));
+      if (otherNative || !eligible(debit,native)) continue;
       if (!start || window.startDate > start || paydayFromPlan(plan, credit.date) !== start
         || Forecast.diffDays(debit.date, credit.date) > 3 || normalize(debit.payee) !== bankName) continue;
       const competing = returns.filter(tx => tx.providerAccountId === credit.providerAccountId && tx.amount === credit.amount
@@ -8183,13 +8190,15 @@ function returnedBillPairs(transactions, hits, plan, rules, window, asOf, nameOn
       const ownHits = hits.filter(hit => String(hit.providerTransactionId) === String(debit.providerTransactionId)
         && candidateTransactionIds(hit).length === 1 && hit.observedAmount === debit.amount
         && ['chequing-a', 'chequing-b'].includes(hit.atlasAccountId));
-      const qualifying = ownHits.length ? ownHits : named.filter(hit => hit.postingDate === hit.date && hit.observedAmount === debit.amount);
-      if (qualifying.length !== 1 || named.length > 1 || (ownHits.length && named.some(hit => hit.id !== ownHits[0].id))) continue;
+      const qualifying = native ? [native] : ownHits.length ? ownHits : named.filter(hit => hit.postingDate === hit.date && hit.observedAmount === debit.amount);
+      if (qualifying.length !== 1 || named.length > 1 || (native
+        ? [...named, ...ownHits].some(hit => hit.id !== native.id || hit.date !== native.date)
+        : ownHits.length && named.some(hit => hit.id !== ownHits[0].id))) continue;
       const hit = qualifying[0];
       const owner = rules.filter(rule => rule?.eventId === hit.id && rule.direction === 'debit' && !rule.transactionKind);
       if (owner.length !== 1 || !plan.bills.some(row => row?.id === hit.id) || paydayFromPlan(plan, hit.date) !== start
         || aboveRangeIdentityConflict(owner[0], debit) || aboveRangeIdentityConflict(owner[0], credit)
-        || !payeeMatchesRule(debit,owner[0]) || !payeeMatchesRule(credit,owner[0])) continue;
+        || (!native && (!payeeMatchesRule(debit,owner[0]) || !payeeMatchesRule(credit,owner[0])))) continue;
       // The same merchant cannot be a second bill or a second claimant.
       if (rules.some(rule => rule.eventId !== hit.id && rule.direction === 'debit'
         && (matchesIdentityFields(debit, rule) || matchesIdentityFields(credit, rule))
