@@ -185,7 +185,7 @@
       const claim = (tx, id) => { const at = spare.findIndex(row => row.date === tx.date && row.cents === cents(tx.amount) && (!id || row.card === id)); return at < 0 ? null : spare.splice(at, 1)[0].card; };
       const nameless = (movement?.unconfirmedPayments || []).map(row => ({ date: row.date, cents: cents(row.amount), savings: !!row.fromSavings }));
       const sent = txs.filter(tx => tx.amount > 0 && (tx.pending === false || !ended && tx.pending === true && tx.pendingPostedDuplicate !== true) && tx.date >= cycle.start && tx.date <= cycle.end && !isCard(accountOf(tx))
-        && ['household-cash', 'household-reserve'].includes(tx.accountRole) && tx.representedBill !== true).sort((a, b) => a.date.localeCompare(b.date));
+        && ['household-cash', 'household-reserve'].includes(tx.accountRole) && tx.representedBill !== true && !tx.helocRecurringBillOverlap).sort((a, b) => a.date.localeCompare(b.date));
       const cameBack = [], credits = new Set(), less = new Map(), bounced = new Map(), open = tx => cents(tx.amount) - (less.get(tx) || 0) - (bounced.get(tx) || 0);
       const cardOf = tx => payingSidePayment(tx)?.cardId || (isCard(tx.minimumCategoryDebt) ? tx.minimumCategoryDebt : null), pays = tx => tx.cardPaymentIdentity === true || !!payingSidePayment(tx) || !!cardOf(tx);
       const add = (map, tx, value) => map.set(tx, (map.get(tx) || 0) + value);
