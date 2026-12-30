@@ -10044,8 +10044,9 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
   const cardMinimumMark = tx => minimumOwnership.mark(tx && tx.providerTransactionId);
   const retainedBillOverlaps = new Map(opts.retainedBillOverlaps);
   const linkBlock = mapDoc?.savingsLinks;
+  const linksOnce = {};
   const privateLinks = (linkBlock?.links || []).map((link, i) => ({ ...link, ref: 'link-' + (i + 1),
-    target: Forecast.savingsLinkTarget(opts.plan, link.goalRef, link.occurrenceDate, linkBlock.anchorRevision, asOf) }));
+    target: Forecast.savingsLinkTarget(opts.plan, link.goalRef, link.occurrenceDate, linkBlock.anchorRevision, asOf, linksOnce) }));
   const savingsLinks = privateLinks.length ? { source: 'provider-observe:lunchmoney', mode: 'foundation',
     asOf, version: linkBlock.version, anchorRevision: linkBlock.anchorRevision,
     links: privateLinks.map(link => ({ ref: link.ref, type: Object.hasOwn(link, 'categoryId') ? 'category' : 'tag',
