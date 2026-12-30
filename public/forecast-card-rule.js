@@ -68,7 +68,8 @@
         if (!pay.savings) line.paidBack += left;
         // What was sent before a statement closed pays none of its minimum (3.8), nor does what is marked for a later one.
         const may = row => row.card === pay.card && row.left > 0 && !(row.close && pay.date <= row.close) && !(pay.statement && pay.statement >= row.due);
-        const due = open.filter(row => may(row) && row.due <= period.end);
+        // A newer statement holds what the older one left open: once it has closed, one payment pays both.
+        const owed = open.filter(row => may(row) && row.due <= period.end), due = owed.concat(open.filter(row => may(row) && row.close && row.due > period.end && owed.some(one => one.row === row.row)));
         const named = pay.statement && open.filter(row => row.card === pay.card && row.close === pay.statement);
         const meets = named && (named.length || pay.olderStatement) ? named.filter(row => row.left > 0) : due.length ? due : open.filter(row => may(row) && row.close).slice(0, 1);
         const older = pay.olderStatement && !meets.length; // a newer statement has followed the one it names, and that one's minimum is met
