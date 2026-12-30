@@ -168,8 +168,8 @@
     const categoryCard = tx => (tx.pending === false && packet.cardMinimumOwnership === 'available' && !tx.cardMinimumUnknown && !tx.cardMinimumDisagreement
       && (fromSavings(tx) || tx.cardMinimumOwned === true) && isCard(tx.minimumCategoryDebt)
       && [tx.cardPaymentDestination, tx.cardPaymentNoteDestination].every(id => !id || id === tx.minimumCategoryDebt) ? tx.minimumCategoryDebt : null);
-    // The bank's own words name the card, where neither the note nor the category names another.
-    const wordsCard = tx => (isCard(tx.cardPaymentDestination) && [tx.minimumCategoryDebt, tx.cardPaymentNoteDestination].every(id => !id || id === tx.cardPaymentDestination)
+    // The bank's own words name the card of a posted payment from Bills, where neither the note nor the category names another.
+    const wordsCard = tx => (tx.pending === false && householdCashLocationId(tx) === BILLS_ACCOUNT_ID && isCard(tx.cardPaymentDestination) && [tx.minimumCategoryDebt, tx.cardPaymentNoteDestination].every(id => !id || id === tx.cardPaymentDestination)
       && payingSidePayment(tx)?.reason !== 'card-payment-destination-conflict' ? tx.cardPaymentDestination : null);
     const periods = cycles.map(cycle => {
       const ended = cycle.end < asOf, role = ended ? 'lookback' : 'active';
