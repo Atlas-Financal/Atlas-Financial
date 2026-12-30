@@ -1497,15 +1497,19 @@
         }
         return { taken, left: cents };
       };
+      // What a purchase is, asked by every card and period below: sorted once. It is read from the purchase's bank row, the plan and the packet, and
+      // this walk changes none of them any more (it writes only `covered` and `refunded` on its own rows).
+      const sorted = new Map(), sortOf = row => sorted.get(row.ref)
+        || sorted.set(row.ref, classifyCurrentPeriodTransaction(byRef.get(row.ref) || {}, plan, { packet })).get(row.ref);
       const ordinaryPurchase = row => byRef.get(row.ref)?.pending === false && byRef.get(row.ref).savingsPostingEvidence === 'posted' && inBudget(row);
       const inBudget = row => {
         const tx = byRef.get(row.ref);
-        const kind = classifyCurrentPeriodTransaction(tx, plan, { packet });
+        const kind = sortOf(row);
         return !tx.representedBill && kind.householdSpending === true && !kind.tagged
           // A charge nobody has sorted yet is a purchase in Other spending, inside the Budget (Amendments 3.3, 3.11).
           && (kind.kind === 'unclassified' || (kind.kind === 'spend' && !kind.needsConfirmation));
       };
-      const goalTagged = row => classifyCurrentPeriodTransaction(byRef.get(row.ref) || {}, plan, { packet }).tagged === true;
+      const goalTagged = row => sortOf(row).tagged === true;
       // Bills charged to a card. The Bills section of the same pay period holds exactly these cents, pending as posted, so repaying the
       // card for one is no extra (3.11).
       const billCharges = ordered.filter(row => {
@@ -1527,7 +1531,7 @@
       const goalTagOf = row => {
         const tx = byRef.get(row.ref);
         if (!tx || row.pending || tx.pending !== false || tx.savingsPostingEvidence !== 'posted') return null;
-        const kind = classifyCurrentPeriodTransaction(tx, plan, { packet });
+        const kind = sortOf(row);
         return kind.kind === 'savings-item' && kind.tagged === true && kind.direction === 'charge' && kind.occurrenceKey
           ? kind.occurrenceKey : null;
       };
@@ -1845,8 +1849,8 @@
             for (const row of [].concat(savingsMatches.get(pair) || [])) { const cents = Math.min(left, remainingCents(row)); left -= cents; if (inPeriod(row) === own) sum += cents; }
             return sum; }, 0);
           // It repays them first, oldest first, whatever else stands on the card. The goal's own matching and figures do not read this.
-          const gifts = goals.length || !ordered.some(row => inPeriod(row) && goalTagged(row)) ? ordered.filter(row => row.accountId === account && !row.pending && goalTagOf(row)
-            && !savingsReserved.has(row) && !billCharges.includes(row) && !heldOnBills.includes(row) && (goals.includes(row) || periodOf(row.date) < start && state.queue.includes(row))) : [];
+          const gifts = goals.length || !ordered.some(row => inPeriod(row) && goalTagged(row)) ? ordered.filter(row => row.accountId === account && !row.pending
+            && (goals.includes(row) || periodOf(row.date) < start && state.queue.includes(row)) && !savingsReserved.has(row) && !billCharges.includes(row) && !heldOnBills.includes(row) && goalTagOf(row)) : [];
           const giftLeft = row => Math.max(0, remainingCents(row) - (giftRepaid.get(row) || 0)), giftNow = { own: 0, older: 0 };
           for (const pair of gifts.length ? sortedPayments : []) {
             const { cash: { tx: cash }, card: { tx: credit } } = pair;
