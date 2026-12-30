@@ -28,6 +28,7 @@ const types = { '.js': 'application/javascript', '.css': 'text/css', '.html': 't
         const d = fx.served({ mortgageObligation: true });
         const checkedAt = '2026-08-20T11:00:00.000Z';
         d.liveOverlay.currentPeriodActuals.lastSuccessfulSyncAt = checkedAt;
+        d.liveOverlay.fetchedAt = checkedAt; // one reading, one time: the top line prints when it was made
         if (result === 'retained') d.liveOverlay.retainedRefresh = {
           observedAt: checkedAt,
           attempt: { checkedAt: '2026-08-20T12:00:00.000Z', qualified: false, reason: 'current-plan-withheld' },
