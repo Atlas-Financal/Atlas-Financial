@@ -1023,21 +1023,15 @@ const App = (() => {
         mount.append(controls);
       }
     }
-    // Beside figures a refresh covers nothing: the top line says it (sayRefresh), and this sentence is for a screen reader only
-    // (stack.css). A page without figures has nothing to cover; there it can be read, with its button.
-    function showRefreshNotice(message, says = 'failed', again = null) {
+    // A page that has started never needs a refresh box, even while figures are still unavailable.
+    // The top line and its arrow say it; the polite status is for a screen reader only. The boot/loading and true error
+    // surfaces below are separate and still have their own Cancel/Retry buttons.
+    function showRefreshNotice(message, says = 'failed') {
       if (wrap && !notice.isConnected) wrap.prepend(notice);
-      const figures = DATA?.liveOverlay?.applied === true && DATA.liveOverlay.operatingPlan !== 'unavailable';
       notice.className = 'note-box';
-      if (figures) notice.setAttribute('data-said-above', ''); else notice.removeAttribute('data-said-above');
+      notice.setAttribute('data-said-above', '');
       notice.textContent = message + ' ';
       sayRefresh(says);
-      if (figures) return;
-      const check = document.createElement('button');
-      check.type = 'button';
-      check.textContent = again ? 'Retry' : 'Check for updated data';
-      check.addEventListener('click', again || (() => location.reload()));
-      notice.append(check);
     }
     let follow = null;
     function cancelFollow() {
@@ -1365,6 +1359,7 @@ const App = (() => {
       const disconnected = () => controller.abort();
       if (forceRefresh) globalThis.addEventListener?.('offline', disconnected);
       notice.className = 'note-box is-loading';
+      notice.removeAttribute('data-said-above'); // a genuine boot or unresolved settlement still owns the surface
       if (forceRefresh) notice.setAttribute('data-force-refresh', '');
       else notice.removeAttribute('data-force-refresh');
       notice.textContent = forceRefresh
@@ -1386,13 +1381,10 @@ const App = (() => {
       // after a settlement outcome, is a fresh request, and an unused early request is cancelled.
       const wants = [SettlementSave.initialData(ordinaryRead => {
         ordinary = ordinaryRead?.early === true;
-        // Only after the settlement reader has confirmed an ordinary
-        // read, let the already displayed, dated Budget remain navigable
-        // while the manual request is awaiting its response. This never
-        // installs or qualifies any new data.
-        if (forceRefresh && ordinaryRead?.early === true && DATA?.liveOverlay?.applied === true
-            && DATA.liveOverlay.operatingPlan === 'live' && DATA.meta?.asOf
-            && DATA.liveOverlay.observedAt && document.documentElement?.classList?.contains('stack-view')) {
+        // Only after the settlement reader has confirmed an ordinary read, let the already started Budget
+        // stay navigable while this request waits, with dated figures or with none. This never installs or qualifies new data.
+        if (forceRefresh && ordinaryRead?.early === true && DATA !== null
+            && document.documentElement?.classList?.contains('stack-view')) {
           restoreShell();
           showRefreshNotice('Refreshing…', 'updating');
         }
@@ -1507,13 +1499,14 @@ const App = (() => {
         if (forceRefresh && ordinary && DATA !== null && !publicationStarted) {
           controller.abort();
           restoreShell();
-          showRefreshNotice((cancelled ? 'Refresh cancelled.' : failed) + ' This page has not been updated. ' + formatSiteAsOfChip(DATA, PERIODS) + '.', 'failed', () => load(true));
+          showRefreshNotice((cancelled ? 'Refresh cancelled.' : failed) + ' This page has not been updated. ' + formatSiteAsOfChip(DATA, PERIODS) + '.', 'failed');
           return;
         }
         isolateShell();
         controller.abort();
         sayRefresh(null);
         notice.className = 'note-box crit';
+        notice.removeAttribute('data-said-above');
         notice.textContent = publicationFailed
           ? 'Page initialization failed. Figures remain unavailable. Reload the page to continue. '
           : err.message === 'settlement-reconciliation'
