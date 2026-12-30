@@ -54,7 +54,9 @@ for (const [name, cards, hand] of [
   ['paid down only: mbna, 10 bought, a shop\'s refund of 100 filed as a card payment', down(on('mbna', 10, 100, FILED)), [775, 15, null, false]],
   ['paid down only: triangle, 80 bought, no credit', down(on('triangle', 80)), [720, 0, 80, false]],
   ['paid down only: triangle, 80 bought, a credit of 80 not filed: held, as before', down(on('triangle', 80, 80, null)), [640, 80, null, false]],
-  ['paid down only: triangle, 80 bought, a credit of 80 filed as groceries: held, as before', down(on('triangle', 80, 80, 'Groceries')), [720, 80, null, false]],
+  // RE-POINT (one rule for money that comes back): the bank calls it a payment and the grocer sold nothing under that name, so it is no return whatever
+  // line it is filed under, and reads exactly like the credit nobody filed above. It took 80 off groceries before.
+  ['paid down only: triangle, 80 bought, a credit of 80 called a payment, filed as groceries: as not filed', down(on('triangle', 80, 80, 'Groceries')), [640, 80, null, false]],
   ['paid down only: triangle, 10 bought, a credit of 5 not filed: held, as before', down(on('triangle', 10, 5, null)), [765, 25, null, false]],
   ['paid down only: triangle, 10 bought, one credit filed and one not: held, as before', down(both('triangle', 10, 5, 5)), [765, 25, null, false]],
   ['paid down only: triangle, 80 bought, 80 filed, a payment of 30 taken back: held, as before', down(undone('triangle', 80, 80, 30)), [640, 80, null, false]],
@@ -63,7 +65,7 @@ for (const [name, cards, hand] of [
   ['triangle, 80 bought, a credit of 80 filed as a card payment', on('triangle', 80, 80, FILED), [720, 0, null, false]],
   ['mbna, 80 bought, a credit of 80 filed as a card payment', on('mbna', 80, 80, FILED), [720, 0, null, false]],
   ['triangle, 80 bought, a credit of 80 not filed: held, as before', on('triangle', 80, 80, null), [695, 25, null, false]],
-  ['triangle, 80 bought, a credit of 80 filed as groceries: held, as before', on('triangle', 80, 80, 'Groceries'), [775, 25, null, false]],
+  ['triangle, 80 bought, a credit of 80 called a payment, filed as groceries: as not filed', on('triangle', 80, 80, 'Groceries'), [695, 25, null, false]],
   ['triangle, 10 bought, a credit of 5 filed as a card payment', on('triangle', 10, 5, FILED), [775, 15, null, false]],
   ['triangle, 10 bought, a credit of 5 not filed: held, as before', on('triangle', 10, 5, null), [770, 20, null, false]],
 ]) test('open, ' + name, () => world(cards, [], async it => {
