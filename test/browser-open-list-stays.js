@@ -98,23 +98,27 @@ async function dragTo(s, id, { lift = true } = {}) {
 
 (async () => {
   const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH || undefined, args: ['--no-sandbox'] });
-  let checks = 0;
+  let checks = 0, done = 0;
   const failed = [];
   const check = async (name, second, body) => {
     if (process.argv[2] && !name.includes(process.argv[2])) return;
     const s = await open(browser, second);
-    try { await body(s); assert.deepEqual(s.errors, []); checks++; console.log('  PASS  ' + name); }
-    catch (error) { failed.push(name); console.log('  FAIL  ' + name + '\n        ' + String(error.message).split('\n')[0]); }
+    try { await body(s); assert.deepEqual(s.errors, []); checks++; done++; console.log('  PASS  ' + name); }
+    catch (error) { failed.push(++done + '. ' + name); console.log('  FAIL  ' + name + '\n        ' + String(error.message).split('\n')[0]); }
     finally { await s.close(); }
   };
-  const tapOpen = async (s, id) => { await s.page.locator(`[data-stack-card="${id}"] > summary`).tap(); assert.equal(await isOpen(s.page, id), true); };
+  // The browser makes a click of a tap, and tells of the opened list, after the tap itself has returned: the list is waited for.
+  const tapOpen = async (s, id) => {
+    await s.page.locator(`[data-stack-card="${id}"] > summary`).tap();
+    await s.page.locator(`[data-stack-card="${id}"][open] > summary[aria-expanded="true"]`).waitFor();
+  };
   try {
     const more = reading({ more: true }), less = reading({ less: true });
     for (const ids of [...LISTS.map(id => [id]), LISTS]) {
       for (const lift of [true, false]) await check(ids.join(', ') + ' open, ' + (lift ? 'scrolled into' : 'the finger still down and scrolling'), more, async s => {
         for (const id of ids) await tapOpen(s, id);
         const completed = s.page.locator('.sc-completed');
-        if (ids.includes('savings')) await completed.locator('summary').tap();
+        if (ids.includes('savings')) { await completed.locator('summary').tap(); await s.page.locator('.sc-completed[open]').waitFor(); }
         const before = await s.page.locator('.sc-card[open] li').count(), y = await dragTo(s, ids.at(-1), { lift });
         const name = await lineAt(s.page, y), place = await placeOf(s.page, name);
         assert.ok(name, 'control: the finger is on a line');
@@ -147,7 +151,8 @@ async function dragTo(s, id, { lift = true } = {}) {
       assert.equal(await s.page.locator('.sc-card[open]').count(), 0);
     });
   } finally { await browser.close(); }
-  assert.deepEqual(failed, []);
+  // The public log hides the words of a failure but not the exit code: 10 and the number of the first check that failed.
+  if (failed.length) { console.error('failed: ' + failed.join('; ')); process.exit(10 + Number(failed[0].split('.')[0])); }
   console.log('PASS an open list stays open and under the finger (' + checks + ' checks)');
   process.exit(0);
 })().catch(error => { console.error(error.stack); process.exit(1); });

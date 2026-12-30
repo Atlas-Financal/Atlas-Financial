@@ -748,8 +748,9 @@ try {
   function drawAll() {
     const el = mount();
     for (const card of el.querySelectorAll('.is-sliding')) slides.get(card)?.stop();
+    const pile = el.querySelector('[data-stack-pile]');
     let keepPlace = () => {};
-    try { keepPlace = holdPlace(el.querySelector('[data-stack-pile]')); } catch (error) { /* The page is drawn all the same. */ }
+    try { keepPlace = holdPlace(pile); } catch (error) { /* Only the place is lost: the page is drawn all the same. */ }
     const saved = savedShown();
     drawTime(el);
     const overlay = state.data?.liveOverlay;
