@@ -1,0 +1,113 @@
+'use strict';
+// The Budget page on a phone: Back, the swipe on a sheet, the writing bar under the finger, and what light mode and large text do.
+// Real Chromium at 390 px with touch, on the real server. `node test/test-stack-phone-browser.js` (skips when Playwright is absent).
+//
+// Failure it detects: Back leaving Atlas while a sheet or the chat is open; the chosen period or an unsent message lost by a
+// reload, or more than these two kept; a sheet that cannot be swiped down, or that closes while its list is being read.
+// Release decision: any failure blocks. Invented data only (test/fixtures/budget-surface-data.js); keys made for the run.
+let chromium;
+try { require.resolve('playwright'); ({ chromium } = require('playwright')); }
+catch (_) { console.log('stack phone browser: skipped (Playwright not installed)'); process.exit(0); }
+const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
+const { createApplication } = require('../server.js');
+const fx = require('./fixtures/budget-surface-data');
+
+const key = () => crypto.randomBytes(24).toString('base64url');
+const PASS = key();
+const ENV = { SITE_PASSWORD: PASS, SESSION_SECRET: key(), MONEY_WEBHOOK_URL: 'https://money.example.test/run', MONEY_WEBHOOK_KEY: key(), MONEY_REPLY_KEY: key() };
+const say = console.log.bind(console);
+console.log = () => {}; // the server's own timing lines
+globalThis.fetch = async () => new Response(null, { status: 200 }); // Money accepts and never answers
+let passed = 0;
+async function check(name, fn) { await fn(); passed += 1; say('  ok ' + name); }
+const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+const until = async (test, label, ms = 8000) => { const end = Date.now() + ms; while (!(await test())) { if (Date.now() > end) throw new Error('deadline: ' + label); await wait(40); } };
+
+(async () => {
+  say('=== the Budget page on a phone: real Chromium ===');
+  const server = await new Promise(resolve => { const s = createApplication({ env: ENV, baseSource: async () => fx.served({ mortgageObligation: true }) }).listen(0, '127.0.0.1', () => resolve(s)); });
+  const base = 'http://127.0.0.1:' + server.address().port;
+  const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH || undefined, args: ['--no-sandbox'] });
+  const sheet = '.stack-sheet', groceries = '[data-stack-sheet="budget:groceries"]';
+  // Opened from a page before it, as from a link or the sign-in: Back has somewhere to go.
+  async function open(options = {}) {
+    const context = await browser.newContext({ viewport: { width: 390, height: 797 }, isMobile: true, hasTouch: true, reducedMotion: 'reduce', ...options });
+    const page = await context.newPage(), cdp = await context.newCDPSession(page), errors = [];
+    page.on('pageerror', e => errors.push(e.message));
+    await context.request.post(base + '/login', { form: { password: PASS } });
+    await page.goto(base + '/robots.txt'); await page.goto(base + '/');
+    const ready = () => page.locator('#money-bot').waitFor(); await ready();
+    const on = selector => page.locator(selector).count().then(n => n > 0);
+    const chat = () => page.locator('#money-comp').isVisible();
+    const back = async () => { await page.evaluate(() => history.back()); await wait(250); };
+    const steps = () => page.evaluate(() => history.state?.atlasLayers || 0);
+    const openSheet = async () => { await page.locator('[data-stack-card="budget"]').evaluate(d => { d.open = true; }); await page.locator(groceries).tap(); await page.locator(sheet).waitFor(); };
+    const period = () => page.locator('.stack-period-range').first().textContent();
+    // One finger from a point by dy, in steps; lifted unless held.
+    const drag = async (x, y, dy, { steps: n = 12, ms = 25, lift = true } = {}) => {
+      const at = y2 => [{ x, y: y2 }];
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: at(y) });
+      for (let i = 1; i <= n; i++) { await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: at(y + dy * i / n) }); await wait(ms); }
+      if (lift) await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    };
+    const lift = () => cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    return { context, page, errors, ready, on, chat, back, steps, openSheet, period, drag, lift };
+  }
+  const done = async s => { assert.deepEqual(s.errors, []); await s.context.close(); };
+  try {
+    await check('Back closes an open sheet and stays; the next Back leaves', async () => {
+      const s = await open(), { page } = s;
+      await page.locator('[data-stack-period]').nth(3).tap(); const chosen = await s.period();
+      await page.evaluate(() => window.scrollTo({ top: 300, behavior: 'instant' }));
+      await s.openSheet(); const y = await page.evaluate(() => parseFloat(document.body.style.top || getComputedStyle(document.body).top));
+      await s.back();
+      assert.ok(!(await s.on(sheet)), 'the sheet is closed'); assert.equal(new URL(page.url()).pathname, '/');
+      assert.equal(await s.period(), chosen, 'the same period'); assert.equal(await page.evaluate(() => -Math.round(scrollY)), Math.round(y), 'the same place');
+      await s.back(); await until(() => page.url().endsWith('/robots.txt'), 'then it leaves');
+      await done(s);
+    });
+
+    await check('Back closes the chat first, then the sheet behind it; settings count too', async () => {
+      const s = await open(), { page } = s;
+      await s.openSheet(); await page.locator('#money-bot').tap(); assert.ok(await s.chat()); await until(async () => (await s.steps()) === 2, 'two steps');
+      await s.back(); assert.ok(!(await s.chat()) && await s.on(sheet), 'the chat');
+      await s.back(); assert.ok(!(await s.on(sheet)), 'the sheet');
+      await page.locator('#money-bot').tap(); await page.locator('#money-gear').tap(); await page.locator('#money-set').waitFor();
+      await s.back(); assert.ok(!(await page.locator('#money-set').isVisible()) && !(await s.chat()), 'the settings');
+      await s.back(); await until(() => page.url().endsWith('/robots.txt'), 'then it leaves');
+      await done(s);
+    });
+
+    await check('what is closed by hand leaves no empty step, and the page keeps its place', async () => {
+      const s = await open(), { page } = s;
+      for (let i = 0; i < 3; i++) { await s.openSheet(); await page.locator('[data-stack-sheet-close]').tap(); }
+      await page.locator('#money-bot').tap(); await page.evaluate(() => window.scrollTo({ top: 420, behavior: 'instant' })); await page.locator('#money-bot').tap();
+      await until(async () => (await s.steps()) === 0, 'no step is left'); await wait(200);
+      assert.equal(await page.evaluate(() => Math.round(scrollY)), 420, 'not put back to where the chat was opened');
+      // Closed and opened again in one breath: the new sheet stays.
+      await s.openSheet(); await page.evaluate(sel => { document.querySelector('[data-stack-sheet-close]').click(); document.querySelector(sel).click(); }, groceries); await wait(300);
+      assert.ok(await s.on(sheet), 'the second sheet stays open'); await s.back(); assert.ok(!(await s.on(sheet)));
+      await s.back(); await until(() => page.url().endsWith('/robots.txt'), 'one Back leaves');
+      await done(s);
+    });
+
+    await check('a reload keeps the chosen period and the unsent message, on the same day and nothing else', async () => {
+      const s = await open(), { page } = s, kept = () => page.evaluate(() => JSON.parse(sessionStorage.getItem('atlas.stackVisit.v1')));
+      const now = await s.period(); assert.equal(await kept(), null, 'nothing is kept at first');
+      await page.locator('[data-stack-period]').nth(3).tap(); const chosen = await s.period(); assert.notEqual(chosen, now);
+      await page.locator('#money-bot').tap(); await page.fill('#money-msg', 'The bakery was a pres');
+      const value = await kept(); assert.deepEqual(Object.keys(value).sort(), ['day', 'draft', 'period']); assert.match(value.period + value.day, /^(\d{4}-\d\d-\d\d){2}$/); assert.equal(value.draft, 'The bakery was a pres');
+      await page.reload(); await s.ready();
+      assert.equal(await s.period(), chosen); await until(async () => (await page.inputValue('#money-msg')) === 'The bakery was a pres', 'the message');
+      assert.equal(await s.steps(), 0, 'no step of the page before the reload');
+      await page.locator('#money-bot').tap(); await page.press('#money-msg', 'Enter'); await until(async () => !(await kept()).draft, 'sent: forgotten');
+      assert.ok(!JSON.stringify(await page.evaluate(() => ({ ...sessionStorage }))).includes('bakery'));
+      await page.evaluate(() => { const k = 'atlas.stackVisit.v1', v = JSON.parse(sessionStorage.getItem(k)); sessionStorage.setItem(k, JSON.stringify({ ...v, day: '2026-01-01' })); });
+      await page.reload(); await s.ready(); assert.equal(await s.period(), now, 'chosen on another day: the current period');
+      await page.locator('[data-stack-period]').nth(3).tap(); await page.locator('[data-stack-now]').tap(); assert.equal(await kept(), null, 'Now forgets it');
+      await done(s);
+    });
+    say(`ALL STACK PHONE BROWSER CHECKS PASSED (${passed})`);
+  } finally { await browser.close(); server.closeAllConnections(); server.close(); }
+})().then(() => process.exit(0), error => { console.error(error); process.exit(1); });

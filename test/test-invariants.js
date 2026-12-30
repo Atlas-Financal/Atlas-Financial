@@ -833,14 +833,26 @@ ok(neverRaw(/Insurance and children's sports show \$0/).length === 0,
   // list of card names, in stack-shell.js under one key. The next assertions hold that and nothing more: no other Stack
   // script touches storage, the shell touches only that key, and it writes only the slots' names
   // (browser-stack-reorder.js reads the value back).
+  // For this tab only (sessionStorage, gone when it closes) the shell also keeps, under one key, what a reload must not lose:
+  // the first day of the chosen pay period, the day it was chosen on, and the message to Money until it is sent (Dale,
+  // 2026-12-29, the iPhone walk). Never a figure of the page. test-stack-phone-browser.js reads that value back too.
   const stackScripts = require('./lib/page-scripts').pageScripts().filter(s => /^public\/stack-/.test(s.file));
   const stackStorage = stackScripts.filter(s => /\b(localStorage|sessionStorage|indexedDB)\b/.test(s.source)).map(s => s.file);
   ok(stackStorage.every(f => f === 'public/stack-shell.js'), 'no Stack script but the shell touches browser storage', stackStorage.join(', ') || 'none');
   {
     const shell = (stackScripts.find(s => s.file === 'public/stack-shell.js') || { source: '' }).source
       .replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
-    const uses = shell.match(/\.(getItem|setItem|removeItem|clear|key)\(/g) || [];
-    ok(!/\b(sessionStorage|indexedDB)\b/.test(shell) && /const ORDER_KEY = 'atlas\.stackOrder\.v1';/.test(shell)
+    const visit = [/JSON\.parse\(window\.sessionStorage\.getItem\(VISIT_KEY\)\)/, /window\.sessionStorage\.removeItem\(VISIT_KEY\)/,
+      /window\.sessionStorage\.setItem\(VISIT_KEY, JSON\.stringify\(\{ period, day: period && today\(\), draft \}\)\)/];
+    ok(/const VISIT_KEY = 'atlas\.stackVisit\.v1';/.test(shell) && visit.every(use => use.test(shell))
+      && (shell.match(/\bsessionStorage\b/g) || []).length === visit.length
+      && (shell.match(/\bvisit\(/g) || []).length === 4
+      && /visit\(\{ period: chip && key !== currentKey\(\) \? key : undefined \}\)/.test(shell)
+      && /visit\(\{ draft: event\.target\.value\.trim\(\) \? event\.target\.value : undefined \}\)/.test(shell)
+      && /visit\(\{ draft: undefined \}\)/.test(shell),
+    'the Stack shell keeps for this tab one key: the chosen period, its day and the unsent message, never a figure');
+    const uses = shell.replace(/window\.sessionStorage\.\w+\(/g, '').match(/\.(getItem|setItem|removeItem|clear|key)\(/g) || [];
+    ok(!/\bindexedDB\b/.test(shell) && /const ORDER_KEY = 'atlas\.stackOrder\.v1';/.test(shell)
       && uses.length === 2 && /localStorage\.getItem\(ORDER_KEY\)/.test(shell)
       && /localStorage\.setItem\(ORDER_KEY, JSON\.stringify\(ids\)\)/.test(shell)
       && (shell.match(/saveOrder\(/g) || []).length === 3
