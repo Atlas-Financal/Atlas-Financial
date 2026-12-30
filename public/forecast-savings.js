@@ -1527,7 +1527,7 @@
   // relief adapter. Route only the spending side of a posted, exactly tagged cash payment whose pool-to-chequing movement is
   // separately proved. The transfer and debit must be unique within the link window; neither a tag alone nor a matching amount
   // on an unproved movement releases household cash. A partial or ambiguous route remains in the household until it is proved.
-  function savingsRoutedNativeTagSpending(plan, packet, tagged, spending) {
+  function savingsRoutedNativeTagSpending(plan, packet, tagged, spending, publication) {
     const links = new Map((tagged?.links || []).filter(link => link.status === 'linked' && link.history === 'complete'
       && /^(yearly-bill|budget-reserve):/.test(link.goalKey || '')).map(link => [link.occurrenceKey, link]));
     if (!links.size || !Array.isArray(packet.transactions)) return;
@@ -1535,6 +1535,38 @@
     if (config.status !== 'ready') return;
     const txs = packet.transactions, opts = { currentPeriodActuals: packet };
     const movements = householdInternalMovements(plan, opts);
+    // Census the whole packet before routing a single debit. A move can be inside
+    // several differently dated tag windows even if each window alone sees one
+    // payment. Count every plausible tagged cash debit, including a commitment
+    // already handled by its own relief adapter, against the same move identity.
+    const allLinks = new Map([...(publication?.links || []), ...(tagged?.links || [])].map(link => [link.ref, link]));
+    const poolAccounts = new Set(config.pools.map(pool => pool.accountId));
+    const claims = new Map();
+    const inside = (link, date) => savingsDate(date) && date >= link.effectiveFrom
+      && date <= link.effectiveThrough && date <= packet.observationAsOf;
+    const moveKey = move => move.sourceTransactionId;
+    const fits = (move, account, cents, link) => poolAccounts.has(move.sourceAccountId)
+      && move.destinationAccountId === account && savingsCents(move.amount) === cents
+      && inside(link, move.sourceDate || move.date) && inside(link, move.destinationDate || move.date);
+    for (const item of [...(publication?.evidence || []), ...(tagged?.evidence || [])]) {
+      if (item.direction !== 'charge') continue;
+      const rows = txs.filter(tx => String(tx?.id) === String(item.transactionRef));
+      for (const row of rows) {
+        const account = householdCashLocationId(row), cents = savingsCents(row?.amount, true);
+        if (row.accountRole !== 'household-cash' || !HOUSEHOLD_CHEQUING_IDS.includes(account) || !(cents > 0)
+            || provenInternalMovementForTx(row, opts)) continue;
+        for (const ref of item.linkRefs || []) {
+          const link = allLinks.get(ref);
+          if (!link || !inside(link, row.date)) continue;
+          for (const move of movements) if (fits(move, account, cents, link)) {
+            const key = moveKey(move);
+            if (!key) continue;
+            if (!claims.has(key)) claims.set(key, new Set());
+            claims.get(key).add(String(item.transactionRef));
+          }
+        }
+      }
+    }
     const refunded = new Set((tagged?.evidence || []).filter(item => item.direction === 'refund').map(item => item.occurrenceKey));
     for (const item of tagged?.evidence || []) {
       const link = links.get(item.occurrenceKey);
@@ -1552,8 +1584,12 @@
       const matched = movements.filter(move => pools.has(move.sourceAccountId) && move.destinationAccountId === account
         && savingsCents(move.amount) === cents && inWindow(move.sourceDate || move.date) && inWindow(move.destinationDate || move.date));
       if (matched.length !== 1) continue;
+      const claimants = claims.get(moveKey(matched[0]));
+      if (claimants?.size !== 1 || !claimants.has(String(item.transactionRef))) continue;
+      // A same-amount outgoing transfer can also have carried the released cash away.
+      // Do not treat it as a new expense, but it prevents an inferred payment route.
       const possibleDebits = txs.filter(row => row && householdCashLocationId(row) === account && savingsCents(row.amount, true) === cents
-        && inWindow(row.date) && !provenInternalMovementForTx(row, opts));
+        && inWindow(row.date));
       if (possibleDebits.length !== 1 || possibleDebits[0] !== tx) continue;
       spending.set(item.transactionRef, { occurrenceKey: item.occurrenceKey, direction: item.direction, date: item.date, tagged: true });
     }
@@ -1603,7 +1639,7 @@
           (row && isRevolvingCardAccount(row) ? unpooledCard : settlement).set(item.transactionRef, member);
         }
       }
-      savingsRoutedNativeTagSpending(plan, packet, tagged, spending);
+      savingsRoutedNativeTagSpending(plan, packet, tagged, spending, links);
       byPlan.set(plan, { settlement, spending, unpooledCard });
     }
     const membership = byPlan.get(plan);
