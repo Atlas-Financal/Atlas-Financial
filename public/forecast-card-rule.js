@@ -124,7 +124,7 @@
     const period = books?.find(one => one.start === start);
     if (!period) return null;
     const byCard = new Map([...period.cards].map(([id, line]) => [id, line.off + line.held]));
-    for (const row of heldRows || []) if (period.paymentCards.has(row.id)) { const id = period.paymentCards.get(row.id); byCard.set(id, (byCard.get(id) || 0) - row.cents); }
+    for (const row of heldRows || []) if (period.paymentCards.get(row.id)) { const id = period.paymentCards.get(row.id); byCard.set(id, (byCard.get(id) || 0) - row.cents); }
     const cents = [...byCard.values()].reduce((sum, value) => sum + value, 0);
     // `beyond`: what went past everything the card asked for, its own line in the Balance After Deductions.
     const beyond = Math.max(0, Math.min(cents, [...period.cards.values()].reduce((sum, line) => sum + line.beyond, 0)));

@@ -38,7 +38,8 @@ async function read(rows, edit) {
   assert.equal(raised.line.spent.amount, FEE, 'the fee is a card charge for Credit');
   assert.ok(raised.line.spent.reasons.includes('charge-category-unconfirmed'));
   assert.equal(raised.hold - noFee.hold, 0, 'the fee fits within the shared plan'); // 3.7
-  assert.equal(noFee.after - raised.after, 0, 'no extra deduction within the pot'); // 3.7 and 3.8
+  // The minimum of September 25 is still open (OD-055). The fee is in the pot and owed on the card, so 12 of the 25 is that fee: 13 is held beside it.
+  assert.equal(noFee.after - raised.after, -FEE, 'no extra deduction within the pot: the minimum pays the fee'); // 3.7 and 3.8
   assert.equal(raised.line.deduction.amount, 0, 'Credit deducts none of it again');
   assert.equal(raised.line.deduction.alreadyCounted, FEE);
 
