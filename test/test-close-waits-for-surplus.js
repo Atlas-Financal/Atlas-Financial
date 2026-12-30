@@ -67,15 +67,16 @@ async function live(period, days) {
 }
 
 const tests = {
-  async 'a payment to another card that shows days later: the period waits, then is saved with its figure'() {
+  // A payment nobody can name yet comes off whole, once (test/lib/cards-one-rule/RULE.md, 9): its figure is known at once and stays the same.
+  async 'a payment to another card that shows days later: saved at once with its figure'() {
     const first = [...household, unnamed('2026-12-08')], then = [...first, shown('2026-12-08')];
     const r = await live(DECEMBER, [['2026-12-28', first], ['2026-12-29', then]]);
-    assert.deepEqual(r.out, [['2026-12-28', null, [], []], ['2026-12-29', 655, [655], [655]]]);
+    assert.deepEqual(r.out, [['2026-12-28', 655, [655], [655]], ['2026-12-29', 655, [655], [655]]]);
   },
   async 'the same on the first day after the period'() {
     const first = [...household, unnamed('2026-12-01')], then = [...first, shown('2026-12-01')];
     const r = await live(NOVEMBER, [['2026-12-04', first], ['2026-12-05', then]]);
-    assert.deepEqual(r.out, [['2026-12-04', null, [], []], ['2026-12-05', 715, [715], [715]]]);
+    assert.deepEqual(r.out, [['2026-12-04', 715, [715], [715]], ['2026-12-05', 715, [715], [715]]]);
   },
   async 'a pending credit nobody explained on another card, gone the next day'() {
     const r = await live(NOVEMBER, [['2026-12-04', [...household, row('cashback', '2026-12-01', -25, 'Invented credit', 'Transfer', { pending: true })]], ['2026-12-05', household]]);
@@ -86,7 +87,7 @@ const tests = {
     assert.deepEqual(r.out, [['2026-12-28', 680, [680], [680]]]);
   },
   async 'still in doubt after the next payday: saved as provisional, never final, and its figure completes it'() {
-    const first = [...household, unnamed('2026-12-01')], s = session(), state = () => s.rows.map(r => JSON.parse(r.record).content)
+    const first = [...household, row('cashback', '2026-12-01', -25, 'Invented credit', 'Transfer', { pending: true })], s = session(), state = () => s.rows.map(r => JSON.parse(r.record).content)
       .filter(c => c.kind === 'closing' && c.period.start === NOVEMBER.start).map(c => [c.closingState, c.publication.closeStackSurplus?.amount ?? 'no figure']);
     // An archive knows the periods since its first record, so this one opens it in that period.
     for (const day of ['2026-11-25', '2026-12-04']) await refresh(s, first, day);
@@ -94,8 +95,8 @@ const tests = {
     for (const day of ['2026-12-18', '2026-12-19']) await refresh(s, first, day);
     assert.deepEqual(state(), [['provisional', 'no figure']]);
     const kept = JSON.stringify(s.rows);
-    for (const day of ['2026-12-21', '2026-12-22', '2026-12-23']) await refresh(s, [...first, shown('2026-12-01')], day);
-    assert.deepEqual(state(), [['provisional', 'no figure'], ['complete-at-capture', 715]]);
+    for (const day of ['2026-12-21', '2026-12-22', '2026-12-23']) await refresh(s, household, day);
+    assert.deepEqual(state(), [['provisional', 'no figure'], ['complete-at-capture', 740]]);
     assert.equal(JSON.stringify(s.rows.slice(0, JSON.parse(kept).length)), kept);
   },
 };
