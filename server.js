@@ -259,6 +259,9 @@ function assistantHttpGuard(req, res) {
   return false;
 }
 async function buildCurrentAssistantPacket(req, res) {
+  // One heavy job at a time (#2805): during a save the last packet answers, dated, and no reading begins.
+  const kept = await PacketWorker.duringSave();
+  if (kept) return kept;
   // Capture the serve lifecycle result so the packet can publish its bounded
   // source-check receipt (metadata.sourceCheck). attemptedAt is the serve
   // COMPLETION time — when this read's serve settled — never the provider
@@ -482,6 +485,7 @@ app.get('/assistant/current', async (req, res) => {
     res.json(await buildCurrentAssistantPacket(req, res));
   } catch (err) {
     console.error('assistant packet could not be built:', err.message);
+    if (err.code === 'live-refresh-busy' && !res.destroyed) res.set('Retry-After', '60');
     if (!res.destroyed) res.status(err.code?.startsWith('live-refresh-') ? 503 : 500).json({ error: 'assistant unavailable' });
   }
 });

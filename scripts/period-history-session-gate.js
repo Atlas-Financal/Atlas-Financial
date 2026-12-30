@@ -14,7 +14,7 @@ const SAVE_LIMIT_MS = 480000;
 function createGate() {
   let held = null, stopSave = null, stopped = false, finishing = false, refreshes = 0, quiet = null;
   const readers = [];
-  let saves = 0, stopSpare = null, idle = null;
+  let saves = 0, stopSpare = null, idle = null, readings = 0;
   const savers = []; // told when a save begins, before it takes any memory
   // Spare work goes first, before a refresh or a save has begun.
   function begin() {
@@ -67,6 +67,7 @@ function createGate() {
     // above), whose write is one transaction, and none starts before the last
     // refresh has ended. Returns that refresh's own end.
     refreshStarted() {
+      readings++;
       if (!refreshes++) quiet = Promise.withResolvers();
       begin();
       if (stopSave && !finishing) stopSave();
@@ -98,6 +99,21 @@ function createGate() {
         end();
       };
     },
+    // The assistant's packet (assistant-packet-worker.js): somebody waits for it, so it takes the turn from spare work. Never from a
+    // refresh or a save: then null, and one that starts calls `stop` at once. Returns the turn's end, as spare() does.
+    ask(stop) {
+      if (refreshes || saves) return null;
+      const other = stopSpare;
+      stopSpare = stop;
+      if (other) other();
+      return () => {
+        if (stopSpare !== stop) return;
+        stopSpare = null;
+        end();
+      };
+    },
+    // How many refreshes have begun: an answer worked out at the same count is of the newest reading.
+    readings() { return readings; },
     afterWork() {
       if (!refreshes && !saves && !stopSpare) return Promise.resolve();
       idle ||= Promise.withResolvers();
