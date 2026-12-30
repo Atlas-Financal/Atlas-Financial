@@ -51,7 +51,10 @@ async function proveClassicMoneyAvailable() {
   assert.ok(reserve > 0, 'the simulator household has card purchases to repay on the opening day');
   assert.equal(Forecast.cardCoverageEstimateBasis(clean.advice.cardPurchaseCoverage), null, 'no card estimate on the clean reading');
   const pooled = clean.advice.paydayAllocation.available;
-  const printed = '$' + pooled.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  // To the cent and in whole dollars, as the top of the page prints; not as the beginning of a larger amount.
+  const forms = [2, 0].map(digits => '$' + pooled.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits }));
+  const prints = (text, form) => new RegExp(form.replace(/[$.]/g, '\\$&') + '(?![\\d,]|\\.\\d)').test(text);
+  assert.ok(forms.every(form => prints('Money ' + form + ' now', form)) && !prints('$1,2345', '$1,234'), 'control: the search finds the amount in either form');
   assert.match(clean.text, /\$\d/, 'control: the page prints figures');
 
   // Move all but 0.41 of the Bills account to Weekly: Bills now holds less than the reserve.
@@ -61,7 +64,7 @@ async function proveClassicMoneyAvailable() {
   assert.ok(0.41 < reserve, 'Bills holds less than the card purchases still to repay');
   assert.equal(short.advice.cardPurchaseCoverage.estimateBasis, Forecast.CARD_BILLS_SHORTFALL_ESTIMATE_BASIS);
   assert.equal(short.advice.paydayAllocation.available, pooled, 'an own transfer leaves pooled cash unchanged');
-  assert.ok(!short.text.includes(printed), '#1720: the pooled cash is printed nowhere — ' + short.text);
+  for (const form of forms) assert.ok(!prints(short.text, form), '#1720: the pooled cash ' + form + ' is printed nowhere — ' + short.text);
   assert.doesNotMatch(clean.text + short.text, /Money available/, 'and the page has no line for it');
 }
 

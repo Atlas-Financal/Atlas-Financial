@@ -54,7 +54,7 @@ const compile = sources => compileForecastPageProbe(sources, module, 'bills-paid
 const shellBox = { window: {}, location: { search: '' }, URLSearchParams, Intl, Map, Number, String, Object, Array, JSON, Math, console };
 require('vm').runInNewContext(fs.readFileSync(path.join(__dirname, '..', 'public', 'stack-shell.js'), 'utf8'), shellBox);
 const shell = shellBox.window.StackBlocks;
-const STACK = { register: () => {}, isEstimated: shell.isEstimated, estClass: shell.estClass, budgetTrust: shell.budgetTrust, barWidth: shell.barWidth, money: shell.money };
+const STACK = { register: () => {}, isEstimated: shell.isEstimated, estClass: shell.estClass, budgetTrust: shell.budgetTrust, barWidth: shell.barWidth, money: shell.money, pairMoney: shell.pairMoney };
 const CARDS_FILE = path.join(__dirname, '..', 'public', 'stack-cards.js');
 function loadCards(source) {
   const box = { module: { exports: {} }, window: { StackBlocks: STACK }, StackBlocks: STACK };

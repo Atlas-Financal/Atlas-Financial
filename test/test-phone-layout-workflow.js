@@ -24,7 +24,7 @@ const { IF_NOT_DRAFT, PR_TYPES } = require('./lib/workflow-graph');
 
 const ROOT = path.join(__dirname, '..');
 const PARTS = {
-  layout: ['browser-stack-credit-phone-head', 'browser-stack-long-bill-name', 'browser-page-day-notice-contrast'],
+  layout: ['browser-stack-credit-phone-head', 'browser-stack-long-bill-name', 'browser-page-day-notice-contrast', 'browser-answer-aside'],
   chat: ['test-money-chat-browser'],
   'page-1': [
     'browser-stack-shell', 'browser-stack-layout', 'browser-stack-last-card-full-height',
@@ -34,7 +34,7 @@ const PARTS = {
   ],
   'page-2': [
     'browser-app-release-resume', 'browser-boot-treatment', 'browser-startup-feedback', 'browser-early-data-fetch',
-    'browser-phone-calculates-once', 'browser-demo-mode', 'test-running-build', 'test-client-timing-browser',
+    'test-browser-observation-memory', 'browser-phone-calculates-once', 'browser-demo-mode', 'test-running-build', 'test-client-timing-browser',
     'test-acceptance-harness-views', 'test-timeline-every-saved-close',
   ],
   'figures-1': [
@@ -124,7 +124,7 @@ check('a test may start workers and processes of its own: the runner does not ju
 
 check('any one failing test fails the step, and the others still run', () => {
   // Every test of the short parts, one in the middle of each long one: the loop is the same.
-  for (const [part, tests] of Object.entries(PARTS)) for (const failing of tests.length > 3 ? [tests[5]] : tests) {
+  for (const [part, tests] of Object.entries(PARTS)) for (const failing of tests.length > 5 ? [tests[5]] : tests) {
     const run = runStep(part, { failing });
     assert.notEqual(run.status, 0, failing);
     assert.deepEqual(run.ran, tests, failing);

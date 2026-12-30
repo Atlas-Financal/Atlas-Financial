@@ -155,18 +155,11 @@
     return false;
   }
 
-  // Surface a 1:1 pending+posted twin as unresolved possible replacement.
-  // Date/account/amount/merchant is not financial identity: a legitimate
-  // second purchase can share those four fields. Do not drop a row. Only a
-  // directed pendingTransactionId or an owner-confirmed named pair may
-  // collapse to one transaction. Confirmed household spend counts the
-  // posted side once; the still-visible pending stays recon/pending
-  // exposure and is not a second confirmed spend.
-  // `pairs` (optional): filled with the 1:1 pending/posted pairs this function finds, both directions (id -> partner id),
-  // so a consumer can read which rows it paired without a second matcher.
-  function pendingPostedDuplicateIdSet(packet, pendingEstimateIds, pairs, forHoldRelease = false) {
+  // Group rows once for all pay periods in a single plain-data recommendation.
+  // Only the original packet qualifies. Pairing and hold release still run
+  // independently, and every caller owns its returned set and output maps.
+  function duplicateBuckets(txs) {
     const flagged = new Set();
-    const txs = packet && Array.isArray(packet.transactions) ? packet.transactions : [];
     const pendingByKey = new Map();
     const postedByKey = new Map();
     for (const tx of txs) {
@@ -184,6 +177,28 @@
       list.push(tx);
       bucket.set(key, list);
     }
+    return { txs, flagged, pendingByKey, postedByKey };
+  }
+
+  // Surface a 1:1 pending+posted twin as unresolved possible replacement.
+  // Date/account/amount/merchant is not financial identity: a legitimate
+  // second purchase can share those four fields. Do not drop a row. Only a
+  // directed pendingTransactionId or an owner-confirmed named pair may
+  // collapse to one transaction. Confirmed household spend counts the
+  // posted side once; the still-visible pending stays recon/pending
+  // exposure and is not a second confirmed spend.
+  // `pairs` (optional): filled with the 1:1 pending/posted pairs this function finds, both directions (id -> partner id),
+  // so a consumer can read which rows it paired without a second matcher.
+  function pendingPostedDuplicateIdSet(packet, pendingEstimateIds, pairs, forHoldRelease = false) {
+    const txs = packet && Array.isArray(packet.transactions) ? packet.transactions : [];
+    const reads = lookup.recommendationDuplicateReads?.(packet);
+    let index = reads?.index;
+    if (!index || index.txs !== txs) {
+      index = duplicateBuckets(txs);
+      if (reads) reads.index = index;
+    }
+    const { pendingByKey, postedByKey } = index;
+    const flagged = new Set(index.flagged);
     for (const [key, pendings] of pendingByKey) {
       const posted = postedByKey.get(key) || [];
       if (pendings.length !== 1 || posted.length !== 1) continue;
@@ -2055,8 +2070,28 @@
     try { return late('isGenuineOtherIncomeTransaction')(tx, plan, opts) === true; } catch (_) { return false; }
   };
 
+  // What the household calls its own accounts. A transfer between two of them reads "To Weekly" or "From Savings" where the bank's
+  // text names the other one (tfrCounterpartyAccountId), else "Transfer"; null for a row that is no such transfer. Display only.
+  const OWN_ACCOUNT_NAMES = { 'chequing-a': 'Bills', 'chequing-b': 'Weekly', savings: 'Savings', 'savings-dont-touch': 'Savings' };
+  function ownTransferName(tx) {
+    if (tx?.internalTransferIdentity !== true) return null;
+    const other = OWN_ACCOUNT_NAMES[tx.tfrCounterpartyAccountId], way = { TO: 'To ', FR: 'From ' }[tx.tfrDirection];
+    return other && way ? way + other : 'Transfer';
+  }
+
+  // What a debit without a known card was, where the ledger says so: the plan's bill it pays or a transfer between two own accounts
+  // ('own-move', no payment to a card), or an e-transfer. Null for one that anything ties to a card, and for one nobody can name.
+  // Display only.
+  function unassignedDebitKind(tx, packet, plan) {
+    if (tx.cardPaymentIdentity === true || tx.tdCardPaymentIdentity === true
+      || [tx.cardPaymentNoteDestination, tx.cardPaymentDestination, tx.minimumCategoryDebt].some(card => typeof card === 'string' && card)) return null;
+    const paid = [...new Set((packet?.representedActuals || []).filter(row => row && (row.transactionId === tx.id || row.transactionIds?.includes(tx.id))).map(row => row.id))];
+    if (tx.internalTransferIdentity === true || (paid.length === 1 && (plan?.bills || []).some(row => row?.id === paid[0]))) return 'own-move';
+    return tx.outgoingETransferIdentity === true ? 'e-transfer' : null;
+  }
+
   return {
-    otherIncomeReceiptEligible, heldOutflowCycleSpend, postedUnassignedCashIds, pendingPostedDuplicateIdSet, pendingHoldReleases, heldOutflowReader,
+    ownTransferName, unassignedDebitKind, otherIncomeReceiptEligible, heldOutflowCycleSpend, postedUnassignedCashIds, pendingPostedDuplicateIdSet, pendingHoldReleases, heldOutflowReader,
     budgetSupportingRowSink, classifyCurrentPeriodTransactionCore, sumCategoryActuals, groupedRefundShare, pairHouseholdInternalMovements, repeatBillPaymentIds, householdRowSpent, ownerAllowanceListing, provenPendingSavingsMoves,
     ownerCategoryCreditShare, lineOfCreditPayments, paidFromPayCategory,
   };

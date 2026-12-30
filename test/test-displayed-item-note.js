@@ -140,7 +140,26 @@ console.log('\n=== 2a. a receipt reference that ends the item text is left out; 
   }
 }
 
-console.log('\n=== 2b. only the first line of a marked note publishes ===');
+console.log('\n=== 2a2. the item ends where the working remarks begin; the page cuts the same ===');
+{
+  const { itemName } = require('../public/display-name.js');
+  for (const [raw, want] of [
+    ['Garden Hose; sorting fix 2031-03-05 - same shop as before', 'Garden Hose'],
+    ['Garden Hose (long, new) - owner decision 2031-03-05', 'Garden Hose (long, new)'],
+    ['Garden Hose \u2014 part of $20, rest from (another shop)', 'Garden Hose'],
+    ['Garden Hose (Corner Shop order 000-0000000-0000000, 2031-03-05)', 'Garden Hose'],
+    ['Garden Hose (Corner Shop, new bank descriptor)', 'Garden Hose'],
+    ['Garden Hose (never closed 2031-03-05', 'Garden Hose'],
+    ['Garden Hose (Corner Shop - two of them)', 'Garden Hose'],
+    ['Garden Hose (' + 'x'.repeat(60) + ')', 'Garden Hose'],
+    ['Two-way Hose (Corner Shop)', 'Two-way Hose (Corner Shop)'],
+    ['Border tiles', 'Border tiles'],
+  ]) {
+    ok(O.displayedItemNote('item: ' + raw) === want && itemName({ displayedNote: raw }) === want, JSON.stringify(raw) + ' reads ' + JSON.stringify(want));
+  }
+}
+
+console.log('\n=== 2b. only a marked line publishes, on whichever line it stands ===');
 {
   const longLater = 'L'.repeat(80);
   const { report, byKey } = observeWithNotes({
@@ -153,10 +172,14 @@ console.log('\n=== 2b. only the first line of a marked note publishes ===');
     capFirst: 'item: ' + 'f'.repeat(70) + '\nSECONDLINE',
     blankFirst: 'item:\nSECONDLINE text',
     spacesFirst: 'item:   \t \r\nSECONDLINE text',
-    laterMarked: 'weekly shop\nitem: SECONDLINE',
-    laterMarkedCrlf: 'dale\r\nitem: SECONDLINE',
-    leadingBreak: '\nitem: SECONDLINE',
+    laterMarked: 'SECONDLINE\nitem: Synthetic Later\nTHIRDLINE',
+    laterMarkedCrlf: 'dale\r\nitem: Synthetic Later',
+    leadingBreak: '\nitem: Synthetic Later',
+    twoMarked: 'item: Synthetic First\nitem: SECONDLINE',
+    emptyThenMarked: 'item: (receipt 2031-03-05)\nitem: Synthetic Later',
+    laterPaypal: 'weekly shop\nPayPal: SECONDLINE',
   });
+  ok(!hasNote(byKey.laterPaypal), 'a PayPal line counts on the first line alone');
   ok(noteOf(byKey.lf) === 'Synthetic Film', 'LF: only the item: line publishes');
   ok(noteOf(byKey.crlf) === 'Synthetic Stream', 'CRLF: only the item: line publishes');
   ok(noteOf(byKey.cr) === 'Synthetic Show', 'CR: only the item: line publishes');
@@ -166,12 +189,12 @@ console.log('\n=== 2b. only the first line of a marked note publishes ===');
   ok(noteOf(byKey.capFirst) === 'f'.repeat(59) + '\u2026', 'the cap applies to the first line alone');
   ok(!hasNote(byKey.blankFirst) && !hasNote(byKey.spacesFirst),
     'an empty item: line gives no note even when a later line has text');
-  ok(!hasNote(byKey.laterMarked) && !hasNote(byKey.laterMarkedCrlf),
-    'a note whose marked line is not the first line stays unpublished');
-  ok(!hasNote(byKey.leadingBreak), 'a note starting with a line break has an empty first line and stays unpublished');
+  ok(['laterMarked', 'laterMarkedCrlf', 'leadingBreak', 'emptyThenMarked'].every(key => noteOf(byKey[key]) === 'Synthetic Later'),
+    'a marked line publishes on whichever line of the note it stands');
+  ok(noteOf(byKey.twoMarked) === 'Synthetic First', 'of two marked lines the first one names the purchase');
   const blob = JSON.stringify(report.currentPeriodActuals);
-  ok(!/SECONDLINE|THIRDLINE|FOURTHLINE|LLLL/.test(blob), 'no later-line text appears anywhere in the published packet');
-  ok(O.displayedItemNote('item: A\nB') === 'A' && O.displayedItemNote('x\nitem: B') === null,
+  ok(!/SECONDLINE|THIRDLINE|FOURTHLINE|LLLL/.test(blob), 'no unmarked line and no second item appears anywhere in the published packet');
+  ok(O.displayedItemNote('item: A\nB') === 'A' && O.displayedItemNote('x\nitem: B') === 'B' && O.displayedItemNote('x\nB') === null,
     'exported displayedItemNote agrees with the observe() path');
 }
 
@@ -257,8 +280,9 @@ console.log('\n=== 5. Forecast carries the field display-only; figures and class
   const fsrc = readForecastSource();
   const uses = fsrc.split('\n').filter(l => /displayedNote/.test(l));
   const reconFn = grab(fsrc, /function reconTxFrom\([\s\S]*?\n  \}\n/, 'reconTxFrom');
-  ok(uses.length > 0 && uses.length === reconFn.split('\n').filter(l => /displayedNote/.test(l)).length,
-    'displayedNote is referenced only inside reconTxFrom in forecast.js');
+  const listFn = grab(fsrc, /function billsAccountLedgerTransactions\([\s\S]*?\n  \}\n/, 'billsAccountLedgerTransactions');
+  ok(uses.length > 0 && uses.length === (reconFn + listFn).split('\n').filter(l => /displayedNote/.test(l)).length,
+    'displayedNote is referenced only where a listed row is written: reconTxFrom and the Bills account list');
 }
 
 // Section 6 (item note rendered under the payee, escaped; overlay list) retired with the classic page

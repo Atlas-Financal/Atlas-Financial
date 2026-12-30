@@ -4,10 +4,10 @@
 #   test/browser-stack-credit-phone-head.js    the open Credit total fits a phone, nothing cut
 #   test/browser-stack-long-bill-name.js       a long bill name wraps, no sideways scroll
 #   test/browser-page-day-notice-contrast.js   the page-day notice is readable on the dark page
+#   test/browser-answer-aside.js               a changed reading does not stop the open page; without a worker the page takes over
 #   test/test-money-chat-browser.js            the chat with Money, every case (a part of its own: it takes minutes)
 # and, in the other parts, the browser suites no job started before 2026-12-30: the page as a whole (page-*) and the
-# figures on it (figures-*). They are listed below. Not among them: test-browser-observation-memory, until the refresh line
-# has found its new place (it waits for that line to go), and three suites that read the Budget page of before the Stack.
+# figures on it (figures-*). They are listed below. Not among them: three suites that read the Budget page of before the Stack.
 #
 # `npm test` has no browser, and a suite registered there skips itself without one. Here every suite is started by
 # scripts/run-browser-suite.js: no Playwright, no browser opened, or an end before the suite's own last words
@@ -76,6 +76,7 @@ jobs:
                 browser-stack-credit-phone-head
                 browser-stack-long-bill-name
                 browser-page-day-notice-contrast
+                browser-answer-aside
               ) ;;
             chat)
               suites=(
@@ -101,6 +102,7 @@ jobs:
                 browser-boot-treatment
                 browser-startup-feedback
                 browser-early-data-fetch
+                test-browser-observation-memory
                 browser-phone-calculates-once
                 browser-demo-mode
                 test-running-build

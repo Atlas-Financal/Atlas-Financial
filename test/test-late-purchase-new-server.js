@@ -122,7 +122,7 @@ Object.assign(tests, {
   await driver.ready;
   await play([], [FIRST], true); // first use loads every module, and may be too slow to save
   let failed = 0;
-  for (const [name, run] of Object.entries(tests)) {
+  for (const [name, run] of require('./lib/case-share').share(Object.entries(tests))) {
     if (process.argv[2] && !name.includes(process.argv[2])) continue;
     try { await run(); console.log('  PASS  ' + name); } catch (error) { failed++; console.log('  FAIL  ' + name + '\n' + (error.stack || error)); }
   }

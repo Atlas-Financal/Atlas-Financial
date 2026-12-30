@@ -72,13 +72,13 @@ const OLD = '1111111', NEW = '2222222';
           await page.goto(base + '/');
           await page.locator('#stack-root [data-stack-block="waterfall"] > *').first().waitFor({ state: 'attached' });
           assert.equal(await page.locator('.running-build').innerText(), `Running commit ${OLD}`);
-          const figures = await page.locator('#stack-root').innerText();
+          const figures = await page.locator('#stack-root [data-stack-pile]').innerText();
           const initialData = requests.filter(r => r.startsWith('/data.json')).length;
           await page.evaluate(() => {
             localStorage.setItem('synthetic-saved-answer', 'kept');
             const input = document.createElement('textarea');
             input.id = 'synthetic-draft'; input.value = 'Unsent household question';
-            document.body.append(input); input.focus(); // not in .wrap: the Stack page hides what is not its own there
+            document.body.append(input); input.focus(); // the page hides what stands in .wrap beside it
             window.syntheticPending = true;
           });
           await resume(page); await waitCheck(page);
@@ -111,18 +111,20 @@ const OLD = '1111111', NEW = '2222222';
           assert.equal(await page.evaluate(() => localStorage.getItem('synthetic-saved-answer')), 'kept');
           assert.equal(requests.filter(r => r.startsWith('/data.json')).length, dataBeforeResume);
           assert.equal(requests.some(r => r.includes('refresh=force')), false);
-          assert.equal(await page.locator('#stack-root').innerText(), figures, 'update detection leaves financial rendering unchanged');
+          assert.equal(await page.locator('[data-stack-refresh]').getAttribute('aria-label'), 'Load the new version of Atlas');
+          assert.equal(await page.locator('#stack-root [data-stack-pile]').innerText(), figures, 'update detection leaves financial rendering unchanged');
           assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
           if (process.env.ATLAS_RELEASE_SCREENSHOTS) {
             fs.mkdirSync(process.env.ATLAS_RELEASE_SCREENSHOTS, { recursive: true });
             await page.screenshot({ path: path.join(process.env.ATLAS_RELEASE_SCREENSHOTS, `release-${engine.name()}-${width}.png`) });
           }
-          // Even a user tap is cancellable; cancelled update retains input/session.
+          // With a message half typed the tap asks first; No retains input and session.
+          await page.evaluate(() => { document.querySelector('#synthetic-draft').id = 'money-msg'; });
           page.once('dialog', dialog => dialog.dismiss());
-          await page.getByRole('button', { name: 'Reload Atlas' }).click();
+          await page.locator('[data-stack-refresh]').click();
+          await page.evaluate(() => { document.querySelector('#money-msg').id = 'synthetic-draft'; });
           assert.equal(await page.locator('#synthetic-draft').inputValue(), 'Unsent household question');
-          page.once('dialog', dialog => dialog.accept());
-          await Promise.all([page.waitForNavigation(), page.getByRole('button', { name: 'Reload Atlas' }).click()]);
+          await Promise.all([page.waitForNavigation(), page.locator('[data-stack-refresh]').click()]);
           await page.locator('#stack-root [data-stack-block="waterfall"] > *').first().waitFor({ state: 'attached' });
           assert.equal(await page.locator('.running-build').innerText(), `Running commit ${NEW}`);
           assert.equal(await page.locator('[data-app-release]').count(), 0);

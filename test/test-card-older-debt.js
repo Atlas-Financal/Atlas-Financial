@@ -4,6 +4,7 @@
 // pays that first. Everything invented; hand sums from the money that leaves the accounts.
 
 const assert = require('node:assert/strict');
+const { printed: inDollars } = require('./lib/whole-dollars');
 const H = require('./acceptance/harness');
 const Live = require('../scripts/live-plan');
 const Refresh = require('../scripts/period-history-refresh-capture');
@@ -94,7 +95,11 @@ function pageSurplus(page, start) {
   assert.ok(slab, 'the selected period draws a Surplus row');
   const amount = slab.match(/data-source="stackSummary\.surplus\.amount"[^>]*>([^<]*)</);
   assert.ok(amount, 'the Surplus row has an amount cell');
-  return amount[1] === '' ? null : Number(amount[1].replace(/[^.\d\u2212-]/g, '').replace('\u2212', '-'));
+  if (amount[1] === '') return null;
+  // The published amount, to the cent; the page prints it in whole dollars (Dale, 2026-12-29).
+  const published = page.context().recommendation.payPeriodViews.find(view => view.start === page.selectedKey()).stackSummary.surplus, figure = published.amount ?? published.planningEstimate.amount;
+  assert.equal(amount[1], inDollars(figure, true));
+  return figure;
 }
 
 function archive() {

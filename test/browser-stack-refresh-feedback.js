@@ -28,6 +28,7 @@ const types = { '.js': 'application/javascript', '.css': 'text/css', '.html': 't
         const d = fx.served({ mortgageObligation: true });
         const checkedAt = '2026-08-20T11:00:00.000Z';
         d.liveOverlay.currentPeriodActuals.lastSuccessfulSyncAt = checkedAt;
+        d.liveOverlay.fetchedAt = checkedAt; // one reading, one time: the top line prints when it was made
         if (result === 'retained') d.liveOverlay.retainedRefresh = {
           observedAt: checkedAt,
           attempt: { checkedAt: '2026-08-20T12:00:00.000Z', qualified: false, reason: 'current-plan-withheld' },
@@ -55,21 +56,24 @@ const types = { '.js': 'application/javascript', '.css': 'text/css', '.html': 't
       responseGate = new Promise(resolve => { release = resolve; });
       await page.locator('[data-stack-refresh]').click();
       // app.js initialData: the dated Budget already on screen stays usable while a manual refresh is waiting for its answer.
-      await notice.getByText('Refreshing…', { exact: false }).waitFor();
+      await notice.getByText('Refreshing…', { exact: false }).waitFor({ state: 'attached' });
       const pending = await notice.evaluate(el => {
-        const st = getComputedStyle(el);
-        return { text: el.textContent, fontSize: parseFloat(st.fontSize), color: st.color };
+        const st = getComputedStyle(document.querySelector('[data-stack-said]'));
+        return { text: el.textContent.trim(), fontSize: parseFloat(st.fontSize), color: st.color };
       });
-      assert.equal(pending.text, 'Refreshing… Cancel');
-      assert.ok(await notice.getByRole('button', { name: 'Cancel', exact: true }).isVisible(), 'Cancel is a button that can be tapped');
-      assert.equal(await notice.isVisible(), true);
+      // The top line says it to everyone, the sentence to a screen reader (owner, Dale, 2026-12-29: no bar over the page).
+      assert.equal(pending.text, 'Refreshing…');
+      assert.equal(await notice.locator('button').count(), 0);
+      assert.equal(await page.locator('[data-stack-said]').innerText(), 'Updating \u00b7');
       assert.equal(await asOf.textContent(), originalAsOf, 'the Budget on screen keeps its own time while the refresh is pending');
       assert.equal(await page.locator('[data-stack-credit-toggle]').isVisible(), true, 'the Budget on screen stays usable while the refresh is pending');
       assert.ok(pending.fontSize > 0 && pending.color !== 'rgba(0, 0, 0, 0)', 'manual checking text is visible');
       result = outcome;
       if (outcome === 'error') {
         release();
-        await notice.getByText('Provider refresh failed.', { exact: false }).waitFor();
+        await notice.getByText('Provider refresh failed.', { exact: false }).waitFor({ state: 'attached' });
+        assert.equal(await page.locator('[data-stack-said]').innerText(), 'Not updated \u00b7');
+        assert.equal(await asOf.textContent(), originalAsOf);
       } else {
         await Promise.all([page.waitForEvent('domcontentloaded'), Promise.resolve().then(release)]);
         await ready();

@@ -85,11 +85,11 @@ async function proveSecondEarnerPayByPayer() {
 
   // The reported defect: her employer's deposit, then the move into Bills a day before payday. The page was held.
   const packet = [atSource(4, 1337.40), ...moved(5, 1337.40)];
-  received(await read(5, packet), 5, 1337.4, 3651.82, 2969.46, '$1,337.40', 'moved into Bills the day before payday');
-  received(await read(7, packet), 7, 1337.4, 3651.82, 2969.46, '$1,337.40', 'the same pay read after payday');
-  received(await read(6, [pay(6, 1337.40)]), 6, 1337.4, 3651.82, 2969.46, '$1,337.40', 'paid straight into Bills, over plan');
-  received(await read(7, [pay(6, 1262.60)]), 7, 1262.6, 3577.02, 2894.66, '$1,262.60', 'under plan: Surplus goes down');
-  received(await read(5, [pay(5, 1337.40)]), 5, 1337.4, 3651.82, 2969.46, '$1,337.40', 'paid into Bills a day early');
+  received(await read(5, packet), 5, 1337.4, 3651.82, 2969.46, '$1,337', 'moved into Bills the day before payday');
+  received(await read(7, packet), 7, 1337.4, 3651.82, 2969.46, '$1,337', 'the same pay read after payday');
+  received(await read(6, [pay(6, 1337.40)]), 6, 1337.4, 3651.82, 2969.46, '$1,337', 'paid straight into Bills, over plan');
+  received(await read(7, [pay(6, 1262.60)]), 7, 1262.6, 3577.02, 2894.66, '$1,263', 'under plan: Surplus goes down');
+  received(await read(5, [pay(5, 1337.40)]), 5, 1337.4, 3651.82, 2969.46, '$1,337', 'paid into Bills a day early');
 
   // At the source, before the move. Changed expectation (2026-12-22). It was: the plan, 3,614.42 and 2,932.06, until the pay reaches
   // Bills. The rule now: a posted deposit whose bank text says pay counts at the amount deposited while it waits there.
@@ -101,7 +101,7 @@ async function proveSecondEarnerPayByPayer() {
   // Not pay: no payer, whatever the amount or date says.
   notPay(await read(7, [stranger(6, 1310)]), 'an unknown payer on payday with a similar amount');
   notPay(await read(7, [atSource(6, 1337.40, 'Invented stranger'), ...moved(7, 1337.40)]), 'an unknown payer moved from the source account');
-  received(await read(7, [stranger(6, 1298), pay(6, 1337.40)]), 7, 1337.4, 3651.82, 2969.46, '$1,337.40',
+  received(await read(7, [stranger(6, 1298), pay(6, 1337.40)]), 7, 1337.4, 3651.82, 2969.46, '$1,337',
     'the payer wins over an unknown deposit that only looks like the planned amount');
 
   // The right payer, but not this payday.
@@ -123,7 +123,7 @@ async function proveSecondEarnerPayByPayer() {
   const pending = pay(6, 1337.40, { pending: true, until: 7 });
   notPay(await read(6, [pending]), 'pending');
   assert.equal((await read(6, [pending])).period(PERIOD).income, 3614.42, 'pending adds nothing');
-  received(await read(7, [pending, pay(7, 1337.40)]), 7, 1337.4, 3651.82, 2969.46, '$1,337.40', 'pending then posted');
+  received(await read(7, [pending, pay(7, 1337.40)]), 7, 1337.4, 3651.82, 2969.46, '$1,337', 'pending then posted');
 
   // The neighbouring period. Changed expectations (#2509, tech lead, 2026-12-23, 8019363974: "the planned payday decides the period, also when the pay
   // lands the evening before"; inside three business days it replaces the plan there). They were: counted in the period it lands.

@@ -52,7 +52,7 @@ const readStack = html => [...html.matchAll(/<button[^>]*data-stack-sheet="card:
 const readWaterfallDropdown = html => [...html.matchAll(/<li class="wf-card" data-row="card" data-debt-id="([^"]+)">([\s\S]*?)<\/li>/g)]
   .map(m => [m[1], pairAt(m[2], 'dropdown ' + m[1])]);
 const readCreditHead = html => pairAt((/data-stack-credit-total[^>]*>([\s\S]*?)<\/span><\/span><span class="stack-credit-go"/.exec(html) || [])[1] || '', 'the head');
-const readDropdownHead = html => pairAt((/data-row="credit"[^>]*>([\s\S]*?)<\/button>/.exec(html) || [])[1] || '', 'the Credit line');
+const { assertCreditLine } = require('./lib/credit-line');
 
 const CARDS = ['travelvisa', 'cashback', 'tdcc', 'triangle', 'mbna', 'heloc'];
 // `rows` is every card named by hand; a card not named must read $0 / $0 in both places.
@@ -61,7 +61,8 @@ function assertPrinted(page, rows, head, wf = page.sandbox.StackWaterfall.html(p
   assert.deepEqual(readStack(page.blockHtml('credit')), byHand, 'the Credit stack');
   assert.deepEqual(readWaterfallDropdown(wf), byHand, 'the Credit dropdown');
   assert.equal(readCreditHead(page.blockHtml('credit')), head, 'the head of the stack');
-  assert.equal(readDropdownHead(wf), head, 'the Credit line of the dropdown');
+  const ctx = page.context(), views = ctx.recommendation.payPeriodViews;
+  assertCreditLine(wf, views.find(v => v.start === ctx.selectedPeriodKey) || views.find(v => v.role === 'active'));
   assertNoOtherWords(wf);
 }
 function assertNoOtherWords(wf) {
@@ -246,12 +247,12 @@ async function run() {
     return page.sandbox.StackWaterfall.html(page.context(), { creditOpen: true });
   };
   // Mutant C: a "≥" before the total.
-  const mutantC = mutantDropdown(page2, '</i> ${ROW_SIDE(line.creditRow.total)}', '</i> ≥ ${ROW_SIDE(line.creditRow.total)}');
+  const mutantC = mutantDropdown(page2, '</i> ${ROW_SIDE(line.creditRow.total, line.creditRow.paid)}', '</i> ≥ ${ROW_SIDE(line.creditRow.total, line.creditRow.paid)}');
   assert.throws(() => assertNoOtherWords(mutantC), /≥/);
   ok(true, 'MUTANT C caught: a "≥" in the dropdown is detected');
 
   // Mutant D: the dropdown prints the paid part of the minimum over the minimum instead of the row's own pair.
-  const mutantD = mutantDropdown(page4, '${ROW_SIDE(line.creditRow.paid)} <i aria-hidden="true"> / </i> ${ROW_SIDE(line.creditRow.total)}',
+  const mutantD = mutantDropdown(page4, '${ROW_SIDE(line.creditRow.paid, line.creditRow.total)} <i aria-hidden="true"> / </i> ${ROW_SIDE(line.creditRow.total, line.creditRow.paid)}',
     '${ROW_SIDE(line.minimumPaid?.amount)} <i aria-hidden="true"> / </i> ${ROW_SIDE(line.minimum?.amount)}');
   assert.throws(() => assertPrinted(page4, rows4, '$20 / $0', mutantD), /the Credit dropdown/);
   ok(true, 'MUTANT D caught: the dropdown no longer prints the stack\'s pair');

@@ -310,7 +310,7 @@ const slabInk = (page, amount) => page.evaluate(value => {
           if (u.pathname === '/data.json') {
             loads.push(u.search);
             const d = fx.served({ mortgageObligation: true });
-            d.liveOverlay.currentPeriodActuals.lastSuccessfulSyncAt = '2026-08-20T11:00:00.000Z'; // invented: Aug 20, 4 a.m. in Vancouver
+            d.liveOverlay.currentPeriodActuals.lastSuccessfulSyncAt = '2026-08-20T11:00:00.000Z'; // invented: Aug 20, 4 a.m. in Vancouver; the reading is of 11 a.m.
             return route.fulfill({ json: d });
           }
           if (['/periods.json', '/balance-history.json', '/running-build.json'].includes(u.pathname)) return route.fulfill({ json: null });
@@ -341,7 +341,7 @@ const slabInk = (page, amount) => page.evaluate(value => {
       });
       ok(!t.headShown && t.h1Top < 60, 'no header bar', JSON.stringify(t));
       ok(t.title && t.nowHidden && t.chipsTop < 90, 'the title is for a screen reader only, "Now" is not there on the current period, and the periods stand right under the line', JSON.stringify(t));
-      ok(t.sameRow && t.gap <= 4 && t.text === 'Aug 20, 4 a.m.', 'the time stands right beside the refresh icon, with its date when it is not today', JSON.stringify(t));
+      ok(t.sameRow && t.gap <= 4 && t.text === 'Aug 20, 11 a.m.', 'the time stands right beside the refresh icon, with its date when it is not today', JSON.stringify(t));
       ok(t.name === 'Refresh' && t.w >= 44 && t.h >= 44 && t.icon <= 18, 'the refresh icon is small (16px) on a button named "Refresh" with a 44px tap target', JSON.stringify(t));
       ok(t.bg === 'rgb(12, 13, 16)' && t.scheme === 'dark',
         'dark always: a light device with a stored light theme still gets the dark page', JSON.stringify(t));

@@ -2147,7 +2147,23 @@ function exactBillVerifiedTag(tags) {
   return Array.isArray(tags) && tags.some(tag => tag?.name === 'bill verified');
 }
 // On a row it could not link the ledger agent's line may name the bill: "bill verified - <item name>" or "bill verified (<item name>)".
-function billVerifiedNoteNames(notes) {
+// Several matching passes read the same text for each candidate. These
+// private arrays are read-only, and no note survives its observation.
+let parsedNotes = null;
+function noteReader(parse) {
+  return notes => {
+    if (!parsedNotes || typeof notes !== 'string') return parse(notes);
+    let cache = parsedNotes.get(parse);
+    if (!cache) parsedNotes.set(parse, cache = new Map());
+    let names = cache.get(notes);
+    if (!names) cache.set(notes, names = parse(notes));
+    return names;
+  };
+}
+const billVerifiedNoteNames = noteReader(readVerifiedNames);
+const noteItemNames = noteReader(readItemNames);
+const billPaidNoteNames = noteReader(readPaidNames);
+function readVerifiedNames(notes) {
   return billVerifiedMarker(notes) ? notes.split(/\r\n|\r|\n/).map(line => /^bill verified(?: - (.+)| \((.+)\))$/.exec(line))
     .filter(Boolean).map(m => normalizeItemName(m[1] || m[2])) : [];
 }
@@ -2160,7 +2176,7 @@ function billNoteNamesPlanBill(tx, rule, plan) {
   if (!bill) return false;
   return [bill.id, bill.label].filter(v => typeof v === 'string' && v.trim()).map(normalizeItemName).includes(names[0]);
 }
-function noteItemNames(notes) {
+function readItemNames(notes) {
   if (typeof notes !== 'string') return [];
   const items = notes.split(';').map(part => part.trim())
     .filter(part => part.slice(0, ITEM_NOTE_PREFIX.length).toLowerCase() === ITEM_NOTE_PREFIX)
@@ -2178,7 +2194,7 @@ function noteItemNames(notes) {
 // leading space, as Grok Bot's "bill verified" line is), then the name, compared as the "item:" note's names are. Only
 // the boolean leaves this file, never the note.
 const BILL_PAID_LINE = /^bill paid:(.+)$/;
-function billPaidNoteNames(notes) {
+function readPaidNames(notes) {
   if (typeof notes !== 'string') return [];
   const names = [];
   for (const line of notes.split(/\r\n|\r|\n/)) {
@@ -5046,6 +5062,11 @@ function addOffDueBillHits(input, rules, billIds, postedIdCount, eventHits) {
     }
   }
 
+  // Without a prior receipt the only possible paths below are a row
+  // link or an explicit bill-paid tie. LM_FOUND_ITEM rows are excluded
+  // unconditionally. Keep the input order and run all incumbent gates.
+  const explicit = [...byId].filter(([, tx]) => tx.recurringId
+    || billPaidNoteNames(tx.notes || tx.note).length === 1);
   const scheduleByPosting = new Map();
   const offDueHits = new Map();
   const nativeKeys = new Set();
@@ -5070,7 +5091,7 @@ function addOffDueBillHits(input, rules, billIds, postedIdCount, eventHits) {
       }
     }
 
-    for (const [id, tx] of byId) {
+    for (const [id, tx] of history.length ? byId : explicit) {
       if (claimed.has(id) || LM_FOUND_ITEM.has(tx) || LM_MATCHED.has(tx)
         || identityEvidenceExcluded(tx, rule) || aboveRangeIdentityConflict(rule, tx)) continue;
       // A row link may stand on its own corroborating evidence only
@@ -5206,9 +5227,12 @@ function addOwnerWindowBillHits(input, rules, billIds, postedIdCount, eventHits)
   const ownerHits = new Map();
   const keysByDebit = new Map();
   for (const rule of eligibleRules) {
-    for (const [id, tx] of byId) {
-      const tier = transactionIdentityEvidence(tx, rule);
-      if (!tier || claimed.has(id)) continue;
+    // Use the incumbent matcher in observation order, after the same
+    // unique posted ID and window gates. No eligible row means no scan.
+    if (!byId.size) continue;
+    for (const [tx, tier] of passIdentities(billPass.window, rule)) {
+      const id = String(tx.providerTransactionId);
+      if (byId.get(id) !== tx || claimed.has(id)) continue;
       if (tx.pendingReplacementHit || tx.pendingPostedAmbiguous) continue;
       const mapping = mappingFor(accountMap, tx.providerAccountId);
       if (!mapping?.canonical || !ruleAccountAccepts(rule, mapping.canonical.id, tx, plan) || !(rule.atlasAccountId || billPieceLinked(rule, tx))) continue;
@@ -6035,7 +6059,12 @@ function representedEventHitGroups(input) {
     const prior = priorReceipts.get(receipt);
     const carry = prior && !tx.pendingReplacementHit
       && !rules.some(rule => ruleMatchesTransactionIdentity(tx, rule)) ? prior : null;
+    // Only skip a known negative from this observation. Unknown rows still
+    // take the original path, as do every carry and separate receipt lane.
+    const known = !carry && !readRetainedRecurring && !LM_MATCHED.has(tx)
+      && noteItemNames(tx.notes).length !== 1 && identityReadings?.get(tx);
     for (const rule of rules) {
+      if (known && rule.earlyPayrollNote !== true && known.get(rule) === null) continue;
       // E2: an opted-in card rule is let through only for its narrow LM case.
       if (cardMinimumNeedsConfirmation(input.plan, rule.eventId, mapDoc) && !lmMatchedCardMinimum(tx, rule)) continue;
       if (!ruleAccountAccepts(rule, mapping.canonical.id, tx, input.plan)) continue;
@@ -6047,7 +6076,7 @@ function representedEventHitGroups(input) {
         && transactionIdentityEvidence(tx, rule, false, true) === 'recurring';
       // A dated payroll note is its own authority, never a fabricated recurring link. Do not
       // use a marked credit with a competing provider/item identity, or let a malformed note settle by resemblance.
-      const markedPayday = !linkedTo && !foundItem && !LM_FOUND_AMBIGUOUS.has(tx)
+      const markedPayday = rule.earlyPayrollNote === true && !linkedTo && !foundItem && !LM_FOUND_AMBIGUOUS.has(tx)
         && !noteItemNames(tx.notes).length && !provedPayerReceiptClaims.has(tx)
         && !identityEvidenceExcluded(tx, rule)
         ? earlyPayrollNoteDate(input, rule, tx, mapping, uniquePosted) : undefined;
@@ -7808,9 +7837,10 @@ function returnedBillPairs(transactions, hits, plan, rules, window, asOf) {
 // null capture the execution — and every output — is exactly the shipped
 // behaviour.
 function observeCore(input, capture) {
-  const outer = [ruleLists, schedules, identityReadings];
+  const outer = [ruleLists, schedules, identityReadings, parsedNotes];
+  parsedNotes = new Map();
   ruleLists = new WeakMap(); schedules = []; identityReadings = new WeakMap(); lastStamped = null;
-  try { return observeOnce(input, capture); } finally { [ruleLists, schedules, identityReadings] = outer; lastStamped = null; }
+  try { return observeOnce(input, capture); } finally { [ruleLists, schedules, identityReadings, parsedNotes] = outer; lastStamped = null; }
 }
 function observeOnce(input, capture) {
   provedPayerReceiptClaims = new WeakSet();
@@ -8201,9 +8231,12 @@ function observeOnce(input, capture) {
   // The fixed-amount derivation, for live-plan to apply to the served plan.
   // Internal to the report; present only when the history read was asked for.
   if (amountHistory !== undefined) {
-    assembled.derivedAmountFixed = derivedAmountFixedBills(amountHistory, {
+    // Read the live history once, with the observation's own day. Never share
+    // it with replay, which sees only the two separately projected records.
+    Object.assign(assembled, historyProjections(amountHistory, {
+      asOf: assembled.currentPeriodActuals && assembled.currentPeriodActuals.observationAsOf,
       plan: input.data && input.data.plan, debts: input.data && input.data.debts, accountMap: mapDoc, identityRules,
-      categories: input.payload.categories, tags: input.payload.tags, fetchedAt: normalized.fetchedAt });
+      categories: input.payload.categories, tags: input.payload.tags, fetchedAt: normalized.fetchedAt }));
   } else if (input.payload && input.payload.amountFixedDerivation !== undefined) {
     // A replay from observation memory carries the live derivation's outcome
     // (ObservationMemory.sourceInputs keeps only that record, never the rows).
@@ -8212,14 +8245,7 @@ function observeOnce(input, capture) {
   }
   // The bill sheet's payment history (Dale, 2026-11-18), from the same read and
   // identification; a replay carries the live series through its clean record.
-  if (amountHistory !== undefined) {
-    // Anchored on this observation's own as-of, never the request clock: the same
-    // evidence publishes the same series whenever it is read.
-    assembled.billPaymentHistory = billPaymentHistory(amountHistory, {
-      asOf: assembled.currentPeriodActuals && assembled.currentPeriodActuals.observationAsOf,
-      plan: input.data && input.data.plan, debts: input.data && input.data.debts, accountMap: mapDoc, identityRules,
-      categories: input.payload.categories, tags: input.payload.tags, fetchedAt: normalized.fetchedAt });
-  } else if (input.payload && input.payload.billPaymentHistory !== undefined) {
+  if (amountHistory === undefined && input.payload && input.payload.billPaymentHistory !== undefined) {
     assembled.billPaymentHistory = ObservationMemory.billPaymentHistory(input.payload.billPaymentHistory);
   }
   if (capture) {
@@ -8279,37 +8305,47 @@ const RAW_TX_METADATA_KEY_RE = new RegExp(
 const DISPLAYED_NOTE_PREFIXES = Object.freeze(['item:', 'paypal:']);
 const DISPLAYED_NOTE_MAX_CHARS = 60;
 
-// Only the first line of a note can publish (owner direction, Dale,
-// 2026-11-02): later lines are never displayed. Any Unicode line break ends
-// the first line: CRLF, LF, CR, VT, FF, NEL, LINE and PARAGRAPH SEPARATOR.
+// Only a line that starts with a prefix can publish, and only the first such
+// line that names something: an "item:" line on whichever line of the note it
+// stands, any other on the first line alone (as since 2026-11-02). Every other
+// line is never displayed. Any Unicode line break ends a line: CRLF, LF, CR,
+// VT, FF, NEL, LINE and PARAGRAPH SEPARATOR.
 const DISPLAYED_NOTE_LINE_BREAK_RE = /\r\n|[\n\r\u000b\u000c\u0085\u2028\u2029]/;
 
-// Bounded value for the new `displayedNote` field, computed from the raw note
-// before stripRawTransactionMetadata removes it. Only the note's first line is
-// considered; nothing after the first line break is ever read. Returns null
-// when the note is not a string, its first line does not start with a
-// prefix (case-insensitive, leading spaces and tabs allowed), or the first
-// line is empty after the prefix. The raw note itself is never published, and
-// nothing in Forecast classification or math reads this.
+// Bounded value for the `displayedNote` field, computed from the raw note
+// before stripRawTransactionMetadata removes it. Returns null when the note is
+// not a string, or no line of it starts with a prefix (case-insensitive,
+// leading spaces and tabs allowed) with an item behind it. The raw note itself is
+// never published, and nothing in Forecast classification or math reads this.
+// The item of a line ends at " (owner decision", at ";", at " - " and at a
+// bracket that never closes; a last bracket about a receipt, an order or a bank
+// descriptor is left out (#2739). The page's one naming rule cuts the same.
+function closedBrackets(text) {
+  const open = [];
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] === '(') open.push(i);
+    else if (text[i] === ')') open.pop();
+  }
+  return open.length ? text.slice(0, open[0]).trim() : text;
+}
+function boundedDisplayText(text) {
+  const chars = Array.from(text);
+  return chars.length <= DISPLAYED_NOTE_MAX_CHARS ? text
+    : chars.slice(0, DISPLAYED_NOTE_MAX_CHARS - 1).join('').trimEnd() + '\u2026';
+}
 function displayedItemNote(rawNote) {
   if (typeof rawNote !== 'string') return null;
-  const firstLine = rawNote.split(DISPLAYED_NOTE_LINE_BREAK_RE, 1)[0];
-  const lead = firstLine.trimStart();
-  const prefix = DISPLAYED_NOTE_PREFIXES.find(value => lead.slice(0, value.length).toLowerCase() === value);
-  if (!prefix) return null;
-  const whole = lead.slice(prefix.length)
-    .replace(/[\u0000-\u001f\u007f]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-  // CORE1-r4 R11 (N1, display only): the item label alone, cut at the first " (" that begins an owner-decision note.
-  const decision = whole.search(/ \((?=\s*owner[\s-]+decision\b)/i);
-  // #2739: a receipt reference that ends it is left out as well, before the cap. The page's one naming rule cuts the same two.
-  const text = (decision >= 0 ? whole.slice(0, decision) : whole)
-    .replace(/(?:\s*\(\s*(?:paypal\s+)?receipt\b[^()]*\)?)+\s*$/i, '').trim();
-  if (!text) return null;
-  const chars = Array.from(text);
-  if (chars.length <= DISPLAYED_NOTE_MAX_CHARS) return text;
-  return chars.slice(0, DISPLAYED_NOTE_MAX_CHARS - 1).join('').trimEnd() + '\u2026';
+  for (const [index, line] of rawNote.split(DISPLAYED_NOTE_LINE_BREAK_RE).entries()) {
+    const lead = line.trimStart();
+    const prefix = DISPLAYED_NOTE_PREFIXES.find(value => lead.slice(0, value.length).toLowerCase() === value);
+    if (!prefix || (index > 0 && prefix !== 'item:')) continue;
+    const whole = lead.slice(prefix.length).replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim();
+    const item = closedBrackets(whole.split(/ \((?=\s*owner[\s-]+decision\b)|;| [-\u2013\u2014] /i, 1)[0])
+      .replace(/(?:\s*\([^()]*\b(?:receipt|order|descriptor)\b[^()]*\))+\s*$/i, '').trim();
+    const text = closedBrackets(boundedDisplayText(item));
+    if (text) return text;
+  }
+  return null;
 }
 
 // #962 C1 (Grok Bot, rule 17; lead conditions 2026-11-16): the bank's own
@@ -9023,6 +9059,7 @@ const {
   applyRecurringObligationSchedule,
   applyRecurringSchedule,
   billPaymentHistory,
+  historyProjections,
   derivedAmountFixedBills,
   linkedBillMisfitIds,
   nearDueBillCandidateIds,
@@ -10505,7 +10542,8 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
     if (amount !== 0 && emittedRow.savingsPostingEvidence === 'posted' && (flags.cardPaymentNoteDestination || explicitCardKind)) {
       const payment = Forecast.payingSidePayment(emittedRow);
       // #2573: a guess the bank's own words contradict says that it is a guess, so that a posted receipt can beat it.
-      if (amount > 0 && typeof flags.cardPaymentNoteByAmount === 'boolean' && (payment?.cardId
+      // One from an own account outside household cash and savings says it too: the page counts it only when the note is sure.
+      if (amount > 0 && typeof flags.cardPaymentNoteByAmount === 'boolean' && (payment?.cardId || emittedRow.accountRole === 'household-external'
         || (flags.cardPaymentNoteByAmount && payeeDestination && payment?.reason === 'card-payment-destination-conflict'))) {
         emittedRow.cardPaymentNoteByAmount = flags.cardPaymentNoteByAmount;
       } else if (!payment && explicitCardKind && Forecast.payingSidePayment({ ...emittedRow, kindHint: 'card-payment' })) {
@@ -11239,13 +11277,21 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
           .slice(0, 60).join('').trim();
         if (sheetPayee) redacted.cardSheetPayee = sheetPayee;
       }
-      // #2739 (owner, Dale, 2026-12-29): a purchase the Budget lists shows what was bought. The two redacted kinds it lists,
-      // the B3 purchase and the unassigned cash debit, keep the bounded item text (displayedItemNote), never another note.
-      // Display only: no classifier reads it.
+      // #2739 (owner, Dale, 2026-12-29): a purchase a list shows says what was bought. The redacted kinds that are listed, the B3
+      // purchase and the unassigned cash debit (Budget) and a purchase that pays a bill or a savings item (its card, the Bills
+      // account), keep the bounded item text (displayedItemNote), never another note. Display only: no classifier reads it.
       if (displayedNote && Number(row.amount) > 0
-        && (unassignedCashIds.has(row.id) || (cls.kind === 'spend' && cls.householdSpending === true))) {
+        && (unassignedCashIds.has(row.id) || (cls.kind === 'spend' && cls.householdSpending === true) || ['bill', 'savings-item'].includes(cls.kind))) {
         redacted.displayedNote = displayedNote;
       }
+      // Money back that Budget lists in a category says who sent it: its item text, else the ledger's payee. Display only, in a
+      // field no classifier reads. A group header without its members stays without a name (#2459, below).
+      const refundName = cls.kind === 'refund' && Number(row.amount) < 0
+        && !(row.isGroup === true && !groupParentsWithMemberRows.has(String(row.id)))
+        && Forecast.classifyCurrentPeriodTransaction.identifiedCategoryRefund(row, cls, opts.plan,
+          { packet: classifyPacket, currentPeriodActuals: classifyPacket })
+        ? displayedNote || boundedDisplayText(typeof displayedPayee === 'string' ? displayedPayee.replace(/\s+/g, ' ').trim() : '') : '';
+      if (refundName) redacted.refundName = refundName;
       // Only the exact authorized ledger note may supply this closed label.
       if (atmNoteIds.has(row.id) && unassignedCashIds.has(row.id)) redacted.unassignedCashAtm = true;
       // Forecast re-reads this row from the packet and a configured cancelled-service match needs a merchant.
