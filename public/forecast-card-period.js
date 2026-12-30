@@ -182,6 +182,9 @@
     return out.map(entry => ({ tx: entry.tx, value: entry.value, destination: entry.inferred, reason: entry.destination.reason }));
   }
   const repaymentEvidence = new WeakMap();
+  // The debits behind what Credit shows as paid to a card, by their own reference: of each listed payment, and of the line of credit's sum.
+  // In-process only (countedCards); a copy without them names no card.
+  const shownDebits = new WeakMap();
   // The card activity and gross payer figure retain the real debit and date.
   // Bills and Credit alone share this narrower view for minimum coverage.
   const minimumPayerFigures = new WeakMap();
@@ -327,7 +330,7 @@
           if (value < 0) gaps.add('payment-direction-unresolved');
           else {
             bucket.cents += value;
-            bucket.debits.push({ date: tx.date, cents: value });
+            bucket.debits.push({ date: tx.date, cents: value, ref: tx.coverageRef });
           }
           continue;
         }
@@ -517,7 +520,11 @@
       return known ? rows.map(tx => ({ date: tx.date, amount: primitives.money(tx) / 100 })).sort((a, b) => a.date.localeCompare(b.date)) : [];
     };
     const activity = (rows, figure) => figure.amount === null ? null
-      : rows.slice().sort((a, b) => a.date.localeCompare(b.date)).map(row => ({ date: row.date, amount: row.cents / 100 }));
+      : rows.slice().sort((a, b) => a.date.localeCompare(b.date)).map(row => {
+        const shown = { date: row.date, amount: row.cents / 100 };
+        shownDebits.set(shown, [row.ref]);
+        return shown;
+      });
     const figures = (id, issuerMinimums) => {
       // Cash settlement reads posted payments. Only Credit adds the qualified amount still in flight.
       const pending = inFlight.get(id);
@@ -571,6 +578,16 @@
   }
   // Which card this walk gives each posted debit of one period to, by the debit's own reference, and the one receipt that proved it (OD-044):
   // for the card ledger's own list.
+  // The card that Credit, as it is shown (`credit`), counts each debit to: Map(reference -> card). The Bills account list names a card by
+  // this alone, so the two never differ. A debit that a dash, a gap or a conflict keeps out of Credit is not in it.
+  function countedCards(credit) {
+    const out = new Map();
+    for (const line of Array.isArray(credit?.lines) ? credit.lines : []) {
+      const shown = [...(line?.activity?.payments || []), ...(line?.activity?.pendingPayments || []), ...(line?.id === 'heloc' ? [line.postedPaymentSent] : [])];
+      for (const ref of shown.flatMap(row => shownDebits.get(row) || [])) if (ref) out.set(ref, out.has(ref) && out.get(ref) !== line.id ? null : line.id);
+    }
+    return out;
+  }
   function payerCards(packet, start, through, end, primitives) {
     const payer = periodPayerPayments(packet, start, through, true, primitives, end);
     return new Map(cardIdentities.flatMap(([id]) => payer.postedDebits(id).map(row => [row.ref, { card: id, receipt: row.receipt }])));
@@ -902,6 +919,9 @@
             : typeof tx.originalMerchant === 'string' && tx.originalMerchant.trim() ? tx.originalMerchant
             : typeof tx.cardSheetPayee === 'string' && tx.cardSheetPayee.trim() ? tx.cardSheetPayee
             : id === 'heloc' ? 'Transaction' : 'Card transaction',
+          // Nobody gave this row a name: the word above is Forecast's own (the page says it in plain words).
+          ...(!(id !== 'heloc' && kind === 'interest') && ![tx.displayedPayee, tx.originalMerchant, tx.cardSheetPayee]
+            .some(name => typeof name === 'string' && name.trim()) ? { unnamed: true } : {}),
           // Display only: the item text of an "item:" note, shown instead of
           // the payee. Present only when there is one; `payee` is unchanged
           // and nothing here reads the field.
@@ -1124,7 +1144,7 @@
         if (cancelledReceipts.has(card.posted[i])) cancelledReceipts.add(row);
         if (filedPayments.has(card.posted[i])) filedPayments.add(row); });
       allPending.forEach((row, i) => { if (lookalikeTwins.has(card.pending[i])) lookalikeTwins.add(row); });
-      const transactionOf = row => ({ date: row.date, name: row.displayName || row.payee, ...(row.displayName ? { itemNamed: true } : {}),
+      const transactionOf = row => ({ date: row.date, name: row.displayName || row.payee, ...(row.displayName ? { itemNamed: true } : row.unnamed ? { unnamed: true } : {}),
         amount: row.amount, kind: postedReturns.has(row) ? 'payment-return' : cancelledReceipts.has(row) ? 'payment' : row.kind,
         payment: row.kind === 'payment' || cancelledReceipts.has(row), pending: row.pending });
       const byDate = (a, b) => a.date.localeCompare(b.date) || (a.pending === b.pending ? 0 : a.pending ? 1 : -1);
@@ -2145,6 +2165,7 @@
       // period's purchases. The transaction list shows the whole debit.
       const postedSent = !scoped(card.id) ? published(card.id)?.payerPaid : null;
       const postedPaymentSent = postedPaymentFigure(publication, postedSent);
+      if (postedPaymentSent && card.id === 'heloc') shownDebits.set(postedPaymentSent, (repaymentEvidence.get(published('heloc'))?.debits || []).map(row => row.ref));
       const displayProof = {};
       // CORE1-r4 (amendment 3.3): an unassigned card credit of unknown purpose is ignored by the row until identified.
       const repaymentHeld = returned || scoped(card.id)
@@ -2762,5 +2783,5 @@
       && !!period && spendingCycle(plan, payments[0].date)?.start === period;
   }
   const withoutHeldMinimums = (plan, row, dates, read) => dates.filter(occurrence => !minimumHeldByPayment(plan, row, occurrence, read));
-  return { continuedStatements, withoutHeldMinimums, payerCoverageRefOf, namesOneCard, publishCreditRows, cardPaymentsOnly, creditDisplayView, creditDisplayKeys, currentPurchaseRemainder, collectStatementNote, publishStatementNotes, publish, stackCards, stackCreditLines, rememberMinimumBillRows, earlyMinimumPayments, creditHeadTotals, cardBalanceTotal, withIndependentProgress, hasOpenCreditTarget, heldCardIds, confirmedPaymentSent, minimumPayerFigure, closedPayer, payerCards };
+  return { countedCards, continuedStatements, withoutHeldMinimums, payerCoverageRefOf, namesOneCard, publishCreditRows, cardPaymentsOnly, creditDisplayView, creditDisplayKeys, currentPurchaseRemainder, collectStatementNote, publishStatementNotes, publish, stackCards, stackCreditLines, rememberMinimumBillRows, earlyMinimumPayments, creditHeadTotals, cardBalanceTotal, withIndependentProgress, hasOpenCreditTarget, heldCardIds, confirmedPaymentSent, minimumPayerFigure, closedPayer, payerCards };
 });

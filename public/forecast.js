@@ -13408,12 +13408,12 @@
         return { status: 'unavailable', transactions: null, reason: 'A Bills account transaction amount or currency is untrusted.' };
       }
       const pending = tx.pending === true;
-      const label = typeof tx.displayedPayee === 'string' && tx.displayedPayee.trim() ? tx.displayedPayee.trim()
-        : typeof tx.originalMerchant === 'string' && tx.originalMerchant.trim() ? tx.originalMerchant.trim()
-        : billsAccountKindLabel(tx, representedNames);
+      // `unnamed`: the label is a word of Forecast's own, never a name from the bank or the ledger.
+      const own = typeof tx.displayedPayee === 'string' && tx.displayedPayee.trim() || typeof tx.originalMerchant === 'string' && tx.originalMerchant.trim();
+      const label = own || billsAccountKindLabel(tx, representedNames);
       const { displayedNote, refundName } = reconTxFrom(tx, null, { displayIdentityOnly: true });
       rows.push({
-        id, label: label === 'Transaction' && refundName || label,
+        id, label: label === 'Transaction' && refundName || label, ...(own || refundName || representedNames.has(id) || label === 'Income' ? {} : { unnamed: true }),
         ...(displayedNote ? { displayedNote } : {}), // display only: printed for the label, as in Budget
         date: tx.date, amount: roundCent(Math.abs(tx.amount)),
         direction: tx.amount < 0 ? 'in' : 'out',

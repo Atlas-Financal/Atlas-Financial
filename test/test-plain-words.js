@@ -18,8 +18,12 @@ for (const [label, opts, hand] of [['Card payment', { paidTo: 'Travel & Visa' },
   assert.equal(D.wordsHtml(label, esc, opts).replace(/<[^>]*>/g, '').replace('\u00a0', ' '), hand, label);
 }
 for (const own of ['To Weekly', 'Income', 'E-transfer', 'Corner Grocer', 'TRANSFER 123', '']) assert.equal(D.wordsHtml(own, esc), null, 'printed as it is: ' + own);
-assert.equal(D.purchaseHtml({ displayedPayee: 'Unassigned cash debit', originalMerchant: 'CORNER BOOKS 12', amount: 5 }, '', esc), 'CORNER BOOKS 12', 'the bank says what it was');
-assert.equal(D.purchaseHtml({ displayedPayee: 'Unassigned cash debit', displayedNote: 'garden hose', amount: 5 }, '', esc), 'garden hose', 'the item comes first');
+const debit = { displayedPayee: 'Unassigned cash debit', reclassifiedCashDebit: true, amount: 5 };
+assert.equal(D.purchaseHtml(debit, '', esc), 'Unknown payment');
+assert.equal(D.purchaseHtml({ ...debit, originalMerchant: 'CORNER BOOKS 12' }, '', esc), 'CORNER BOOKS 12', 'the bank says what it was');
+assert.equal(D.purchaseHtml({ ...debit, displayedNote: 'garden hose' }, '', esc), 'garden hose', 'the item comes first');
+assert.equal(D.purchaseHtml({ displayedPayee: 'Card transaction', amount: 5, unnamed: true }, '', esc), 'Unknown purchase');
+for (const payee of ['Card transaction', 'Unassigned cash debit', 'Transfer']) assert.equal(D.purchaseHtml({ displayedPayee: payee, amount: 5 }, '', esc), payee, 'a payee with that name keeps it');
 assert.equal(D.payerWords('BILLS ACCOUNT (Chequing A)'), 'Bills account');
 assert.equal(D.payerWords('BILLS ACCOUNT (Chequing A) funding; merchant payment via Tennis'), 'Bills account, through Tennis');
 assert.equal(D.payerWords(null), '');
@@ -30,6 +34,37 @@ const ROWS = [row(9101, 'chequing-a', '2026-09-24', 4300, 'TV123 TFR-TO C/C', { 
   row(9105, 'travelvisa', '2026-09-23', 1200, 'Invented Grocer', { cat: 'Groceries' })];
 const sheets = page => [...new Set([...['cards', 'credit', 'waterfall'].map(name => page.blockHtml(name)).join('').matchAll(/data-stack-sheet="([^"]+)"/g)].map(m => m[1]))];
 
+// The Bills account list beside every card's own sheet: a payment names a card there exactly when that card lists the same payment.
+async function both(list) {
+  const session = driver.session(), rows = rowsFor({ rows: () => list.map(([amount, payee, notes, more], i) => row(9201 + i, 'chequing-a', '2026-09-24', amount * 100, payee, { notes, ...more })) });
+  const snap = H.snapshot(rows, at('2026-09-25', 12) - 600000);
+  snap.categories = [...snap.categories, { id: 900, name: 'Minimum payment - TD Cash Back Visa', is_income: false, exclude_from_totals: true, exclude_from_budget: true }];
+  const { data } = await session.refresh(H.canonical(), H.iso(at('2026-09-25', 12)), snap, 'ok', false);
+  const page = await loadStackPage({ data, periods: [] });
+  page.selectPeriod('2026-09-18');
+  const bills = [...page.blockHtml('cards').matchAll(/<li class="sc-row sc-acct[^>]*>.*?<b class="sc-n">(.*?)<\/b>.*?<span class="sc-a[^>]*>([^<]*)</g)].map(m => [text(m[1]).replace('\u00a0', ' '), m[2]]);
+  const cards = sheets(page).filter(id => id.startsWith('card:')).map(id => text(page.sandbox.StackSheet.html(page.context(), id)));
+  const credit = text(page.blockHtml('credit'));
+  const lists = amount => cards.filter(sheet => new RegExp('Payment sent \\+\\$' + amount + '\\b').test(sheet))
+    .concat([credit].filter(shown => shown.includes('Invented heloc $12,000 $' + amount + ' / '))); // the line of credit has no list: its row has the sum
+  return list.map(([amount]) => {
+    const [name] = bills.find(([, shown]) => shown === (amount < 0 ? '+$' + -amount : '$' + amount)), on = lists(Math.abs(amount));
+    assert.ok(on.length <= 1, 'one card at most lists ' + amount);
+    assert.equal(name.startsWith('Payment to '), on.length === 1, amount + ': ' + name + ' | ' + on.join(' | '));
+    if (on.length) assert.ok(on[0].includes(name.slice('Payment to '.length)), name + ' | ' + on[0]);
+    return name;
+  });
+}
+const OUT = 'AA1 TFR-TO C/C', BACK = 'AA3 TFR-FR C/C', TRAVEL = 'card payment: Travel Visa';
+const SAME = [
+  ['a note for one card and a minimum category for another', [[111, OUT, TRAVEL, { raw: { category_id: 900 } }]], ['Card payment *']],
+  ['a note with two cards', [[114, OUT, TRAVEL + '; card payment: MBNA']], ['Card payment *']],
+  ['a guess by amount beside money that came back: Credit has a dash', [[112, OUT, TRAVEL + ' (by amount)'], [-113, BACK, TRAVEL]], ['Card payment *', 'Card payment *']],
+  ['a guess by amount alone: Credit lists it on that card', [[112, OUT, TRAVEL + ' (by amount)']], ['Payment to Invented travelvisa']],
+  ['money back alone', [[-113, BACK, TRAVEL]], ['Card payment *']],
+  ['a plain note, and the line of credit', [[115, OUT, TRAVEL], [119, OUT, 'card payment: HELOC']], ['Payment to Invented travelvisa', 'Payment to Invented heloc']],
+  ['payees that are spelled like our own words', [[121, 'Transfer', null, { cat: 'Misc' }], [122, 'Card payment', null, { cat: 'Misc' }], [123, 'Transaction', null, { cat: 'Misc' }]], ['Transfer', 'Card payment', 'Transaction']],
+];
 (async () => {
   await driver.ready;
   const session = driver.session(), rows = rowsFor({ rows: () => ROWS });
@@ -54,5 +89,6 @@ const sheets = page => [...new Set([...['cards', 'credit', 'waterfall'].map(name
     }
   }
   assert.ok(read > 40, 'the sheets were read: ' + read);
-  console.log('PASS plain words on ' + read + ' pieces of the page');
+  for (const [name, list, hand] of SAME) assert.deepEqual(await both(list), hand, name);
+  console.log('PASS plain words on ' + read + ' pieces of the page, and ' + SAME.length + ' households where the Bills list says what Credit says');
 })().catch(error => { console.error(error); process.exitCode = 1; }).finally(() => driver.close());

@@ -56,7 +56,7 @@ const sumsOf = html => {
   const rows = [...html.matchAll(/<li><button class="stack-credit-line"[\s\S]*?<\/li>/g)].map(([row]) => ({
     paid: dollars((/stack-credit-x"[^>]*>([^<]*)</.exec(row) || [])[1] || ''),
     total: dollars(((/stack-credit-of"[^>]*> \/ ([^<]*)</.exec(row) || [])[1] || '')) }));
-  const unassigned = [...(html.split('Unknown card')[1] || '').matchAll(/Card payment[^$]*\$([\d,.]+)/g)].reduce((sum, m) => sum + Number(m[1].replace(/,/g, '')), 0);
+  const unassigned = [...(html.split('<summary>Unknown card</summary>')[1] || '').matchAll(/Card payment[^$]*\$([\d,.]+)/g)].reduce((sum, m) => sum + Number(m[1].replace(/,/g, '')), 0);
   const head = /data-stack-credit-total[^>]*><span class="stack-credit-x">([^<]*)<\/span><i> \/ ([^<]*)<\/i>/.exec(html) || [];
   return { rows: rows.length, head: [dollars(head[1] || ''), dollars(head[2] || '')],
     sum: [Math.round((rows.reduce((a, r) => a + r.paid, 0) + unassigned) * 100) / 100, rows.reduce((a, r) => a + r.total, 0)] };

@@ -129,7 +129,7 @@ console.log('\n3. Every published payment row on a card, and nothing else (hand-
   ok(titleOf(li[2]) === TITLE && !li[2].includes('<small>'), 'a payment with a ledger name is titled too, with nothing under it (#2806)');
   ok(titleOf(li[1]) === TITLE && !li[1].includes('<small>'),
     'a pending payment is titled too, with nothing under it');
-  ok(titleOf(li[0]) === 'Unknown credit', 'a credit Forecast did not publish as a payment is not called one (the renderer infers nothing); newest first');
+  ok(titleOf(li[0]) === OLD, 'a credit Forecast did not publish as a payment is not renamed (the renderer infers nothing); newest first');
 }
 
 console.log(`\n${checks} checks passed`);

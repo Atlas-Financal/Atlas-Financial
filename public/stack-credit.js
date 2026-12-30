@@ -400,7 +400,7 @@
     const paymentTitle = window.DisplayName && window.DisplayName.CARD_PAYMENT_TITLE;
     // A published row has its final name; `itemNamed` says that an item text gave it.
     const chargeName = t => {
-      const label = t.itemNamed === true || !window.DisplayName ? escape(t.name || '') : t.name === 'Transaction' ? 'Unknown' : window.DisplayName.purchaseHtml({ displayedPayee: t.name, amount: t.amount }, '', escape);
+      const label = t.itemNamed === true || !window.DisplayName ? escape(t.name || '') : t.unnamed === true && t.name === 'Transaction' ? 'Unknown' : window.DisplayName.purchaseHtml({ displayedPayee: t.name, amount: t.amount, unnamed: t.unnamed }, '', escape);
       return label;
     };
     const heading = '<h4 class="stack-sheet-txh" aria-label="Card transactions">Transactions</h4>';

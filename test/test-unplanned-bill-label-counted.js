@@ -266,7 +266,7 @@ const cases = [
     // (was 600 = 1,400 - 800, plan plus the debit on top).
     bad: 1000, other: 400, page: '$1,000.00',
     async check(s) {
-      H.expectMatch(other(s), /Unassigned cash debit/, 'the debit is listed in Other spending under the generic label');
+      H.expectMatch(other(s), /Unknown payment/, 'the debit is listed in Other spending in plain words (#2806)');
       H.expectExcludes(s.household, 'Invented lender', 'the ledger payee is not published');
     },
   },
@@ -402,7 +402,7 @@ function hasBrowser() {
   } else {
     await report('page: the late Mortgage debit prints the generic label under Other spending', () => H.withBudget(lateMortgageWorld(), async p => {
       const s = await readLivePage(p);
-      H.expectMatch(other(s), /Unassigned cash debit/, 'the debit is listed in Other spending under the generic label');
+      H.expectMatch(other(s), /Unknown payment/, 'the debit is listed in Other spending in plain words (#2806)');
       H.expectExcludes(s.household, 'Invented lender', 'the ledger payee is not published');
     }));
     for (const c of cases) {
