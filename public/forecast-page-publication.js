@@ -2449,7 +2449,7 @@
     // 3.12). So does a card payment nobody named that the reading did not hold yet, once.
     const reads = finishedReads(view, opts), sum = rows => rows.reduce((total, cents) => total + cents, 0);
     const spent = Math.max(sum((view.householdBudget || []).map(item => (Number.isFinite(item?.spent) ? stackCents(item.spent) : 0))),
-      sum([...reads.reduce(laterSpending, new Map(reads.flatMap(read => read.rows.map(([id]) => [id, 0])))).values()]));
+      sum([...reads.reduce((rows, read) => laterSpending(rows, read), new Map(reads.flatMap(read => read.rows.map(([id]) => [id, 0])))).values()]));
     const unnamed = Number.isSafeInteger(row?.unnamed) ? Math.max(0, ...reads.map(read => read.unnamed - row.unnamed)) : 0;
     // #2523. So does a payment on a card or the line of credit that a later read has and the reading had not. One already in the reading, or
     // one that repays purchases of the period, takes nothing more.
@@ -2480,9 +2480,16 @@
   // Spending by category after a whole read. A read that began with the close itself followed every purchase since ("exact"). Any other has
   // totals only: a purchase that changed category takes its money along, and otherwise no category falls, because a purchase missing from
   // a read, or a payment named since, gives nothing back. A category the read does not have has nothing left in it.
-  function laterSpending(rows, read, exact) {
-    const now = new Map(read.rows), change = [...rows].reduce((sum, [id, cents]) => sum + (now.get(id) || 0) - cents, 0);
-    return new Map([...rows].map(([id, cents]) => [id, exact === true || change === 0 || now.get(id) > cents ? now.get(id) || 0 : cents]));
+  // `record`: the close's own amounts, for an exact read. The close knows the periods saved before it, the read does not: the late rest of a
+  // bill (withLateBillRest) is Other spending in the close and in no category of the read. What the close had more than that first read of the
+  // same bank rows is no change since, and stays. `rest`: what today's rows say of it, for one that came after the close. It counts once.
+  function laterSpending(rows, read, record = null, rest = 0) {
+    const now = new Map(read.rows), first = record && read.first ? new Map(read.first) : null, other = 'other-spending';
+    const more = id => (first ? Math.max(0, (record.get(id) || 0) - (first.get(id) || 0)) : 0);
+    if (rest > more(other)) now.set(other, (now.get(other) || 0) + rest - more(other));
+    const change = [...rows].reduce((sum, [id, cents]) => sum + (now.get(id) || 0) - cents, 0);
+    return new Map([...rows].map(([id, cents]) => [id, record ? (now.get(id) || 0) + more(id)
+      : change === 0 || now.get(id) > cents ? now.get(id) || 0 : cents]));
   }
   // #2507. A period that ended and is not saved yet: its own reading has no purchases (current-period-not-observed). The server has followed
   // them since it ended, pending ones included, and the saved close prints the same read (closedCredit). Nothing repaid is a real $0 only
@@ -2559,11 +2566,16 @@
     const counted = view.householdBudget.filter(row => row && !row.informational), late = [];
     const before = new Map(counted.filter(row => Number.isFinite(row.spent) && row.spent === row.hold && !row.projected)
       .map(row => [row.id, Math.round((changes.get(row.id) ?? row.spent) * 100)]));
+    const record = new Map(counted.filter(row => Number.isFinite(row.spent)).map(row => [row.id, Math.round(row.spent * 100)]));
+    // The rest of bills of earlier periods, paid in this one. A payment that only got its bill's name after the close is still in the read.
+    const rest = Math.max(0, (currentPeriodActualsPacket(opts)?.transactions || []).filter(tx => tx?.beyondLateBill && tx.date >= view.start && tx.date <= view.end)
+      .reduce((sum, tx) => sum + stackCents(tx.amount), 0) - reads.flatMap(read => read.stopped || []).reduce((sum, [, cents]) => sum + Math.max(0, cents), 0));
     // All of a category the record has no row for is late: too much at most, where the record's Budget held some of it without a row.
     const labels = new Map(reads.flatMap(read => read.rows.map(([id, , label]) => [id, label || id])));
+    if (rest && !labels.has('other-spending')) labels.set('other-spending', 'Other spending');
     for (const id of labels.keys()) if (!counted.some(row => row.id === id)) before.set(id, 0);
     const whole = reads.filter(read => read.asOf <= asOf);
-    for (const [id, cents] of whole.reduce((rows, read) => laterSpending(rows, read, read.base === closeReadAt), before)) {
+    for (const [id, cents] of whole.reduce((rows, read) => laterSpending(rows, read, read.base === closeReadAt ? record : null, rest), before)) {
       if (cents === before.get(id)) continue;
       const old = counted.find(row => row.id === id) || { id, label: labels.get(id), planned: null, trust: 'unavailable', spent: 0, hold: 0 };
       if (!counted.includes(old)) late.push(old);
