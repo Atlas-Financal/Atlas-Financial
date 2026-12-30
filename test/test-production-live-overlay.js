@@ -205,6 +205,10 @@ function startMockProvider(mode) {
       send(200, { tags: [] });
       return;
     }
+    if (url.pathname === '/v2/recurring_items') {
+      send(200, { recurring_items: [] });
+      return;
+    }
     if (url.pathname === '/v2/transactions') {
       const pendingUniverse = url.searchParams.get('is_pending') === 'true';
       const offset = Number(url.searchParams.get('offset') || 0);

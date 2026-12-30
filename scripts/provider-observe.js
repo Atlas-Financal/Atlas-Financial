@@ -1330,21 +1330,25 @@ async function fetchAmountHistory(token, now, base, options) {
 // Lunch Money reviewed recurring items (owner, #821 6956651970): one GET of
 // /recurring_items for the transaction window, through the restored
 // fail-closed reader (scripts/provider-recurring-items.js), suggestions not
-// requested. FOUNDATION: nothing reads the result yet, so a failed read is
-// recorded as unavailable and never fails the observation. Cancellation
-// still cancels. Required lazily: that module requires this one.
+// requested. The bill matching reads it, so it is a needed source like the
+// rows and balances (#2793): without the whole list the fetch fails, and the
+// last complete picture stays. A list that is read and empty is a good answer.
+// Cancellation still cancels. Required lazily: that module requires this one.
 async function fetchRecurringEvidence(token, txUrl, base, options) {
+  let read;
   try {
-    const read = await require('./provider-recurring-items.js').fetchRecurringItems({
+    read = await require('./provider-recurring-items.js').fetchRecurringItems({
       startDate: txUrl.startDate, endDate: Forecast.addDays(txUrl.endDate, RECURRING_READ_LOOKAHEAD_DAYS),
       includeSuggested: false, token, base,
       fetchOptions: { signal: options && options.signal },
     });
-    return { status: 'read', read };
   } catch (err) {
     if (options && options.signal && options.signal.aborted) throw err;
-    return { status: 'unavailable', reason: 'recurring-read-failed' };
+    throw new Error(`Lunch Money recurring items request failed. ${err.message}`);
   }
+  // Announced as one page of several: the rest is missing, and nobody can tell which bills are in it.
+  if (read.unexpectedPaginationEvidence) fail('Lunch Money recurring items request failed. The list is not whole.');
+  return { status: 'read', read };
 }
 
 function round2(v) {
