@@ -54,17 +54,22 @@ const data = require('./fixtures/budget-layout-data')();
       try {
         const context = await browser.newContext({ viewport: { width: 390, height: 900 } });
         await context.addInitScript(() => {
+          // forecast.js puts its final `recommend` in place, around the first one, only after it has set Forecast itself. So every
+          // function taken from there is counted, but a call inside another one is the same calculation.
           window.__recCalls = 0;
-          let current;
+          let forecast, inside = false;
           Object.defineProperty(window, 'Forecast', { configurable: true,
-            get: () => current,
+            get: () => forecast,
             set: v => {
-              if (v && typeof v.recommend === 'function' && !v.__counted) {
-                const recommend = v.recommend;
-                v.recommend = (...args) => { window.__recCalls += 1; return recommend(...args); };
-                v.__counted = true;
-              }
-              current = v;
+              forecast = v;
+              let recommend = v.recommend;
+              const counted = fn => (...args) => {
+                if (inside) return fn(...args);
+                window.__recCalls += 1; inside = true;
+                try { return fn(...args); } finally { inside = false; }
+              };
+              Object.defineProperty(v, 'recommend', { configurable: true, enumerable: true,
+                get: () => counted(recommend), set: next => { recommend = next; } });
             } });
         });
         const page = await context.newPage();
@@ -78,7 +83,7 @@ const data = require('./fixtures/budget-layout-data')();
           text: document.querySelector('#stack-root')?.innerText || '' }));
         assert.ok(first.calls >= 1,
           `[${engine.name()}] the calculator ran for the older picture (counted ${first.calls})`);
-        await page.waitForFunction(() => window.App && window.App.history !== null,
+        await page.waitForFunction(() => typeof App !== 'undefined' && App.history !== null,
           null, { timeout: 15000 });
         await page.waitForTimeout(500);
         const settled = await page.evaluate(() => ({

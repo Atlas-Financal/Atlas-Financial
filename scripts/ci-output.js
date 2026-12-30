@@ -11,7 +11,19 @@ const COMMAND_IDS = new Set(['figures-base-checkout', 'figures-head-snapshot', '
   'privacy-guard', 'risk-label-gate', 'acceptance-scoreboard',
   'browser-forecast-text-escaping', 'browser-page-renderer-escaping',
   'browser-stack-credit-phone-head', 'browser-stack-long-bill-name', 'browser-page-day-notice-contrast',
-  'test-money-chat-browser', 'browser-answer-aside']);
+  'test-money-chat-browser', 'browser-answer-aside',
+  'browser-stack-shell', 'browser-stack-layout', 'browser-stack-last-card-full-height', 'browser-stack-sheet-scroll',
+  'browser-stack-reorder', 'browser-stack-card-motion', 'browser-stack-refresh-feedback', 'browser-routes-render',
+  'browser-stale-evidence-never-now', 'test-stack-phone-browser', 'test-browser-stack-page-day-labels',
+  'browser-app-release-resume', 'browser-boot-treatment', 'browser-startup-feedback', 'browser-early-data-fetch',
+  'test-browser-observation-memory', 'browser-phone-calculates-once', 'browser-demo-mode', 'test-running-build', 'test-client-timing-browser',
+  'test-acceptance-harness-views', 'test-timeline-every-saved-close',
+  'browser-budget-detail-payee', 'browser-credit-phone-layout', 'browser-stack-bills-account', 'browser-stack-credit',
+  'browser-stack-credit-partial-head', 'browser-stack-debt-amount-admission', 'browser-stack-retain-summary-totals',
+  'browser-stack-savings-paid', 'browser-stack-savings-phone-totals', 'test-bills-card-dated-word',
+  'test-payday-answer-stays-hidden', 'test-bill-above-range-tie',
+  'test-linked-bill-misfit-named', 'test-opening-gate-no-seed-outside-walk', 'test-pending-card-bill-exact-amount',
+  'test-savings-retail-display', 'test-unplanned-bill-label-counted']);
 const SUITE_FILE = /^(?:test|probe)-[a-z0-9-]+\.js$/;
 const SIGNALS = new Set(['SIGABRT', 'SIGALRM', 'SIGBUS', 'SIGHUP', 'SIGINT',
   'SIGKILL', 'SIGPIPE', 'SIGQUIT', 'SIGSEGV', 'SIGTERM']);
