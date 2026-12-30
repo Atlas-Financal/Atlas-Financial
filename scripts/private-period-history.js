@@ -148,7 +148,34 @@ function canonical(value) {
     .map(key => JSON.stringify(key) + ':' + canonical(value[key])).join(',') + '}';
   return JSON.stringify(value);
 }
-function digest(value) { return crypto.createHash('sha256').update(canonical(value)).digest('hex'); }
+// The fingerprint of `canonical(value)`, byte for byte, taken piece by piece: written out as one text, a year's reading with its evidence
+// needed more memory than the host has (#2530). A piece is a whole value or a whole key, so no character is ever cut in two.
+function digest(value) {
+  if (!value || typeof value !== 'object') return crypto.createHash('sha256').update(canonical(value)).digest('hex');
+  const hash = crypto.createHash('sha256');
+  let text = '';
+  const put = piece => { text += piece; if (text.length >= 65536) { hash.update(text); text = ''; } };
+  const walk = item => {
+    if (Array.isArray(item)) {
+      put('[');
+      for (let i = 0; i < item.length; i++) {
+        if (i) put(',');
+        if (item[i] && typeof item[i] === 'object') walk(item[i]);
+        else put(canonical(item[i]) ?? ''); // as join() writes a missing one
+      }
+      put(']');
+    } else {
+      put('{');
+      Object.keys(item).sort().forEach((key, i) => {
+        put((i ? ',' : '') + JSON.stringify(key) + ':');
+        if (item[key] && typeof item[key] === 'object') walk(item[key]); else put(String(canonical(item[key])));
+      });
+      put('}');
+    }
+  };
+  walk(value);
+  return hash.update(text).digest('hex');
+}
 function date(value) {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)
       || !Number.isFinite(Date.parse(value + 'T00:00:00Z'))
