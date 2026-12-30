@@ -535,7 +535,8 @@ function carefully(b, act) {
   });
   return b;
 }
-const asksYes = m => !!m && m.who === 'money' && /\b(?:ok|okay|yes|confirm|shall i|should i|go ahead|correct|right)\b[^?]*\?\s*$/i.test(m.text);
+// Only Money's fixed question, the last word of its line. "What would you like me to do?" is no yes or no.
+const asksYes = m => !!m && m.who === 'money' && /(?:^|\s)OK\?$/.test(m.text.trim());
 // Money's questions that still wait for a yes or a no. A tapped answer closes the one it names. A typed yes or no
 // closes a question only when it is the only one: with two open, Money asks which one is meant. Any other message closes none.
 const SAYS = /^(?:y|yes|yep|yeah|yup|ok|okay|sure|no|nope|nah|do it|go ahead|please do|cancel|stop|leave it)\b/i;

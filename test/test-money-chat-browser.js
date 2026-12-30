@@ -215,6 +215,15 @@ const stop = s => new Promise(resolve => { s.close(resolve); s.closeAllConnectio
       await s.context.close();
     });
 
+    await check('Yes and No stand only under Money\'s fixed question', async () => {
+      await anew(); const s = await open(phone), { page } = s; await page.locator('#money-bot').tap();
+      for (const [n, text, chips] of [[1, 'Nothing was changed. What would you like me to do?', 0], [2, 'Shall I go ahead, yes or no?', 0], [3, 'It is OK. Anything else?', 0], [4, 'It looks okay?', 0], [5, 'Move it to Gifts. OK?', 1]]) {
+        await s.write('Message ' + n); await until(() => inbox.length === n, 'sent'); await post(inbox.at(-1).id, text);
+        await page.locator('.money-it p', { hasText: text }).waitFor(); assert.equal(await page.locator('.money-yes').count(), chips, text);
+      }
+      await s.context.close();
+    });
+
     await check('two open questions: each keeps its own Yes and No; a typed yes answers neither by itself', async () => {
       await anew(); reply = m => (/^Move/.test(m.text) ? m.text + '. OK?' : null);
       const s = await open(phone), { page } = s; await page.locator('#money-bot').tap();
