@@ -66,7 +66,7 @@ async function proveBudgetFigureDescriptors({ served = false } = {}) {
     const cards = ['timeline', 'waterfall', 'cards', 'credit'].map(block => page.blockHtml(block)).join('');
     assert.ok(cards.length > 0);
     const html = [page.document.__root.innerHTML, cards,
-      ...['[data-stack-period-head]', '[data-stack-cash-info]', '#stack-budget-today-evidence'].map(key => page.document.__root.querySelector(key).innerHTML)];
+      page.document.__root.querySelector('[data-stack-period-head]').innerHTML];
     for (const [, target] of cards.matchAll(/data-stack-sheet="([^"]+)"/g)) html.push(sheet(target));
     checkMarkup(html.join(''));
     if (html.some(part => part?.includes('aria-label="not available">—'))) foundDash = true;

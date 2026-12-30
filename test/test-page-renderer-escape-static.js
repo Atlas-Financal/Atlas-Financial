@@ -33,7 +33,6 @@ const COVERED = ['app', 'stack-boot', 'bill-detail', 'forecast-card-period', 'fo
 // money with trust marks, a nested section). Each is pinned to its exact
 // count, so a new raw read of the same name still fails.
 const DELIBERATE_MARKUP = {
-  'stack-boot': { 'options.attrs': 1 }, // the payday panel's disclosure block
   // The sheet's open(): item.html is built by find() in this file from its own escaping builders (billHtml, budgetHtml,
   // cardHtml; the Credit line's sheetHtml in stack-credit.js escapes through the sheet's esc); proven end to end by the
   // poisoned-Forecast Stack world in test/test-forecast-text-escaping.js.

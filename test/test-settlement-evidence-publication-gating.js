@@ -466,12 +466,7 @@ test('N2 whitelist carries only independent Budget-page facts through configured
   assert.doesNotMatch(budget, /Left|Over|Reserve|data-progress|data-stack-sheet/);
   assert.equal(textOf(rawBlock(held, 'credit')), '');
   assert.equal(held.context(), null, 'no full recommendation leaked into the ordinary Stack blocks');
-  const cashControl = page => page.document.__root.querySelector('[data-stack-cash-info]');
-  assert.equal(cashControl(held).hidden, true);
-  assert.equal(cashControl(held).innerHTML, '');
   restageWith(partial, UNAVAILABLE('pin-unavailable'));
-  assert.equal(cashControl(partial).hidden, true);
-  assert.equal(cashControl(partial).innerHTML, '', 'the prior cash disclosure is removed, not merely hidden');
   assert.deepEqual(blocksOf(partial), blocksOf(held));
   restageWith(partial, QUALIFIED());
   assertPublished(partial, 'qualified again in the same tab');
@@ -481,6 +476,20 @@ test('N2 whitelist carries only independent Budget-page facts through configured
   assertWithheld(await render(UNAVAILABLE('pin-unavailable'), { operatingPlan: 'unavailable' }), 'separate operating hold');
   assertWithheld(await render(UNAVAILABLE('pin-unavailable'), { retainedRefresh: { figureTrust: 'estimated' } }),
     'retained view cannot be recomputed');
+});
+
+test('N2 names a category purchase by what was bought (#2739)', async () => {
+  const x = independentFactsInput();
+  const purchase = x.opts.currentPeriodActuals.transactions.find(tx => tx.id === 'food-1');
+  const shown = async () => textOf(rawBlock(await loadStackPage({
+    data: independentFactsServed(x, UNAVAILABLE('pin-unavailable')), periods: periods() }), 'waterfall'));
+  const payee = await shown();
+  assert.match(payee, /Invented grocer/);
+  purchase.displayedNote = 'Garden Hose (receipt 2031-03-05)';
+  assert.equal(await shown(), payee.replace('Invented grocer', 'Garden Hose'), 'the item text, and nothing else, differs');
+  delete purchase.displayedNote;
+  Object.assign(purchase, { displayedPayee: 'AMZN Mktp CA', originalMerchant: 'AMZN Mktp CA' });
+  assert.equal((await shown()).replace(/\u00a0/g, ' '), payee.replace('Invented grocer', 'Amazon *'), 'a middleman without an item');
 });
 
 test('N2 withholds category Spent when it would include a pending estimate', async () => {

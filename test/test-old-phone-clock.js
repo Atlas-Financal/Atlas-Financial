@@ -64,7 +64,7 @@ const CASES = {
       assert.equal(old.status(), 'rendered', at);
       assert.equal(old.selectedKey(), '2026-11-13', at + ': the new period runs');
       assert.match(words(old.blockHtml('waterfall')), /Surplus after deductions \+\$2,028/, at);
-      assert.equal(old.document.__root.querySelector('[data-stack-updated]').textContent, 'as of Nov 12, 1 p.m.', at);
+      assert.equal(old.document.__root.querySelector('[data-stack-updated]').textContent, 'Nov 12, 1 p.m.', at);
       assert.deepEqual(everything(old), everything(phone), at + ': the whole page as on any other phone');
     }
   },
@@ -80,7 +80,7 @@ const CASES = {
     const { data } = await s.refresh(H.canonical(), '2026-11-02T18:00:00.000Z', null, 'down');
     for (const globals of [{}, OLD]) {
       const page = await loadStackPage({ data, globals });
-      assert.equal(page.document.__root.querySelector('[data-stack-updated]').textContent, 'as of Oct 31, 8:15 p.m.');
+      assert.equal(page.document.__root.querySelector('[data-stack-updated]').textContent, 'Oct 31, 8:15 p.m.');
       assert.equal(vm.runInContext("householdDayOf('2026-01-15T07:30:00Z')", page.sandbox), '2026-01-14');
     }
   },

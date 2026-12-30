@@ -19,6 +19,7 @@
   "public/forecast.js",
   "public/forecast-chequing.js",
   "public/bill-detail.js",
+  "public/money-bot.js",
   "public/stack-boot.js",
   "public/stack-shell.js",
   "public/stack-waterfall.js",
@@ -26,5 +27,5 @@
   "public/stack-credit.js",
   "public/stack-sheet.js"
  ],
- "html": "7cff30443dc3bfeffbb57fd0861b6cdc69e308a34d79b1929c582c1e10540733"
+ "html": "78ae88ed40112d83fbc6b5ef57f99d8e3d0fa6b61c7b985395fb273331007733"
 }

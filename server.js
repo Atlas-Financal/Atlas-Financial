@@ -43,6 +43,7 @@ const AssistantOAuth = require('./scripts/assistant-oauth.js');
 const ResponseCompression = require('./scripts/response-compression.js');
 const RequestTiming = require('./scripts/request-timing.js');
 const ClientTiming = require('./scripts/client-timing.js');
+const MoneyBridge = require('./scripts/money-bridge.js');
 
 const PREACTIVATION_BOOT = Symbol('sealed-preactivation-boot');
 const SESSION_REVOCATION = Symbol('composed-session-revocation');
@@ -537,6 +538,11 @@ app.all('/assistant/mcp', mcpOAuthGate, (_req, res) => {
   return res.status(405).json({ error: 'method not allowed' });
 });
 
+// The chat with Money (scripts/money-bridge.js; without its settings it does not exist). Its one answer address has a key
+// of its own and is handled here, before the gate. The page's addresses are mounted behind the gate, below.
+const moneyBridge = MoneyBridge.create({ env: environment });
+moneyBridge.mountAnswer(app);
+
 // ---------------------------------------------------------------- gate
 // styles.css is needed by the login page, so it stays public. Everything else
 // requires a session. The assistant route has its own Bearer gate above and
@@ -588,6 +594,8 @@ app.post('/client-timing', (req, res) => {
     return res.status(204).end();
   });
 });
+
+moneyBridge.mountPage(app, { sessionActor, exclude: RequestTiming.exclude });
 
 // ---------------------------------------------------------------- data
 app.get('/data.json', async (req, res) => {
@@ -703,7 +711,7 @@ app.get('/balance-history.json', (_req, res) => {
 // Bind the label to this HTML response, not a later metadata fetch or GitHub
 // main. An open tab keeps its own build identity across a deployment.
 const runningBuildSha = Assistant.versionIdentifier(environment).gitSha;
-const budgetHtml = fs.readFileSync(path.join(__dirname, 'public', 'index.html'), 'utf8')
+const budgetHtml = moneyBridge.page(fs.readFileSync(path.join(__dirname, 'public', 'index.html'), 'utf8'))
   .replace('Running build unavailable', RunningBuild.label(__dirname, runningBuildSha));
 const runningBuild = budgetHtml.match(/class="running-build"[^>]*>([^<]*)</)?.[1] || 'Running build unavailable';
 // Forecast's answer goes to the page with the data, so the phone does not work it out again. No refresh and no save waits for it.

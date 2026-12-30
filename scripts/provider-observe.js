@@ -8311,8 +8311,9 @@ const RAW_TX_METADATA_KEY_RE = new RegExp(
 // Display-only Lunch Money note (owner-confirmed by Dale, 2026-10-31): a note
 // is published only when it is deliberately marked with this prefix. Payee
 // renames on recurring-linked rows revert, so the real purchase goes in the
-// note instead (for example "item: Disney+"). Any other note stays hidden.
-const DISPLAYED_NOTE_PREFIX = 'item:';
+// note instead (for example "item: Disney+"). A PayPal purchase names its shop
+// the same way ("PayPal: Corner Books", #2739). Any other note stays hidden.
+const DISPLAYED_NOTE_PREFIXES = Object.freeze(['item:', 'paypal:']);
 const DISPLAYED_NOTE_MAX_CHARS = 60;
 
 // Only the first line of a note can publish (owner direction, Dale,
@@ -8323,7 +8324,7 @@ const DISPLAYED_NOTE_LINE_BREAK_RE = /\r\n|[\n\r\u000b\u000c\u0085\u2028\u2029]/
 // Bounded value for the new `displayedNote` field, computed from the raw note
 // before stripRawTransactionMetadata removes it. Only the note's first line is
 // considered; nothing after the first line break is ever read. Returns null
-// when the note is not a string, its first line does not start with the
+// when the note is not a string, its first line does not start with a
 // prefix (case-insensitive, leading spaces and tabs allowed), or the first
 // line is empty after the prefix. The raw note itself is never published, and
 // nothing in Forecast classification or math reads this.
@@ -8331,16 +8332,17 @@ function displayedItemNote(rawNote) {
   if (typeof rawNote !== 'string') return null;
   const firstLine = rawNote.split(DISPLAYED_NOTE_LINE_BREAK_RE, 1)[0];
   const lead = firstLine.trimStart();
-  if (lead.slice(0, DISPLAYED_NOTE_PREFIX.length).toLowerCase() !== DISPLAYED_NOTE_PREFIX) {
-    return null;
-  }
-  const whole = lead.slice(DISPLAYED_NOTE_PREFIX.length)
+  const prefix = DISPLAYED_NOTE_PREFIXES.find(value => lead.slice(0, value.length).toLowerCase() === value);
+  if (!prefix) return null;
+  const whole = lead.slice(prefix.length)
     .replace(/[\u0000-\u001f\u007f]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
   // CORE1-r4 R11 (N1, display only): the item label alone, cut at the first " (" that begins an owner-decision note.
   const decision = whole.search(/ \((?=\s*owner[\s-]+decision\b)/i);
-  const text = decision >= 0 ? whole.slice(0, decision).trim() : whole;
+  // #2739: a receipt reference that ends it is left out as well, before the cap. The page's one naming rule cuts the same two.
+  const text = (decision >= 0 ? whole.slice(0, decision) : whole)
+    .replace(/(?:\s*\(\s*(?:paypal\s+)?receipt\b[^()]*\)?)+\s*$/i, '').trim();
   if (!text) return null;
   const chars = Array.from(text);
   if (chars.length <= DISPLAYED_NOTE_MAX_CHARS) return text;
@@ -11254,8 +11256,8 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
       const { displayedPayee, originalMerchant, displayedNote, ...redacted } = row;
       // CORE1-r4 R4, B3: a purchase in a named household category that has no Budget row of its own (Health, Sport, ...)
       // is listed under Other spending (Forecast's non-calendar-category-spend residual: kind spend, household spending,
-      // a debit). It keeps its displayed payee, exactly as a row in a mapped category does; nothing else is kept (no
-      // original merchant, no note, no bank description). Every other redacted row is unchanged.
+      // a debit). It keeps its displayed payee, exactly as a row in a mapped category does; apart from the bounded item
+      // text below nothing else is kept (no original merchant, no other note, no bank description). Every other redacted row is unchanged.
       // The kept payee never changes how the row is classified: the row as published (payee, no merchant) must classify
       // exactly as the full row did, or the payee is removed as before.
       if (!unassignedCashIds.has(row.id) && cls.kind === 'spend' && cls.householdSpending === true && Number(row.amount) > 0
@@ -11287,6 +11289,13 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
         const sheetPayee = Array.from(displayedPayee.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim())
           .slice(0, 60).join('').trim();
         if (sheetPayee) redacted.cardSheetPayee = sheetPayee;
+      }
+      // #2739 (owner, Dale, 2026-12-29): a purchase the Budget lists shows what was bought. The two redacted kinds it lists,
+      // the B3 purchase and the unassigned cash debit, keep the bounded item text (displayedItemNote), never another note.
+      // Display only: no classifier reads it.
+      if (displayedNote && Number(row.amount) > 0
+        && (unassignedCashIds.has(row.id) || (cls.kind === 'spend' && cls.householdSpending === true))) {
+        redacted.displayedNote = displayedNote;
       }
       // Only the exact authorized ledger note may supply this closed label.
       if (atmNoteIds.has(row.id) && unassignedCashIds.has(row.id)) redacted.unassignedCashAtm = true;
@@ -11773,7 +11782,7 @@ const api = {
   RECURRING_TIMING_FIELDS,
   RECURRING_CUTOVER_FIELDS,
   transactionLooksSanitized,
-  DISPLAYED_NOTE_PREFIX,
+  DISPLAYED_NOTE_PREFIXES,
   DISPLAYED_NOTE_MAX_CHARS,
   displayedItemNote,
   observe,

@@ -1,0 +1,175 @@
+/* The chat with Money (money-bot.js). Every rule is held to its own elements, or to the page only while the chat's own
+ * classes stand on <html>, so the Budget page is unaffected when the chat is not there. Look: the trial Dale approved. */
+#money-stage, #money-set {
+  --m-ink: #f4f3ef; --m-on: #121316; --m-muted: #b9bcc8; --m-green: #22d45c; --m-bad: #ff8477; --m-comp: #2a2d38; --m-comp2: #3d414f;
+  --m-sb: env(safe-area-inset-bottom, 0px); --m-ease: cubic-bezier(.2, .8, .2, 1);
+  color-scheme: dark; color: var(--m-ink); font: 400 16px/1.4 var(--stack-sans, system-ui, sans-serif); -webkit-font-smoothing: antialiased;
+}
+#money-stage *, #money-stage *::before, #money-stage *::after, #money-set *, #money-set *::before, #money-set *::after { box-sizing: border-box; min-width: 0; }
+#money-stage button, #money-set button, #money-stage textarea, #money-set input { font: inherit; color: inherit; }
+#money-stage button, #money-set button {
+  background: none; border: 0; padding: 0; margin: 0; min-height: 0; cursor: pointer; text-align: inherit; -webkit-tap-highlight-color: transparent; touch-action: manipulation;
+}
+#money-stage [hidden], #money-set[hidden] { display: none !important; }
+#money-stage :focus-visible, #money-set :focus-visible { outline: 2px solid currentColor; outline-offset: 3px; border-radius: 12px; }
+#money-stage ul { list-style: none; margin: 0; padding: 0; }
+.money-sr, #money-live { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+[data-who="dale"] { --m-c: #c6c9ff; }
+[data-who="amanda"] { --m-c: #f5bfe3; }
+
+/* The page beside it: room to scroll the last card clear of the figure or the bar, and the outline of what is pointed at. */
+html.money-on.stack-view body .wrap { padding-bottom: var(--money-pad, 84px); }
+html.money-picking.stack-view .stack-sheet { padding-bottom: var(--money-pad, 84px); }
+@media (max-width: 699px) { html.money-on.stack-view:not(.money-picking) .stack-sheet { padding-bottom: calc(84px + env(safe-area-inset-bottom, 0px)); } }
+html.money-picking .money-picked, html.money-picking .money-hov { position: relative; outline: 2.5px solid #12a846; outline-offset: 2px; border-radius: 14px; }
+html.money-picking .money-hov:not(.money-picked) { outline-color: rgba(18, 168, 70, .5); }
+html.money-picking .money-picked { background: rgba(34, 212, 92, .24); }
+html.money-picking .wf-slab.money-picked { background: #14361f; outline-color: #22d45c; }
+@media (hover: none) { html.money-picking #stack-root { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; } }
+
+/* The stage: exactly what is visible, the keyboard taken off. */
+#money-stage { position: fixed; left: 0; right: 0; top: 0; height: 100vh; height: var(--money-vh, 100dvh); transform: translateY(var(--money-vt, 0px)); z-index: 60; pointer-events: none; overflow-x: clip; }
+#money-stage > * { pointer-events: auto; }
+#money-perch { position: absolute; right: 12px; bottom: calc(12px + var(--m-sb)); width: 60px; height: 60px; pointer-events: none !important; }
+.money-left #money-perch { right: auto; left: 12px; }
+/* The page's own notices stand at the foot of the screen: the corner is above them, so that their buttons stay in reach. */
+body:has([data-boot-notice].note-box:not(.is-loading):not(.crit)) #money-perch { bottom: calc(84px + var(--m-sb)); }
+body:has(> .app-release-notice) #money-perch { bottom: calc(170px + var(--m-sb)); }
+#money-comp {
+  position: absolute; bottom: calc(12px + var(--m-sb)); left: 12px; right: 12px; max-height: 50%; display: flex; flex-direction: column; justify-content: flex-end;
+  overflow: hidden; border-radius: 27px; background: var(--m-comp); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .17), 0 14px 40px rgba(0, 0, 0, .55);
+}
+@media (min-width: 700px) { #money-comp { left: calc(50% - 260px); right: calc(50% - 260px); } }
+.money-kb #money-comp, .money-kb #money-perch { bottom: 8px; }
+#money-comp > * { flex: none; min-width: var(--money-cw, 0); }
+#money-stage #money-handle { height: 20px; display: grid; place-items: center; position: relative; touch-action: none; }
+#money-handle::before { content: ""; position: absolute; inset: 0 30% -8px; }
+#money-handle::after { content: ""; width: 40px; height: 5px; border-radius: 3px; background: rgba(255, 255, 255, .34); }
+#money-stage #money-handle:focus-visible { outline-offset: -4px; }
+#money-comp > #money-log {
+  flex: 0 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 2px 12px 10px; display: flex; flex-direction: column; gap: 9px;
+  scrollbar-width: thin; scrollbar-color: #5b6070 transparent;
+}
+.money-line { max-width: 88%; flex: none; }
+.money-line.money-new { animation: money-line .32s var(--m-ease); }
+@keyframes money-line { from { transform: translateY(10px); opacity: 0; } }
+.money-line p { margin: 0; padding: 9px 14px; border-radius: 19px; font-size: 16px; line-height: 1.35; overflow-wrap: anywhere; white-space: pre-line; width: fit-content; }
+.money-me { align-self: flex-end; display: flex; flex-direction: column; align-items: flex-end; }
+.money-me p { background: var(--m-c); color: var(--m-on); border-bottom-right-radius: 6px; font-weight: 500; }
+.money-me small:not(.money-sr) { margin: 0 8px 3px; font-size: 13px; color: var(--m-muted); text-align: right; }
+.money-it small:not(.money-sr) { display: block; margin: 0 8px 3px; font-size: 13px; color: var(--m-muted); }
+.money-it p { background: var(--m-comp2); border-bottom-left-radius: 6px; }
+.money-note { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 0 10px; margin: 2px 8px 0; font-size: 13.5px; color: var(--m-bad); }
+#money-stage .money-note button { min-height: 44px; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
+/* The one thing in the chat that asks to be noticed while waiting. */
+.money-late { display: flex; align-items: center; gap: 0 12px; max-width: 100%; margin-left: 8px; font-size: 14.5px; color: var(--m-muted); }
+#money-stage .money-late button { flex: none; min-height: 44px; font-weight: 700; color: var(--m-ink); text-decoration: underline; text-underline-offset: 3px; }
+.money-dots { display: flex; gap: 5px; padding: 15px; width: fit-content; border-radius: 19px; border-bottom-left-radius: 6px; background: var(--m-comp2); }
+.money-dots i { width: 7px; height: 7px; border-radius: 50%; background: var(--m-green); animation: money-dots 1s infinite; }
+.money-dots i:nth-child(2) { animation-delay: .15s; }
+.money-dots i:nth-child(3) { animation-delay: .3s; }
+@keyframes money-dots { 0%, 60%, 100% { opacity: .3; } 30% { opacity: 1; } }
+.money-quick { display: flex; flex-wrap: wrap; gap: 8px; }
+#money-stage .money-quick button { min-height: 44px; padding: 8px 16px; border-radius: 22px; box-shadow: inset 0 0 0 1.5px #6b7082; font-size: 15.5px; font-weight: 600; }
+#money-stage .money-quick button.money-yes { background: var(--m-green); color: var(--m-on); box-shadow: none; }
+/* Tapped too early: it looks pressed until it counts, and says so beside it. Nothing moves for it. */
+#money-stage button.money-early { opacity: .5; }
+#money-stage .money-quick button.money-early { box-shadow: inset 0 2px 8px rgba(0, 0, 0, .55), inset 0 0 0 1.5px #6b7082; }
+.money-quick:has(> .money-early)::after { content: "Just moved. Tap again."; flex: 1 1 0; align-self: center; font-size: 13.5px; color: var(--m-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#money-comp > .money-quick { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding: 8px 12px 2px; }
+#money-comp > .money-quick button { flex: none; white-space: nowrap; }
+#money-picks { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; padding: 8px 12px 0; }
+.money-pk {
+  flex: none; display: flex; align-items: center; max-width: 250px; height: 32px; border-radius: 16px; background: rgba(34, 212, 92, .2);
+  box-shadow: inset 0 0 0 1.5px var(--m-green); padding-left: 13px; font-size: 14.5px; font-weight: 600; color: #d9ffe5; position: relative;
+}
+.money-pk span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#money-stage .money-pk button { width: 34px; height: 32px; display: grid; place-items: center; flex: none; }
+.money-pk button::before { content: ""; position: absolute; right: 0; top: -6px; bottom: -6px; width: 44px; }
+.money-pk svg { width: 10px; height: 10px; }
+/* A finger that slides on the bar moves nothing behind it. */
+#money-comp { touch-action: none; }
+#money-log, html #money-stage #money-bar #money-msg { touch-action: pan-y; }
+#money-picks, #money-comp > .money-quick { touch-action: pan-x; }
+#money-bar { display: flex; align-items: flex-end; gap: 2px; min-height: 54px; height: auto; margin: 0; padding: 5px 6px 5px 52px; }
+#money-stage #money-who { width: 40px; height: 44px; display: grid; place-items: center; flex: none; }
+#money-who span { width: 26px; height: 26px; border-radius: 9px; display: grid; place-items: center; background: var(--m-c); color: var(--m-on); font-size: 13px; font-weight: 800; }
+#money-stage #money-msg {
+  flex: 1; display: block; min-height: 44px; max-height: 106px; padding: 11px 4px; line-height: 21px; overflow-y: auto; overscroll-behavior: contain; resize: none; scrollbar-width: none; margin: 0; border: 0; background: none; box-shadow: none; font-size: 16.5px; color: var(--m-ink); outline: none; -webkit-appearance: none; appearance: none; border-radius: 8px;
+}
+#money-msg::placeholder { color: var(--m-muted); opacity: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#money-long { margin: 0; padding: 8px 16px 0; font-size: 13.5px; color: var(--m-bad); }
+#money-stage .money-rb { width: 44px; height: 44px; display: grid; place-items: center; flex: none; }
+.money-rb span { width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center; transition: background-color .2s; }
+.money-rb svg { width: 18px; height: 18px; }
+#money-gear { color: var(--m-muted) !important; }
+#money-send span { background: var(--m-green); color: var(--m-on); }
+#money-send[aria-disabled="true"] span { background: #1f7a42; color: #c9f5d7; }
+
+/* The figure. */
+#money-stage #money-bot { position: absolute; left: 0; top: 0; width: 60px; height: 60px; transform-origin: 0 0; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+#money-stage #money-bot.money-fly { transition: transform .44s var(--m-ease); }
+#money-stage #money-bot:focus-visible { border-radius: 20px; outline-color: var(--m-ink); }
+#money-bot::before { content: ""; position: absolute; left: 6px; right: 6px; bottom: -3px; height: 16px; border-radius: 50%; background: radial-gradient(closest-side, rgba(0, 0, 0, .5), transparent); transition: opacity .2s; }
+.money-picking #money-bot::before { opacity: 0; }
+.money-picking #money-bot::after { content: ""; position: absolute; inset: -8px; }
+#money-bot svg { display: block; width: 100%; height: 100%; overflow: visible; position: relative; }
+.money-dot { position: absolute; top: 0; right: 2px; width: 17px; height: 17px; border-radius: 50%; background: var(--m-bad); border: 3px solid #0c0d10; transform: scale(0); transition: transform .3s var(--m-ease); }
+.money-news .money-dot { transform: scale(1); }
+#money-kid { display: block; width: 100%; height: 100%; }
+.money-roll { transform-origin: 50px 57px; }
+.money-bod { transform-origin: 50px 88px; animation: money-breathe 3.2s ease-in-out infinite; }
+@keyframes money-breathe { 50% { transform: scale(1.022, .965); } }
+.money-eyes { transition: transform .16s ease-out; }
+.money-eyes ellipse { transform-box: fill-box; transform-origin: center; transition: transform .08s; }
+.money-blink .money-eyes ellipse { transform: scaleY(.08); }
+.money-shut, .money-joy, .money-zz { display: none; }
+[data-mood="sleep"] .money-eyes, [data-mood="happy"] .money-eyes { display: none; }
+[data-mood="sleep"] .money-shut, [data-mood="happy"] .money-joy { display: block; }
+[data-mood="sleep"] .money-bod { animation: money-nap 4.6s ease-in-out infinite; }
+@keyframes money-nap { 0%, 100% { transform: scale(1.02, .95); } 50% { transform: scale(1.06, .88); } }
+[data-mood="sleep"] .money-zz { display: block; }
+.money-picking .money-zz { display: none !important; }
+.money-zz path { animation: money-zz 3.2s linear infinite; }
+.money-zz path:nth-child(2) { animation-delay: 1.6s; opacity: 0; }
+@keyframes money-zz { 0% { opacity: 0; transform: translate(-4px, 9px); } 30% { opacity: 1; } 100% { opacity: 0; transform: translate(6px, -9px); } }
+[data-mood="think"] .money-bod { animation: money-think .9s ease-in-out infinite; }
+@keyframes money-think { 0%, 100% { transform: rotate(-7deg); } 50% { transform: rotate(7deg); } }
+[data-mood="happy"] #money-kid { animation: money-hop .5s ease-out 3; }
+@keyframes money-hop { 0%, 100% { transform: none; } 40% { transform: translateY(-15px); } }
+[data-mood="happy"] .money-roll { animation: money-round 1s var(--m-ease) .25s; }
+@keyframes money-round { to { transform: rotate(360deg); } }
+[data-mood="perk"] #money-kid { animation: money-perk 2.8s ease-in-out infinite; }
+@keyframes money-perk { 0%, 50%, 100% { transform: none; } 10%, 30% { transform: translateY(-8px); } 20%, 40% { transform: none; } }
+[data-mood="perk"] .money-eyes ellipse { transform: scale(1.18); }
+[data-mood="perk"] .money-blink .money-eyes ellipse, [data-mood="perk"].money-blink .money-eyes ellipse { transform: scaleY(.08); }
+.money-tip .money-roll { animation: money-tip 2.9s ease-in-out; }
+.money-tip #money-kid { animation: money-tiplift 2.9s ease-in-out; }
+@keyframes money-tip { 0% { transform: none; } 8% { transform: rotate(9deg); } 24%, 64% { transform: rotate(-120deg); } 70% { transform: rotate(-129deg); } 88% { transform: rotate(9deg); } 100% { transform: none; } }
+@keyframes money-tiplift { 0%, 8% { transform: none; } 16% { transform: translate(-3px, -10px); } 24%, 68% { transform: translateX(-5px); } 79% { transform: translate(-3px, -10px); } 88%, 100% { transform: none; } }
+.money-lean .money-roll { animation: money-lean 1.9s ease-in-out; }
+@keyframes money-lean { 0%, 100% { transform: none; } 30%, 55% { transform: rotate(17deg) translateX(3px); } 78% { transform: rotate(-6deg); } }
+.money-still *, .money-still *::before, .money-still *::after { animation: none !important; transition: none !important; }
+
+/* Settings. */
+#money-set { position: fixed; inset: 0; z-index: 70; display: flex; align-items: flex-end; justify-content: center; }
+.money-scrim { position: absolute; inset: 0; background: rgba(12, 13, 16, .55); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
+.money-sheet { position: relative; width: 100%; max-width: 440px; max-height: 90vh; max-height: 90dvh; overflow-y: auto; overscroll-behavior: contain; border-radius: 32px 32px 0 0; background: #17181d; padding: 22px 22px calc(28px + var(--m-sb)); outline: none; }
+.money-sheet header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; }
+.money-sheet h3 { margin: 0; font-size: 28px; font-weight: 800; letter-spacing: -.035em; line-height: 1.15; }
+#money-set .money-x { width: 44px; height: 44px; flex: none; display: grid; place-items: center; }
+.money-x span { width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; background: var(--m-ink); color: var(--m-on); }
+.money-x svg { width: 14px; height: 14px; }
+.money-opt { display: flex; justify-content: space-between; align-items: center; gap: 14px; min-height: 64px; margin: 0; border-top: 1.5px solid rgba(244, 243, 239, .14); font-size: 17px; font-weight: 600; color: var(--m-ink); }
+#money-set .money-opt input { width: 170px; height: 44px; margin: 0; border: 0; border-radius: 22px; background: #0c0d10; padding: 0 18px; text-align: right; font-size: 16px; font-weight: 600; }
+.money-seg { display: flex; background: #0c0d10; border-radius: 22px; padding: 0 4px; }
+#money-set .money-seg button { min-height: 44px; display: grid; place-items: center; font-size: 15.5px; font-weight: 600; color: #b9bac1; }
+.money-seg button span { padding: 7px 14px; border-radius: 18px; }
+#money-set .money-seg button[aria-pressed="true"] { color: var(--m-on); }
+.money-seg button[aria-pressed="true"] span { background: var(--m-c, var(--m-ink)); }
+#money-set .money-sw { width: 60px; height: 44px; position: relative; flex: none; }
+.money-sw::before { content: ""; position: absolute; inset: 5px 0; border-radius: 17px; background: #44464f; transition: background-color .2s; }
+.money-sw::after { content: ""; position: absolute; left: 4px; top: 9px; width: 26px; height: 26px; border-radius: 50%; background: #fff; transition: transform .2s; }
+.money-sw[aria-checked="true"]::before { background: var(--m-green); }
+.money-sw[aria-checked="true"]::after { transform: translateX(26px); }
+@media (prefers-reduced-motion: reduce) { .money-line.money-new { animation: none; } }

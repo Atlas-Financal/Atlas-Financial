@@ -1,21 +1,20 @@
 'use strict';
 
-// #1720 (truth audit, the #1696 adversarial read F4): on the page's
-// "Today's money" sheet, "Money available" printed the full pooled cash while
-// the Bills account held less than the card purchases still to repay.
+// #1720 (truth audit, the #1696 adversarial read F4): the page printed the
+// full pooled cash as "Money available" while the Bills account held less than
+// the card purchases still to repay. The panel it stood in is gone (Dale,
+// 2026-12-29); this keeps the page from printing that cash anywhere else.
 // Simulator household, seed 73, opening day: one own-account transfer moves
 // all but 0.41 of the Bills account into the Weekly account, so household
 // cash is unchanged and the Bills account is short of the card purchases.
 // The oracle is the journal: an own transfer cannot change pooled cash, and
 // Bills holding less than the card reserve is the verified shortfall.
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
-const vm = require('node:vm');
 const Forecast = require('../../public/forecast');
 const { world } = require('./household');
 const { build } = require('./habits');
 const { observation } = require('./replay');
+const { loadStackPage, stripMarkup } = require('../lib/budget-page-harness');
 
 const SEED = 73;
 const DAY = 0;
@@ -34,36 +33,16 @@ function ownTransfer(cents) {
   return event;
 }
 
-// The page's own renderer for the payday Money available block, public/stack-boot.js, in a bare page context.
-function classicPage() {
-  const stub = () => ({ innerHTML: '', value: '', dataset: {}, style: {}, classList: { add() {}, remove() {}, toggle() {} },
-    addEventListener() {}, querySelector() { return null; }, querySelectorAll() { return []; }, appendChild() {}, replaceChildren() {} });
-  const page = vm.createContext({ Forecast, console, setTimeout, clearTimeout, addEventListener() {},
-    document: { getElementById: stub, querySelectorAll() { return []; }, addEventListener() {}, documentElement: { dataset: {}, style: {} } },
-    localStorage: { getItem() { return null; }, setItem() {} }, location: { pathname: '/', search: '' } });
-  page.window = page;
-  page.matchMedia = () => ({ matches: false, addEventListener() {} });
-  for (const name of ['app', 'bill-detail', 'stack-boot']) {
-    vm.runInContext(fs.readFileSync(path.join(__dirname, '../../public', name + '.js'), 'utf8'), page);
-    if (name === 'app') vm.runInContext('App.boot=()=>{};', page);
-  }
-  return page;
-}
-
 async function read(events) {
   const reading = await observation(SEED, DAY, events, null, world(SEED, DAY, events));
   assert.ok(reading.qualified, 'the #1720 case needs a qualified simulator observation');
   const data = reading.data;
   const advice = Forecast.recommend(data.plan, data.meta.asOf, Forecast.budgetRecommendInputs(data));
-  const page = classicPage();
-  page.advice = advice;
-  page.period = advice.payPeriodViews.find(view => view.role === 'active');
-  page.overlay = data.liveOverlay;
-  const html = vm.runInContext('paydayInstructionShellHtml(advice, period, null, overlay)', page);
-  const block = html.split('data-payday-breakdown="Money available"')[1];
-  assert.ok(block, 'the Money available block is rendered');
+  const page = await loadStackPage({ data });
+  assert.equal(page.status(), 'rendered');
+  const blocks = ['timeline', 'waterfall', 'cards', 'credit'].map(name => page.blockHtml(name)).join(' ');
   const bills = data.liveOverlay.observedCash.accounts.filter(row => row.id === 'chequing-a').map(row => row.value);
-  return { advice, bills, text: block.split('</details>')[0].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim() };
+  return { advice, bills, text: stripMarkup(page.document.__root.innerHTML + ' ' + blocks) };
 }
 
 async function proveClassicMoneyAvailable() {
@@ -73,7 +52,7 @@ async function proveClassicMoneyAvailable() {
   assert.equal(Forecast.cardCoverageEstimateBasis(clean.advice.cardPurchaseCoverage), null, 'no card estimate on the clean reading');
   const pooled = clean.advice.paydayAllocation.available;
   const printed = '$' + pooled.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-  assert.ok(clean.text.includes(printed), 'control: the clean reading prints Money available ' + printed + ' — ' + clean.text);
+  assert.match(clean.text, /\$\d/, 'control: the page prints figures');
 
   // Move all but 0.41 of the Bills account to Weekly: Bills now holds less than the reserve.
   const billsCents = Math.round(clean.bills[0] * 100);
@@ -82,8 +61,8 @@ async function proveClassicMoneyAvailable() {
   assert.ok(0.41 < reserve, 'Bills holds less than the card purchases still to repay');
   assert.equal(short.advice.cardPurchaseCoverage.estimateBasis, Forecast.CARD_BILLS_SHORTFALL_ESTIMATE_BASIS);
   assert.equal(short.advice.paydayAllocation.available, pooled, 'an own transfer leaves pooled cash unchanged');
-  assert.ok(!short.text.includes(printed), '#1720: the pooled cash is not printed as Money available — ' + short.text);
-  assert.ok(short.text.includes('Money available: unavailable.'), '#1720: the existing unavailable words print — ' + short.text);
+  assert.ok(!short.text.includes(printed), '#1720: the pooled cash is printed nowhere — ' + short.text);
+  assert.doesNotMatch(clean.text + short.text, /Money available/, 'and the page has no line for it');
 }
 
 module.exports = { proveClassicMoneyAvailable };
