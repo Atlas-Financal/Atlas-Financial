@@ -10750,7 +10750,7 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
       // "TFR-TO C/C" names no card and never sets this.
       ...(amount > 0 && payeeDestination ? { cardPaymentDestination: payeeDestination } : {}),
       // The bank's words can be read as two cards (MBNA and Canadian Tire): they name neither for sure.
-      ...(amount > 0 && payeeDestination === 'mbna' && flags.cardPaymentIdentity === true && flags.tdCardPaymentIdentity !== true && !flags.cardPaymentNoteDestination ? { cardPaymentWordsUnclear: true } : {}),
+      ...(amount > 0 && payeeDestination === 'mbna' && /\bcan(adian)? tire\b/i.test(tx.originalName || tx.payee || '') ? { cardPaymentWordsUnclear: true } : {}),
       ...(CARD_ISSUER_TEXTS.filter(issuer => issuer.test(tx.originalName || tx.payee || '')).length > 1 ? { payeeNamesTwoCards: true } : {}),
       cardFinanceChargeIdentity: flags.cardFinanceChargeIdentity,
       ...(flags.helocFinanceChargeIdentity === true ? { helocFinanceChargeIdentity: true } : {}),
