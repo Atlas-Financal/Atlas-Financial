@@ -8255,7 +8255,10 @@
     if (!id) {
       return txs.some(child => child && child !== tx && child.parentId);
     }
-    return txs.some(child => child && child.parentId != null && String(child.parentId) === id);
+    const scope = recommendationReads;
+    if (packet !== scope?.packet) return txs.some(child => child && child.parentId != null && String(child.parentId) === id);
+    scope.parentIds ||= new Set(txs.filter(child => child && child.parentId != null).map(child => String(child.parentId)));
+    return scope.parentIds.has(id);
   }
 
   // G3a: the named household category a refund reverses, or null. The

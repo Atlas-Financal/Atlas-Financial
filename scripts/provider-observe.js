@@ -11109,7 +11109,14 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
   };
   // The evidence loop below skips a split parent whose children are present
   // and a pending row replaced by its posted successor; so do both sides here.
-  const isSplitParent = row => row.isGroup === true && txs.some(child => child && child !== row && child.parentId === row.id);
+  // The loop below may put a redacted copy in a row's place, never with another parent: where each parent's children stand is read once.
+  const childPlaces = new Map();
+  txs.forEach((child, place) => {
+    if (!child) return;
+    if (!childPlaces.has(child.parentId)) childPlaces.set(child.parentId, []);
+    childPlaces.get(child.parentId).push(place);
+  });
+  const isSplitParent = row => row.isGroup === true && (childPlaces.get(row.id) || []).some(place => txs[place] !== row);
   // Also replaced: a held row Forecast's own hold/posted pairing resolved (pendingHoldReleases: one candidate each side,
   // the bank's identical description, an exactly equal amount) whose posted successor names it back, and the successor
   // is itself linked to an item. The posted row counts; the lingering pending twin contributes nothing. A successor
