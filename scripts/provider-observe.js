@@ -6683,7 +6683,7 @@ function representedEventHitGroups(input) {
   }
   const nearShared = new Set([...nearKeysByTx.values()].filter(keys => keys.size > 1).flatMap(keys => [...keys]));
   // A payment the bank returned pays nothing, alone or beside the payment made again for that due date.
-  const returnsIn = hits => returnedBillPairs(input.transactions || [], hits, input.plan, rules, input.transactionWindow, input.asOf);
+  const returnsIn = hits => returnedBillPairs(input.transactions || [], hits, input.plan, rules, input.transactionWindow, input.asOf, nameOnlyByTx);
   const billReturns = returnsIn([...eventHits.values()].flat());
   for (const [key, found] of eventHits) {
     const hits = found.filter(hit => !billReturns.has(hit?.providerTransactionId));
@@ -8138,7 +8138,7 @@ function observe(input) {
 // A posted bank return is different from a merchant credit. Require
 // one unambiguous posted debit, the same account and recurring bill,
 // and a qualified occurrence. A retry must earn its own existing proof.
-function returnedBillPairs(transactions, hits, plan, rules, window, asOf) {
+function returnedBillPairs(transactions, hits, plan, rules, window, asOf, nameOnlyByTx = new Map()) {
   const mates = new Map();
   if (!postedWindowIsComplete(window) || !realIsoDay(window.endDate) || !realIsoDay(asOf) || window.endDate < asOf) return mates;
   const returns = transactions.filter(tx => tx?.amount < 0 && typeof tx.originalName === 'string'
@@ -8155,7 +8155,49 @@ function returnedBillPairs(transactions, hits, plan, rules, window, asOf) {
     && (!LM_FOUND_ITEM.has(tx) || LM_FOUND_ITEM.get(tx) === tx.recurringId)
     && transactions.filter(row => row.providerTransactionId === tx.providerTransactionId).length === 1;
   for (const credit of returns) {
-    if (!credit.recurringId || !eligible(credit) || /\b(?:FEE|REFUND|REBATE)\b/i.test(credit.originalName)) continue;
+    if (!eligible(credit) || /\b(?:FEE|REFUND|REBATE)\b/i.test(credit.originalName)) continue;
+    if (!credit.recurringId) {
+      // An unlinked bank return can identify an earlier bill debit by its
+      // entire original bank descriptor, not the common amount or a
+      // user-editable display name. The return prefix must be explicit.
+      // Pair only an exact, unique debit/credit on the same account within
+      // the debit's own period, with a single qualifying bill candidate.
+      // This also cancels an unproved name-only payment, without settling
+      // its bill or using the credit as income. A generic return still
+      // proves nothing about which debit bounced.
+      if (LM_FOUND_ITEM.has(credit) || LM_MATCHED.has(credit)) continue;
+      const normalize = value => typeof value === 'string' ? value.trim().replace(/\s+/g, ' ').toLowerCase() : '';
+      const prefix = /^(?:RETURNED ITEM|NSF RETURN|PAD RETURN|PAYMENT RETURNED)\s+(.+)$/i.exec(credit.originalName.trim());
+      const bankName = normalize(prefix?.[1]);
+      if (!bankName || normalize(credit.payee) !== bankName) continue;
+      const earlier = transactions.filter(tx => tx.providerAccountId === credit.providerAccountId
+        && tx.amount === -credit.amount && tx.date <= credit.date && normalize(tx.originalName) === bankName);
+      if (earlier.length !== 1 || !eligible(earlier[0]) || earlier[0].date === credit.date) continue;
+      const debit = earlier[0], start = paydayFromPlan(plan, debit.date);
+      if (!start || window.startDate > start || paydayFromPlan(plan, credit.date) !== start
+        || Forecast.diffDays(debit.date, credit.date) > 3 || normalize(debit.payee) !== bankName) continue;
+      const competing = returns.filter(tx => tx.providerAccountId === credit.providerAccountId && tx.amount === credit.amount
+        && normalize(/^(?:RETURNED ITEM|NSF RETURN|PAD RETURN|PAYMENT RETURNED)\s+(.+)$/i.exec(tx.originalName.trim())?.[1]) === bankName);
+      if (competing.length !== 1) continue;
+      const named = nameOnlyByTx.get(String(debit.providerTransactionId)) || [];
+      const ownHits = hits.filter(hit => String(hit.providerTransactionId) === String(debit.providerTransactionId)
+        && candidateTransactionIds(hit).length === 1 && hit.observedAmount === debit.amount
+        && ['chequing-a', 'chequing-b'].includes(hit.atlasAccountId));
+      const qualifying = ownHits.length ? ownHits : named.filter(hit => hit.postingDate === hit.date && hit.observedAmount === debit.amount);
+      if (qualifying.length !== 1 || named.length > 1 || (ownHits.length && named.some(hit => hit.id !== ownHits[0].id))) continue;
+      const hit = qualifying[0];
+      const owner = rules.filter(rule => rule?.eventId === hit.id && rule.direction === 'debit' && !rule.transactionKind);
+      if (owner.length !== 1 || !plan.bills.some(row => row?.id === hit.id) || paydayFromPlan(plan, hit.date) !== start
+        || aboveRangeIdentityConflict(owner[0], debit) || aboveRangeIdentityConflict(owner[0], credit)
+        || !payeeMatchesRule(debit,owner[0]) || !payeeMatchesRule(credit,owner[0])) continue;
+      // The same merchant cannot be a second bill or a second claimant.
+      if (rules.some(rule => rule.eventId !== hit.id && rule.direction === 'debit'
+        && (matchesIdentityFields(debit, rule) || matchesIdentityFields(credit, rule))
+        && plan.bills.some(row => row?.id === rule.eventId))) continue;
+      mates.set(debit.providerTransactionId, credit.providerTransactionId);
+      mates.set(credit.providerTransactionId, debit.providerTransactionId);
+      continue;
+    }
     const same = tx => tx.providerAccountId === credit.providerAccountId && tx.recurringId === credit.recurringId;
     const owner = rules.filter(rule => rule && ruleLunchMoneyRecurringIds(rule).includes(credit.recurringId));
     if (owner.length !== 1 || owner[0].direction !== 'debit' || owner[0].transactionKind
