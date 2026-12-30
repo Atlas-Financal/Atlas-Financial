@@ -52,9 +52,12 @@ message: `"text": "Yes"`, with `question` holding his sentence word for word and
    `question` is filled in is a Yes.** A "yes" with `question: null` names
    nothing: ask which change is meant.
 2. Look at the ledger after fetching a message and before asking. If the change
-   is already there, say so and do not ask.
+   is already there, say so and do not ask. This also settles a request whose
+   Yes Money took and never answered: if it is not there, ask once more with the
+   exact change.
 3. A Yes is handed out **once**. Act on it within 30 minutes of fetching it, or
-   not at all, and then post what was done.
+   not at all. **Read the row again right before writing**; if the change is there
+   by now, write nothing and say so. Then post what was done.
 4. Any other message is handed out again until it is answered. The same `id` is
    the same message.
 5. A `400` to an answer means Atlas does not take it (unknown after a restart,
@@ -69,9 +72,15 @@ message: `"text": "Yes"`, with `question` holding his sentence word for word and
   again.
 - A Yes or No goes to whoever asked and is never handed on.
 - A late answer of Money is shown as text, without Yes and No.
-- **A Yes to one of them ends what the other had asked before.** While Money has,
-  or may have, a Yes that it has not answered, no Yes to James counts. Atlas
-  cannot see whether both are about the same change, so it must be asked anew.
+- **A Yes to one of them ends what the other had asked before.** Atlas cannot see
+  whether both are about the same change, so it must be asked anew.
+- A Yes that Money took and has not answered for three minutes blocks nothing.
+  James may be asked, looks at the ledger, and asks himself; only a new Yes to
+  that question counts. From then on Atlas neither offers the old Yes nor sends it
+  to Money again.
+- **What Atlas cannot do** is take that old Yes back from Money. If Money acts on it
+  after James has written, only Money's own look at the row prevents a second
+  change. Money needs the same rule as James: read the row right before writing.
 - If James does not fetch a message within 30 minutes, or fetches it and does not
   answer within 30, the chat says so. A Yes he never fetched can be sent again,
   to him; one he fetched cannot.

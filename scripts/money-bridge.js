@@ -21,7 +21,8 @@
 // setting (JAMES_NAME); without it nothing of him exists. He cannot be called: he fetches what waits for him (JAMES_WAITING_PATH;
 // a script of his can ask every minute how many there are, JAMES_COUNT_PATH)
 // and answers (JAMES_ANSWER_PATH), with a key of his own. Every message has one owner. A yes or no belongs to whoever asked and is
-// never handed on, and a yes to one of them ends what the other had asked before (over, below): so no change is made by both.
+// never handed on, and a yes to one of them ends what the other had asked before (over, below). A yes that Money left unanswered cannot be taken back
+// from it: then James's look at the ledger right before he writes is what keeps the change single.
 //
 // The conversation is held in this process's memory only (MAX_MESSAGES, MAX_AGE_MS) and is gone after a restart.
 // Nothing in this file logs, returns or throws a key, an address or a word of a message.
@@ -183,7 +184,10 @@ function createConversation(clock, standIn = false) {
   // A line that can be read but no longer answered with a yes or no. late: it came when its message was not its writer's any more.
   // Otherwise: the other assistant has, or may have, a yes that was not done with when this one's writer got the message. That yes can be
   // about the same change, and nobody here can tell. Whoever still wants it asks again, and is asked about the ledger as it is then.
-  const over = q => standIn && q.who === 'money' && (!!q.late || list.some(y => y.yes && y.owner !== q.by && (y.state === 'answered' || WAITS.has(y.state)) && !(y.answeredAt <= q.from)));
+  // A yes that Money had already left unanswered when James got the message does not count (tech lead, 2026-12-30): James has looked at the
+  // ledger since, asks for a yes of his own, and looks again right before he writes (docs/MONEY_CHAT_STAND_IN.md).
+  const leftBy = (y, at) => y.owner === 'money' && y.state !== 'sending' && y.acceptedAt + MONEY_SILENT_MS <= at;
+  const over = q => standIn && q.who === 'money' && (!!q.late || list.some(y => y.yes && y.owner !== q.by && (y.state === 'answered' || WAITS.has(y.state)) && !(y.answeredAt <= q.from) && !leftBy(y, q.from)));
   const lastLine = () => list.findLast(m => m.who === 'money');
   const owners = () => new Set(unanswered().map(q => q.by));
   // Who a yes or no without a named question is for: null when it is none, 'both' when that cannot be told.
@@ -267,6 +271,8 @@ function createConversation(clock, standIn = false) {
       const meant = standIn ? (line !== null ? lineOf(line).by : meantFor(text)) : null, pinned = meant !== null;
       const owner = meant || (standIn && clock() < silentUntil ? 'james' : 'money');
       const yes = pinned && !STOP.test(text) && (line !== null || asked.length > 0); // an ok to "Done." is none
+      // From a yes to James on, what Money was told before and left unanswered is void here: it is not offered or sent to Money again.
+      if (yes && owner === 'james') for (const m of list) if (m.yes && m.owner === 'money' && WAITS.has(m.state)) this.settle(m, 'changed');
       // A typed no reaches James before the yes it takes back: he does not get that one at all.
       if (standIn && STOP.test(text)) for (const m of list) if (m.yes && m.owner === 'james' && m.state === 'sent' && m.takenAt === null) this.settle(m, 'changed');
       return { message: add({ id: id(), who, text, picks, nonce, line, closes, decides, owner, pinned, yes, sentAt: clock(), asked: line && { to: lineOf(line).to, text: lineOf(line).text }, state: 'sending', at: clock() }), known: false };

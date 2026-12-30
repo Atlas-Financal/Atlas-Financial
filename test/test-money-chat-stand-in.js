@@ -112,17 +112,38 @@ async function home(env = ENV) {
     const yes = await w.say('Yes', his), n = inbox.length; assert.equal((await w.of(hers)).over, true); assert.equal(await w.say('Yes', hers), 409);
     await w.fetch(); await w.james(yes.id, 'Done.'); assert.equal(await w.say('Yes', hers), 409, 'nor after it is done'); assert.equal(inbox.length, n);
     w.wait(Bridge.JAMES_FIRST_MS); const later = await w.asksMoney('Something else'); assert.equal((await w.say('Yes', later)).state, 'sent', 'asked after it, Money can be told yes');
-    // The other way round. Money has the yes and says nothing: whatever James asks meanwhile, no yes to him counts.
-    for (const status of [200, 500]) {
-      w = await home(); hers = await w.asksMoney(); hook = () => status; const swallowed = await w.say('Yes', hers); hook = () => 200; w.wait(SILENT);
-      his = await w.asksJames('Move it, please'); assert.equal((await w.of(his)).over, true); assert.equal(await w.say('Yes', his), 409);
-      w.wait(20 * 60 * MIN); assert.equal(await w.say('Yes', his), 409, 'hours later');
-      assert.equal(await w.money(swallowed.id, 'Done.'), 200); assert.equal(await w.say('Yes', his), 409, 'nor then: he asked about the ledger as it was before');
-      await w.silence(); w.wait(1); his = await w.asksJames('Another one'); assert.equal((await w.say('Yes', his)).by, 'james', 'what he is asked afterwards can be answered');
-    }
+    // The other way round: what James asked before Money had its yes, or while Money can still be at it, no yes counts for.
+    w = await home(); hers = await w.asksMoney(); await w.silence(); his = await w.asksJames(); const hersYes = await w.say('Yes', hers); assert.equal(await w.say('Yes', his), 409, 'asked before it');
+    w.wait(SILENT); assert.equal(await w.say('Yes', his), 409, 'nor when Money leaves it unanswered'); assert.equal(await w.money(hersYes.id, 'Done.'), 200); assert.equal(await w.say('Yes', his), 409, 'nor when it is done');
+    w = await home(); hers = await w.asksMoney(); await w.silence(); await w.say('Yes', hers); w.wait(SILENT - 1000); his = await w.asksJames(); assert.equal(await w.say('Yes', his), 409, 'within the three minutes');
     // A yes that surely never arrived stands in nobody's way, and cannot follow James's.
     w = await home(); hers = await w.asksMoney(); hook = () => 404; const lost = w.body('Yes', hers); assert.equal((await (await w.post(lost)).json()).message.state, 'failed'); hook = () => 200;
     his = await w.asksJames('Move it, please'); assert.equal((await w.say('Yes', his)).by, 'james'); const count = inbox.length; assert.equal((await w.post(lost)).status, 409, 'Send again'); assert.equal(inbox.length, count);
+  });
+
+  await check('a yes that Money leaves unanswered blocks nothing: James asks anew, only the new yes counts, and the old one is void', async () => {
+    for (const status of [200, 500]) {
+      const w = await home(), hers = await w.asksMoney(); hook = () => status; const old = w.body('Yes', hers), oldId = (await (await w.post(old)).json()).message.id; hook = () => 200; w.wait(SILENT);
+      assert.deepEqual(await w.fetch(), [], 'the old yes is never given to James'); const his = await w.asksJames('Move it, please'), other = await w.asksJames('Another request'); assert.equal((await w.of(his)).over, undefined);
+      const yes = await w.say('Yes', his); assert.equal(yes.by, 'james'); assert.equal((await w.of(oldId)).state, 'changed'); assert.deepEqual((await w.fetch()).map(m => [m.id, m.question]), [[yes.id, 'Move it, please. OK?']]);
+      w.wait(5 * MIN); const n = inbox.length; assert.equal((await (await w.post(old)).json()).message.state, 'changed'); assert.equal(inbox.length, n, 'Ask again on an old page sends nothing to Money'); assert.equal(await w.say('Yes', hers), 409);
+      assert.equal((await w.say('Yes', other)).by, 'james', 'every other request goes on');
+      assert.equal(await w.money(oldId, 'Done.'), 200, 'and what Money says late is still shown'); assert.equal((await w.of(oldId)).state, 'answered');
+    }
+  });
+
+  await check('two people, one yes each: Dale\'s to Money without an answer, Amanda\'s to James; and both to one question', async () => {
+    const w = await home(), hers = await w.asksMoney(); await w.say('Yes', hers, 'dale'); w.wait(SILENT); const his = await w.asksJames('Move it, please');
+    const n = inbox.length, both = await Promise.all([w.say('Yes', his, 'amanda'), w.say('Yes', hers, 'dale')]); assert.equal(both[0].by, 'james'); assert.equal(both[1], 409); assert.equal(inbox.length, n);
+    assert.equal(await w.say('Yes', his, 'dale'), 409); assert.deepEqual((await w.fetch()).map(m => [m.from, m.text]), [['Amanda', 'Yes']]);
+  });
+
+  // Atlas cannot take a yes back from Money, and Atlas does not see the ledger: from here on it is James's second look that keeps the change single.
+  await check('Money writes late, after James has asked again: James looks right before he writes, and it is there once', async () => {
+    const w = await home(), hers = await w.asksMoney(), old = await w.say('Yes', hers); let ledger = 0; w.wait(SILENT);
+    const his = await w.asksJames('Move it, please'), yes = await w.say('Yes', his); // he has looked: it was not there
+    ledger += 1; assert.equal(await w.money(old.id, 'Done.'), 200);
+    const [m] = await w.fetch(); assert.equal(m.id, yes.id); if (!ledger) ledger += 1; assert.equal(await w.james(m.id, 'It is there already.'), 200); assert.equal(ledger, 1);
   });
 
   await check('two lines of James on one message: after a yes to the first, the second asks for nothing', async () => {
@@ -207,17 +228,21 @@ async function home(env = ENV) {
 
   // A household at its worst: two phones, one wish, tapped, typed and repeated in any order, Money and James slow, deaf or losing their
   // reports. Each of them asks before it changes anything, looks at the ledger when it is given a message, and does what a yes to its own
-  // question says, whenever it gets to it (James within his thirty minutes). Neither looks again before it acts. Then never both.
-  await check('any order of taps, silences, late work and lost reports: never both of them make the one change', async () => {
-    const runs = Number(process.env.ATLAS_STAND_IN_RUNS) || 60; let done = 0, his = 0;
+  // question says, whenever it gets to it (James within his thirty minutes, and he looks again right before). Then never both, but for the
+  // one case Atlas cannot prevent: Money, without a look, acts on a yes it had left unanswered before James was even given the request.
+  await check('any order of taps, silences, late work and lost reports: both make the one change only if Money acts blindly on a yes it had left', async () => {
+    const runs = Number(process.env.ATLAS_STAND_IN_RUNS) || 60; let done = 0, his = 0, blind = 0;
     for (let seed = 1; seed <= runs; seed++) {
       let x = seed * 2654435761 % 4294967296; const dice = n => { x ^= x << 13; x ^= x >>> 17; x ^= x << 5; x >>>= 0; return x % n; };
-      const w = await home(), made = new Set(), work = { money: [], james: [] }, asked = new Set(), log = [], tells = { money: w.money, james: w.james };
+      const w = await home(), given = new Map(), made = new Set(); let since = 0; const  work = { money: [], james: [] }, asked = new Set(), log = [], tells = { money: w.money, james: w.james };
       let mood = dice(5); hook = m => { const status = [200, 200, 200, 404, 500][mood]; if (status === 404) return 404; work.money.push({ m, saw: made.size > 0, at: w.now }); return status; };
       const act = async by => {
         const job = work[by].splice(by === 'money' ? dice(work[by].length || 1) : 0, 1)[0]; if (!job) return;
         const { m, saw, at } = job; if (by === 'james' && w.now - at >= LIMIT) return;
-        if (m.question) { if (!/^y/i.test(m.text)) return; if (!asked.has(m.id)) { asked.add(m.id); made.add(by); log.push(by + ' makes it'); } if (dice(3)) await tells[by](m.id, 'Done.'); return; }
+        if (m.question) { if (!/^y/i.test(m.text)) return; if (by === 'james' && made.size) return void await w.james(m.id, 'It is there already.');
+          if (by === 'money' && made.has('james')) { assert.ok(at + SILENT <= since, 'seed ' + seed + ': Money had not left it: ' + log.join(', ')); blind += 1; return; }
+          if (by === 'james') since = given.get(m.answering);
+          if (!asked.has(m.id)) { asked.add(m.id); made.add(by); log.push(by + ' makes it'); } if (dice(3)) await tells[by](m.id, 'Done.'); return; }
         await tells[by](m.id, saw || made.has(by) ? 'It is there already.' : 'Move it, ' + by + ' ' + dice(1000) + '. OK?');
       };
       for (let step = 0; step < 90; step++) {
@@ -226,7 +251,7 @@ async function home(env = ENV) {
         else if (what === 2) await w.say(['yes', 'ok', 'no wait', 'yes please do'][dice(4)]);
         else if (what < 6) { const lines = (await w.list()).filter(m => m.who === 'money' && /OK\?$/.test(m.text)), q = lines[dice(lines.length || 1)]; if (q) await w.say('Yes', q.id, dice(2) ? 'dale' : 'amanda'); } // any old one, whatever the page shows
         else if (what === 6) { const mine = (await w.list()).filter(m => m.who !== 'money'), m = mine[dice(mine.length || 1)]; if (m) await w.post({ who: m.who, text: m.text, picks: [], nonce: m.nonce, line: m.line }); } // sent again
-        else if (what === 7 || what > 13) { const got = await w.fetch(); if (dice(5)) work.james.push(...got.map(m => ({ m, saw: made.size > 0, at: w.now }))); }
+        else if (what === 7 || what > 13) { const got = await w.fetch(); for (const m of got) if (!given.has(m.id)) given.set(m.id, w.now); if (dice(5)) work.james.push(...got.map(m => ({ m, saw: made.size > 0, at: w.now }))); }
         else if (what < 13) await act(what % 2 || (seed % 2 && dice(4)) ? 'james' : 'money'); // in every second home Money hardly gets to anything
         else if (what === 13) mood = dice(5);
         w.wait([1000, 1000, 5000, 20000, 20000, MIN, MIN, 3 * MIN, 3 * MIN, 11 * MIN, dice(3) ? MIN : 31 * MIN][dice(11)]);
@@ -234,7 +259,7 @@ async function home(env = ENV) {
       }
       done += made.size; his += made.has('james');
     }
-    if (process.env.ATLAS_STAND_IN_RUNS) say('  ' + done + ' changes, ' + his + ' of them by James');
+    if (process.env.ATLAS_STAND_IN_RUNS) say('  ' + done + ' changes, ' + his + ' of them by James, ' + blind + ' times Money would have acted blindly afterwards');
     assert.ok(done > runs / 4 && his > runs / 20, 'positive control: changes were made, by both of them in their turn: ' + done + ', ' + his);
   });
 

@@ -70,6 +70,13 @@ const fetched = async () => (await (await real(base + '/james/waiting', { header
       assert.equal((await fetched()).length, 1); await a.context.close(); await b.context.close();
     });
 
+    await check('Money takes a Yes and says nothing: James can be asked and told Yes all the same, and the old Yes is not offered again', async () => {
+      await anew(); const s = await open(), { page } = s; await s.write('Move it'); await until(() => inbox.length === 1, 'sent'); await money(inbox[0].id, 'Move it to Gifts. OK?'); await s.heard('Move it to Gifts.');
+      await s.yes(); await until(() => inbox.length === 2, 'Money has the Yes'); ahead += 3 * MIN; await s.write('Move it, please'); await until(async () => (await s.line())[0] === LINE, 'his'); const [m] = await fetched(); assert.equal(m.text, 'Move it, please');
+      await james(m.id, 'It is not in Gifts yet. Move it? OK?'); await s.heard('It is not in Gifts yet.'); await s.yes(); await until(async () => (await fetched()).some(x => x.text === 'Yes'), 'the new Yes'); assert.equal(inbox.length, 2);
+      await until(async () => (await s.notes()).includes('This question has changed. Please look again.'), 'the old Yes is over'); assert.equal(await page.locator('.money-late, .money-note button').count(), 0); assert.deepEqual(s.errors, []); await s.context.close();
+    });
+
     await check('a yes to James without an answer: after thirty minutes one plain line and no button; an ordinary message: please ask again', async () => {
       await anew(); accept = 404; const s = await open(), { page } = s; await s.write('Move it'); await until(async () => (await s.line())[0] === LINE, 'his'); const [m] = await fetched(); await james(m.id, 'To Fuel. OK?');
       await s.yes(); await until(async () => (await s.line())[0] === LINE, 'the Yes'); await fetched(); ahead += 30 * MIN;
