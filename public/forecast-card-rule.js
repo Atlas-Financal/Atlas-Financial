@@ -72,7 +72,7 @@
       if (period.ended && !ask.partPaidPlannedMinimumRolls) for (const row of open) if (row.planned && row.left < row.cents && row.due <= period.end) row.left = 0;
       for (const [id, card] of cards) Object.assign(of(id), { owed: card.old + card.now });
       const sum = key => [...out.values()].reduce((total, line) => total + line[key], 0);
-      return { start: period.start, end: period.end, ended: period.ended, cards: out, unnamed, off: sum('off') + unnamed, held: sum('held') };
+      return { start: period.start, end: period.end, ended: period.ended, paymentIds: new Set(period.payments.map(pay => pay.id)), cards: out, unnamed, off: sum('off') + unnamed, held: sum('held') };
     });
   }
 
@@ -133,7 +133,7 @@
         const at = found ? -1 : nameless.findIndex(row => row.date === tx.date && row.cents === cents(tx.amount) && row.savings === savings);
         if (!found && at < 0) continue;
         if (at >= 0) nameless.splice(at, 1);
-        payments.push({ card: found, date: tx.date, cents: cents(tx.amount), savings, weekly: !savings && householdCashLocationId(tx) !== BILLS_ACCOUNT_ID, payDown: payDown.has(found),
+        payments.push({ id: tx.id, card: found, date: tx.date, cents: cents(tx.amount), savings, weekly: !savings && householdCashLocationId(tx) !== BILLS_ACCOUNT_ID, payDown: payDown.has(found),
           olderStatement: tx.cardMinimumOlderStatement === true, namesMinimum: tx.cardMinimumNamed === true });
       }
       return { start: cycle.start, end: cycle.end, ended, charges, uncounted, goals, returns, payments };
