@@ -2378,7 +2378,8 @@
         if (cardCredit?.credit) cardCredit = { ...cardCredit, credit: { ...cardCredit.credit, lines, totals: { ...cardCredit.credit.totals,
           ...(Number.isFinite(cardCredit.credit.totals?.deduction?.amount) ? { deduction: { ...cardCredit.credit.totals.deduction, amount: rule.cents / 100 } } : {}) } } };
         const beside = rule.adjustment - rule.beyond;
-        beyondMinimum = { ...beyondMinimum, cents: rule.beyond + (lookback ? Math.max(0, beside) : 0), rows: [], spendingCardExcess: 0 };
+        beyondMinimum = { ...beyondMinimum, cents: rule.beyond + (lookback ? Math.max(0, beside) : 0), spendingCardExcess: 0,
+          rows: rule.beyondRows.map(({ account, ...row }) => ({ account, accountLabel: beyondMinimum.rows?.find(one => one.account === account)?.accountLabel || debts.find(debt => String(debt?.id) === account)?.label || null, ...row })) };
         overlap = lookback ? Math.max(0, -beside) : 0;
         if (lookback) cardAdjustmentCents = overlap ? -overlap : 0;
         else {
@@ -3076,7 +3077,7 @@
       // leaving category spending and the amount still owed unchanged.
       const extraCents = lookback ? 0 : beyondMinimum?.spendingCardExcess || 0;
       if (cardCredit) periodCardCreditByPeriod.set(periods[periods.length - 1], { ...cardCredit, adjusts: cardAdjusts,
-        ...(cardAdjusts && beyondMinimum?.rows.length ? { extraRows: beyondMinimum.rows } : {}),
+        ...(cardAdjusts && beyondMinimum?.rows.length && !cardCredit.ruled ? { extraRows: beyondMinimum.rows } : {}),
         // In a finished period that extra is only what a card gave back and the bank has not: gone all the same (3.11).
         ...(beyondMinimum?.cents > extraCents && !cardCredit.ruled ? { payDownCents: beyondMinimum.cents - extraCents, payDownRows: beyondMinimum.rows } : {}), ...(overlap ? { closedMinimumOffset: overlap } : {}), ...(justEnded ? { justEnded } : {}),
         ...(independentTerms ? { independentTerms } : {}),

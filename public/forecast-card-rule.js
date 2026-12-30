@@ -33,7 +33,7 @@
     const groups = rows => [...new Set(rows.map(row => row.row))].map(id => rows.filter(row => row.row === id));
     const asked = rows => groups(rows).reduce((sum, group) => sum + Math.max(0, ...group.map(row => row.left)), 0);
     return periods.map(period => {
-      const out = new Map(), of = id => { if (!out.has(id)) out.set(id, { off: 0, held: 0, paidBack: 0, beyond: 0, dueHere: 0 }); return out.get(id); };
+      const out = new Map(), of = id => { if (!out.has(id)) out.set(id, { off: 0, held: 0, paidBack: 0, beyond: 0, beyondCount: 0, dueHere: 0 }); return out.get(id); };
       let unnamed = 0;
       for (const card of cards.values()) { card.old += card.now; card.now = 0; }
       // A charge the Budget or Bills counts stands on the list; one that neither counts comes off here as well.
@@ -73,7 +73,7 @@
         }
         const rest = Math.min(left, Math.max(0, asked(meets) - (pay.cents - left)));
         left -= rest;
-        if (!pay.savings) { line.off += rest; if (meets.some(row => row.due <= period.end)) line.dueHere += rest; take('goal'); if (!pay.weekly || ask.weeklyBeyondComesOff) { line.off += left; line.beyond += left; } }
+        if (!pay.savings) { const before = line.beyond; line.off += rest; if (meets.some(row => row.due <= period.end)) line.dueHere += rest; else line.beyond += rest; take('goal'); if (!pay.weekly || ask.weeklyBeyondComesOff) { line.off += left; line.beyond += left; } if (line.beyond > before) line.beyondCount += 1; }
         // What the issuer had already counted when it read the minimum settles nothing of it.
         let sent = pay.cents;
         for (const group of groups(meets.filter(row => !(row.read && pay.date <= row.read)))) {
@@ -126,7 +126,8 @@
     const cents = [...byCard.values()].reduce((sum, value) => sum + value, 0);
     // `beyond`: what went past everything the card asked for, its own line in the Balance After Deductions.
     const beyond = Math.max(0, Math.min(cents, [...period.cards.values()].reduce((sum, line) => sum + line.beyond, 0)));
-    return { cents, adjustment: cents - minimumCents, beyond, namedRefs: period.namedRefs, byCard, beyondByCard: new Map([...period.cards].map(([id, line]) => [id, line.beyond])) };
+    return { cents, adjustment: cents - minimumCents, beyond, namedRefs: period.namedRefs, byCard, beyondByCard: new Map([...period.cards].map(([id, line]) => [id, line.beyond])),
+      beyondRows: [...period.cards].filter(([, line]) => line.beyond > 0).map(([account, line]) => ({ account, count: line.beyondCount, amount: line.beyond / 100 })).sort((a, b) => a.account.localeCompare(b.account)) };
   }
   function readBooks(plan, asOf, debts, opts, packet) {
     const txs = packet.transactions;
