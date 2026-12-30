@@ -28,7 +28,7 @@ const PARTS = {
 };
 const TESTS = Object.values(PARTS).flat();
 // What stands in for each browser test: it opens the invented Playwright's browser, as the real ones do.
-const OPENS = "require('playwright').chromium.launch();\n";
+const OPENS = fs.readFileSync(path.join(ROOT, 'test/fixtures/browser-suite-stand-in.js'), 'utf8');
 const CANARY = 'STUB-CANARY-TEXT';
 const workflow = fs.readFileSync(path.join(ROOT, '.github/workflows/phone-layout.yml'), 'utf8').replace(/\r\n/g, '\n');
 const active = workflow.split('\n').filter(line => !/^\s*#/.test(line)).join('\n');
