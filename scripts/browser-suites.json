@@ -10,6 +10,7 @@
   "browser-stack-last-card-full-height": "PASS last stack card full height (",
   "browser-stack-sheet-scroll": "PASS Stack sheet scroll lock in a browser (",
   "browser-stack-reorder": "PASS Stack reorder (",
+  "browser-open-list-stays": "PASS an open list stays open and under the finger (",
   "browser-stack-card-motion": " checks passed",
   "browser-stack-refresh-feedback": "PASS Stack refresh feedback: ",
   "browser-routes-render": "PASS route render: ",

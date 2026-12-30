@@ -7,6 +7,9 @@
   "listener:error",
   "listener:load",
   "mutation-observer",
-  "window-listener:load"
+  "window-listener:load",
+  "window-listener:pointerdown",
+  "window-listener:touchmove",
+  "window-listener:touchstart"
  ]
 }
