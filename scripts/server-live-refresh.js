@@ -367,6 +367,7 @@ if (!isMainThread) {
   const active = new Set();
   const jobs = new Map();
   let generation = 0n, observationEpoch = 0n, activeWrites = 0;
+  let lastDisplayIdentity = null;
   // Set when any live provider attempt fails (forced or automatic): the
   // retained observation stays in its slot, but replay is held until a later
   // qualified publish, so the failure is not hidden behind the earlier
@@ -1013,7 +1014,9 @@ if (!isMainThread) {
                 return !!Credentials.envToken(env) && jobKey(canonical, env, metadata) === job.context && metadata.readable;
               } catch (_) { return false; }
             };
-            try { retainedPictures.attestRestore(displayKey(canonical, env), result.accountId, current); }
+            try {
+              if (current()) lastDisplayIdentity = { account: result.accountId, context: displayKey(canonical, env), plan: planFingerprint(canonical), current };
+              retainedPictures.attestRestore(displayKey(canonical, env), result.accountId, current); }
             catch (_) { /* No proof for a context that cannot be read. */ }
           }
           return;
@@ -1682,6 +1685,35 @@ if (!isMainThread) {
   // acquisition never starts a provider (live) job, never joins one,
   // and is never returned to a serve caller. Each call reacquires; no
   // acquisition is retained after its waiters settle.
+  // Display-only binding; never asks the provider, saves, or restores a source observation.
+  function lastDisplayBinding(canonical, env, { build, at } = {}) {
+    try {
+      if (activeWrites || !Credentials.envToken(env) || require('./live-plan').overlayModeFromEnv(env) !== 'live'
+        || typeof build !== 'string' || !/^[0-9a-f]{40}$/i.test(build)) return null;
+      const context = displayKey(canonical, env), plan = planFingerprint(canonical);
+      const period = Forecast.spendingCycle(canonical.plan, financialDay());
+      if (!period || !period.start || !period.end) return null;
+      let who;
+      if (at) {
+        const clear = observations.readClearDisplay(context);
+        if (!clear || clear.credentialSource !== 'env' || clear.checkedAt !== at || clear.lastBudgetAccountId !== clear.householdAccountId
+          || clear.planFingerprint !== plan || clear.data?.liveOverlay?.fetchedAt !== at
+          || ObservationMemory.displayWithheld(clear.data) || clear.data?.liveOverlay?.retainedRefresh
+          || clear.data?.liveOverlay?.scopedCardRefresh) return null;
+        who = clear.householdAccountId;
+      } else {
+        const proof = lastDisplayIdentity;
+        if (!proof?.current() || proof.plan !== plan || !isDeepStrictEqual(proof.context, context)) return null;
+        who = proof.account;
+      }
+      if (typeof who !== 'string' || !who) return null;
+      const metadata = { readable: true }, identity = fileRevision(Observer.DEFAULT_IDENTITY, metadata);
+      if (!metadata.readable) return null;
+      const hash = value => crypto.createHash('sha256').update(JSON.stringify(contextValue(value))).digest('hex');
+      return { household: hash(['last-page/v1', who]), fingerprint: hash([build, plan, context, identity]),
+        start: period.start, end: period.end };
+    } catch (_) { return null; }
+  }
   function acquireSettlement(canonical, env, options = {}) {
     const Live = require('./live-plan');
     if (Live.overlayModeFromEnv(env) !== 'live') return Promise.reject(unavailable('live-refresh-unavailable'));
@@ -1814,6 +1846,6 @@ if (!isMainThread) {
       if (fresh) startJob(job, input, workerEnv);
     });
   }
-  module.exports = { serve, servePage, pageViews, displayKey, closeKnown, discardBrowserDisplay, readRetainedStatus, acquireSettlement, acquireSettlementWithWitness, withProviderWrite, LIVE_REFRESH_TIMEOUT_MS, MAX_ACTIVE_LIVE_REFRESHES,
+  module.exports = { serve, servePage, pageViews, displayKey, closeKnown, discardBrowserDisplay, readRetainedStatus, lastDisplayBinding, acquireSettlement, acquireSettlementWithWitness, withProviderWrite, LIVE_REFRESH_TIMEOUT_MS, MAX_ACTIVE_LIVE_REFRESHES,
     FAILED_CHECK_RETRY_GAP_MS, PAGE_SLOT_MILESTONES };
 }

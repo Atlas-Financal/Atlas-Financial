@@ -339,7 +339,8 @@ async function createSettlementEvidencePostgresConnection(options) {
       state='ready';
       return Object.freeze({periodHistory:Object.freeze({append:guarded(store.append),read:guarded(store.read),
         claimWindow:guarded(store.claimWindow)}),
-        retainedPicture:Object.freeze({read:guarded(store.readPicture),write:guarded(store.writePicture)}),retire,status,onLoss});
+        retainedPicture:Object.freeze({read:guarded(store.readPicture),write:guarded(store.writePicture)}),
+        lastDisplay:Object.freeze({read:guarded(store.readDisplay),write:guarded(store.writeDisplay)}),retire,status,onLoss});
     }
     const adapter=createSettlementEvidencePostgresAdapter({client,schema:o.schema,scope:o.scope,
       ...(o.terminalHistory?{terminalHistory:o.terminalHistory}:{})});

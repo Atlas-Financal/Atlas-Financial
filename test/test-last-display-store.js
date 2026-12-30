@@ -1,0 +1,60 @@
+'use strict';
+// Invented fixtures only, no local/private financial files or database.
+const assert = require('node:assert/strict'), fs=require('node:fs'),os=require('node:os'),path=require('node:path');
+const A=require('../scripts/last-display-store'), G=require('../scripts/period-history-session-gate'), P=require('../scripts/page-answer'), F=require('../public/forecast');
+const env={ATLAS_LAST_DISPLAY_CACHE:'on',ATLAS_PERIOD_HISTORY_DATABASE_URL:'invented'};
+const binding={household:'a'.repeat(64),fingerprint:'b'.repeat(64),start:'2026-10-02',end:'2026-10-15'};
+const at='2026-10-05T18:00:00Z', d=require('./fixtures/savings-daily-consumer-data')();
+d.liveOverlay.fetchedAt=at;d.liveOverlay.currentPeriodActuals.transactionCoverage='complete';
+const display={start:binding.start,end:binding.end,at,trust:'estimated',values:[200,40,80,0,0,0,80]}; // 200 - 40 - 80 = 80
+const {question}=P.pageRules(), {inputs}=question(F,d,null), advice=F.recommend(d.plan,d.meta.asOf,inputs);
+assert.deepEqual(A.displayFromAnswer(d,advice),display);
+const copy=value=>structuredClone(value);
+for(const mutate of [x=>x.liveOverlay.retainedRefresh={},x=>x.liveOverlay.scopedCardRefresh={},x=>x.liveOverlay.currentPeriodActuals.pendingCoverage='incomplete',x=>x.liveOverlay.currentPeriodActuals.transactionCoverage='incomplete',x=>x.liveOverlay.operatingPlan='unavailable',x=>x.liveOverlay.paydayViewAsOf='2026-10-16']){
+  const bad=copy(d);mutate(bad);assert.equal(A.displayFromAnswer(bad,advice),null);
+}
+const badAdvice=copy(advice);badAdvice.payPeriodViews.find(v=>v.role==='active').stackSummary.surplus.planningEstimate={amount:85};assert.equal(A.displayFromAnswer(d,badAdvice),null);
+const encoded=A.encode(binding,display);assert.ok(encoded);assert.deepEqual(A.decode(encoded).display,display);assert.equal(A.encode(binding,{...display,at:'2026-10-16T10:00:00Z'}),null);assert.equal(A.decode(encoded.replace('80','90')),null);assert.equal(A.decode('x'.repeat(4097)),null);
+assert.equal(A.encode(binding,{...display,notes:['unapproved']}),null);
+const folder=fs.mkdtempSync(path.join(os.tmpdir(),'atlas-display-proof-')), periodsFile=path.join(folder,'invented-periods.json');fs.writeFileSync(periodsFile,'null');
+const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+(async()=>{
+ let persisted=null, gate=G.create(), writes=0, reads=0;
+ const open=async()=>({readDisplay:async()=>{reads++;return persisted},writeDisplay:async({record})=>{assert.equal(gate.saving(),false);persisted=record;writes++},retire:async()=>{}});
+ const disabled=A.create({env:{...env,ATLAS_LAST_DISPLAY_CACHE:'off'},gate,open});await disabled.loadOnce();assert.equal(disabled.offer(binding,display),false);assert.equal(disabled.read(binding),null);assert.equal(reads,0);
+ const s=A.create({env,gate,open});const stop=gate.saveStarted();assert.ok(s.offer(binding,display));await wait(15);assert.equal(writes,0);stop();await wait(30);assert.equal(writes,1);assert.equal(s.read(binding),null,'only the boot-loaded record is displayed');assert.equal(s.offer(binding,display),false);assert.equal(s.offer(binding,{...display,at:'2026-10-04T18:00:00Z'}),false);
+ const cold=A.create({env,gate,open});await cold.loadOnce();await cold.loadOnce();assert.equal(reads,1);assert.deepEqual(cold.read(binding),display);
+ for(const b of [{...binding,household:'d'.repeat(64)},{...binding,fingerprint:'c'.repeat(64)},{...binding,start:'2026-10-16',end:'2026-10-29'},null])assert.equal(cold.read(b),null);
+ cold.retireDisplay();assert.equal(cold.read(binding),null);
+ // Exact adapter SQL with a fake client. Existing revisions are never
+ // addressed by cache reads/writes; absence/wrong shape fails closed.
+ const Pg=require('../scripts/private-period-history-postgres');
+ const columns=[['slot','smallint'],['checked_at','timestamp with time zone'],['record','text']].map(([name,type])=>({name,type,kind:'r',persistence:'p',rls:false,required:true,pk:1}));
+ let dbRow=null,dbAt=null,queries=[],shape=columns;
+ const adapter=Pg.createPeriodHistoryPostgresStore({client:{async query(sql,args){
+   queries.push(sql);
+   if(sql.includes('pg_catalog.pg_attribute'))return{command:'SELECT',rows:shape};
+   if(sql.startsWith('SELECT slot, record'))return{command:'SELECT',rows:dbRow?[{slot:1,record:dbRow}]:[]};
+   if(sql.startsWith('INSERT INTO')&&sql.includes('last_display')){assert.match(sql,/ON CONFLICT \(slot\).*checked_at < EXCLUDED.checked_at/);if(dbAt&&dbAt>=args[0])return{command:'INSERT',rowCount:0};dbAt=args[0];dbRow=args[1];return{command:'INSERT',rowCount:1};}
+   throw Error('unexpected query');
+ }}});
+ assert.equal(await adapter.readDisplay(),null);
+ assert.equal(await adapter.writeDisplay({checkedAt:at,record:encoded}),'written');
+ assert.equal(await adapter.writeDisplay({checkedAt:'2026-10-04T18:00:00Z',record:encoded}),'kept-newer');
+ assert.equal(await adapter.readDisplay(),encoded);
+ shape=columns.slice(0,2);await assert.rejects(adapter.readDisplay());await assert.rejects(adapter.writeDisplay({checkedAt:at,record:encoded}));
+ assert.ok(queries.every(sql=>!sql.includes('.revisions')&&!sql.includes('.picture')));
+ const missing=A.create({env,gate,open:async()=>{throw Error('invented missing table')}});await missing.loadOnce();assert.equal(missing.read(binding),null);
+ // Real existing worker's answer, no second Forecast. Off worker protocol unchanged.
+ const messages=[];P.answer({documents:[JSON.stringify(d)],periodsFile,keepDisplay:true},{postMessage:m=>messages.push(m)});
+ const projected=messages.find(m=>m.display);assert.deepEqual(projected.display,display);
+ const ordinary=[];P.answer({documents:[JSON.stringify(d)],periodsFile},{postMessage:m=>ordinary.push(m)});
+ assert.ok(ordinary.every(m=>!Object.hasOwn(m,'display')));
+ assert.deepEqual(ordinary.find(m=>m.key).advice,projected.advice);
+ // The same normal admitted body must finish sending before the cache is offered.
+ let sent=null, offers=[];const engine=P.create({build:'invented',views:()=>[d],periodsFile,gate:G.create(),offerDisplay:(b,v)=>offers.push([b,v])});
+ engine.body(d,{displayBinding:binding,afterSend:f=>sent=f});
+ engine.prepare();for(let i=0;i<100;i++){await wait(40);if(engine.body(d).includes('forecastAnswers'))break;}
+ assert.equal(offers.length,0);assert.ok(sent);sent();assert.deepEqual(offers,[[binding,display]]);
+ console.log('Last display: scalar projection, ordinary worker bytes, no write before served response, monotonic store, save exclusion, restart, refusal, disabled all passed.');
+})().catch(e=>{console.error(e);process.exitCode=1;}).finally(()=>fs.rmSync(folder,{recursive:true,force:true}));
