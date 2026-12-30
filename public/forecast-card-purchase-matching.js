@@ -665,7 +665,7 @@
     const olderMet = [], payDownPaid = [], payDownEarly = [], payDownBack = new Set(), returnedAway = [];
     // The days of the payments whose card is known by the amount, not by name: what counts them is an estimate (OD-042, OD-044).
     const guessedDays = [];
-    const closeDebits = new Map();
+    const closeDebits = new Map(), olderGoalDues = new Map();
     let principalDay = null;
     let independentPlan = null;
     // Lead blocker on #1394: an early payment (no minimum in its own pay
@@ -1698,6 +1698,10 @@
           const olderOpen = Math.min(stillOpen, queued(() => true) + olderInterest);
           // Of it, what the earlier periods are known to have taken off.
           const olderCounted = Math.min(stillOpen, queued(row => ordinaryPurchase(row) || billCharges.includes(row)) + olderInterest);
+          // #2520: an earlier goal was never deducted from Surplus as a Budget purchase. Keep its still-unpaid part separate from
+          // older debts the earlier period actually counted. An unmatched Savings payment can have met part of it in that period.
+          const olderGifts = state.queue.reduce((sum, row) => sum + (goalTagOf(row) && !billCharges.includes(row) && !heldOnBills.includes(row)
+            ? Math.max(0, remainingCents(row) - (giftRepaid.get(row) || 0)) : 0), 0);
           state.queue.push(...period.purchases);
           let refunded = 0, paidIn = 0, reversedOut = 0;
           const applyLinkedRefund = refund => {
@@ -1931,7 +1935,8 @@
               giftNow[inPeriod(row) ? 'own' : 'older'] += cents;
             }
           }
-          const goalOpen = Math.max(0, billed(goals) - goalRepaid(true) - giftNow.own - givenBack(true)), olderOwed = Math.max(0, olderOpen - goalRepaid(false) - giftNow.older);
+          const priorGoalRepaid = goalRepaid(false);
+          const goalOpen = Math.max(0, billed(goals) - goalRepaid(true) - giftNow.own - givenBack(true)), olderOwed = Math.max(0, olderOpen - priorGoalRepaid - giftNow.older);
           // What it gives back beyond this period's purchases leaves that much less of the older ones to repay.
           const backBeyond = Math.max(0, refundTaken - purchased - pendingBought);
           let olderDue = Math.max(0, olderOwed - backBeyond - settledLate(olderOpen));
@@ -2496,9 +2501,19 @@
           // Each minimum of the period once; of one the issuer read later only what was paid after its reading: the rest is owing beside it.
           const owed = Math.max(0, minimums.reduce((sum, m) => sum + (m.reflectedThrough ? Math.min(leftOf(m), m.covered + guessed(false)) : leftOf(m)), 0)
             - (savingsIn && outsideMinimums.get(account + '@' + start) || 0));
+          // A Bills payment of an earlier goal still costs Bills. Only the earlier purchases actually counted may offset it. Keep
+          // the issuer liability, Savings allocations and minimum proof unchanged; this bound is solely the Surplus deduction.
+          // #2520's named statement payment: leave the separately pinned policy for an ordinary payment with no named minimum alone.
+          const statementPaid = billsPairs.some(pair => posted(pair) && billsCash(pair.cash.tx) && confirmedCardPaymentNote(pair, account)
+            && !pairReturned(pair) && (byName(pair) || pair.cash.tx.cardMinimumMentioned === true)
+            && (pair.minimumParts || []).some(part => part.amount > 0 && minimums.some(m => !m.carriedFrom && !m.missed && !m.held
+              && part.obligationId === m.id && part.scheduledDate === m.scheduledDate)));
+          const olderGoalDue = statementPaid ? Math.min(olderDue, Math.max(0, olderGifts - priorGoalRepaid - giftNow.older)) : 0;
+          if (opts.paymentDiagnostics && olderGoalDue > 0) olderGoalDues.set(account + "@" + start, olderGoalDue);
+          const earlierDeducted = Math.max(0, olderDue - olderGoalDue - weekly.older);
           const target = goal => goalOpen - goal + olderDue - weekly.older
             + Math.max(0, Math.max(chargeBase - goalOpen + (weekly.now ? ownInterest - interest : 0), owed) - weekly.now);
-          const targetPaid = target(0);
+          const targetPaid = target(0), deductionTarget = targetPaid - (olderDue - weekly.older - earlierDeducted);
           // Carry the verified paid charge base internally, including
           // exact payments where no excess principal will be emitted.
           if (opts.paymentDiagnostics && cutoffMinimum && ownPeriod && !goals.length && !allocatedLater && (!state.queue.length || paidIn - unnamedIn < purchased)) {
@@ -2511,14 +2526,14 @@
           const ownMinimums = minimums.filter(m => !m.carriedFrom);
           // What Bills sent beyond that is gone, whatever else about this card is still in doubt: the doubt holds a transfer (below), never the
           // payment. A finished period compares its cash itself (payDownCash).
-          if (everyday ? billsIn > (running ? targetPaid : 0) : estimated.length) {
+          if (everyday ? billsIn > (running ? deductionTarget : 0) : estimated.length) {
             // CROSS-1-P: read on a silent day, it still blocks a transfer as an unproved one does (below).
             if (silentToday && unmatchedPrincipalDay && (!principalDay || unmatchedPrincipalDay > principalDay)) principalDay = unmatchedPrincipalDay;
             // Date the excess on the debit that actually crossed the target.
             // The cash stock already includes it. Only the income-led close
             // needs the extra deduction, via the existing principal term.
             // On a pay-down card the walk above placed the proved payments; only the estimated ones are left.
-            let needed = everyday ? targetPaid : ownMinimums.reduce((sum, m) => sum + m.cents - m.covered, 0), older = everyday ? olderDue - weekly.older + billed(ownBills) + targetPaid - target(goalOpen) : 0;
+            let needed = everyday ? deductionTarget : ownMinimums.reduce((sum, m) => sum + m.cents - m.covered, 0), older = everyday ? earlierDeducted + billed(ownBills) + targetPaid - target(goalOpen) : 0;
             let beside = weekly.now;
             for (const { tx, cents: paid } of [...(everyday ? billsPairs.map(pair => ({ ...pair.cash, cents: sent(pair) - (early.get(pair)?.gone || 0) })) : []), ...estimated]
               .sort((a, b) => Number(estimated.includes(a)) - Number(estimated.includes(b)) || a.tx.date.localeCompare(b.tx.date))) {
@@ -3658,6 +3673,7 @@
     paymentAllocations.payerRefFor = ref => payerRefs.get(ref);
     const minimumPartsByPayer = new Map();
     paymentAllocations.minimumPartsFor = ref => minimumPartsByPayer.get(ref);
+    paymentAllocations.olderGoalDueFor = (card,start) => olderGoalDues.get(card + "@" + start) || 0;
     for (const [ref, link] of paymentLinks) {
       if (paymentAllocations.get(ref)?.status === 'reconciled' && typeof link.refs[0] === 'string') {
         acceptedCashRefs.add(link.refs[0]);
