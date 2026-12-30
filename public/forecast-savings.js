@@ -192,13 +192,14 @@
     }
     // #2755: only one goal has a from-pay tag, so a group carries that member's part as it is.
     const fromPay = members.map(member => member.commitmentCost?.taggedSpend?.fromPay).find(Boolean);
-    if (cost.taggedSpend?.status === 'known' && fromPay) cost.taggedSpend = { ...cost.taggedSpend, fromPay };
+    if (cost.taggedSpend && fromPay) cost.taggedSpend = { ...cost.taggedSpend, fromPay };
     return cost;
   }
 
   function savingsTaggedSpendFact(tally) {
     if (!tally) return null;
-    if (tally.withheld) return { status: 'withheld', amount: null, range: null, reason: 'tag-tally-withheld' };
+    if (tally.withheld) return { status: 'withheld', amount: null, range: null, reason: 'tag-tally-withheld',
+      ...(tally.fromPay ? { fromPay: tally.fromPay } : {}) };
     return { status: 'known', amount: tally.cents / 100, range: null,
       ...(tally.pendingCents > 0 ? { pendingAmount: tally.pendingCents / 100 } : {}),
       ...(tally.pendingRefundCents > 0 ? { pendingRefundAmount: tally.pendingRefundCents / 100 } : {}),
@@ -228,10 +229,18 @@
   }
   // The one Spent of a goal on its row, its sheet and in the assistant: what Savings paid and what was paid from pay.
   savingsLinkTarget.withFromPay = function (spend) {
-    if (spend?.status !== 'known' || !spend.fromPay) return spend;
-    const { fromPay, ...own } = spend, total = fromPay.cents == null ? null : savingsCents(spend.amount) + fromPay.cents;
-    return Number.isSafeInteger(total) && total >= 0 ? { ...own, amount: total / 100, recon: [...(own.recon || []), ...fromPay.recon] }
-      : { status: 'withheld', amount: null, range: null, reason: 'tag-tally-withheld' };
+    if (!spend?.fromPay) return spend;
+    const { fromPay, ...own } = spend;
+    const savings = spend.status === 'known' ? savingsCents(spend.amount) : null;
+    const pay = Number.isSafeInteger(fromPay.cents) ? fromPay.cents : null;
+    const combinedCents = savings == null || pay == null ? null : savings + pay;
+    // #2833: expose the two inputs to this display, never a new funding fact.
+    // A net refund which makes the combined Spent negative cannot prove a
+    // displayed paid-by-us amount; retain the independently known Savings part.
+    const breakdown = { fromSavings: savings == null ? null : savings / 100,
+      paidByUs: pay == null || (pay < 0 && (combinedCents == null || combinedCents < 0)) ? null : pay / 100 };
+    return Number.isSafeInteger(combinedCents) && combinedCents >= 0 ? { ...own, amount: combinedCents / 100, breakdown, recon: [...(own.recon || []), ...fromPay.recon] }
+      : { status: 'withheld', amount: null, range: null, reason: 'tag-tally-withheld', breakdown };
   };
   function savingsCommitmentTaggedSpend(plan, row, asOf, opts) {
     const tallies = savingsTaggedTalliesFor(plan, asOf, currentPeriodActualsPacket(opts))?.tallies;
@@ -1189,13 +1198,17 @@
           || row.refundPurchaseDate && row.refundPurchaseDate >= link.effectiveFrom && row.refundPurchaseDate <= link.effectiveThrough));
       if (link.status !== 'linked' || link.history !== 'complete') {
         const coverageIncomplete = link.status === 'linked' && rows.every(row => row.reason === 'tag-coverage-incomplete');
-        tallies.set(key, coverageIncomplete ? { ...withheld, coverageIncomplete } : withheld);
+        const fromPay = savingsFromPayTally(link, txById, packet);
+        tallies.set(key, { ...withheld, ...(coverageIncomplete ? { coverageIncomplete } : {}),
+          ...(fromPay ? { fromPay: { cents: null, recon: [] } } : {}) });
         continue;
       }
       const couldBelong = row => (!row.taggedOwner || row.taggedOwner === key)
         && (!savingsDate(row.date) || row.date >= link.effectiveFrom && row.date <= link.effectiveThrough
           || row.refundPurchaseDate && row.refundPurchaseDate >= link.effectiveFrom && row.refundPurchaseDate <= link.effectiveThrough);
-      if (uncertain.some(couldBelong)) { tallies.set(key, withheld); continue; }
+      const fromPay = savingsFromPayTally(link, txById, packet);
+      const withheldHere = fromPay ? { ...withheld, fromPay } : withheld;
+      if (uncertain.some(couldBelong)) { tallies.set(key, withheldHere); continue; }
       let charges = 0, refunds = 0, pendingCharges = 0, pendingRefunds = 0;
       const recon = [];
       for (const row of rows) {
@@ -1213,9 +1226,8 @@
       const known = recon.length === rows.length && refunds <= charges
         && (charges !== refunds || packet.savingsLinks.asOf === asOf)
         && [charges, refunds, pendingCharges, pendingRefunds].every(Number.isSafeInteger);
-      const fromPay = known ? savingsFromPayTally(link, txById, packet) : null;
       tallies.set(key, known ? { ...ledgerFact(charges - refunds, 'calculated'),
-        pendingCents: pendingCharges, pendingRefundCents: pendingRefunds, recon, ...(fromPay ? { fromPay } : {}) } : withheld);
+        pendingCents: pendingCharges, pendingRefundCents: pendingRefunds, recon, ...(fromPay ? { fromPay } : {}) } : withheldHere);
     }
     return tallies;
   }
