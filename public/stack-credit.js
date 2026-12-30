@@ -514,7 +514,28 @@
     const partSpent = spentPrinted?.reasons?.includes('card-movement-unconfirmed') === true;
     const ownLeft = owing({ amount: spentCents != null && paidCents != null && !partSpent ? Math.max(0, spentCents - paidCents) / 100 : null });
     const loan = line.id === 'heloc';
-    const onlyMinimum = loan || (minimumOnlyRow(line) && amountOf(line.minimum) > 0);
+    // A25: the upcoming row already publishes the planned minimum left for
+    // that period. There is no payment *in* the period before it opens.
+    // Read its pair, not the unavailable future spending or payer feed.
+    const row = line.creditRow, planned = supportedAmount(line.minimum);
+    const cardPair = !loan && line.state !== 'not-a-spend-card' && !line.cardActivityHold
+      && !view?.capturedClose && row?.paid === 0 && num(row.total) && row.total >= 0;
+    const comingMinimum = cardPair && view?.role === 'future' && planned > 0 && row.total <= planned
+      && !(amountOf(spentShown(line)) > 0) ? { ...line.minimum, amount: row.total } : null;
+    // A minimum-only card with a proved empty payment reading and no
+    // minimum due knows zero of its minimum, not zero of unseen purchases.
+    // R31's placeholder row zeros alone never furnish a sheet figure.
+    const noMinimumDue = planned === 0 || line.minimum?.reasons?.includes('no-minimum-due-in-period');
+    const knownQuiet = paidAmount(line.paidBack) === 0 && COVERAGE_TRUST.includes(trustOf(line.paidBack))
+      && Array.isArray(line.paidBack.reasons) && line.paidBack.reasons.every(reason => reason === 'no-confirmed-paying-side-payments');
+    const zeroMinimum = cardPair && view?.role === 'active' && row.total === 0 && unobservedNoFeed(line)
+      && noMinimumDue && knownQuiet && supportedAmount(line.target) === 0
+      && line.target.newCharges === 0 && line.target.minimum === 0 && line.target.overLimitBy === 0
+      && !line.target.priorPurchaseRepayment && !line.target.priorPurchaseRemaining
+      && (line.target.reasons || []).every(reason => reason === 'card-activity-delayed')
+      ? { amount: 0, trust: line.target.trust, reasons: [] } : null;
+    const periodMinimum = comingMinimum || zeroMinimum;
+    const onlyMinimum = loan || !!periodMinimum || (minimumOnlyRow(line) && amountOf(line.minimum) > 0);
     // #2806 (6): a statement payment sent before this period opened has
     // already repaid the card; it belongs to the earlier period. For an
     // active row, use the minimum still open at the start of this period
@@ -526,12 +547,13 @@
       && num(line.minimumPaidBefore) && line.minimumPaidBefore > 0 && amountOf(line.minimum) != null && num(line.creditRow?.total)
       ? { ...line.minimum, amount: onlyMinimum ? line.creditRow.total
         : Math.max(0, Math.round((amountOf(line.minimum) - line.minimumPaidBefore) * 100) / 100) } : null;
-    const sheetMinimum = earlyMinimum || line.minimum;
+    const sheetMinimum = periodMinimum || earlyMinimum || line.minimum;
     // A payment that names this card and is still pending counts here as on the row: paid back, and off what is still owing.
     const waiting = loan ? null : line.paidFromAnyAccount ? line.paidFromAnyAccount : line.creditDisplay?.paid === 'paidBack' && line.paidBack?.reasons?.includes('includes-pending') ? line.paidBack : null;
     const due = amountOf(sheetMinimum), rest = amountOf(line.minimumRemainder), sent = waiting && amountOf(repaidFigure(waiting));
     const minimumLeft = [due, rest, sent].every(num) ? { ...line.minimumRemainder, amount: Math.min(rest, Math.max(0, Math.round((due - sent) * 100) / 100)) } : line.minimumRemainder;
-    const paidPrinted = !onlyMinimum || earlyMinimum ? payment : repaidFigure(loan && amountOf(line.minimumPaid) == null ? line.paidBack : (!loan && (waiting || line.confirmedPaymentTotal || (line.noFeed && ['postedPaymentSent', 'paidBack'].includes(line.creditDisplay?.paid) && line[line.creditDisplay.paid]))) || line.minimumPaid);
+    const paidPrinted = comingMinimum ? { amount: 0, trust: comingMinimum.trust } : zeroMinimum ? line.paidBack
+      : !onlyMinimum || earlyMinimum ? payment : repaidFigure(loan && amountOf(line.minimumPaid) == null ? line.paidBack : (!loan && (waiting || line.confirmedPaymentTotal || (line.noFeed && ['postedPaymentSent', 'paidBack'].includes(line.creditDisplay?.paid) && line[line.creditDisplay.paid]))) || line.minimumPaid);
     // #2577: the lines give the total. Earlier purchases are printed as they stood before this period's payments, Paid back takes them
     // off once, and what is left is the larger of all purchases and the minimum (amendment 3.8) less that. Read only beside a total
     // Forecast knows, never above it, and never below what is still open of the minimum or over the limit. No published figure changes.
@@ -543,7 +565,7 @@
     const lineLeft = bought == null ? null : Math.max(0, Math.max(bought, dueCents) - repaidCents, inCents(minimumLeft) || 0, inCents(over) || 0);
     const byLines = lineLeft != null && lineLeft <= inCents(whole);
     const opening = byLines && (earlier || bought >= dueCents) ? before : earlier;
-    const sheetLeft = byLines ? { ...whole, amount: lineLeft / 100 } : onlyMinimum ? (loan ? helocStillOwing(line) : owing(minimumLeft)) : ownLeft;
+    const sheetLeft = periodMinimum ? owing(periodMinimum) : byLines ? { ...whole, amount: lineLeft / 100 } : onlyMinimum ? (loan ? helocStillOwing(line) : owing(minimumLeft)) : ownLeft;
     const together = [spentPrinted, payment, byLines ? sheetLeft : ownLeft, opening, over].filter(Boolean).map(amountOf);
     const exact = together.every(num) && together.some(n => !Number.isInteger(n));
     const item = (label, figure) => {
