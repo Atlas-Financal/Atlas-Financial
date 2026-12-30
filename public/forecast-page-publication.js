@@ -2587,14 +2587,15 @@
     const before = new Map(counted.filter(row => Number.isFinite(row.spent) && row.spent === row.hold && !row.projected)
       .map(row => [row.id, Math.round((changes.get(row.id) ?? row.spent) * 100)]));
     const record = new Map(counted.filter(row => Number.isFinite(row.spent)).map(row => [row.id, Math.round(row.spent * 100)]));
-    // The rest of bills of earlier periods, paid in this one. A payment that only got its bill's name after the close is still in the read.
+    // The rest of bills of earlier periods, paid in this one, as far as the read does not count it: a payment above the plan it knows itself
+    // (`beyond`), and one that only got its bill's name after the close is still in it.
     const still = new Set(reads.flatMap(read => read.still || []));
     const rest = Math.max(0, (currentPeriodActualsPacket(opts)?.transactions || []).filter(tx => tx?.beyondLateBill && tx.date >= view.start && tx.date <= view.end && !still.has(tx.coverageRef))
-      .reduce((sum, tx) => sum + stackCents(tx.amount), 0));
+      .reduce((sum, tx) => sum + stackCents(tx.amount), 0) - (reads.at(-1)?.beyond || 0));
     // All of a category the record has no row for is late: too much at most, where the record's Budget held some of it without a row.
     const labels = new Map(reads.flatMap(read => read.rows.map(([id, , label]) => [id, label || id])));
     if (rest && !labels.has('other-spending')) labels.set('other-spending', 'Other spending');
-    for (const id of labels.keys()) if (!counted.some(row => row.id === id)) before.set(id, 0);
+    for (const id of labels.keys()) if (!counted.some(row => row.id === id)) { before.set(id, 0); record.set(id, 0); }
     const whole = reads.filter(read => read.asOf <= asOf);
     for (const [id, cents] of whole.reduce((rows, read) => laterSpending(rows, read, record, read.base === closeReadAt, rest), before)) {
       if (cents === before.get(id)) continue;

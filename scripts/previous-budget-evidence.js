@@ -182,6 +182,8 @@ const HOLD_WAIT_MS = 3 * 24 * 60 * 60 * 1000;
 function wholeRead(previous, next, there) {
   const byId = indexBy(next.transactions, tx => tx.id), prior = regrouped(previous?.ledger, there), ledger = new Map(), sums = new Map(), fresh = new Set();
   const labels = new Map((previous?.read.rows || []).concat((next.whole?.rows || []).map(row => [row.id, 0, row.label])).map(([id, , label]) => [id, label]));
+  // What this read itself counts of a bill's payment beyond its period (forecast-recommend.js withLateBillRest).
+  const beyond = (next.whole?.rows || []).flatMap(row => row.entries).reduce((sum, { id, amount }) => sum + (String(id).endsWith(':beyond') ? Math.round(amount * 100) : 0), 0);
   for (const { id, spent, entries } of next.whole?.rows || []) {
     let rest = Math.round(spent * 100);
     for (const { id: local, amount } of entries) {
@@ -220,7 +222,7 @@ function wholeRead(previous, next, there) {
   const amounts = [...sums], seen = !previous ? [] : previous.read.totals || [[previous.read.base, previous.read.at, previous.read.rows.map(([id, cents]) => [id, cents])]];
   const totals = isDeepStrictEqual(seen.at(-1)?.[2], amounts) ? seen : [...seen, [previous?.read.at ?? next.checkedAt, next.checkedAt, amounts]].slice(-40);
   return { ledger, read: { base: previous?.read.base ?? next.checkedAt, totals, at: next.checkedAt, asOf: next.asOf, unnamed: Math.max(previous?.read.unnamed || 0, next.whole.unnamed), ...(Number.isSafeInteger(beside) ? { beside } : {}),
-    ...(next.whole.ownMoves > 0 ? { ownMoves: next.whole.ownMoves } : {}), ...(stopped.length ? { stopped } : {}), rows: [...sums].map(([id, cents]) => [id, cents, labels.get(id) || id]),
+    ...(next.whole.ownMoves > 0 ? { ownMoves: next.whole.ownMoves } : {}), ...(stopped.length ? { stopped } : {}), ...(beyond > 0 ? { beyond } : {}), rows: [...sums].map(([id, cents]) => [id, cents, labels.get(id) || id]),
     credit: { paid: next.whole.credit.paid, rows: next.whole.credit.rows.map(([id, paid, total, , early]) => [id, paid, Math.max(total, cards.get(id) / 100, (own.get(id) || 0) / 100), early]) } } };
 }
 
