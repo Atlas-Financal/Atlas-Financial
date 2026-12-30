@@ -35,7 +35,7 @@
       const scope = recommendationReads;
       return scope && scope.packet === packet ? scope.duplicateReads : null;
     },
-    // Bills can reuse its last payer reading only within this plain-data
+    // Bills can reuse its payer readings only within this plain-data
     // recommendation, for the same original plan and observation.
     recommendationPayerReads(plan, packet) {
       const scope = recommendationReads;
@@ -11543,7 +11543,7 @@
       return ask();
     } finally { recommendationReads = outer; }
   }
-  const planReads = () => ({ classifications: new Map(), payerReads: { last: null } });
+  const planReads = () => ({ classifications: new Map(), payerReads: [] });
   // The exported recommend(): opens the scope above around one recommend()
   // call and drops it when the outermost call returns or throws.
   function recommendWithIncomeTxFacts(plan, asOf, opts) {
