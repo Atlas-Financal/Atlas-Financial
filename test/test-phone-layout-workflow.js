@@ -24,7 +24,7 @@ const { IF_NOT_DRAFT, PR_TYPES } = require('./lib/workflow-graph');
 const ROOT = path.join(__dirname, '..');
 const PARTS = {
   layout: ['browser-stack-credit-phone-head', 'browser-stack-long-bill-name', 'browser-page-day-notice-contrast'],
-  chat: ['test-money-chat-browser'],
+  chat: ['test-money-chat-browser', 'test-answer-aside'],
 };
 const TESTS = Object.values(PARTS).flat();
 // What stands in for each browser test: it opens the invented Playwright's browser, as the real ones do.

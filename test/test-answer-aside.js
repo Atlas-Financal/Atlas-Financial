@@ -3,7 +3,9 @@
  * it, and it shows to the letter what it shows when it works the same reading out itself.
  *   1. The worker's half, without a browser: the server's own answer to the same question (scripts/page-answer.js), and none when the
  *      build changed under the open page, when a script is missing or when Forecast fails.
- *   2. The real page on the real server in Chromium, at 390 px (skipped without Playwright): no run on the page, the same text in every pay
+ *   2. The page's half, without a browser: a worker that is refused, fails, sends something unreadable or ends without a word, and a refresh
+ *      that is given up, all hand the reading back as it came, once, with the worker ended.
+ *   3. The real page on the real server in Chromium, at 390 px (skipped without Playwright): no run on the page, the same text in every pay
  *      period, no page error; and with the worker refused, or ended halfway without a word, the page runs Forecast itself and shows
  *      the same.
  * Any failure blocks. Invented figures only. `node test/test-answer-aside.js` */
@@ -48,6 +50,24 @@ function fromServer(document) {
   const sent = [];
   PageAnswer.answer({ documents: [JSON.stringify(document)], periodsFile: path.join(PUBLIC, 'no-such-file.json') }, { postMessage: message => sent.push(message) });
   return { key: sent[0].key, advice: JSON.parse(zlib.inflateRawSync(sent[0].advice).toString()) };
+}
+
+// What the page gets back when the worker behaves as `does` says, and what is left behind.
+async function page(does, { signal } = {}) {
+  let ended = 0, limit = null, cleared = 0, given = null;
+  class Worker { constructor() { if (does === 'refused') throw new Error('refused'); } terminate() { ended++; }
+    postMessage(message) { given = message;
+      if (does === 'fails') queueMicrotask(() => this.onerror());
+      if (does === 'unreadable') queueMicrotask(() => this.onmessage({ data: { key: 'k', advice: '{\"cut off' } }));
+      if (does === 'answers') queueMicrotask(() => this.onmessage({ data: { key: 'k', advice: '{\"payPeriodViews\":[]}' } }));
+      if (does === 'ended') queueMicrotask(() => { assert.equal(limit.ms, 30000); limit.fn(); }); } }
+  const window = {}, host = { window, Worker, setTimeout: (fn, ms) => { limit = { fn, ms }; return 1; }, clearTimeout: () => { cleared++; },
+    document: { querySelector: () => ({ textContent: BUILD }), scripts: ['/app.js', ...SCRIPTS].map(src => ({ getAttribute: () => src })) } };
+  vm.runInNewContext(source, host);
+  const back = await window.AtlasAnswerAside(next, null, signal);
+  if (does !== 'refused') assert.deepEqual([[...given.scripts], given.build, ended >= 1], [SCRIPTS, BUILD, true], does);
+  assert.ok(cleared >= 1, does + ': its limit does not run on');
+  return back;
 }
 
 async function inTheBrowser() {
@@ -131,6 +151,12 @@ async function inTheBrowser() {
   assert.equal(await worker({}, { missing: '/forecast-bills.js' }), null, 'a script does not arrive');
   assert.equal(await worker({}, { spoil: 'self.Forecast = { ...self.Forecast, recommend() { throw new Error("no answer"); } };' }), null, 'Forecast fails');
   say('  the worker: the answer of the server, or none');
+  for (const does of ['refused', 'fails', 'unreadable', 'ended']) assert.equal(await page(does), next, does + ': the reading as it came, so the page asks Forecast itself');
+  const giveUp = new AbortController(), waiting = page('silent', { signal: giveUp.signal });
+  giveUp.abort();
+  assert.equal(await waiting, next, 'a refresh that is given up does not wait');
+  assert.deepEqual(copy((await page('answers')).forecastAnswers), { build: BUILD, answers: [{ key: 'k', advice: { payPeriodViews: [] } }] });
+  say('  the page: takes over whatever happens to the worker');
   await inTheBrowser();
   say('answer aside: passed');
   process.exit(0);
