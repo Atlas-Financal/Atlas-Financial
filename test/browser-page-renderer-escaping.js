@@ -80,7 +80,7 @@ const pages = [
           });
           if (round === 0 && n < 10) errors.push(`${route.name}: only ${n} controls to open`);
           for (let i = 0; i < Math.min(n, 400); i++) {
-            await page.click(`[data-escape-probe="${i}"]`, { timeout: 300, force: true }).catch(() => {});
+            await page.click(`[data-escape-probe="${i}"]`, { timeout: 300, force: true, position: { x: 12, y: 12 } }).catch(() => {});
             await page.keyboard.press('Escape').catch(() => {});
           }
         }

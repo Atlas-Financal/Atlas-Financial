@@ -456,6 +456,60 @@ const face = async r => ({ status: r.status, headers: Object.fromEntries([...r.h
     assert.ok(!inbox.some(m => m.body.includes('CANARY-balance')));
   });
 
+  await check('browser fate proof: unknown/moved list is not a delivery refusal', async () => {
+    require('./lib/money-chat-fate-proof')();
+  });
+  await check('a repeat needs the same running bridge and its proof', async () => {
+    const own = await serve(ENV), c = await signIn(own);
+    const mark = (await (await read(own, c)).json()).mark;
+    const unsent = message({ text: 'Invented unsent note', retryMark: mark, retryId: null });
+    let n = inbox.length;
+    const first = await (await post(own, c, unsent)).json();
+    assert.equal(inbox.length, n + 1, 'same unpruned run admits an as-yet unseen nonce');
+    const other = await serve(ENV), c2 = await signIn(other);
+    n = inbox.length;
+    const repeat = { ...unsent, retryMark: first.mark, retryId: first.message.id };
+    const refused = await post(other, c2, repeat);
+    assert.equal(refused.status, 409);
+    assert.deepEqual(await refused.json(), { status: 'unknown' });
+    assert.equal(inbox.length, n, 'lost run never creates a new outbound id');
+    const same = await (await post(own, c, repeat)).json();
+    assert.equal(same.message.id, first.message.id);
+    assert.equal(inbox.length, n, 'known delivered message is not sent again');
+    const wrong = await post(own, c, { ...repeat, retryId: 'msg-' + 'a'.repeat(32) });
+    assert.equal(wrong.status, 409); assert.equal(inbox.length, n);
+    const movedInput = message({ retryMark: mark, retryId: null });
+    const moved = await post(own, c, movedInput);
+    assert.equal(moved.status, 200); assert.equal(inbox.length, n + 1, 'unrelated admissions do not remove nonce proof');
+    const movedBody = await moved.json();
+    const delayed = await post(own, c, { ...movedInput, retryMark: null, retryId: null });
+    assert.equal((await delayed.json()).message.id, movedBody.message.id);
+    assert.equal(inbox.length, n + 1, 'a first POST arriving after its safe repeat cannot mint another id');
+    const fresh = await post(other, c2, message({ text: 'A deliberately new message' }));
+    assert.equal(fresh.status, 200); assert.equal(inbox.length, n + 2);
+  });
+
+  await check('the retry window survives unrelated writes, but not forgotten nonces, and a first 429 admits nothing', async () => {
+    let now = 1e12; const own = await serve(ENV, () => now);
+    const mark = (await (await read(own, null)).json()).mark;
+    const held = message({ retryMark: mark, retryId: null });
+    const n = inbox.length;
+    for (let i = 0; i < 30; i++) assert.equal((await post(own, null, message())).status, 200);
+    const refused = message({ text: 'Invented rate refused' });
+    assert.equal((await post(own, null, refused)).status, 429);
+    assert.equal(inbox.length, n + 30);
+    now += 11 * 60000;
+    assert.equal((await post(own, null, refused)).status, 200);
+    assert.equal(inbox.length, n + 31);
+    for (let i = 0; i < 30; i++) assert.equal((await post(own, null, message(), { 'x-test-actor': 'session-b' })).status, 200);
+    assert.equal((await post(own, null, held, { 'x-test-actor': 'session-c' })).status, 409);
+    const freshMark = (await (await read(own, null)).json()).mark;
+    const old = message({ retryMark: freshMark, retryId: null });
+    now += Bridge.MAX_AGE_MS + 1;
+    assert.equal((await post(own, null, old)).status, 409);
+    assert.equal(inbox.length, n + 61);
+  });
+
   await check('no key, no address and no word of a message was written to any log line; a page that keeps asking writes none', async () => {
     const lines = written.length;
     for (let i = 0; i < 3; i++) await read(base, cookie);

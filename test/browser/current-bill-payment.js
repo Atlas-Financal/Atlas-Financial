@@ -9,7 +9,7 @@ async function proveStackPayment(data) {
   const app = await H.openBudget(data, { view: 'stack' });
   const { page } = app;
   try {
-    await page.locator('[data-stack-card="bills"] > summary').click();
+    await page.locator('[data-stack-card="bills"] > summary .sc-go').click();
     await page.locator(`[data-stack-sheet="bill:${billId}@${dueOn}"]`).click();
     const sheet = page.locator('.stack-sheet[role="dialog"]');
     assert.equal(await sheet.locator('.stack-sheet-big').innerText(), '$71');

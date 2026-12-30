@@ -43,7 +43,7 @@ async function open(browser, { reduce = false, width = 390 } = {}) {
   await page.evaluate(() => {
     window.subject = '.sc-budget'; // the card under test: Credit takes the same movement
     window.card = () => document.querySelector(subject);
-    window.head = () => card().querySelector('summary, .stack-credit-head');
+    window.head = () => card().querySelector('summary, [data-stack-credit-toggle]');
     window.isOpen = () => card().matches('[open], .is-open');
     window.figure = () => { const r = document.createRange(), c = card().getBoundingClientRect(); r.selectNodeContents(card().querySelector('.sc-f, .stack-credit-figure'));
       const l = r.getClientRects()[0]; return [l.left - c.left, l.top - c.top, l.height]; };

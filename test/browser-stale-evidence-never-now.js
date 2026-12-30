@@ -23,7 +23,7 @@ const clone = value => JSON.parse(JSON.stringify(value));
     // `bodies` is a queue: each /data.json request takes the next entry (the last repeats).
     const open = async (bodies, { clockAt } = {}) => {
       const page = await browser.newPage({ viewport: { width: 390, height: 1000 }, colorScheme: 'light', reducedMotion: 'reduce' });
-      const requests = { data: 0, timing: 0 };
+      const requests = { data: 0, status: 0, timing: 0 };
       page.on('pageerror', err => errors.push(err.message));
       if (clockAt) await page.clock.install({ time: new Date(clockAt) });
       await page.route('**/*', route => {
@@ -35,6 +35,8 @@ const clone = value => JSON.parse(JSON.stringify(value));
         if (route.request().method() !== 'GET') { writes.push(u.pathname); return route.abort(); }
         if (u.origin !== 'http://budget.test') { external.push(u.origin); return route.abort(); }
         if (u.pathname === '/data.json') {
+          // A pickup is a status read, not a provider refresh. Keep the old server picture until the intentional reload.
+          if (u.searchParams.get('refresh') === 'status') { requests.status++; return route.fulfill({ json: bodies[0] }); }
           const body = bodies[Math.min(requests.data, bodies.length - 1)];
           requests.data++;
           return route.fulfill({ json: body });
@@ -94,8 +96,8 @@ const clone = value => JSON.parse(JSON.stringify(value));
       await page.clock.fastForward('00:10:00');
       await page.waitForTimeout(300);
       st = await state();
-      ok(st.noticeVisible && st.marker === 'first-load' && requests.data === 1 && await everything() === resources,
-        'back on the tab: a visible notice, and still no reload and no request', JSON.stringify(st));
+      ok(st.noticeVisible && st.marker === 'first-load' && requests.data === 1 && requests.status === 1,
+        'back on the tab: a visible notice, exactly one passive status request, no reload or provider refresh', JSON.stringify(st));
       const noticeText = await page.locator('[data-page-day-notice]').innerText();
       ok(/^This page is from Aug 20\. Reload for today$/.test(noticeText.replace(/\s+/g, ' ').trim()), 'the notice reads: This page is from Aug 20. Reload for today', noticeText);
       // Only a click reloads, after the same confirmation as the "Reload Atlas" notice: Cancel reloads nothing.

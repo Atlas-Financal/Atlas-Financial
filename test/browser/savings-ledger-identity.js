@@ -39,7 +39,7 @@ async function serveData(transactions) {
 }
 
 async function openSheet(page, card, target) {
-  await page.locator(`[data-stack-card="${card}"] > summary`).click();
+  await page.locator(`[data-stack-card="${card}"] > summary .sc-go`).click();
   await page.locator(`[data-stack-sheet="${target}"]`).click();
   return page.locator('.stack-sheet[role="dialog"]');
 }

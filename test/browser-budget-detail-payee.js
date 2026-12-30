@@ -9,11 +9,11 @@ async function check(data) {
   const { page, errors, close } = await openBudget(data, { view: 'stack' });
   try {
     let rows, receipt;
-    await page.locator('[data-stack-card="budget"] > summary').click();
+    await page.locator('[data-stack-card="budget"] > summary .sc-go').click();
     await page.locator('[data-stack-sheet="budget:groceries"]:visible').click();
     rows = await page.locator('.stack-sheet-tx li:visible').allInnerTexts();
     await page.locator('[data-stack-sheet-close]').click();
-    await page.locator('[data-stack-credit-toggle]').click();
+    await page.locator('[data-stack-credit-toggle]').click({ position: { x: 10, y: 20 } });
     await page.locator('[data-stack-sheet="card:travelvisa"]:visible').click();
     // The payment is listed once, from the account that paid it. The card's own copy has no place on the sheet
     // (decision of 2026-12-10). $172.40 + $63.75 + $6.25 + $28.60 = $271 spent; $271 - $100 = $171 still owing.
@@ -36,7 +36,7 @@ async function checkShoppingDetail() {
   const { shoppingData } = require('./ledger-simulator/shopping-row-ledger-category');
   const { page, errors, close } = await openBudget(shoppingData(), { view: 'stack' });
   try {
-    await page.locator('[data-stack-card="budget"] > summary').click();
+    await page.locator('[data-stack-card="budget"] > summary .sc-go').click();
     // Shopping has no budget of its own, so its purchases are read in Other spending, one row, never both.
     // Only the $31 nobody claimed is counted there; the $29 and $11 are counted for the people they name.
     assert.equal(await page.locator('[data-stack-sheet="budget:shopping"]').count(), 0);
@@ -68,7 +68,7 @@ async function checkRefundDetail() {
   assert.equal(error, null);
   const { page, errors, close } = await openBudget(data, { view: 'stack' });
   try {
-    await page.locator('[data-stack-card="budget"] > summary').click();
+    await page.locator('[data-stack-card="budget"] > summary .sc-go').click();
     await page.locator('[data-stack-sheet="budget:restaurants"]:visible').click();
     const sheet = page.locator('.stack-sheet');
     // 60 - 25 - 5 = 30 for the group; a posted refund in the same category also counts against it (rule R23): 30 - 8 = 22.

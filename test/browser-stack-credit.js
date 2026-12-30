@@ -130,7 +130,7 @@ const textOf = (page, sel) => page.$eval(sel, el => el.innerText.replace(/\s+/g,
     console.log(stub ? '(invented stackCreditLines: A6b not on this tree)' : '(real Forecast.stackCreditLines)');
 
     console.log('1. closed card');
-    const head = await textOf(page, '[data-stack-credit-toggle]');
+    const head = await textOf(page, '.stack-credit-head');
     ok(/^Credit/.test(head), 'the card is titled Credit', head);
     if (stub) {
       ok(/^Credit paid back \/ spent this pay period \$500 \/ \$895$/.test(head) && !!(await page.$('.stack-credit-bar')),
@@ -144,7 +144,7 @@ const textOf = (page, sel) => page.$eval(sel, el => el.innerText.replace(/\s+/g,
     ok(!(await page.$('[data-stack-credit-excludes]')), 'no "excludes" line');
 
     console.log('2. open list');
-    await page.click('[data-stack-credit-toggle]');
+    await page.click('[data-stack-credit-toggle]', { position: { x: 10, y: 20 } });
     await settle(page);
     const expanded = await page.$eval('[data-stack-credit-toggle]', el => el.getAttribute('aria-expanded'));
     ok(expanded === 'true' && !(await page.$eval('.stack-credit-exp', el => el.hasAttribute('inert'))), 'the list opens');
@@ -188,14 +188,14 @@ const textOf = (page, sel) => page.$eval(sel, el => el.innerText.replace(/\s+/g,
     {
       const forced = await open(browser, { force: true });
       const fp = forced.page;
-      await fp.click('[data-stack-credit-toggle]');
+      await fp.click('[data-stack-credit-toggle]', { position: { x: 10, y: 20 } });
       await settle(fp);
       const frows = await fp.$$eval('.stack-credit-line', els => els.map(el => el.innerText.replace(/\s+/g, ' ').trim()));
       // The sign belongs to the activity rows and the pair is unsigned. Amendment 3.6: a side with nothing known reads $0 on a row,
       // never a dash, and a known minimum due is the total (Red Card 15, Gold Card 10); the sheet below keeps the dash.
       ok(JSON.stringify(frows) === JSON.stringify(['Blue Visa $400 / $400', 'Green Card $100 / $260',
         'Red Card $0 / $15', 'Gold Card $0 / $10', 'Line of credit $0 / $210']), 'each row reads paid / total only: the larger of spent and the minimum, $0 where nothing is known', JSON.stringify(frows));
-      ok(/^Credit paid back \/ spent this pay period \$500 \/ \$895$/.test(await textOf(fp, '[data-stack-credit-toggle]')), 'the head is the sum of the rows', await textOf(fp, '[data-stack-credit-toggle]'));
+      ok(/^Credit paid back \/ spent this pay period \$500 \/ \$895$/.test(await textOf(fp, '.stack-credit-head')), 'the head is the sum of the rows', await textOf(fp, '.stack-credit-head'));
       const colour = sel => fp.$eval(sel, el => getComputedStyle(el).color);
       ok(!(await fp.$('.stack-credit-x.is-bad')) && (await colour('.stack-credit-x.is-good')) === 'rgb(15, 122, 67)',
         'no red; a card paid back to its target is green');
@@ -287,7 +287,7 @@ const textOf = (page, sel) => page.$eval(sel, el => el.innerText.replace(/\s+/g,
         await card.scrollIntoViewIfNeeded();
         await settle(p);
         await p.screenshot({ path: path.join(shots, `credit-closed-${width}-${theme}.png`) });
-        await p.click('[data-stack-credit-toggle]');
+        await p.click('[data-stack-credit-toggle]', { position: { x: 10, y: 20 } });
         await p.waitForTimeout(50); await settle(p);
         await (await p.$('[data-stack-credit]')).screenshot({ path: path.join(shots, `credit-open-${width}-${theme}.png`) });
         await p.click('[data-stack-sheet="card:travelvisa"]');
