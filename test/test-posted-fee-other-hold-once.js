@@ -48,8 +48,8 @@ async function read(rows, edit) {
   const plannedNone = await read([], plannedOther);
   const fits = await read([fee], plannedOther);
   assert.equal(fits.hold, plannedNone.hold, 'a fee inside the planned Other hold changes no hold');
-  assert.equal(fits.after, plannedNone.after, 'and no balance after deductions');
-  assert.equal(fits.line.deduction.amount, 0);
+  assert.equal(fits.after, plannedNone.after + FEE, 'and the open minimum pays the fee here too');
+  assert.equal(fits.line.deduction.amount, 25 - FEE);
   assert.equal(fits.line.deduction.alreadyCounted, FEE, 'Credit still counts the fee as already held above it');
   console.log('Posted unmapped card fee: held once in Other spending, never deducted again through Credit');
 })().catch(e => { console.error(e); process.exit(1); });
