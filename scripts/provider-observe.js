@@ -11162,7 +11162,15 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
   // and never was in the Budget (Amendment 3.5), so its return must not lower a category there. A posted credit that nothing ties to an
   // ordinary purchase of the same shop, and that some shop's tagged purchases before it could cover, may be such a return: it stays out of
   // the Budget (ownerCategoryCreditShare). The mark says nothing about the goal: neither its Spent nor its funding reads it.
-  const boughtUntil = (key, day, tagged) => txs.reduce((sum, row) => sum + (row && row.amount > 0 && row.date <= day && !row.provedPayerReceipt
+  // Where the rows of each shop stand, so that a question about one shop looks at its rows only. The loop below can give a row another
+  // shop text, or none: its place is then added under the new one, and each row found here is judged as it stands when it is asked about.
+  const shopPlaces = new Map();
+  const noteShop = (row, place) => {
+    const key = linkedChargeRefs.size ? linkedChargeKey(row) : null;
+    if (key) shopPlaces.set(key, (shopPlaces.get(key) || new Set()).add(place));
+  };
+  txs.forEach(noteShop);
+  const boughtUntil = (key, day, tagged) => [...shopPlaces.get(key) || []].map(place => txs[place]).reduce((sum, row) => sum + (row && row.amount > 0 && row.date <= day && !row.provedPayerReceipt
     && (linkHits.get(row.id) || []).some(link => Object.hasOwn(link, 'tagId')) === tagged && !isSplitParent(row) && !isReplacedPending(row)
     && linkedChargeKey(row) === key ? Math.round(row.amount * 100) : 0), 0);
   const possibleGoalReturn = (row, cls) => {
@@ -11328,6 +11336,7 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
       }
       txs[index] = redacted;
       row = redacted;
+      noteShop(row, index);
     }
     delete row.bankDescription;
     // Only a refund Forecast links to one named household category (#1234), the only refund the page lists
