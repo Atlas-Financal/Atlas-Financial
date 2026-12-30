@@ -21,8 +21,8 @@
 // setting (JAMES_NAME); without it nothing of him exists. He cannot be called: he fetches what waits for him (JAMES_WAITING_PATH;
 // a script of his can ask every minute how many there are, JAMES_COUNT_PATH)
 // and answers (JAMES_ANSWER_PATH), with a key of his own. Every message has one owner. A yes or no belongs to whoever asked and is
-// never handed on, and a yes to one of them ends what the other had asked before (over, below). A yes that Money left unanswered cannot be taken back
-// from it: then James's look at the ledger right before he writes is what keeps the change single.
+// never handed on, and a yes to one of them ends what the other had asked before (over, below). Both assistants must claim before writing and
+// report a confirmed completion; an unanswered or uncertain claim cannot be replaced by another edit authority.
 //
 // The conversation is held in this process's memory only (MAX_MESSAGES, MAX_AGE_MS) and is gone after a restart.
 // Nothing in this file logs, returns or throws a key, an address or a word of a message.
@@ -33,6 +33,7 @@ const { rateCap } = require('./client-timing.js');
 const NAMES = Object.freeze({ url: 'MONEY_WEBHOOK_URL', key: 'MONEY_WEBHOOK_KEY', reply: 'MONEY_REPLY_KEY' });
 const JAMES_NAME = 'JAMES_CHAT_KEY';
 const ANSWER_PATH = '/money/answer';
+const CLAIM_PATH = '/money/claim', JAMES_CLAIM_PATH = '/james/claim';
 const JAMES_WAITING_PATH = '/james/waiting';
 const JAMES_COUNT_PATH = '/james/count';
 const JAMES_ANSWER_PATH = '/james/answer';
@@ -137,9 +138,10 @@ function readMessage(body) {
   return picks.includes(null) ? null : { who: body.who, text, picks, nonce: body.nonce, line, retryMark, retryId };
 }
 function readAnswer(body) {
-  if (!record(body) || Object.keys(body).length !== 2 || typeof body.id !== 'string') return null;
+  if (!record(body) || !onlyKeys(body, ['id', 'text', 'completed']) || typeof body.id !== 'string'
+    || (body.completed !== undefined && typeof body.completed !== 'boolean')) return null;
   const text = plain(body.text);
-  return text && text.length <= MAX_ANSWER ? { id: body.id, text } : null;
+  return text && text.length <= MAX_ANSWER ? { id: body.id, text, ...(body.completed === true && { completed: true }) } : null;
 }
 
 // ------------------------------------------------------------ the conversation, in memory
@@ -158,12 +160,14 @@ const ASKS = /(?:^|\s)OK\?$/;
 function createConversation(clock, standIn = false) {
   const run = crypto.randomBytes(8).toString('hex'); // another run is another conversation: the page then stops waiting
   let list = [], version = 0, pruned = 0;
+  // One edit authority for this running conversation. A lost reply or uncertain write does not free it.
+  let activeClaim = null;
   let silentUntil = -Infinity, heard = -Infinity; // Money: how long it counts as silent, and when it last said anything
   const prune = () => {
     if (standIn) look();
     const oldest = clock() - MAX_AGE_MS;
     // A yes without an answer is not forgotten for the number of messages after it: over() needs it.
-    const kept = list.filter(message => message.at > oldest).filter((m, i, all) => i >= all.length - MAX_MESSAGES || (standIn && m.yes && WAITS.has(m.state)));
+    const kept = list.filter(message => message === activeClaim || message.at > oldest).filter((m, i, all) => m === activeClaim || i >= all.length - MAX_MESSAGES || (standIn && m.yes && WAITS.has(m.state)));
     if (kept.length !== list.length) { list = kept; version += 1; pruned += 1; }
   };
   const add = message => { list.push(message); version += 1; prune(); return message; };
@@ -181,14 +185,14 @@ function createConversation(clock, standIn = false) {
   const lineOf = id => list.find(m => m.id === id && m.who === 'money');
 
   // ---- two assistants (standIn); with Money alone nothing below changes anything
-  // A line that can be read but no longer answered with a yes or no. late: it came when its message was not its writer's any more.
+  // Late receipts stay out of the visible chat. Questions previously visible can still become inert.
   // Otherwise: the other assistant has, or may have, a yes that was not done with when this one's writer got the message. That yes can be
   // about the same change, and nobody here can tell. Whoever still wants it asks again, and is asked about the ledger as it is then.
   // A yes that Money had already left unanswered when James got the message does not count (tech lead, 2026-12-30): James has looked at the
-  // ledger since, asks for a yes of his own, and looks again right before he writes (docs/MONEY_CHAT_STAND_IN.md).
+  // ledger since, asks for a yes of his own, claims, and looks again before he writes (docs/MONEY_CHAT_STAND_IN.md).
   const leftBy = (y, at) => y.owner === 'money' && y.state !== 'sending' && y.acceptedAt + MONEY_SILENT_MS <= at;
   const over = q => standIn && q.who === 'money' && (!!q.late || list.some(y => y.yes && y.owner !== q.by && (y.state === 'answered' || WAITS.has(y.state)) && !(y.answeredAt <= q.from) && !leftBy(y, q.from)));
-  const lastLine = () => list.findLast(m => m.who === 'money');
+  const lastLine = () => list.findLast(m => m.who === 'money' && !m.late);
   const owners = () => new Set(unanswered().map(q => q.by));
   // Who a yes or no without a named question is for: null when it is none, 'both' when that cannot be told.
   function meantFor(text) {
@@ -247,6 +251,7 @@ function createConversation(clock, standIn = false) {
     outdated({ line: named, nonce, text }) {
       prune();
       const sent = list.find(m => m.nonce === nonce);
+      if (!sent && activeClaim && SAYS.test(text) && (named !== null || unanswered().length)) return true;
       if (standIn && !sent && named === null && meantFor(text) === 'both') return true;
       const line = named ?? sent?.line ?? (sent && WORD.test(sent.text) ? sent.closes : null); // a bare ok sent again, too
       // A typed yes when the only question already has its yes or no, and Money is still at it: the second one, like a second tap.
@@ -303,32 +308,48 @@ function createConversation(clock, standIn = false) {
     // The first message that waits, once nothing stands before it any more.
     nextHeld() { prune(); return undecided() ? undefined : list.find(m => m.state === 'held'); },
     settle(message, state) {
-      if (message.state === 'answered') return;
+      if (message.state === 'answered' || message.state === 'changed') return;
       message.state = state;
       // From the first time Money took it, for a yes from the last: that one can be asked again.
       if (state === 'sent' || state === 'maybe') message.acceptedAt = message.pinned ? clock() : message.acceptedAt ?? clock();
       version += 1;
     },
+    // A named, affirmative, delivered Yes grants at most one edit. No await between checking and claiming.
+    claim(to, by) {
+      prune();
+      const m = list.find(x => x.id === to && x.who !== 'money');
+      if (activeClaim || !m || m.claimed || m.owner !== by || !m.asked || !ASKS.test(m.asked.text)
+        || !WORD.test(m.text) || !SAYS.test(m.text) || !WAITS.has(m.state) || m.overdue
+        || (by === 'money' ? !m.wasSent : m.takenAt == null)) return false;
+      m.claimed = true;
+      activeClaim = m;
+      return true;
+    },
     // True when the answer is taken (also when the very same one came before), false when there is nothing it can answer.
     // James answers only what he has fetched, Money only what was sent to it.
-    answer({ id: to, text }, by = 'money') {
+    answer({ id: to, text, completed }, by = 'money') {
       prune();
       const asked = list.find(m => m.id === to && m.who !== 'money');
       if (!asked || (by === 'james' ? asked.owner !== by || typeof asked.takenAt !== 'number' : asked.owner !== by && !asked.wasSent)) return false;
+      if (completed) {
+        if (activeClaim === asked && asked.owner === by) { activeClaim = null; asked.claimDone = true; }
+        else if (!asked.claimDone || asked.owner !== by) return false;
+      }
       const earlier = list.filter(m => m.to === to && m.by === by);
       if (earlier.some(m => m.text === text)) return true;
-      if (earlier.length >= MAX_ANSWERS_EACH) return false;
-      // Too late to ask for a yes: it is the other one's by now, the chat has said that no answer came, or James's question on it has its yes or no.
-      const late = asked.owner !== by || asked.state === 'gone' || (by === 'james' && earlier.some(q => list.some(x => answers(x, q.id))));
+      if (earlier.length >= MAX_ANSWERS_EACH) return completed === true;
+      // At most the first timely owner's answer is visible. Late receipts cannot replace a question or revive a superseded Yes.
+      const late = asked.owner !== by || asked.state === 'gone' || asked.state === 'changed' || asked.overdue
+        || (standIn && (asked.state === 'answered' || !!newest(to)));
       if (by === 'money') heard = clock();
-      if (asked.owner === by) { if (asked.state !== 'answered') asked.answeredAt = clock(); asked.state = 'answered'; asked.overdue = false; }
+      if (!late) { asked.answeredAt = clock(); asked.state = 'answered'; asked.overdue = false; }
       add({ id: id(), who: 'money', by, late, from: by === 'james' ? asked.takenAt : asked.at, to, text, at: clock() });
       return true;
     },
     read(seen) {
       prune();
       const mark = run + '.' + version + '.' + pruned;
-      return seen === mark ? null : { mark, messages: list.map(shown) };
+      return seen === mark ? null : { mark, messages: list.filter(m => !m.late).map(shown) };
     },
     shown,
   };
@@ -398,8 +419,10 @@ function create({ env, clock = Date.now } = {}) {
   function mountAnswer(app) {
     if (!on) return;
     takeAnswers(app, ANSWER_PATH, settings.reply, 'money');
+    takeClaims(app, CLAIM_PATH, settings.reply, 'money');
     if (!james) return;
     takeAnswers(app, JAMES_ANSWER_PATH, james, 'james');
+    takeClaims(app, JAMES_CLAIM_PATH, james, 'james');
     const expected = digest(james);
     // Each with an allowance of its own: counting never uses up the fetching.
     for (const [path, read] of [[JAMES_WAITING_PATH, () => ({ messages: conversation.waiting().map(told) })], [JAMES_COUNT_PATH, conversation.count]]) {
@@ -412,6 +435,18 @@ function create({ env, clock = Date.now } = {}) {
         return res.status(200).set('Cache-Control', 'no-store').type('application/json').end(JSON.stringify(read()));
       });
     }
+  }
+  function takeClaims(app, path, key, by) {
+    const expected = digest(key);
+    const allow = rateCap({ limit: 600, windowMs: WINDOW_MS, clock });
+    app.post(path, (req, res, next) => {
+      if (!rightKey(req, expected)) return next();
+      if (!allow(by)) return refuse(res);
+      return withBody(req, res, body => {
+        if (!record(body) || Object.keys(body).length !== 1 || typeof body.id !== 'string' || !MESSAGE_ID.test(body.id)) return refuse(res);
+        return conversation.claim(body.id, by) ? res.json({ status: 'ok' }) : refuse(res);
+      });
+    });
   }
   function takeAnswers(app, path, key, by) {
     const expected = digest(key);
@@ -470,6 +505,6 @@ function create({ env, clock = Date.now } = {}) {
   return Object.freeze({ on, mountAnswer, mountPage, page });
 }
 
-module.exports = { create, readSettings, readMessage, readAnswer, NAMES, JAMES_NAME, ANSWER_PATH, JAMES_WAITING_PATH, JAMES_COUNT_PATH, JAMES_ANSWER_PATH, MESSAGES_PATH, SCRIPT_LINE, ON_MARK,
+module.exports = { create, readSettings, readMessage, readAnswer, NAMES, JAMES_NAME, ANSWER_PATH, CLAIM_PATH, JAMES_CLAIM_PATH, JAMES_WAITING_PATH, JAMES_COUNT_PATH, JAMES_ANSWER_PATH, MESSAGES_PATH, SCRIPT_LINE, ON_MARK,
   MAX_MESSAGES, MAX_AGE_MS, MAX_TEXT, MAX_ANSWER, MAX_ANSWERS_EACH, MAX_PICKS, SEND_TIMEOUT_MS, ASK_AGAIN_MS, HOLD_MS,
   MONEY_SILENT_MS, JAMES_FIRST_MS, JAMES_AGAIN_MS, JAMES_LIMIT_MS };

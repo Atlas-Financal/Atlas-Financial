@@ -223,7 +223,8 @@ try {
   }
   StackBlocks.rangeLabel = rangeLabel; // the sheets' kicker reads the same range
   const state = { ready: false, data: null, periods: null, recommendation: null,
-    selectedPeriodKey: null, chose: false, settlementFacts: null, savedBudgetClose: null, heldPaydayKey: null, undatedRefresh: false, undatedFollowedNow: false };
+    selectedPeriodKey: null, chose: false, settlementFacts: null, savedBudgetClose: null, heldPaydayKey: null, undatedRefresh: false, undatedFollowedNow: false,
+    arrivedOn: null }; // the household's day on which `data` came onto this page
   // The page's one question to Forecast, and a fingerprint of everything in it: the plan, the day, the readings and the saved periods.
   // The server puts the same question ahead of time and names its answer by it (scripts/page-answer.js).
   StackBlocks.question = (forecast, d, periods, settlementEvidence = null) => {
@@ -238,6 +239,28 @@ try {
       b = imul(b ^ c, 0x1b873593); b ^= b >>> 13;
     }
     return { inputs, key: [text.length, a >>> 0, b >>> 0].join('-') };
+  };
+  // The bank reading in `d` as of the last day of a finished period, while its list of purchases is not from after that day: what was bought since
+  // may be missing. Null once it is. `start`: that period's first day; without it, the period that ended last. A balance can keep an old date beside a newer list, and one account can lag behind the
+  // others, so the bank's own last answer for each account decides: the two chequing accounts and every card used in that period or the one
+  // before. Without any such day, the reading's own day does. The server puts this question ahead of time as well.
+  StackBlocks.asItRan = (forecast, d, start = null) => {
+    const live = d?.liveOverlay, packet = live?.currentPeriodActuals, asOf = d?.meta?.asOf;
+    if (live?.applied !== true || !d.plan || !asOf || !packet) return null;
+    const cycle = day => (day ? forecast.spendingCycle(d.plan, day) : null), before = day => (day ? forecast.addDays(day, -1) : null);
+    const last = before(live.paydayViewAsOf || cycle(asOf)?.start), ended = cycle(start || last), end = ended?.end;
+    if (!ended || end > last) return null;
+    const from = cycle(before(ended.start))?.start || ended.start;
+    const rows = Array.isArray(packet.syncEvidence) ? packet.syncEvidence : [], proven = row => row?.syncEvidence === 'proven';
+    const chequing = rows.filter(row => ['chequing-a', 'chequing-b'].includes(row?.id) && proven(row));
+    const cards = rows.filter(row => row?.role === 'revolving-credit' && proven(row)
+      && packet.transactions?.some(tx => tx?.atlasAccountId === row.id && tx.date >= from && tx.date <= end));
+    const unread = [...chequing, ...cards].some(row => row.transactionSyncDay <= end) || (!chequing.length && asOf === end);
+    if (!unread) return null;
+    // A reading of the new period is dated back whole: a list that says it was read later would leave some of its rows out.
+    const window = packet.transactionWindow, dated = asOf === end ? packet : { ...packet, observationAsOf: end, coverageThrough: end,
+      transactions: packet.transactions?.filter(tx => tx?.date <= end), ...(window?.endDate > end ? { transactionWindow: { ...window, endDate: end } } : {}) };
+    return { ...d, meta: { ...d.meta, asOf: end }, liveOverlay: { ...live, paydayViewAsOf: undefined, currentPeriodActuals: dated } };
   };
   // Figures without the saved pay periods: the server has not been able to read them since it started (scripts/period-history-read.js).
   StackBlocks.periodsMissing = d => d?.liveOverlay?.applied === true && d.periodHistoryStatus?.status === 'unavailable'
@@ -275,6 +298,13 @@ try {
     ? state.recommendation.payPeriodViews.filter(v => v && typeof v.start === 'string') : []);
   const keyOf = view => view.start;
   const currentKey = (list = views()) => state.heldPaydayKey || list.find(v => v.role === 'active')?.start;
+  // #2721. On a page left open over midnight on payday the labels go over to the period the household's day (app.js) is in. Only they do: every
+  // figure stays the one of the reading, and so does the period that is shown.
+  function todayKey(list = views()) {
+    const key = currentKey(list), day = today();
+    const over = day && state.arrivedOn && day > state.arrivedOn && list.some(v => keyOf(v) === key && v.end < day);
+    return (over && list.find(v => v.start <= day && day <= v.end)?.start) || key;
+  }
   // A completed period whose saved close could not be read (Forecast's savedHistoryUnavailable marker, and no saved
   // close) is a rebuild from today's plan, not the period. The Stack page prints no figure for it, never that rebuild
   // (it would read one way on a first load and another after the saved close loads): the shell hands every block and chip
@@ -323,10 +353,48 @@ try {
   function withholdPlanOnly(data, recommendation, periods) {
     const live = data?.liveOverlay;
     if (live?.applied !== false || live.operatingPlan !== 'unavailable' || !Array.isArray(recommendation?.payPeriodViews)) return recommendation;
-    const day = dayOf(new Date().toISOString()), bare = { ...data, meta: { ...data.meta, asOf: day } };
+    // Only the server's explicit cold-shell calendar is a new timeline
+    // identity, not bank evidence. Dated refusals and direct plan-only reads
+    // keep their existing period identities.
+    const calendarDay = typeof live.calendarAsOf === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(live.calendarAsOf) ? live.calendarAsOf : null;
+    let calendar = null;
+    try { if (calendarDay) calendar = Forecast.spendingCycle(data.plan, calendarDay); } catch (_) { /* no current calendar proof */ }
+    const day = calendarDay || dayOf(new Date().toISOString()), bare = { ...data, meta: { ...data.meta, asOf: day } };
     delete bare.liveOverlay;
     const saved = Array.isArray(data.periodHistory) && data.periodHistory.length && day >= data.meta?.asOf ? withholdUnavailableHistory(Forecast.recommend(data.plan, day,
       Forecast.budgetRecommendInputs(bare, { periods, settlementEvidence: null })))?.payPeriodViews || [] : [];
+    const active = recommendation.payPeriodViews.find(v => v.role === 'active');
+    if (calendarDay && !calendar || calendar && (active?.start !== calendar.start || active.end !== calendar.end)) {
+      // Include the old buttons AND today's real calendar windows. A prior
+      // saved close keeps its own evidence; every other button is identity
+      // only. No old active/future role survives under a new calendar day.
+      const original = recommendation.payPeriodViews;
+      const windows = calendar ? [calendar] : [];
+      if (calendar) {
+        const next = calendar.nextPayday && Forecast.spendingCycle(data.plan, calendar.nextPayday);
+        if (next && next.start > calendar.start) windows.push(next);
+        let cursor = calendar.start;
+        for (let i = 0; i < 6; i++) {
+          const prior = Forecast.spendingCycle(data.plan, Forecast.addDays(cursor, -1));
+          if (!prior || !prior.start || prior.start >= cursor) break;
+          windows.push(prior); cursor = prior.start;
+        }
+      }
+      const rows = new Map();
+      const empty = (row, kept = []) => Object.fromEntries(Object.keys(row || {}).map(key => [key, kept.includes(key) ? row[key] : null]));
+      const roleOf = v => calendar && v.start === calendar.start ? 'active' : v.end < (calendar?.start || calendarDay) ? 'past' : 'future';
+      for (const view of [...original, ...windows, ...saved.filter(v => v?.capturedClose || provedSurplus(v))]) {
+        if (!view || typeof view.start !== 'string' || typeof view.end !== 'string') continue;
+        const role = roleOf(view), timelineRole = role === 'active' ? 'current' : role;
+        const proved = [view, ...saved, ...original].find(v => v?.start === view.start && v.end === view.end
+          && role === 'past' && (v.capturedClose || provedSurplus(v)));
+        if (proved) rows.set(view.start, { ...proved, role, timelineRole, lookback: true });
+        else rows.set(view.start, { ...empty(view, HISTORY_IDENTITY_KEYS), id: view.id || [role, view.start].join(':'),
+          start: view.start, end: view.end, role, timelineRole, lookback: role === 'past', operatingPlanUnavailable: true,
+          stackSummary: { ...empty(view.stackSummary), surplus: { amount: null, terms: null, trust: 'unavailable', projected: false } } });
+      }
+      return { ...recommendation, payPeriodViews: [...rows.values()].sort((a,b) => a.start.localeCompare(b.start)) };
+    }
     return { ...recommendation, payPeriodViews: recommendation.payPeriodViews.map(view => {
       if (view.capturedClose || provedSurplus(view)) return view;
       const row = saved.find(other => other?.start === view.start && other.end === view.end);
@@ -389,6 +457,13 @@ try {
     return { ...only(ran, key => !ofRunning(key)), openingKnown: false, role: 'past', timelineRole: 'past', householdBudget: spent(ran.householdBudget),
       ...only(over, key => ENDED_KEYS.includes(key)), bills, stackSummary: stacks };
   }
+  // #2557. What a finished period shows before a reading from after its last day is not its last word: it is tagged no stronger than estimated,
+  // with the day of its reading. The page prints no note of it (the owner wants none there), and its lines stay.
+  function untilRead(view, day) {
+    const surplus = view.stackSummary?.surplus;
+    return surplusOf(view) === null || surplus.basis === 'last-recorded-snapshot' ? view
+      : { ...view, stackSummary: { ...view.stackSummary, surplus: { ...surplus, trust: 'estimated', basis: 'last-reading', asOf: day } } };
+  }
   // One bank reading gives one answer until a newer one comes. A kept reading of the old period's last day is read for the new period's first
   // day, whatever day the page is opened, exactly as the server reads it on the payday itself (liveOverlay.paydayViewAsOf).
   function onPayday(data) {
@@ -429,7 +504,7 @@ try {
     const rows = [];
     for (const v of recommendation.payPeriodViews) {
       if (v.start === held.cycle.start) continue;
-      if (v.start === held.priorStart) rows.push(endedPeriod(v));
+      if (v.start === held.priorStart) rows.push(untilRead(endedPeriod(v), data.meta.asOf));
       else if (skipped(v, held)) rows.push({ ...identity(v), role: 'past', timelineRole: 'past' });
       else rows.push(v);
     }
@@ -466,7 +541,7 @@ try {
   }
 
   function timelineHtml(hideCash) {
-    const list = views(), now = currentKey(list);
+    const list = views(), now = todayKey(list);
     const chips = list.map(view => {
       const key = keyOf(view), published = view.stackSummary?.surplus;
       const estimate = view.role === 'active' && !view.capturedClose && !view.lookback
@@ -500,7 +575,7 @@ try {
   // "Last pay period" on the one before it, "Past" on earlier ones. A future period shows no chip (owner: no
   // "Projected" word). The order is Forecast's own list of periods.
   function periodChip(view) {
-    const list = views(), i = list.indexOf(view), key = currentKey(list), now = list.findIndex(v => keyOf(v) === key);
+    const list = views(), i = list.indexOf(view), key = todayKey(list), now = list.findIndex(v => keyOf(v) === key);
     if (keyOf(view) === key) return 'This pay period';
     if (now < 0 || i < 0 || i > now || view.timelineRole === 'future' || view.evidenceState === 'projected') return '';
     return i === now - 1 ? 'Last pay period' : 'Past';
@@ -510,7 +585,7 @@ try {
     if (!view) return '';
     const chip = periodChip(view);
     return `<h2 class="stack-period-range">${esc(rangeLabel(view))}</h2>`
-      + (chip ? `<span class="stack-period-chip" data-stack-period-now${chip === 'This pay period' ? ' data-stack-current-label' : ''}>${esc(chip)}</span>` : '');
+      + (chip ? `<span class="stack-period-chip" data-stack-period-now${chip === 'This pay period' && keyOf(view) === currentKey() ? ' data-stack-current-label' : ''}>${esc(chip)}</span>` : '');
   }
 
   function context() {
@@ -568,7 +643,7 @@ try {
       if (turn) { event.preventDefault(); turnAmounts(turn); return; }
       const chip = event.target.closest('[data-stack-period]');
       const now = event.target.closest('[data-stack-now]');
-      const key = chip ? chip.getAttribute('data-stack-period') : now ? currentKey() : null;
+      const key = chip ? chip.getAttribute('data-stack-period') : now ? todayKey() : null;
       if (!key) return;
       const motion = key !== state.selectedPeriodKey && periodMotion(el);
       centre = true;
@@ -586,7 +661,7 @@ try {
     });
     el.addEventListener('scroll', () => showNow(el), true); // the row of periods
     // "Today" stays true on a page that is left open over midnight, or comes back from the background the next morning.
-    const readTime = () => { if (state.ready && !document.hidden) drawTime(el); };
+    const readTime = () => { if (state.ready && !document.hidden) { drawTime(el); drawDay(el); } };
     document.addEventListener?.('visibilitychange', readTime);
     if (typeof setInterval === 'function') setInterval(readTime, 60000);
     if (typeof refreshTold === 'function') refreshTold = () => { if (state.ready && !failed) drawTime(el); };
@@ -622,9 +697,22 @@ try {
     const shows = edgeFor && !inView && !(edgeFor === 'failed' && edgeSeen);
     edge.className = shows ? 'stack-edge is-' + edgeFor : 'stack-edge';
   }
+  // The same minute reads the day: on payday the labels go over to the new period (todayKey), nothing else is drawn again.
+  function drawDay(el) {
+    const key = todayKey(), marked = el.querySelector('[data-stack-period][aria-current]');
+    if (!marked || marked.getAttribute('data-stack-period') === key) return;
+    for (const chip of el.querySelectorAll('[data-stack-period]')) {
+      const on = chip.getAttribute('data-stack-period') === key;
+      chip.classList.toggle('is-now', on);
+      if (on) chip.setAttribute('aria-current', 'date');
+      else chip.removeAttribute('aria-current');
+    }
+    el.querySelector('[data-stack-period-head]').innerHTML = periodHeadHtml();
+    showNow(el);
+  }
   // "Now" is there only while it has something to do: another period is shown, or the current one is scrolled out of its row.
   function showNow(el) {
-    const now = el.querySelector('[data-stack-now]'), key = currentKey();
+    const now = el.querySelector('[data-stack-now]'), key = todayKey();
     if (!now) return;
     const row = el.querySelector('[data-stack-chips]')?.getBoundingClientRect?.();
     const chip = key && el.querySelector('[data-stack-period][aria-current]')?.getBoundingClientRect?.();
@@ -1324,6 +1412,7 @@ try {
       && d?.liveOverlay?.applied === true;
     state.undatedRefresh = state.undatedFollowedNow = false;
     d = onPayday(d);
+    if (d !== state.data) state.arrivedOn = today();
     state.data = d;
     state.periods = periods;
     // The same settlement gate the current page applies first (plan.js planSettlementOutcome, ATLAS-080):
@@ -1337,15 +1426,24 @@ try {
     if (settlement.kind === 'unavailable' || !d?.plan || typeof Forecast === 'undefined') {
       lastForecast = state.recommendation = null;
     } else state.recommendation = liveRecommendation(d, periods, unchangedFrom, read);
-    const payday = d?.liveOverlay?.paydayViewAsOf;
-    if (payday && state.recommendation) {
-      // The finished period: worked out from the reading, or as its saved close has it. Without either it keeps the figure the same reading
-      // showed while it ran. That reading is of the period's last day, so a row saved in it is never newer.
-      const list = state.recommendation.payPeriodViews, ended = list.findIndex(v => Forecast.addDays(v.end, 1) === payday);
-      const row = list[ended]?.stackSummary?.surplus?.basis === 'last-recorded-snapshot';
-      const ran = ended >= 0 && (row || surplusOf(list[ended]) === null)
-        ? read({ ...d, liveOverlay: { ...d.liveOverlay, paydayViewAsOf: undefined } }).payPeriodViews.find(v => v.start === list[ended].start && surplusOf(v) !== null) : null;
-      if (ran) list[ended] = endedPeriod(ran, list[ended]);
+    // A finished period keeps the figure and every line it had while it ran, its Budget still set aside, until the bank's list is from after its
+    // last day (#2560; asItRan), however many paydays pass meanwhile. Only a saved Surplus or a posted payday transfer is final before that. After
+    // it the period is worked out from the reading. Where that gives the one that ended last no figure, or a row saved while it ran, it keeps the
+    // running one all the same.
+    const periodViews = state.recommendation?.payPeriodViews || [], payday = d?.liveOverlay?.paydayViewAsOf;
+    const running = payday || periodViews.find(v => v.role === 'active')?.start;
+    for (const [i, finished] of periodViews.entries()) {
+      if (!running || !(finished?.end < running)) continue;
+      // Without the saved periods its figure while it ran is no better than the one today's plan gives: a dash (#2797, withholdUnavailableHistory).
+      if (historyUnavailable(finished) && (StackBlocks.periodsMissing(d) || finished.savedHistoryUnavailable.reason === 'history-held')) continue;
+      const late = StackBlocks.asItRan(Forecast, d, finished.start), last = Forecast.addDays(finished.end, 1) === running;
+      const blank = last && (late || payday) && (surplusOf(finished) === null || finished.stackSummary.surplus.basis === 'last-recorded-snapshot');
+      const open = late && !finished.capturedClose && !provedSurplus(finished);
+      const ran = blank || open ? read(late || { ...d, liveOverlay: { ...d.liveOverlay, paydayViewAsOf: undefined } })
+        .payPeriodViews.find(v => v.start === finished.start && surplusOf(v) !== null) : null;
+      // With the Budget let go a period never has less than with it set aside: one dated back that says so is not shown.
+      if (ran && (blank || late.meta.asOf === d.meta.asOf || surplusOf(ran) <= surplusOf(finished))) periodViews[i] = endedPeriod(ran, finished);
+      if (blank || open) periodViews[i] = untilRead(periodViews[i], (late || d).meta.asOf);
     }
     state.settlementFacts = settlement.kind === 'unavailable' && typeof Forecast !== 'undefined'
       && typeof Forecast.budgetSettlementIndependentFacts === 'function'
@@ -1365,8 +1463,10 @@ try {
     if (recoveringNow && !state.savedBudgetClose && currentKey()) {
       state.selectedPeriodKey = currentKey();
       state.chose = false;
-    } else if ((held && wasFollowingNow) || !views().some(v => keyOf(v) === state.selectedPeriodKey)) {
-      state.selectedPeriodKey = state.heldPaydayKey || state.savedBudgetClose?.start || currentKey(list) || list[0]?.start || null;
+    } else if ((held && wasFollowingNow) || !views().some(v => keyOf(v) === state.selectedPeriodKey)
+      || (d.liveOverlay?.calendarAsOf && wasFollowingNow && !state.chose && state.selectedPeriodKey !== currentKey())) {
+      const coldCurrent = d.liveOverlay?.calendarAsOf && !state.chose && currentKey();
+      state.selectedPeriodKey = state.heldPaydayKey || coldCurrent || state.savedBudgetClose?.start || currentKey(list) || list[0]?.start || null;
     }
     // After a reload on the same day the page comes back to the period the household had chosen.
     if (returnTo && views().some(v => keyOf(v) === returnTo)) {

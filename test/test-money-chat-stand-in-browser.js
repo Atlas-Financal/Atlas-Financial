@@ -53,8 +53,9 @@ const fetched = async () => (await (await real(base + '/james/waiting', { header
       const box = await page.locator('#money-comp').boundingBox(), at = await page.locator('.money-wait').boundingBox(); assert.ok(box.height <= 423 && at.x >= 0 && at.x + at.width <= 390, 'it fits');
       if (process.env.ATLAS_SHOT) await page.screenshot({ path: process.env.ATLAS_SHOT + '-waiting.png' });
       const [m] = await fetched(); assert.equal(m.id, inbox[0].id); await james(m.id, 'Move it to Gifts. OK?'); await s.heard('Move it to Gifts.'); assert.deepEqual([await s.names(), await s.line()], [['James'], []]);
-      await money(m.id, 'I can move it now. OK?'); await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); await s.heard('I can move it now.');
-      assert.deepEqual(await s.names(), ['James', 'Money']); assert.equal(await page.locator('.money-yes').count(), 1, 'a Yes under James\'s question only');
+      await money(m.id, 'I can move it now. OK?'); await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+      await wait(1200); assert.equal(await page.getByText('I can move it now.', {exact:true}).count(), 0, 'late answer stays hidden');
+      assert.deepEqual(await s.names(), ['James']); assert.equal(await page.locator('.money-yes').count(), 1, 'a Yes under James\'s question only');
       assert.ok(await page.locator('.money-it:has-text("Move it to Gifts.") + .money-quick').count());
       if (process.env.ATLAS_SHOT) await page.screenshot({ path: process.env.ATLAS_SHOT + '-answers.png' });
       await s.yes(); await until(async () => (await s.line())[0] === LINE, 'James has the Yes'); const got = await fetched(); assert.deepEqual(got.map(x => [x.text, x.question]), [['Yes', 'Move it to Gifts. OK?']]); assert.equal(inbox.length, 1);

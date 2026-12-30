@@ -66,7 +66,8 @@ function proveGoalRepaid() {
     ['Savings paid the 100, 50 bought, Bills 50', [buy(10, 50), fromSavings(100), ...bills(50)], 1300, 1450],
     ['Savings paid the 100, Bills the bill and 30', [fromSavings(100), ...bills(130)], 1170, 1370, both(goal(), bill())],
     ['Savings paid the 100 without a name, Bills 130', [pay(17, 100, 'savings', null), ...bills(130)], 1170, 1370],
-    ['Savings paid 60 that match no purchase, Bills 100', [fromSavings(60), ...bills(100)], 1300, 1500],
+    // #2608: what Savings sent repays its goal purchase first, also in part: 60 of the 100. 40 of Bills' 100 close it, 60 go beyond and come off.
+    ['Savings paid 60 of it, Bills 100', [fromSavings(60), ...bills(100)], 1240, 1440],
     // The pay period before: Bills repays the oldest purchase first, unless Savings did.
     ['of the pay period before, 50 bought, Bills 150', [buy(10, 50), ...bills(150)], 1300, 1450, before],
     ['of the pay period before, 50 bought, Bills 180', [buy(10, 50), ...bills(180)], 1270, 1420, before],

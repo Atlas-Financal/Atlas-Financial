@@ -24,7 +24,8 @@ ten minutes.
 |---|---|
 | `GET /james/count` | How many messages are worth a visit, as a bare number (`2`). It takes nothing, so it can be asked every minute. A message he fetched in the last ten minutes is not counted. |
 | `GET /james/waiting` | The messages that wait for him, oldest first. |
-| `POST /james/answer` | His answer to one of them: `{"id": "...", "text": "..."}`, sent as JSON, at most 3000 characters. |
+| `POST /james/answer` | His answer to one of them: `{"id": "...", "text": "..."}`, sent as JSON, at most 3000 characters. For a claimed edit add `"completed": true` only when its outcome is definitely known. |
+| `POST /james/claim` | Before editing: `{"id": "..."}` with the id of the explicit Yes. Only a 200 with `{"status":"ok"}` gives permission, once. |
 
 The count is optional. Looking at `/james/waiting` every ten minutes is enough.
 
@@ -56,10 +57,16 @@ message: `"text": "Yes"`, with `question` holding his sentence word for word and
    Yes Money took and never answered: if it is not there, ask once more with the
    exact change.
 3. A Yes is handed out **once**. Act on it within 30 minutes of fetching it, or
-   not at all. **Read the row again right before writing**; if the change is there
-   by now, write nothing and say so. Then post what was done.
+   not at all. **Both Money and James must claim before any edit**; Money uses
+   `POST /money/claim` with its existing answer key. Read the row again before
+   writing; if the change is there already, write nothing. Only an affirmative claim
+   grants permission, for that assistant and that exact Yes only; never share or
+   reuse it. A refusal, timeout or unknown response means no edit or retry.
+   Report a definite outcome with `completed: true` on the same Yes answer; if
+   outcome is uncertain omit it, leaving the shared claim held. No optimistic release.
 4. Any other message is handed out again until it is answered. The same `id` is
-   the same message.
+   the same message. Only the first timely answer is visible when James is enabled;
+   a late or second answer stays out of sight and cannot replace a question.
 5. A `400` to an answer means Atlas does not take it (unknown after a restart,
    too long, or already answered five times). Do not repeat the change.
 
@@ -71,19 +78,27 @@ message: `"text": "Yes"`, with `question` holding his sentence word for word and
 - For the next 30 minutes new messages go to James at once. Then Money is tried
   again.
 - A Yes or No goes to whoever asked and is never handed on.
-- A late answer of Money is shown as text, without Yes and No.
+- A late answer of Money is hidden and cannot ask for a Yes.
 - **A Yes to one of them ends what the other had asked before.** Atlas cannot see
   whether both are about the same change, so it must be asked anew.
-- A Yes that Money took and has not answered for three minutes blocks nothing.
+- An unclaimed Yes that Money took and has not answered for three minutes blocks nothing.
   James may be asked, looks at the ledger, and asks himself; only a new Yes to
   that question counts. From then on Atlas neither offers the old Yes nor sends it
   to Money again.
-- **What Atlas cannot do** is take that old Yes back from Money. If Money acts on it
-  after James has written, only Money's own look at the row prevents a second
-  change. Money needs the same rule as James: read the row right before writing.
+- A new Yes to James closes Money’s unanswered, unclaimed Yes; a claim on it is
+  then refused. If Money has claimed it first, Atlas refuses another Yes for an
+  edit while that claim is outstanding. The one shared claim is checked and taken
+  synchronously; another actor or replay receives no grant. A claim is held until
+  its actor confirms the outcome, even when the answer is lost or overdue.
 - If James does not fetch a message within 30 minutes, or fetches it and does not
   answer within 30, the chat says so. A Yes he never fetched can be sent again,
   to him; one he fetched cannot.
 
 All of it is in the server's memory only. After a restart nothing is known: an
-older question can no longer be answered, and James is given nothing from before.
+older question can no longer be answered or claimed, and James is given nothing from before.
+The claim is an in-process guard, not a persistent provider lock. Two server
+processes do not share the claim. Both clients
+must adopt the claim protocol before enabling overlapping edits. Never carry a
+permit across a restart, and reconcile any outstanding edit before restarting or
+allowing new edits. Atlas cannot revoke a permit already delivered outside its
+process or enforce it on a client that bypasses the protocol.

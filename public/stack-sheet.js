@@ -250,7 +250,10 @@
       const remainingHtml = funding ? row('Remaining', remainingUnknown ? '\u2014' : txMoney(funding.remaining.amount))
         : lead ? row('Remaining', '\u2014') : '';
       const spentDash = `<div><dt>Spent</dt><dd class="stack-n">${DASH}</dd></div>`;
-      if (spend?.status === 'withheld') return `<dl>${lead}${spentDash}${remainingHtml}</dl>`;
+      const breakdown = spend?.breakdown;
+      const splitHtml = breakdown ? row('From savings', num(breakdown.fromSavings) ? txMoney(breakdown.fromSavings) : '\u2014')
+        + row('Paid by us', num(breakdown.paidByUs) ? txMoney(breakdown.paidByUs) : '\u2014') : '';
+      if (spend?.status === 'withheld') return `<dl>${lead}${spentDash}${splitHtml}${remainingHtml}</dl>`;
       if (spend?.status !== 'known') return lead ? `<dl>${lead}${spentDash}${remainingHtml}</dl>` : '';
       const spent = txMoney(spend.amount);
       const total = spend.retainedAsOf ? `${spent} · as of ${date(spend.retainedAsOf)}` : spent;
@@ -258,7 +261,7 @@
       const over = num(overspend) && overspend > 0 ? plain(`${txMoney(overspend)} over the funded amount`) : '';
       // A pending refund has not settled and is not counted, so it is not listed either.
       const lines = (spend.recon || []).filter(r => !(r && r.pending === true && num(r.amount) && r.amount < 0));
-      return '<dl>' + lead + row('Spent', total) + remainingHtml + '</dl>' + over + transactionList(lines, displayName);
+      return '<dl>' + lead + row('Spent', total) + splitHtml + remainingHtml + '</dl>' + over + transactionList(lines, displayName);
     };
     const cost = item.commitmentCost;
     const linkedPaid = cost.paid?.status === 'known' && cost.observedLinked?.amount === cost.paid.amount;

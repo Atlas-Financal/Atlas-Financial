@@ -42,8 +42,9 @@ async function home(env = ENV) {
   w.say = async (text, line, who) => { const r = await w.post(w.body(text, line, who), who); return r.status === 200 ? (await r.json()).message : r.status; };
   w.list = async () => (await (await real(w.base + Bridge.MESSAGES_PATH, { headers: { 'x-atlas-money': 'same-origin' } })).json()).messages;
   w.of = async id => (await w.list()).find(m => m.id === id);
-  const answer = (path, bearer) => async (id, text) => (await real(w.base + path, { method: 'POST', headers: { authorization: 'Bearer ' + bearer, 'content-type': 'application/json' }, body: JSON.stringify({ id, text }) })).status;
+  const answer = (path, bearer) => async (id, text, completed = false) => (await real(w.base + path, { method: 'POST', headers: { authorization: 'Bearer ' + bearer, 'content-type': 'application/json' }, body: JSON.stringify({ id, text, ...(completed && { completed }) }) })).status;
   w.money = answer(Bridge.ANSWER_PATH, env.MONEY_REPLY_KEY); w.james = answer(Bridge.JAMES_ANSWER_PATH, env.JAMES_CHAT_KEY);
+  w.claim = (id, by) => real(w.base + (by === 'money' ? Bridge.CLAIM_PATH : Bridge.JAMES_CLAIM_PATH), { method:'POST', headers:{ authorization:'Bearer ' + (by === 'money' ? env.MONEY_REPLY_KEY : env.JAMES_CHAT_KEY), 'content-type':'application/json' }, body:JSON.stringify({id}) }).then(r=>r.status);
   w.fetch = async () => (await (await real(w.base + Bridge.JAMES_WAITING_PATH, { headers: { authorization: 'Bearer ' + env.JAMES_CHAT_KEY } })).json()).messages;
   w.count = async () => (await (await real(w.base + Bridge.JAMES_COUNT_PATH, { headers: { authorization: 'Bearer ' + env.JAMES_CHAT_KEY } })).text());
   // A question of one of them, on a message of its own; its line.
@@ -69,18 +70,18 @@ async function home(env = ENV) {
     }
   });
 
-  await check('accepted and silent: Money\'s for 2:59, James\'s from 3:00; an answer at 2:59 counts, one at 3:01 is only text', async () => {
+  await check('accepted and silent: Money\'s for 2:59, James\'s from 3:00; an answer at 2:59 counts, one at 3:01 is hidden', async () => {
     let w = await home(), m = await w.say('Move it'); w.wait(SILENT - 1000);
     assert.deepEqual(await w.fetch(), []); assert.equal(await w.james(m.id, 'Mine?'), 400, 'not his yet'); assert.equal(await w.money(m.id, 'Move it. OK?'), 200);
     let line = (await w.list()).at(-1); assert.equal(line.over, undefined); w.wait(2000); assert.deepEqual(await w.fetch(), []); assert.equal((await w.say('Yes', line.id)).state, 'sent');
     for (const status of [200, 202, 500, 429]) {
       w = await home(); hook = () => status; m = await w.say('Move it'); w.wait(SILENT + 1000); assert.equal(await w.money(m.id, 'Move it. OK?'), 200);
-      line = (await w.list()).at(-1); assert.deepEqual([line.text, line.over, line.by], ['Move it. OK?', true, undefined]); assert.equal((await w.of(m.id)).by, 'james');
-      const n = inbox.length; assert.equal(await w.say('Yes', line.id), 409); assert.equal(await w.say('yes'), 409, 'typed'); assert.equal(inbox.length, n);
+      assert.equal((await w.list()).filter(x=>x.to===m.id).length,0,'late text hidden'); assert.equal((await w.of(m.id)).by, 'james');
+      const n = inbox.length;
       assert.deepEqual((await w.fetch()).map(x => x.text), ['Move it'], 'James still has the message, and no yes');
       assert.equal(await w.james(m.id, 'To Gifts? OK?'), 200); assert.equal(await w.money(m.id, 'Shall I now? OK?'), 200, 'a late one after his');
       const his = (await w.list()).find(x => x.by === 'james' && x.who === 'money'); assert.equal(his.over, undefined, 'takes nothing from his question');
-      assert.equal(await w.say('yes'), 409, 'a typed yes under a line that no longer counts names neither'); assert.equal((await w.say('Yes', his.id)).by, 'james'); assert.equal(inbox.length, n);
+      assert.equal((await w.list()).filter(x=>x.to===m.id).length,1); assert.equal((await w.say('Yes', his.id)).by, 'james'); assert.equal(inbox.length, n);
     }
   });
 
@@ -128,7 +129,7 @@ async function home(env = ENV) {
       const yes = await w.say('Yes', his); assert.equal(yes.by, 'james'); assert.equal((await w.of(oldId)).state, 'changed'); assert.deepEqual((await w.fetch()).map(m => [m.id, m.question]), [[yes.id, 'Move it, please. OK?']]);
       w.wait(5 * MIN); const n = inbox.length; assert.equal((await (await w.post(old)).json()).message.state, 'changed'); assert.equal(inbox.length, n, 'Ask again on an old page sends nothing to Money'); assert.equal(await w.say('Yes', hers), 409);
       assert.equal((await w.say('Yes', other)).by, 'james', 'every other request goes on');
-      assert.equal(await w.money(oldId, 'Done.'), 200, 'and what Money says late is still shown'); assert.equal((await w.of(oldId)).state, 'answered');
+      assert.equal(await w.money(oldId, 'Done.'), 200, 'late receipt accepted but hidden'); assert.equal((await w.of(oldId)).state, 'changed'); assert.equal((await w.list()).filter(x=>x.to===oldId).length,0);
     }
   });
 
@@ -138,18 +139,38 @@ async function home(env = ENV) {
     assert.equal(await w.say('Yes', his, 'dale'), 409); assert.deepEqual((await w.fetch()).map(m => [m.from, m.text]), [['Amanda', 'Yes']]);
   });
 
-  // Atlas cannot take a yes back from Money, and Atlas does not see the ledger: from here on it is James's second look that keeps the change single.
-  await check('Money writes late, after James has asked again: James looks right before he writes, and it is there once', async () => {
-    const w = await home(), hers = await w.asksMoney(), old = await w.say('Yes', hers); let ledger = 0; w.wait(SILENT);
-    const his = await w.asksJames('Move it, please'), yes = await w.say('Yes', his); // he has looked: it was not there
-    ledger += 1; assert.equal(await w.money(old.id, 'Done.'), 200);
-    const [m] = await w.fetch(); assert.equal(m.id, yes.id); if (!ledger) ledger += 1; assert.equal(await w.james(m.id, 'It is there already.'), 200); assert.equal(ledger, 1);
+  await check('one shared claim: fresh Yes and old claim racing, both orderings, no duplicate edit', async () => {
+    for (const first of ['money','james']) {
+      const w=await home(), old=await w.say('Yes', await w.asksMoney()), same=old.id;
+      w.wait(SILENT); const his=await w.asksJames('Move it, please'); let fresh, ledger=0;
+      const tryOld=async()=>{const result=await w.claim(same,'money'); if(result===200)ledger++;return result;};
+      const tryNew=async()=>{fresh=await w.say('Yes',his); if(fresh===409)return 409;await w.fetch();const result=await w.claim(fresh.id,'james');if(result===200)ledger++;return result;};
+      const order=first==='money'?[await tryOld(),await tryNew()]:[await tryNew(),await tryOld()];
+      assert.deepEqual(order,first==='money'?[200,409]:[200,400]);assert.equal(ledger,1);
+      const winner=first==='money'?old:fresh, other=first==='money'?'james':'money';
+      assert.equal(await w.claim(winner.id,first),400);assert.equal(await w.claim(winner.id,other),400);
+      assert.equal(await w[first](winner.id,'Uncertain.'),200);
+      // No confirmed completion: another otherwise valid fresh edit is refused, not silently released.
+      w.wait(SILENT);const next=await w.asksJames('Another invented edit');assert.equal(await w.say('Yes',next),409);
+      assert.equal(await w[first](winner.id,'Confirmed.',true),200);
+      assert.equal(await w.claim(winner.id,first),400);
+      assert.equal((await w.list()).filter(x=>x.to===winner.id).length,1);
+      if(first==='james'){assert.equal(await w.money(old.id,'Late.'),200);assert.equal((await w.list()).filter(x=>x.to===old.id).length,0);}
+    }
+    for(let i=0;i<8;i++){
+      const w=await home(),old=await w.say('Yes',await w.asksMoney());w.wait(SILENT);const his=await w.asksJames();
+      let writes=0;await Promise.all([w.claim(old.id,'money').then(r=>{if(r===200)writes++;}),w.say('Yes',his).then(async yes=>{if(yes===409)return;await w.fetch();if(await w.claim(yes.id,'james')===200)writes++;})]);assert.equal(writes,1);
+    }
+    const w=await home();const request=await w.say('Ordinary');assert.equal(await w.claim(request.id,'money'),400);
+    const no=await w.say('No',await w.asksMoney());assert.equal(await w.claim(no.id,'money'),400);await w.money(no.id,'OK.');
+    await w.silence();const yes=await w.say('Yes',await w.asksJames());assert.equal(await w.claim(yes.id,'james'),400);
+    await w.fetch();w.wait(LIMIT);assert.equal(await w.claim(yes.id,'james'),400);await w.restart();assert.equal(await w.claim(yes.id,'james'),400);
   });
 
   await check('two lines of James on one message: after a yes to the first, the second asks for nothing', async () => {
     const w = await home(); await w.silence(); const m = await w.say('Move it'); await w.fetch(); assert.deepEqual((await w.fetch()).map(x => x.id), [m.id], 'an ordinary message is there until it is answered, so a lost reply loses none');
     await w.james(m.id, 'Move it to Gifts. OK?'); const first = (await w.list()).at(-1).id; await w.say('Yes', first);
-    await w.james(m.id, 'Shall I move it to Gifts? OK?'); const second = (await w.list()).at(-1); assert.equal(second.over, true); assert.equal(await w.say('Yes', second.id), 409);
+    await w.james(m.id, 'Shall I move it to Gifts? OK?'); assert.equal((await w.list()).filter(x=>x.to===m.id).length,1); assert.equal(await w.say('Yes', first),409);
   });
 
   await check('the count is a bare number, takes nothing, and does not call James again for what he has just fetched', async () => {
@@ -177,13 +198,13 @@ async function home(env = ENV) {
     let w = await home(); await w.silence(); let n = inbox.length;
     let m = await w.say('Never fetched'); w.wait(LIMIT - 1); assert.equal((await w.of(m.id)).state, 'sent'); w.wait(1); assert.equal((await w.of(m.id)).state, 'gone'); assert.deepEqual(await w.fetch(), [], 'and then he does not get it: it can have been asked again');
     w = await home(); await w.silence(); n = inbox.length; m = await w.say('Taken'); w.wait(20 * MIN); await w.fetch(); w.wait(LIMIT - 1); assert.equal((await w.of(m.id)).state, 'sent'); w.wait(1); assert.equal((await w.of(m.id)).state, 'gone'); assert.equal(inbox.length, n);
-    assert.equal(await w.james(m.id, 'Late. OK?'), 200); const late = (await w.list()).at(-1); assert.equal(late.over, true); assert.equal(await w.say('Yes', late.id), 409);
+    assert.equal(await w.james(m.id, 'Late. OK?'), 200); assert.equal((await w.list()).filter(x=>x.to===m.id).length,0);
     // A yes he never fetched surely did not arrive: it can be sent again, to him. One he fetched is never given to him again.
     w = await home(); await w.silence(); let line = await w.asksJames(), body = w.body('Yes', line), send = async () => (await (await w.post(body)).json()).message; await send(); w.wait(LIMIT);
     assert.equal((await w.list()).at(-1).state, 'failed'); assert.deepEqual(await w.fetch(), []); n = inbox.length; m = await send(); assert.deepEqual([m.by, m.state], ['james', 'sent']); assert.deepEqual((await w.fetch()).map(x => x.id), [m.id]);
     w.wait(LIMIT); const overdue = await w.of(m.id); assert.deepEqual([overdue.state, overdue.overdue], ['sent', true]); await send(); assert.deepEqual(await w.fetch(), []); assert.equal(inbox.length, n);
     const again = await w.asksMoney('Afterwards'); assert.equal((await w.say('Yes', again)).state, 'sent', 'Money\'s chat is not blocked by it');
-    assert.equal(await w.james(m.id, 'Done after all.'), 200); assert.deepEqual([(await w.of(m.id)).state, (await w.of(m.id)).overdue], ['answered', undefined]);
+    assert.equal(await w.james(m.id, 'Done after all.'), 200); assert.deepEqual([(await w.of(m.id)).state, (await w.of(m.id)).overdue], ['sent', true]);
   });
 
   await check('a typed no before James has fetched the yes takes it back; after it, the no follows', async () => {
@@ -203,7 +224,7 @@ async function home(env = ENV) {
     const cookie = (await real(at + '/login', { method: 'POST', redirect: 'manual', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: 'password=' + encodeURIComponent(pass) })).headers.get('set-cookie').split(';')[0];
     const face = async (path, method, authorization, session) => { const r = await real(at + path, { method, redirect: 'manual', headers: { ...(session && { cookie }), ...(authorization && { authorization }), ...(method === 'POST' && { 'content-type': 'application/json' }) }, body: method === 'POST' ? '{"id":"x","text":"y"}' : undefined });
       return [r.status, (await r.text()).split(path).join('?'), JSON.stringify([...r.headers].filter(([k]) => !['date', 'content-length', 'etag'].includes(k)))]; };
-    for (const session of [false, true]) for (const [path, method] of [[Bridge.JAMES_WAITING_PATH, 'GET'], [Bridge.JAMES_COUNT_PATH, 'GET'], [Bridge.JAMES_ANSWER_PATH, 'POST']]) {
+    for (const session of [false, true]) for (const [path, method] of [[Bridge.JAMES_WAITING_PATH, 'GET'], [Bridge.JAMES_COUNT_PATH, 'GET'], [Bridge.JAMES_ANSWER_PATH, 'POST'], [Bridge.JAMES_CLAIM_PATH, 'POST']]) {
       const unknown = await face('/james/nothing', method, null, session), clean = f => [f[0], f[1].replace('/james/nothing', '?'), f[2]]; assert.equal(unknown[0], session ? 404 : 302);
       for (const auth of [null, 'Bearer ', 'Bearer x', 'Bearer ' + ENV.JAMES_CHAT_KEY + 'x', ENV.JAMES_CHAT_KEY, 'Bearer ' + ENV.MONEY_REPLY_KEY, 'Bearer ' + ENV.MONEY_WEBHOOK_KEY, 'Basic ' + ENV.JAMES_CHAT_KEY]) assert.deepEqual(clean(await face(path, method, auth, session)), clean(unknown), path + ' ' + (auth || 'no key').split(' ')[0]);
     }
@@ -219,7 +240,7 @@ async function home(env = ENV) {
     const { JAMES_CHAT_KEY, ...none } = ENV;
     for (const [env, lines] of [[none, 0], [{ ...none, JAMES_CHAT_KEY: '' }, 0], [{ ...none, JAMES_CHAT_KEY: 'short' }, 1], [{ ...none, JAMES_CHAT_KEY: 'a'.repeat(40) }, 1]]) {
       const before = written.length, w = await home(env); assert.deepEqual(written.slice(before), Array(lines).fill('money chat: the stand-in is off: its setting is not usable'));
-      for (const [path, method] of [[Bridge.JAMES_WAITING_PATH, 'GET'], [Bridge.JAMES_COUNT_PATH, 'GET'], [Bridge.JAMES_ANSWER_PATH, 'POST']]) assert.equal((await real(w.base + path, { method, headers: { authorization: 'Bearer ' + (env.JAMES_CHAT_KEY || JAMES_CHAT_KEY) } })).status, 404);
+      for (const [path, method] of [[Bridge.JAMES_WAITING_PATH, 'GET'], [Bridge.JAMES_COUNT_PATH, 'GET'], [Bridge.JAMES_ANSWER_PATH, 'POST'], [Bridge.JAMES_CLAIM_PATH, 'POST']]) assert.equal((await real(w.base + path, { method, headers: { authorization: 'Bearer ' + (env.JAMES_CHAT_KEY || ENV.JAMES_CHAT_KEY) } })).status, 404);
       const m = await w.say('Move it'); w.wait(2 * SILENT); await w.say('Next'); assert.equal(inbox.length, 2); assert.equal(await w.money(m.id, 'Move it. OK?'), 200);
       const all = await w.list(); assert.deepEqual(all.map(x => Object.keys(x).join()), ['id,who,text,picks,line,decides,state,nonce,ago', 'id,who,text,picks,line,decides,state,nonce,ago', 'id,who,to,text,ago']);
       assert.equal((await w.say('Yes', all.at(-1).id)).state, 'sent'); hook = () => 404; assert.equal((await w.say('Lost')).state, 'held');
@@ -228,21 +249,19 @@ async function home(env = ENV) {
 
   // A household at its worst: two phones, one wish, tapped, typed and repeated in any order, Money and James slow, deaf or losing their
   // reports. Each of them asks before it changes anything, looks at the ledger when it is given a message, and does what a yes to its own
-  // question says, whenever it gets to it (James within his thirty minutes, and he looks again right before). Then never both, but for the
-  // one case Atlas cannot prevent: Money, without a look, acts on a yes it had left unanswered before James was even given the request.
-  await check('any order of taps, silences, late work and lost reports: both make the one change only if Money acts blindly on a yes it had left', async () => {
-    const runs = Number(process.env.ATLAS_STAND_IN_RUNS) || 60; let done = 0, his = 0, blind = 0;
+  // question says, whenever it gets to it (James within his thirty minutes, and he looks again right before). Both must claim before an edit; no overlapping compliant writes.
+  await check('any order of taps, silences, late work and lost reports: both use the shared claim and never make the one change twice', async () => {
+    const runs = Number(process.env.ATLAS_STAND_IN_RUNS) || 60; let done = 0, his = 0;
     for (let seed = 1; seed <= runs; seed++) {
       let x = seed * 2654435761 % 4294967296; const dice = n => { x ^= x << 13; x ^= x >>> 17; x ^= x << 5; x >>>= 0; return x % n; };
-      const w = await home(), given = new Map(), made = new Set(); let since = 0; const  work = { money: [], james: [] }, asked = new Set(), log = [], tells = { money: w.money, james: w.james };
+      const w = await home(), made = new Set(); const work = { money: [], james: [] }, asked = new Set(), log = [], tells = { money: w.money, james: w.james };
       let mood = dice(5); hook = m => { const status = [200, 200, 200, 404, 500][mood]; if (status === 404) return 404; work.money.push({ m, saw: made.size > 0, at: w.now }); return status; };
       const act = async by => {
         const job = work[by].splice(by === 'money' ? dice(work[by].length || 1) : 0, 1)[0]; if (!job) return;
         const { m, saw, at } = job; if (by === 'james' && w.now - at >= LIMIT) return;
-        if (m.question) { if (!/^y/i.test(m.text)) return; if (by === 'james' && made.size) return void await w.james(m.id, 'It is there already.');
-          if (by === 'money' && made.has('james')) { assert.ok(at + SILENT <= since, 'seed ' + seed + ': Money had not left it: ' + log.join(', ')); blind += 1; return; }
-          if (by === 'james') since = given.get(m.answering);
-          if (!asked.has(m.id)) { asked.add(m.id); made.add(by); log.push(by + ' makes it'); } if (dice(3)) await tells[by](m.id, 'Done.'); return; }
+        if (m.question) { if (!/^y/i.test(m.text) || await w.claim(m.id,by)!==200) return;
+          if (made.size) return void await tells[by](m.id,'It is there already.',true);
+          if (!asked.has(m.id)) { asked.add(m.id); made.add(by); log.push(by + ' makes it'); } if (dice(3)) await tells[by](m.id, 'Done.',true); return; }
         await tells[by](m.id, saw || made.has(by) ? 'It is there already.' : 'Move it, ' + by + ' ' + dice(1000) + '. OK?');
       };
       for (let step = 0; step < 90; step++) {
@@ -251,7 +270,7 @@ async function home(env = ENV) {
         else if (what === 2) await w.say(['yes', 'ok', 'no wait', 'yes please do'][dice(4)]);
         else if (what < 6) { const lines = (await w.list()).filter(m => m.who === 'money' && /OK\?$/.test(m.text)), q = lines[dice(lines.length || 1)]; if (q) await w.say('Yes', q.id, dice(2) ? 'dale' : 'amanda'); } // any old one, whatever the page shows
         else if (what === 6) { const mine = (await w.list()).filter(m => m.who !== 'money'), m = mine[dice(mine.length || 1)]; if (m) await w.post({ who: m.who, text: m.text, picks: [], nonce: m.nonce, line: m.line }); } // sent again
-        else if (what === 7 || what > 13) { const got = await w.fetch(); for (const m of got) if (!given.has(m.id)) given.set(m.id, w.now); if (dice(5)) work.james.push(...got.map(m => ({ m, saw: made.size > 0, at: w.now }))); }
+        else if (what === 7 || what > 13) { const got = await w.fetch(); if (dice(5)) work.james.push(...got.map(m => ({ m, saw: made.size > 0, at: w.now }))); }
         else if (what < 13) await act(what % 2 || (seed % 2 && dice(4)) ? 'james' : 'money'); // in every second home Money hardly gets to anything
         else if (what === 13) mood = dice(5);
         w.wait([1000, 1000, 5000, 20000, 20000, MIN, MIN, 3 * MIN, 3 * MIN, 11 * MIN, dice(3) ? MIN : 31 * MIN][dice(11)]);
@@ -259,7 +278,7 @@ async function home(env = ENV) {
       }
       done += made.size; his += made.has('james');
     }
-    if (process.env.ATLAS_STAND_IN_RUNS) say('  ' + done + ' changes, ' + his + ' of them by James, ' + blind + ' times Money would have acted blindly afterwards');
+    if (process.env.ATLAS_STAND_IN_RUNS) say('  ' + done + ' changes, ' + his + ' of them by James');
     assert.ok(done > runs / 4 && his > runs / 20, 'positive control: changes were made, by both of them in their turn: ' + done + ', ' + his);
   });
 
