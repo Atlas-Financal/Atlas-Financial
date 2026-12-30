@@ -1559,6 +1559,11 @@
       // held (#1388) or paid to its card (#1394) instead; it is never spending.
       if (state === 'pending' && pendingCardPaymentEncumbers(tx, cls, classifyOpts, asOf)) {
         out.pendingCash = roundCent(out.pendingCash + amt);
+        if (opts?.collectFinishedPendingPayments === true && payingSidePayment(tx)
+            && tx.currency?.toLowerCase() === 'cad' && !tx.coverageCurrencyConflict && !tx.currencySettlementUnconfirmed
+            && tx.savingsPostingEvidence === 'pending') {
+          (out.finishedPendingPayments ||= []).push(tx);
+        }
       }
       if (cls.kind === 'transfer' || cls.kind === 'internal-movement') {
         out.excluded.transfers = roundCent(out.excluded.transfers + amt); continue;

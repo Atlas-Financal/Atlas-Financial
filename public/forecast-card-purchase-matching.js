@@ -1383,7 +1383,8 @@
         if (!aggregate || tx.pending !== true || tx.savingsPostingEvidence !== 'pending' || !billsCash(tx) || !(money(tx) > 0) || !unit(tx) || tx.contradictoryEvidence === true
           || tx.pendingPostedDuplicate === true || tx.pendingPostedAmbiguous === true || tx.supersededByPostedId != null) continue;
         const card = cardPaymentNoteEvidence(tx)?.destination;
-        if (!card || periodOf(tx.date) !== pendingPurchaseCycleStart || !goesTo(tx, card) || !debtRows.some(row => row.id === card) || !isRevolvingCardAccount({ account: card })) continue;
+        if (!card || (periodOf(tx.date) !== pendingPurchaseCycleStart && (!opts.finishedPendingDisplayPeriod || periodOf(tx.date) !== opts.finishedPendingDisplayPeriod
+          || !opts.finishedPendingDisplayRefs?.has(tx.coverageRef || tx.id))) || !goesTo(tx, card) || !debtRows.some(row => row.id === card) || !isRevolvingCardAccount({ account: card })) continue;
         const copy = byDay.find(row => !copies.has(row) && row.pending === false && row.savingsPostingEvidence === 'posted' && billsCash(row)
           && money(row) === money(tx) && row.date >= tx.date && diffDays(tx.date, row.date) <= 3 && mayPay(row, card));
         const period = copy ? null : bucket(card, tx.date);

@@ -925,6 +925,27 @@
         shown.amount = Math.round((shown.amount - held) * 100) / 100;
         if (shown.terms) shown.terms = { ...shown.terms, pendingSpendAhead: held };
       }
+      // A transient finished-page reserve. Keep the canonical figure (and
+      // the retained read and both history writers) exactly as before.
+      const transient = periodCardCreditByPeriod.get(view)?.finishedPendingPageCents;
+      if (!view.capturedClose && (view.timelineRole === 'past' || view.lookback) && transient > 0
+          && Number.isFinite(view.stackSummary.surplus?.amount)) {
+        const canonical = view.stackSummary.surplus;
+        // A dated snapshot may already contain the named payment from its
+        // running day. Do not take it off that old amount again. Instead
+        // derive today's independent equation where its terms are available,
+        // then never raise the older figure while a close is still in doubt.
+        const fresh = canonical.basis === 'last-recorded-snapshot'
+          ? closedLessUnidentified(view, stackSurplus(view, bills, planTerms || heldPlanTerms,
+            payDownExtraCents(view, credit, result?.cardPurchaseCoverage), true), credit, opts) : canonical;
+        if (!fresh.basis && Number.isFinite(fresh.amount)) {
+          const amount = (stackCents(fresh.amount) - transient) / 100;
+          if (amount <= canonical.amount) view.stackSummary.finishedPendingSurplus = { ...fresh,
+            amount, trust: 'estimated', pendingCardPayments: transient / 100,
+            ...(Number.isFinite(fresh.terms?.credit) ? { creditDeduction: (stackCents(fresh.terms.credit)
+              + stackCents(fresh.unassignedPayments || 0)) / 100 } : {}) };
+        }
+      }
       // For the page's Credit line alone: where Surplus also takes off card payments no card is known for, all it takes off for Credit.
       const taken = view.stackSummary.surplus;
       if (Number.isFinite(taken?.terms?.credit) && taken.unassignedPayments > 0) {
@@ -2630,7 +2651,7 @@
       ? lookup.heldOwnerUnreadableResidualByPeriod?.get(view) : undefined;
     return Number.isSafeInteger(cents) && cents >= 0 ? cents / 100 : null;
   }
-  function stackSurplus(view, bills, planTerms, payDownCents = 0) {
+  function stackSurplus(view, bills, planTerms, payDownCents = 0, pendingPageEstimate = false) {
     const projected = view.evidenceState === 'projected';
     // OD-099: a saved close reads the exact surplus it saved, never a rebuild and never Balance After Deductions. A close
     // with none (every legacy close) leaves it unavailable. Its saved tag is read as saved, never stronger.
@@ -2714,7 +2735,8 @@
     const creditCents = own && own.adjusts && Number.isSafeInteger(own.creditCents) ? own.creditCents + payDownCents
       : cardMinimums.reduce((sum, card) => sum + stackCents(card.amount), 0);
     const billCents = stackCents(other) + stackCents(mortgage) + creditCents;
-    if (historical && !historicalStackSurplusKnown(view, billCents)) {
+    const historicalUnproved = historical && !historicalStackSurplusKnown(view, billCents);
+    if (historicalUnproved && !pendingPageEstimate) {
       // Unsupported rebuild: never today's plan as history (#1704), never blank when something was recorded. The
       // separately supported deductions stay published for the waterfall's Credit and Savings lines.
       return recorded({ deductions: {
@@ -2733,7 +2755,7 @@
         household: (stackCents(view.budgetHold) + stackCents(unexplained)) / 100,
         mortgage, credit: (creditCents - offset) / 100,
         ...(item > 0 ? { savingsItemSpending: roundCent(item) } : {}) },
-      trust: lagged || planTerms ? 'estimated' : view.balanceAfterDeductionsTrust || 'calculated',
+      trust: historicalUnproved || lagged || planTerms ? 'estimated' : view.balanceAfterDeductionsTrust || 'calculated',
       projected,
     };
   }
