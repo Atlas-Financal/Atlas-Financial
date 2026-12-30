@@ -17,8 +17,8 @@
  *   4. no payee, description, notes, category or amount text reaches the packet;
  *   5. the structural sanitizer rejects an extra key, free text, or a provider id;
  *   6. it is absent from the assistant / MCP packet and the figures snapshot;
- *   7. a failed recurring read is recorded as unavailable and the observation
- *      still serves; every other packet field is identical with or without it.
+ *   7. without the whole list the fetch fails like any other needed source (#2793; the whole road is in
+ *      test-planned-bills-must-be-read.js); every other packet field is identical with or without the read.
  *
  * `node test/test-lunchmoney-recurring-read.js`
  */
@@ -199,24 +199,33 @@ function serve(w, recurringItems) {
       'the figures snapshot carries no recurring block');
   }
 
-  console.log('7. A failed read is unavailable and the observation still serves; nothing else moves');
+  console.log('7. Without the whole list the fetch fails; a packet of an older reading without it still says unavailable');
   await withStub(baseRoutes({ status: 500, body: {} }), async base => {
-    const failed = await live(base, '2026-10-14T18:00:00.000Z');
-    ok(failed.recurringItems && failed.recurringItems.status === 'unavailable'
-      && failed.recurringItems.reason === 'recurring-read-failed', 'a 500 is recorded as unavailable',
-    JSON.stringify(failed.recurringItems));
-    ok(Array.isArray(failed.transactions), 'the rest of the fetch is unaffected');
-    const u = serve(world(), failed.recurringItems);
+    const failed = await live(base, '2026-10-14T18:00:00.000Z').then(() => null, error => error);
+    ok(failed && Live.sanitizeLiveFailureReason(failed.message) === 'provider-unavailable', 'a 500 fails the fetch, for the reason a failed read of the rows gives', failed && failed.message);
+    const u = serve(world(), { status: 'unavailable', reason: 'recurring-read-failed' });
     ok(JSON.stringify(u.packet.lunchMoneyRecurring) === JSON.stringify({ source: 'provider-observe:lunchmoney',
       status: 'unavailable', reason: 'recurring-read-failed' }), 'the packet says unavailable, with a fixed reason');
   });
   await withStub(baseRoutes({ body: { recurring_items: rawItems, has_more: true } }), async base => {
-    const paged = await live(base, '2026-10-14T18:00:00.000Z');
-    const u = serve(world(), paged.recurringItems);
-    ok(u.packet.lunchMoneyRecurring && u.packet.lunchMoneyRecurring.status === 'unavailable',
-      'a response with paging keys (items may be missing) is unavailable, never a partial list',
-      JSON.stringify(u.packet.lunchMoneyRecurring));
+    const paged = await live(base, '2026-10-14T18:00:00.000Z').then(() => null, error => error);
+    ok(paged && Live.sanitizeLiveFailureReason(paged.message) === 'provider-unavailable',
+      'a response with paging keys (items may be missing) fails the fetch, never a partial list', paged && paged.message);
   });
+  for (const [status, reason] of [[401, 'live-observation-unavailable'], [404, 'provider-unavailable']]) {
+    await withStub(baseRoutes({ status, body: {} }), async base => {
+      const failed = await live(base, '2026-10-14T18:00:00.000Z').then(() => null, error => error);
+      ok(failed && Live.sanitizeLiveFailureReason(failed.message) === reason, 'a ' + status + ' too', failed && failed.message);
+    });
+  }
+  {
+    const controller = new AbortController();
+    await withStub(baseRoutes(() => { controller.abort(); return { body: { recurring_items: [] } }; }), async base => {
+      const stopped = await O.fetchLunchMoneyLive('invented-token', '2026-10-14T18:00:00.000Z', 14,
+        { env: { ATLAS_LUNCHMONEY_API_BASE: base }, signal: controller.signal }).then(() => null, error => error);
+      ok(stopped && stopped.message === 'Live refresh cancelled.', 'cancelling during the read cancels, it is no failure', stopped && stopped.message);
+    });
+  }
   {
     const without = serve(world(), undefined).packet;
     const withIt = serve(world(), named).packet;

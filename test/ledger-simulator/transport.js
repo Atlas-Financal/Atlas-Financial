@@ -144,7 +144,7 @@ async function fetchPayload(source, day, faultName, previousWeekly, historyDays 
       case 'tags':
         return { tags: p.tags };
       case 'recurring_items':
-        return { recurring_items: [], has_more: false };
+        return { recurring_items: [] };
       case 'settings':
       case 'summary':
         return {};

@@ -265,6 +265,7 @@ async function refreshCases() {
       '/v2/manual_accounts': { manual_accounts: [] },
       '/v2/categories': { categories: [] },
       '/v2/tags': { tags: [] },
+      '/v2/recurring_items': { recurring_items: [] },
       '/v2/transactions': { transactions: rows.filter(tx => !pending || tx.is_pending), has_more: false },
     }[url.pathname];
     res.writeHead(body ? 200 : 404, { 'content-type': 'application/json' });
