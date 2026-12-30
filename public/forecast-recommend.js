@@ -42,7 +42,7 @@
   planPastPeriodViews, planPaydayCarryoverTrend, planSpendPaydayFunding, planWeekViews, plannedDebt,
   postedAccountMovements, postedBillsAccountCash, postedHouseholdChequingCash, prependSavedOnlyCloses, projectDebts,
   projectedDalePayroll, readPayrollPlanningAssumptions, protectedEncumbered, protectedPlanCheck, publishMinimumCashWalk, publishOpeningCashWalk,
-  publishScheduledAmountCashWalk, publishUnavailableCashWalk, reconcileCardPurchases, representedKeySet,
+  publishScheduledAmountCashWalk, publishUnavailableCashWalk, recommendationPlan, reconcileCardPurchases, representedKeySet,
   remainingCardMinimumHolds, reserveFundedAmount, reserveFundingState, resolveActions, resolveFundingSources, resolvePaydayPeriodOpening,
   resolveViewDays, roundCent, rowIsSettledBill, runningLeftoverFromAlloc, savingsCents, savingsClosingProjection,
   savingsCombinedPolicy, savingsDailyBackingContexts, savingsDailyFunding, savingsDailyReserveContexts, savingsDate,
@@ -3156,7 +3156,9 @@
     // The caller plan, observed balances and confirmation history stay immutable.
     if (savingsCombinedPolicy(plan?.savingsEarmarks?.allocationPolicy, asOf)) {
       const backing = savingsPolicyBacking(plan, asOf, base);
-      plan = { ...plan };
+      const own = { ...plan };
+      recommendationPlan(plan, own);
+      plan = own;
       savingsDailyBackingContexts.set(plan, backing);
       savingsDailyReserveContexts.set(plan, backing.funding);
     }
