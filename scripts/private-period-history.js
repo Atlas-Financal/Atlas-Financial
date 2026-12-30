@@ -1,5 +1,5 @@
 'use strict';
-const pendingCloseTransfer = require('./closing-pending-transfer');
+const { openIn } = require('./period-open-rows');
 // Private evidence/publication retention. Forecast remains the only planner.
 // No server import, provider transport or default destination. Its one automatic
 // caller, scripts/period-history-refresh-capture.js, is off unless the owner enables it.
@@ -519,9 +519,9 @@ function sourceCompletenessFor({ period, fetchedAt, transactionWindow, pendingCo
         && packet.droppedCategoryRows.some(row => row && row.reason === 'currency-unconfirmed'))) add('evidence:non-cad-transaction');
   }
 
-  // A sent e-transfer that the bank still shows as pending can post or vanish: a close waits for it, under an old word (below).
-  if (kind === 'closing' && Array.isArray(packet?.transactions) && packet.transactions.some(tx => pendingCloseTransfer(tx)
-      && tx.date >= period.start && tx.date <= period.end)) add('evidence:reconciliation-unresolved');
+  // Any row of the period that the bank still shows as pending can post elsewhere, at another amount, or vanish: a close waits for it
+  // (period-open-rows.js), under an old word (below).
+  if (kind === 'closing' && openIn(packet, period).length) add('evidence:reconciliation-unresolved');
 
   const pub = publication || {};
   if (pub.operatingPlanUnavailable === true) add('publication:operating-plan-unavailable');

@@ -41,6 +41,7 @@
 const { Worker, isMainThread, parentPort, workerData } = require('node:worker_threads');
 const Capture = require('./period-history-refresh-capture');
 const SessionGate = require('./period-history-session-gate');
+const OpenRows = require('./period-open-rows');
 
 const FLAG = 'ATLAS_PERIOD_HISTORY_AUTO_CAPTURE';
 const FIRST_TICK_MS = 60 * 1000;
@@ -161,6 +162,17 @@ async function runOnce({ canonical, env, period, windowStart, known, readShared,
     if (!check || check.qualified !== true || !check.evidence || !check.evidence.payload) {
       return { closing: 'history-observation-unavailable', provider: true };
     }
+    // What this reading says of the rows the bank has not decided, for the page's server to keep, whether or not it saves.
+    let knowledge = null, reading = null, open = null;
+    if (known) {
+      const Memory = require('./server-observation-memory');
+      const accountId = check.householdAccountId ?? known.scope?.accountId;
+      const local = known.scope?.accountId && known.scope.accountId !== accountId ? { end: period.end, refs: [], unseen: true } : known;
+      knowledge = { ...local, period, ...(known.scope ? { scope: { ...known.scope, accountId } } : {}) };
+      try { reading = check.data ? Memory.closeReading(check.data, check.purchaseSeals) : null; open = reading && Memory.openJudged(knowledge, reading, shared, knowledge.scope); } catch (_) { open = null; }
+    }
+    const answer = (closing, saved = false) => ({ closing, provider: true, ...(open?.list && knowledge.scope ? { openRows: { scope: knowledge.scope, list: saved ? OpenRows.finish(open.list) : open.list } } : {}),
+      ...(open?.overdue ? { note: OpenRows.NOTES.overdue } : saved && open?.without.length ? { note: OpenRows.NOTES.without } : {}) });
     let candidate;
     try {
       const input = buildInput(canonical, check.evidence.payload, env);
@@ -177,20 +189,14 @@ async function runOnce({ canonical, env, period, windowStart, known, readShared,
     // Save nothing; the period stays without a close, so the next window (or a
     // later clean refresh offer) can still save a complete one.
     const completeness = candidate.content.sourceCompleteness;
-    if (!completeness || completeness.status !== 'complete') return { closing: 'history-closing-incomplete', provider: true };
+    if (!completeness || completeness.status !== 'complete') return answer('history-closing-incomplete');
     if (known) {
-      const Memory = require('./server-observation-memory');
-      const accountId = check.householdAccountId ?? known.scope?.accountId;
-      const local = known.scope?.accountId && known.scope.accountId !== accountId ? { end: period.end, refs: [], unseen: true } : known;
-      const purchaseKnowledge = { ...local, period, ...(known.scope ? { scope: { ...known.scope, accountId } } : {}) };
-      const waits = check.data ? Memory.closeGap(purchaseKnowledge, Memory.closeReading(check.data, check.purchaseSeals), shared) : 'unseen';
-      if (Capture.mustWait(waits, rows)) {
-        return { closing: 'history-closing-incomplete', provider: true };
-      }
+      const waits = check.data ? require('./server-observation-memory').closeGap(knowledge, reading, shared) : 'unseen';
+      if (Capture.mustWait(waits, rows)) return answer('history-closing-incomplete');
     }
     try {
       const appended = await store.append({ enabled: true, candidate });
-      return { closing: appended && typeof appended.status === 'string' ? appended.status : 'history-capture-failed', provider: true };
+      return answer(appended && typeof appended.status === 'string' ? appended.status : 'history-capture-failed', appended?.status === 'appended');
     } catch (error) {
       const c = code(error, 'history-store-unavailable');
       return { closing: c === 'history-original-or-closing-conflict' ? 'already-captured' : c, provider: true };
@@ -207,7 +213,7 @@ if (!isMainThread && workerData && workerData.periodHistoryAutoCapture === true)
 
 // Main-thread owner: one attempt at a time, the session gate shared with the
 // archive read and the capture-on-refresh writer, and the per-day bound.
-function create({ env = process.env, loadCanonical, closeKnown, clock = () => Date.now(), log = line => console.log(line),
+function create({ env = process.env, loadCanonical, closeKnown, noteOpenRows, clock = () => Date.now(), log = line => console.log(line),
   run, spawn, workerTimeoutMs = WORKER_TIMEOUT_MS, gate = SessionGate.shared } = {}) {
   const Forecast = require('../public/forecast');
   const bootedAt = clock();
@@ -263,7 +269,9 @@ function create({ env = process.env, loadCanonical, closeKnown, clock = () => Da
       yielded = closing === YIELDED;
       wrote = Capture.mayHaveWritten(outcome);
       if (SAVED.has(closing)) savedKey = key;
-      log(JSON.stringify({ type: 'period-history-auto-capture', closing, provider }));
+      if (outcome?.openRows) { try { noteOpenRows?.(outcome.openRows.scope, outcome.openRows.list); } catch (_) { /* Memory only. */ } }
+      const note = Object.values(OpenRows.NOTES).find(word => word === outcome?.note);
+      log(JSON.stringify({ type: 'period-history-auto-capture', closing, provider, ...(note ? { note } : {}) }));
       return closing;
     } catch (_) { return 'failed'; }
     finally { if (mine) running = false; if (release) release(yielded, wrote); }

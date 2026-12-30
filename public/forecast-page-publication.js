@@ -925,6 +925,27 @@
         shown.amount = Math.round((shown.amount - held) * 100) / 100;
         if (shown.terms) shown.terms = { ...shown.terms, pendingSpendAhead: held };
       }
+      // A transient finished-page reserve. Keep the canonical figure (and
+      // the retained read and both history writers) exactly as before.
+      const transient = periodCardCreditByPeriod.get(view)?.finishedPendingPageCents;
+      if (!view.capturedClose && (view.timelineRole === 'past' || view.lookback) && transient > 0
+          && Number.isFinite(view.stackSummary.surplus?.amount)) {
+        const canonical = view.stackSummary.surplus;
+        // A dated snapshot may already contain the named payment from its
+        // running day. Do not take it off that old amount again. Instead
+        // derive today's independent equation where its terms are available,
+        // then never raise the older figure while a close is still in doubt.
+        const fresh = canonical.basis === 'last-recorded-snapshot'
+          ? closedLessUnidentified(view, stackSurplus(view, bills, planTerms || heldPlanTerms,
+            payDownExtraCents(view, credit, result?.cardPurchaseCoverage), true), credit, opts) : canonical;
+        if (!fresh.basis && Number.isFinite(fresh.amount)) {
+          const amount = (stackCents(fresh.amount) - transient) / 100;
+          if (amount <= canonical.amount) view.stackSummary.finishedPendingSurplus = { ...fresh,
+            amount, trust: 'estimated', pendingCardPayments: transient / 100,
+            ...(Number.isFinite(fresh.terms?.credit) ? { creditDeduction: (stackCents(fresh.terms.credit)
+              + stackCents(fresh.unassignedPayments || 0)) / 100 } : {}) };
+        }
+      }
       // For the page's Credit line alone: where Surplus also takes off card payments no card is known for, all it takes off for Credit.
       const taken = view.stackSummary.surplus;
       if (Number.isFinite(taken?.terms?.credit) && taken.unassignedPayments > 0) {
@@ -1023,7 +1044,9 @@
   const besideByPeriod = new WeakMap();
   function keepBesideBudget(view, bills, credit, coverage, opts) {
     if (!(view.timelineRole === 'past' || view.lookback === true) || view.capturedClose || !Array.isArray(bills?.cardMinimums)) return;
-    const held = stackCents(view.heldOutflowsToConfirm?.unexplainedPostedCash ?? ownerUnreadableResidual(view) ?? 0);
+    // Money still pending is left out: it can yet post in the next period or vanish, and a kept read never lets go of what it once had (#2781).
+    const { recon = [], unexplainedPostedRefs: refs = [], unexplainedPostedCash } = view.heldOutflowsToConfirm || {}, open = new Set(recon.filter(row => row?.pending === true).map(row => row.id));
+    const held = stackCents(unexplainedPostedCash ?? ownerUnreadableResidual(view) ?? 0) - refs.reduce((sum, ref) => sum + (open.has(ref.id) ? stackCents(ref.amount) : 0), 0);
     const cents = bills.cardMinimums.reduce((sum, card) => sum + stackCents(card.amount), 0) - (periodCardCreditByPeriod.get(view)?.closedMinimumOffset || 0)
       + payDownExtraCents(view, credit, coverage) + unidentifiedPaymentCents(credit, false, view, opts) + held;
     if (Number.isSafeInteger(cents)) besideByPeriod.set(view, cents);
@@ -2453,11 +2476,16 @@
       && isStackFigure(item.amount) && (item.asOf === view.end || !(item.asOf < (surplus?.asOf ?? surplus?.recordedBalance?.asOf))));
     // With no such reading, the archive's last row of the period, where it says what Budget it set aside.
     const archived = own || surplus?.basis !== 'last-recorded-snapshot' ? null : periodRecordedSnapshotByPeriod.get(view);
-    const row = own || (isStackFigure(archived?.budget) ? archived : null);
+    const reads = finishedReads(view, opts);
+    // Money that was still pending at that reading (#2781). While it is, or is waited for (`lacking`), it stays off. Then it has posted in
+    // this period, and comes off below with what is beyond the Budget, or it has not, and does not stay in this period.
+    const settled = !lacking && reads.length && Array.isArray(own?.open) && isStackFigure(own.decided?.amount) && isStackFigure(own.decided.budget)
+      && !(currentPeriodActualsPacket(opts)?.transactions || []).some(tx => tx?.pending === true && own.open.includes(tx.coverageRef));
+    const row = own ? { ...own, ...(settled ? own.decided : {}) } : isStackFigure(archived?.budget) ? archived : null;
     if (!row && !lacking) return surplus;
     // Purchases that reached the ledger after that reading can exceed the Budget it set aside: what is beyond it comes off (amendment
     // 3.12). So does a card payment nobody named that the reading did not hold yet, once.
-    const reads = finishedReads(view, opts), sum = rows => rows.reduce((total, cents) => total + cents, 0);
+    const sum = rows => rows.reduce((total, cents) => total + cents, 0);
     const spent = Math.max(sum((view.householdBudget || []).map(item => (Number.isFinite(item?.spent) ? stackCents(item.spent) : 0))),
       sum([...reads.reduce((rows, read) => laterSpending(rows, read), new Map(reads.flatMap(read => read.rows.map(([id]) => [id, 0])))).values()]));
     const unnamed = Number.isSafeInteger(row?.unnamed) ? Math.max(0, ...reads.map(read => read.unnamed - row.unnamed)) : 0;
@@ -2626,7 +2654,7 @@
       ? lookup.heldOwnerUnreadableResidualByPeriod?.get(view) : undefined;
     return Number.isSafeInteger(cents) && cents >= 0 ? cents / 100 : null;
   }
-  function stackSurplus(view, bills, planTerms, payDownCents = 0) {
+  function stackSurplus(view, bills, planTerms, payDownCents = 0, pendingPageEstimate = false) {
     const projected = view.evidenceState === 'projected';
     // OD-099: a saved close reads the exact surplus it saved, never a rebuild and never Balance After Deductions. A close
     // with none (every legacy close) leaves it unavailable. Its saved tag is read as saved, never stronger.
@@ -2710,7 +2738,8 @@
     const creditCents = own && own.adjusts && Number.isSafeInteger(own.creditCents) ? own.creditCents + payDownCents
       : cardMinimums.reduce((sum, card) => sum + stackCents(card.amount), 0);
     const billCents = stackCents(other) + stackCents(mortgage) + creditCents;
-    if (historical && !historicalStackSurplusKnown(view, billCents)) {
+    const historicalUnproved = historical && !historicalStackSurplusKnown(view, billCents);
+    if (historicalUnproved && !pendingPageEstimate) {
       // Unsupported rebuild: never today's plan as history (#1704), never blank when something was recorded. The
       // separately supported deductions stay published for the waterfall's Credit and Savings lines.
       return recorded({ deductions: {
@@ -2729,7 +2758,7 @@
         household: (stackCents(view.budgetHold) + stackCents(unexplained)) / 100,
         mortgage, credit: (creditCents - offset) / 100,
         ...(item > 0 ? { savingsItemSpending: roundCent(item) } : {}) },
-      trust: lagged || planTerms ? 'estimated' : view.balanceAfterDeductionsTrust || 'calculated',
+      trust: historicalUnproved || lagged || planTerms ? 'estimated' : view.balanceAfterDeductionsTrust || 'calculated',
       projected,
     };
   }

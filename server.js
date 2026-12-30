@@ -1258,7 +1258,7 @@ if (require.main === module) {
     // Period-close capture at rollover (ARCHITECTURE.md "Period-close
     // capture"). Off unless both period-history switches are 'on'; it reads
     // data.json from disk and never touches what a page load is served.
-    require('./scripts/period-history-auto-capture.js').start({ env: process.env, closeKnown: ServerLiveRefresh.closeKnown,
+    require('./scripts/period-history-auto-capture.js').start({ env: process.env, closeKnown: ServerLiveRefresh.closeKnown, noteOpenRows: ServerLiveRefresh.noteOpenRows,
       loadCanonical: () => JSON.parse(fs.readFileSync(path.join(__dirname, 'data.json'), 'utf8')) });
     for (const signal of ['SIGINT','SIGTERM']) process.once(signal,() => {
       // The composition root owns confirmed custody closure: GAP-1's

@@ -72,7 +72,8 @@ async function read(rows) {
   return out;
 }
 const person = (date, more, from = 'chequing-a') => row(from, day(date), 200, 'SEND E-TFR ***A1b', 'Transfer', more), PENDING = { pending: true };
-const W = 'waits', all = (now, ended = now) => [now, ...Array(7).fill(ended)], waits = [1465, 1465, W, W, 1465, W, W, 1465];
+// `waited`: the page has the figure, and neither save before the bank has decided, whatever the row is (#2781).
+const W = 'waits', waited = x => [x, x, W, W, x, W, W, x], all = (now, ended = now) => [now, ...Array(7).fill(ended)], waits = [1465, 1465, W, W, 1465, W, W, 1465];
 const CASES = { // rows; Dec 16; page, timer, refresh on Dec 18; the same on Dec 19; page on Dec 23, by hand
   posted: [[person('11')], all(1465)], pend: [[person('15', PENDING)], waits], pendw: [[person('15', PENDING, 'chequing-b')], waits],
   // No common id ties the posted copy to the pending row, so the saves wait; with one (latel) they don't.
@@ -86,8 +87,8 @@ const CASES = { // rows; Dec 16; page, timer, refresh on Dec 18; the same on Dec
   // The bank keeps the pending row beside its posted copy of another day: 1,465 by hand, 1,265 in any category (bothin). Low, and it is not saved.
   both: [[person('15', PENDING), person('17')], [1465, 1265, W, W, 1265, W, W, 1265]], bothin: [[person('15', PENDING), person('17')].map(r => ({ ...r, cat: 'Groceries' })), [1465, 1265, W, W, 1265, W, W, 1265]],
   drops: [[person('15', { ...PENDING, gone: day('17') })], [1465, 1665, 1665, W, 1665, 1665, W, 1665]],
-  own: [[row('chequing-a', day('15'), 200, 'AB987 TFR-TO ACCT', 'Transfer', PENDING)], all(1665)],
-  cardp: [[bought('travelvisa', day('09'), 60), row('chequing-a', day('15'), 60, 'TV125 TFR-TO C/C', 'Transfer', { ...PENDING, notes: 'card payment: Travel Visa' })], all(1605)],
+  own: [[row('chequing-a', day('15'), 200, 'AB987 TFR-TO ACCT', 'Transfer', PENDING)], waited(1665)],
+  cardp: [[bought('travelvisa', day('09'), 60), row('chequing-a', day('15'), 60, 'TV125 TFR-TO C/C', 'Transfer', { ...PENDING, notes: 'card payment: Travel Visa' })], waited(1605)],
 };
 (async () => {
   await driver.ready;

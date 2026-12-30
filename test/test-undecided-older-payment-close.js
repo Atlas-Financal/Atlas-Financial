@@ -58,6 +58,7 @@ test('two undecided payments, one inside the period and one before it: neither s
   assert.deepEqual(undecided(await page.read('2026-11-25')).map(text => text.slice(0, 10)), ['2026-10-14', '2026-11-14']);
   assert.deepEqual(saved(store), []);
   assert.deepEqual(await it.scheduled('2026-11-25', EARLIER), [WAITS, undefined]);
+  await page.read('2026-12-03', false); // its last day, as above; nothing is saved by it
   await page.read('2026-12-10');
   assert.deepEqual(saved(store), [['2026-11-20', 800]]);
   assert.deepEqual(await it.scheduled('2026-12-10', NOVEMBER), ['appended', 800]);

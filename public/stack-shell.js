@@ -368,7 +368,7 @@ try {
     }) };
   }
   const surplusOf = view => {
-    const s = view && view.stackSummary && view.stackSummary.surplus;
+    const s = view && view.stackSummary && (view.stackSummary.finishedPendingSurplus || view.stackSummary.surplus);
     return s && typeof s.amount === 'number' && Number.isFinite(s.amount) ? s.amount : null;
   };
 
@@ -505,7 +505,7 @@ try {
   function timelineHtml(hideCash) {
     const list = views(), now = todayKey(list);
     const chips = list.map(view => {
-      const key = keyOf(view), published = view.stackSummary?.surplus;
+      const key = keyOf(view), published = view.stackSummary?.finishedPendingSurplus || view.stackSummary?.surplus;
       const estimate = view.role === 'active' && !view.capturedClose && !view.lookback
         && published?.amount === null && Number.isFinite(published.planningEstimate?.amount);
       const surplus = estimate ? published.planningEstimate : published;
@@ -1420,6 +1420,23 @@ try {
     const held = rolled ? calendar : null;
     state.heldPaydayKey = held ? held.cycle.start : null;
     if (rolled) state.recommendation = rolled;
+    // #2518. Ask for a transient page projection from the bank's last
+    // observed packet when it still has a finished period's open payment. The history writers, the
+    // kept readings and the server answer never request this extra calculation.
+    const actuals = d?.liveOverlay?.currentPeriodActuals;
+    if (d?.liveOverlay?.applied && state.recommendation?.payPeriodViews?.some(view => !view.capturedClose && view.end < d.meta?.asOf
+          && actuals?.transactions?.some(tx => tx?.pending === true && tx.date >= view.start && tx.date <= view.end
+            && tx.accountRole === 'household-cash' && tx.amount > 0))) {
+      const display = Forecast.recommend(d.plan, d.meta.asOf,
+        { ...Forecast.budgetRecommendInputs(d, { periods, settlementEvidence }), finishedPendingPage: true });
+      state.recommendation = { ...state.recommendation, payPeriodViews: state.recommendation.payPeriodViews.map(view => {
+        if (view.capturedClose) return view;
+        const candidate = display.payPeriodViews.find(other => other.start === view.start && other.end === view.end);
+        const pending = candidate?.stackSummary?.finishedPendingSurplus;
+        if (!pending || candidate.stackSummary.surplus.amount !== view.stackSummary?.surplus?.amount) return view;
+        return { ...view, stackSummary: { ...view.stackSummary, finishedPendingSurplus: pending } };
+      }) };
+    }
     // Leaving an unavailable placeholder is not a user choice to inspect
     // that old period. Keep an explicit selection and any saved close.
     if (recoveringNow && !state.savedBudgetClose && currentKey()) {

@@ -501,8 +501,8 @@ async function unexplainedCashProof() {
     ['generic unproved transfer posted past the pot', [past(unproved)], 427.75, 972.25, 427.75],
     ['posted mortgage debit with no matching bill', [mortgage], 1050, 350, 1050],
     // A pay deposit sent back is checked in test-returned-pay-surplus.js, a known red.
-    ['pending mortgage debit with no matching bill', [{ ...mortgage, is_pending: true, status: 'pending' }],
-      0, 1000, null, -50],
+    // Still pending it has left all the same (#2781, OD-072): in full beside the pot, 1,400 − 400 − 1,050 = −50, as Balance After Deductions has it.
+    ['pending mortgage debit with no matching bill', [{ ...mortgage, is_pending: true, status: 'pending' }], 0, -50, null],
     ['generic unproved transfer replaces pending', [pendingUnproved,
       { ...unproved, pending_transaction_id: pendingUnproved.id }], 37, 1000, 37],
     ['generic unproved transfer replaces pending past the pot', [past(pendingUnproved),

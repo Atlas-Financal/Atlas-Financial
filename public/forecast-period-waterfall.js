@@ -2298,6 +2298,7 @@
       const overlap = paidOverlap + [...earlyByCard.values()].reduce((sum, cents) => sum + cents, 0) - (lookback && cardCredit && billLoadParts?.cardMinimums
         ? closedCardInterest(cardCredit.credit?.lines, budget, { cardMinimums: billLoadParts.cardMinimums.map(row => ({ ...row,
           amount: row.amount - (earlyByCard.get(row.debtId) || 0) / 100 })) }, paidOverlap ? overlapByCard : new Map(), interestByCard) : 0);
+      let finishedPendingPageCents = 0;
       if (cardAdjusts) {
         // A held card's line does not say which purchases Budget holds: its Budget rows do. A withheld deduction takes nothing here.
         const held = coreUnheldBudget || budget;
@@ -2306,9 +2307,35 @@
           + Math.max(own(id, 'alreadyCounted'), cardPurchaseCents({ items: (held.items || []).filter(row => !row.withheldReason && !row.pendingAllocation) }, id)),
         id => own(id, 'beyondNetted'));
       } else if (lookback && billLoadParts?.cardMinimums && Number.isFinite(budget.hold)) {
-        beyondMinimum = payDownCash(beyondMinimum, cardCoverage, budget.spendingCycle, asOf, id => cardPurchaseCents(budget, id)
+        const taken = id => cardPurchaseCents(budget, id)
           + billLoadParts.cardMinimums.filter(row => row.debtId === id).reduce((sum, row) => sum + savingsCents(row.amount, true), 0)
-          - (paidOverlap ? offsetByCard.get(id) || 0 : 0) - (earlyByCard.get(id) || 0) + (interestByCard.get(id) || 0));
+          - (paidOverlap ? offsetByCard.get(id) || 0 : 0) - (earlyByCard.get(id) || 0) + (interestByCard.get(id) || 0);
+        beyondMinimum = payDownCash(beyondMinimum, cardCoverage, budget.spendingCycle, asOf, taken);
+        // Page only: use the same historical overlap calculation with a separate
+        // pending-inclusive card ledger, never change the canonical ledger.
+        if (opts.finishedPendingPage === true && !planUnavailable) {
+          const packet = currentPeriodActualsPacket(opts);
+          const pending = sumCategoryActuals(plan, window.end, window.start,
+            { ...opts, collectFinishedPendingPayments: true }).finishedPendingPayments || [];
+          const named = pending.filter(tx => {
+            const note = tx.cardPaymentNoteDestination, payer = payingSidePayment(tx);
+            return householdCashLocationId(tx) === BILLS_ACCOUNT_ID && note && (debts || []).some(debt => debt.id === note)
+              && isRevolvingCardAccount({ account: note }) && [payer?.cardId, payer?.byAmountCard].includes(note);
+          });
+          const namedSet = new Set(named);
+          const unnamed = pending.filter(tx => !namedSet.has(tx));
+          finishedPendingPageCents = unnamed.reduce((sum, tx) => sum + savingsCents(Number(tx.amount), true), 0);
+          if (named.length && packet) {
+            const displayCoverage = reconcileCardPurchases(packet.transactions, { plan, asOf, packet, debts,
+              observedCash: opts.observedCash, cardLiveOverlay: opts.cardLiveOverlay, finishedPendingDisplayPeriod: window.start,
+              finishedPendingDisplayRefs: new Set(named.map(tx => tx.coverageRef || tx.id)) }).publication;
+            const displayBeyond = payDownCash(manualCardBeyondMinimumCycle(displayCoverage, budget.spendingCycle, asOf),
+              displayCoverage, budget.spendingCycle, asOf, taken);
+            if (Number.isSafeInteger(displayBeyond?.cents) && Number.isSafeInteger(beyondMinimum?.cents)) {
+              finishedPendingPageCents += Math.max(0, displayBeyond.cents - beyondMinimum.cents);
+            }
+          }
+        }
       }
       // SEAM1 (Amendment 3.1-1): under a scoped refresh whose affected cards are named, the Credit
       // deduction stays supported unless a held card's own deduction is unknown. Cash claims built on it
@@ -3008,6 +3035,7 @@
       const extraCents = lookback ? 0 : beyondMinimum?.spendingCardExcess || 0;
       if (cardCredit) periodCardCreditByPeriod.set(periods[periods.length - 1], { ...cardCredit, adjusts: cardAdjusts,
         ...(cardAdjusts && beyondMinimum?.rows.length ? { extraRows: beyondMinimum.rows } : {}),
+        ...(finishedPendingPageCents > 0 ? { finishedPendingPageCents } : {}),
         // In a finished period that extra is only what a card gave back and the bank has not: gone all the same (3.11).
         ...(beyondMinimum?.cents > extraCents ? { payDownCents: beyondMinimum.cents - extraCents, payDownRows: beyondMinimum.rows } : {}), ...(overlap ? { closedMinimumOffset: overlap } : {}), ...(justEnded ? { justEnded } : {}),
         ...(independentTerms ? { independentTerms } : {}),
