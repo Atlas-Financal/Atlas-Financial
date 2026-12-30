@@ -88,7 +88,7 @@ function coreSurplusRecord(surplus, unscopedSurplus, credit) {
   if (published !== undefined && published !== null) {
     if (!Array.isArray(published) || !dense(published)) return false;
     for (const row of published) {
-      if (!isRecord(row) || !onlyKeys(row, UNCONFIRMED_ROW_KEYS) || typeof row.amount !== 'number' || !Number.isFinite(row.amount)) return false;
+      if (!isRecord(row) || !onlyKeys(row, UNCONFIRMED_ROW_KEYS) || !knownMarks(row) || typeof row.amount !== 'number' || !Number.isFinite(row.amount)) return false;
       if (row.amount > 0) { if (!isCents(row.amount)) return false; if (row.fromSavings !== true) listed += cents(row.amount); }
     }
   }
@@ -116,7 +116,10 @@ const PERMISSION_KEYS = Object.freeze(['availableNow', 'spendPermission', 'weekl
 const CLAIMS_NOTHING_KEYS = Object.freeze(['amount', 'value', 'trust', 'reasons']);
 // Exactly the keys forecast-card-period.js publishes on a row. Its internal payment identifier is not one of them, so a row that
 // carries it is refused.
-const UNCONFIRMED_ROW_KEYS = Object.freeze(['amount', 'date', 'reason', 'silentDestination', 'fromSavings']);
+const UNCONFIRMED_ROW_KEYS = Object.freeze(['amount', 'date', 'reason', 'silentDestination', 'fromSavings', 'ownMove', 'name']);
+// What the page shows such a row as: a move between own accounts, or an e-transfer. These two values and no others.
+const UNCONFIRMED_ROW_MARKS = Object.freeze({ ownMove: true, name: 'E-transfer' });
+const knownMarks = row => Object.keys(UNCONFIRMED_ROW_MARKS).every(key => !Object.hasOwn(row, key) || row[key] === UNCONFIRMED_ROW_MARKS[key]);
 function plainData(root) {
   // v7 (ADMR6): a Proxy is never plain data; a sub-object shared by two parents is fine (the engine reuses
   // objects), only a true cycle refuses. `done` holds nodes already proven plain; `onPath` the current ancestors.

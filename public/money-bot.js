@@ -703,7 +703,7 @@ function pick(node, add) {
 }
 const ours = target => target instanceof Element && !!target.closest('#money-stage, #money-set');
 // The page's own controls keep working while the bar is open.
-const LEAVE = '[data-manual-refresh], .stack-sheet-close, .stack-chip, .stack-now, .stack-refresh, [data-stack-cash-info], .stack-cash-evidence, .sc-go, [data-stack-move], [data-boot-notice], '
+const LEAVE = '[data-manual-refresh], .stack-sheet-close, .stack-chip, .stack-now, .stack-refresh, .sc-go, [data-stack-move], [data-boot-notice], '
   + '.page-day-notice, .app-release-notice, .stack-retry, .sc-completed > summary, .stack-credit-issues, a[href]';
 let held = false, hold = 0, from = null, inside = false;
 document.addEventListener('click', e => {
@@ -760,7 +760,7 @@ const Bot = (() => {
   function wake() { if (slept) { slept = false; mood(); } clearTimeout(timers.s); timers.s = setTimeout(() => { if (busy()) return wake(); slept = true; mood(); }, 40000); }
   // Never on a printed amount or an arrow: on a phone the figure steps aside to the edge of the screen while the page moves and while
   // one of them stands where it would sit. The figures of the page end left of that edge.
-  const PRINTED = '.n, .stack-n, .sc-a, .sc-f, .sc-go, .stack-credit-go, .stack-chip-value, .stack-sheet-txa, .stack-sheet-close, .stack-refresh, .budget-cash-how';
+  const PRINTED = '.n, .stack-n, .sc-a, .sc-f, .sc-go, .stack-credit-go, .stack-chip-value, .stack-sheet-txa, .stack-sheet-close, .stack-refresh';
   let still = true;
   const covers = a => { const sheet = document.documentElement.classList.contains('stack-sheet-open') && document.querySelector('.stack-sheet'); // what lies behind an open drawer is not seen
     return [.08, .36, .64, .92].some(x => [.06, .28, .5, .72, .94].some(y => document.elementsFromPoint(a.left + a.width * x, a.top + a.height * y).some(e => !el.stage.contains(e) && (!sheet || sheet.contains(e)) && e.closest(PRINTED)))); };

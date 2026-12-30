@@ -10,6 +10,7 @@
 //   plan 2,314.42 + 1,300.00 = 3,614.42, Surplus 2,932.06. 1,337.40: 3,651.82 and 2,969.46. 1,262.60: 3,577.02 and 2,894.66.
 //   both, on two paydays: 2,314.42 + 2,600.00 = 4,914.42 and 4,232.06.
 const assert = require('node:assert/strict');
+const { printed: inDollars } = require('./lib/whole-dollars');
 const { test } = require('node:test');
 const { read, atSource, moved, pay } = require('./ledger-simulator/second-earner-pay-by-payer');
 const incomeRules = require('./fixtures/budget-income-receipts').rules;
@@ -30,7 +31,7 @@ async function shows(day, rows, [second, income, surplus], why, payday) {
   assert.equal(reading.plan, 'live', why);
   const counted = view.pay.reduce((sum, row) => sum + (row.actual == null ? row.amount : -row.actual), 0);
   assert.deepEqual([Math.round(counted * 100) / 100, view.income, view.surplus, view.other], [second, income, surplus, 0], why);
-  const text = '$' + second.toLocaleString('en-CA', { minimumFractionDigits: second % 1 ? 2 : 0 });
+  const text = inDollars(second);
   assert.match(reading.html, new RegExp('data-source="stackSummary\\.income\\.\\w+\\.amount">' + text.replace(/[$.]/g, '\\$&') + '</span>'),
     why + ': the printed page says ' + text);
   return reading;

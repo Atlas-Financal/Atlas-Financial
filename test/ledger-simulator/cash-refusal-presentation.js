@@ -112,9 +112,8 @@ async function proveCashRefusalPresentation() {
   assert.equal(cents(t.bills), cents(liveSummary.bills.other), 'mixed (3.3): the Surplus bills term is the published Bills part');
   assert.equal(cents(liveSummary.surplus.amount), cents(t.income) - cents(t.bills) - cents(t.household) - cents(t.mortgage) - cents(t.credit),
     'mixed (3.3): Surplus = income - bills - Household - mortgage - credit, to the cent (no opening cash in it)');
-  const signedExact = v => (v < 0 ? '\u2212' : '+') + '$' + Math.abs(v).toFixed(2).replace(/\.00$/, '').replace(/\B(?=(\d{3})+(?!\d))/g, ',');
-  assert.ok(live.waterfall.includes('data-source="stackSummary.surplus.amount">' + signedExact(liveSummary.surplus.amount) + '<'),
-    'mixed (3.3) prints the published Surplus on the slab, signed, to the cent (no dash)');
+  assert.ok(live.waterfall.includes('data-source="stackSummary.surplus.amount">' + require('../lib/whole-dollars').printed(liveSummary.surplus.amount, true) + '<'),
+    'mixed (3.3) prints the published Surplus on the slab, signed, in whole dollars (no dash)');
   assert.ok(Number.isFinite(live.next.stackSummary.surplus.amount), 'mixed keeps the next chip printing');
   assert.equal(live.next.opening, null, 'mixed withholds the next opening, projected from unconfirmed cash');
   assert.match(live.trust, /A required spendable-cash balance is dated before today/,

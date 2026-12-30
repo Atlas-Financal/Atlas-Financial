@@ -140,7 +140,7 @@ if (threads.isMainThread) (async () => {
     assert.doesNotMatch(sheet, /Not yet known/);
     assert.match(page.blockHtml('credit'), /data-stack-sheet="card:travelvisa"[^]*?\/ \$117/);
     // One card holds one amount, the larger of its purchases and its minimum (amendment 3.8): by hand max(80 + 37, 25) = 117. The
-    // dropdown row, the Credit stack's head and the income list's Credit line all print paid / that amount, and nothing is paid: $0 / $117.
+    // dropdown row, the Credit stack's head print paid / that amount, and nothing is paid: $0 / $117.
     const pair = html => html?.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
     const waterfall = page.blockHtml('waterfall');
     assert.equal(held.card.minimum.amount, 25, `${name}: the minimum is the smaller of the two`);
@@ -148,7 +148,7 @@ if (threads.isMainThread) (async () => {
       `${name}: the dropdown row prints the retained card's paid and total`);
     assert.equal(pair(/data-stack-credit-total>([^]*?)<\/span><\/span>/.exec(page.blockHtml('credit'))?.[1]), '$0 / $117',
       `${name}: the head sums its rows`);
-    assert.equal(pair(/<span class="wf-of">([^]*?)<\/button>/.exec(waterfall)?.[1]), '$0 / $117', `${name}: the Credit line sums its rows`);
+    require('./lib/credit-line').assertCreditLine(waterfall, held.view, `${name}: the Credit line`);
     // #2281 (b): the proved repayment of current spending stays unpublished in the head's own field.
     assert.equal(held.view.stackSummary.credit.totals.currentRepaid.amount, null, `${name}: Forecast withholds the repaid total`);
     assert.equal(held.view.stackSummary.credit.totals.minimumsPaidCapped.amount, 0, `${name}: nothing is paid toward the minimum`);

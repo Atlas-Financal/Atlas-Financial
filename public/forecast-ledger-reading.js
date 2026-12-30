@@ -2070,8 +2070,28 @@
     try { return late('isGenuineOtherIncomeTransaction')(tx, plan, opts) === true; } catch (_) { return false; }
   };
 
+  // What the household calls its own accounts. A transfer between two of them reads "To Weekly" or "From Savings" where the bank's
+  // text names the other one (tfrCounterpartyAccountId), else "Transfer"; null for a row that is no such transfer. Display only.
+  const OWN_ACCOUNT_NAMES = { 'chequing-a': 'Bills', 'chequing-b': 'Weekly', savings: 'Savings', 'savings-dont-touch': 'Savings' };
+  function ownTransferName(tx) {
+    if (tx?.internalTransferIdentity !== true) return null;
+    const other = OWN_ACCOUNT_NAMES[tx.tfrCounterpartyAccountId], way = { TO: 'To ', FR: 'From ' }[tx.tfrDirection];
+    return other && way ? way + other : 'Transfer';
+  }
+
+  // What a debit without a known card was, where the ledger says so: the plan's bill it pays or a transfer between two own accounts
+  // ('own-move', no payment to a card), or an e-transfer. Null for one that anything ties to a card, and for one nobody can name.
+  // Display only.
+  function unassignedDebitKind(tx, packet, plan) {
+    if (tx.cardPaymentIdentity === true || tx.tdCardPaymentIdentity === true
+      || [tx.cardPaymentNoteDestination, tx.cardPaymentDestination, tx.minimumCategoryDebt].some(card => typeof card === 'string' && card)) return null;
+    const paid = [...new Set((packet?.representedActuals || []).filter(row => row && (row.transactionId === tx.id || row.transactionIds?.includes(tx.id))).map(row => row.id))];
+    if (tx.internalTransferIdentity === true || (paid.length === 1 && (plan?.bills || []).some(row => row?.id === paid[0]))) return 'own-move';
+    return tx.outgoingETransferIdentity === true ? 'e-transfer' : null;
+  }
+
   return {
-    otherIncomeReceiptEligible, heldOutflowCycleSpend, postedUnassignedCashIds, pendingPostedDuplicateIdSet, pendingHoldReleases, heldOutflowReader,
+    ownTransferName, unassignedDebitKind, otherIncomeReceiptEligible, heldOutflowCycleSpend, postedUnassignedCashIds, pendingPostedDuplicateIdSet, pendingHoldReleases, heldOutflowReader,
     budgetSupportingRowSink, classifyCurrentPeriodTransactionCore, sumCategoryActuals, groupedRefundShare, pairHouseholdInternalMovements, repeatBillPaymentIds, householdRowSpent, ownerAllowanceListing, provenPendingSavingsMoves,
     ownerCategoryCreditShare, lineOfCreditPayments, paidFromPayCategory,
   };

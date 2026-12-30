@@ -162,7 +162,7 @@ eq(O.observe(fx.input('renamed')).observationReceipt.salaryMatcherDiagnostic, ma
   const x = fx.input('no-occurrence'), data = Live.overlayLiveState({ report: O.observe(x), data: x.data }).data;
   const page = await loadStackPage({ data });
   const text = page.blockHtml('waterfall').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ');
-  ok(text.includes('Total income $4,293.43'), 'the page counts the month-end pay once: ' + text.slice(0, 160));
+  ok(text.includes('Total income $4,293 ') && page.context().recommendation.payPeriodViews.find(view => view.start === page.selectedKey()).stackSummary.income.total.amount === 4293.43, 'the page counts the month-end pay once: ' + text.slice(0, 160));
   const views = page.context().recommendation.payPeriodViews, view = start => views.find(row => row.start === start);
   eq([view('2026-06-26').incomeTotal, view('2026-07-10').incomeTotal], [4293.43, 3420.25], 'income by hand in both periods');
   const pay = view('2026-07-10').income.find(row => row.id === 'amandaSalary15');

@@ -12510,7 +12510,8 @@
       // Display-only (#962 C1): a refund's bank description. The observer keeps it on refunds only and the
       // sanitizer allows it only on a credit; no math or classification reads it.
       ...(Number(tx.amount) < 0 && typeof tx.bankDescription === 'string' && tx.bankDescription.trim()
-        ? { bankDescription: tx.bankDescription.trim() } : {}),
+        ? { bankDescription: tx.bankDescription.trim() } : {}), // refundName: display only, who sent money back
+      ...(Number(tx.amount) < 0 && typeof tx.refundName === 'string' && tx.refundName ? { refundName: tx.refundName } : {}),
     };
     if (extra?.displayIdentityOnly === true) return displayIdentity;
     const pending = transactionPendingState(tx) === 'pending';
@@ -13343,8 +13344,7 @@
     if (tx.cardPaymentIdentity === true || tx.tdCardPaymentIdentity === true
       || (typeof tx.cardPaymentNoteDestination === 'string' && tx.cardPaymentNoteDestination.trim())) return 'Card payment';
     if (tx.isIncome === true) return 'Income';
-    if (tx.internalTransferIdentity === true) return 'Transfer';
-    return 'Transaction';
+    return ownTransferName(tx) || 'Transaction';
   }
   // Only the Bills account's own ledger transactions for the current pay period, newest first, straight from the
   // transaction packet Forecast already has (no matching or pairing, rule 17). Fails closed when the period, plan,
@@ -13396,11 +13396,11 @@
       const label = typeof tx.displayedPayee === 'string' && tx.displayedPayee.trim() ? tx.displayedPayee.trim()
         : typeof tx.originalMerchant === 'string' && tx.originalMerchant.trim() ? tx.originalMerchant.trim()
         : billsAccountKindLabel(tx, representedNames);
+      const { displayedNote, refundName } = reconTxFrom(tx, null, { displayIdentityOnly: true });
       rows.push({
-        id,
-        label,
-        date: tx.date,
-        amount: roundCent(Math.abs(tx.amount)),
+        id, label: label === 'Transaction' && refundName || label,
+        ...(displayedNote ? { displayedNote } : {}), // display only: printed for the label, as in Budget
+        date: tx.date, amount: roundCent(Math.abs(tx.amount)),
         direction: tx.amount < 0 ? 'in' : 'out',
         pending,
         trust: pending ? 'estimated' : 'calculated',
@@ -14090,7 +14090,7 @@
   const {
     heldOutflowCycleSpend, postedUnassignedCashIds, pendingPostedDuplicateIdSet, pendingHoldReleases, heldOutflowReader,
     budgetSupportingRowSink, classifyCurrentPeriodTransactionCore, sumCategoryActuals, groupedRefundShare, pairHouseholdInternalMovements, householdRowSpent, ownerAllowanceListing, provenPendingSavingsMoves,
-    ownerCategoryCreditShare, lineOfCreditPayments, paidFromPayCategory,
+    ownerCategoryCreditShare, lineOfCreditPayments, paidFromPayCategory, ownTransferName,
   } = registry.useModule(typeof module !== 'undefined' && module.exports && typeof require === 'function'
     ? require('./forecast-ledger-reading') : root.ForecastLedgerReading);
   Object.assign(classifyCurrentPeriodTransaction, { postedUnassignedCashIds, lineOfCreditPayments });

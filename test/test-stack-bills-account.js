@@ -236,7 +236,7 @@ const shellBox = { window: {}, location: { search: '' }, URLSearchParams, Intl, 
 vm.runInNewContext(read('public/stack-shell.js'), shellBox);
 const shell = shellBox.window.StackBlocks;
 const STACK = { register: () => {}, isEstimated: shell.isEstimated, estClass: shell.estClass, budgetTrust: shell.budgetTrust,
-  barWidth: shell.barWidth, money: shell.money, billName: shell.billName };
+  barWidth: shell.barWidth, money: shell.money, pairMoney: shell.pairMoney, billName: shell.billName };
 function loadCards(source) {
   const box = { module: { exports: {} }, window: { StackBlocks: STACK }, StackBlocks: STACK, Intl, Date };
   box.exports = box.module.exports;

@@ -51,12 +51,16 @@ function readPage(page) {
   for (const row of rows(wf, /<li class="wf-line[^>]*data-row="[^"]+"/g)) {
     const name = attr(row, 'data-row');
     if (name === 'credit') {
-      out.lines.credit = cents(attr(row, 'title'));
-      out.creditPair = pair(stripMarkup((row.match(/<span class="wf-of">([\s\S]*?)<\/button>/) || [])[1] || ''));
       for (const card of rows(row, /<li class="wf-card"/g)) {
         const text = stripMarkup(card).split(' = ')[0];
         if (/^Card payment\b|unidentified/i.test(text)) out.unnamed.push({ text, amount: cents(text) });
       }
+      // The line is all Surplus takes off for Credit, or the pair on a closed period that has no such amount. The card payments no card is
+      // known for are part of that amount and stand below it by name; they are checked on their own, so they are set apart here.
+      const pairText = row.match(/<span class="wf-of">([\s\S]*?)<\/button>/);
+      if (pairText) out.creditPair = pair(stripMarkup(pairText[1]));
+      const line = pairText ? null : cents(stripMarkup((row.split('</button>')[0].match(/<span class="n"[^>]*>([\s\S]*?)<\/span>/) || [])[1]));
+      out.lines.credit = line === null ? null : line - out.unnamed.reduce((sum, u) => sum + (u.amount || 0), 0);
     } else out.lines[name] = cents(stripMarkup((row.match(/<span class="n"[^>]*>([\s\S]*?)<\/span>/) || [])[1]));
   }
   const slab = wf.split('data-row="surplus"')[1] || '';
