@@ -39,7 +39,11 @@
     // recommendation, for the same original plan and observation.
     recommendationPayerReads(plan, packet) {
       const scope = recommendationReads;
-      return scope && scope.plan === plan && scope.packet === packet ? scope.payerReads : null;
+      return scope && scope.packet === packet ? scope.plans.get(plan)?.payerReads || null : null;
+    },
+    // With the owner's Savings policy recommend() works on its own copy of the plan. That copy keeps its own answers.
+    recommendationPlan(plan, own) {
+      if (recommendationReads?.plans.has(plan)) recommendationReads.plans.set(own, planReads());
     },
     get actualsCoverageState() { return actualsCoverageState; },
     get additionalCashRequiredPacket() { return additionalCashRequiredPacket; },
@@ -7721,18 +7725,18 @@
     // Reprints of one observation classify the very same row repeatedly.
     // The classifier reads the plan and these two packet options. Only index
     // the original caller rows; synthetic adjusted rows take the ordinary path.
-    const scope = recommendationReads;
-    if (!scope || !tx || plan !== scope.plan || opts?.currentPeriodActuals !== scope.packet
-        || (opts.packet && opts.packet !== scope.packet) || !scope.classifications.has(tx)) {
+    const scope = recommendationReads, classifications = scope?.plans.get(plan)?.classifications;
+    if (!classifications || !scope.rows.has(tx) || opts?.currentPeriodActuals !== scope.packet
+        || (opts.packet && opts.packet !== scope.packet)) {
       return withMerchantKeyMemo(classifyTransaction, tx, plan, opts);
     }
-    const known = scope.classifications.get(tx);
+    const known = classifications.get(tx);
     if (known) return { ...known };
     const cls = withMerchantKeyMemo(classifyTransaction, tx, plan, opts);
     // Keep independent return objects. A rare nested diagnostic can continue
     // to build its fresh children on each call.
     if (Object.values(cls).every(value => value == null || typeof value !== 'object')) {
-      scope.classifications.set(tx, { ...cls });
+      classifications.set(tx, { ...cls });
     }
     return cls;
   }
@@ -11524,12 +11528,10 @@
     const packet = opts && Object.getOwnPropertyDescriptor(opts, 'currentPeriodActuals')?.value;
     if (!packet || typeof structuredClone !== 'function' || !plainRecommendationInputs(plan, asOf, opts)
         || !Array.isArray(packet.transactions)) return null;
-    const classifications = new WeakMap();
-    for (const tx of packet.transactions) {
-      if (tx && typeof tx === 'object') classifications.set(tx, null);
-    }
-    return { plan, packet, classifications, cardAnswers: [], payerReads: { last: null }, duplicateReads: { index: null } };
+    return { packet, rows: new Set(packet.transactions.filter(tx => tx && typeof tx === 'object')),
+      plans: new Map([[plan, planReads()]]), cardAnswers: [], duplicateReads: { index: null } };
   }
+  const planReads = () => ({ classifications: new Map(), payerReads: { last: null } });
   // The exported recommend(): opens the scope above around one recommend()
   // call and drops it when the outermost call returns or throws.
   function recommendWithIncomeTxFacts(plan, asOf, opts) {
