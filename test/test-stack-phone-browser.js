@@ -108,6 +108,40 @@ const until = async (test, label, ms = 8000) => { const end = Date.now() + ms; w
       await page.locator('[data-stack-period]').nth(3).tap(); await page.locator('[data-stack-now]').tap(); assert.equal(await kept(), null, 'Now forgets it');
       await done(s);
     });
+    await check('a sheet is swiped down to close: from its head, and from its list at the top', async () => {
+      for (const reducedMotion of ['reduce', 'no-preference']) {
+        const s = await open({ reducedMotion }), { page } = s;
+        const box = () => page.locator(sheet).boundingBox(), gone = () => until(async () => !(await s.on(sheet)), 'closed (' + reducedMotion + ')', 1500);
+        await s.openSheet(); let b = await box();
+        await s.drag(195, b.y + 12, 60, { lift: false }); assert.ok(Math.abs((await box()).y - b.y - 60) < 3, 'it follows the finger: ' + ((await box()).y - b.y));
+        await wait(120); await s.lift(); await wait(350); assert.equal(Math.round((await box()).y), Math.round(b.y), 'let go early it goes back');
+        await s.drag(195, b.y + 12, 180); await gone(); assert.equal(await page.evaluate(() => getComputedStyle(document.body).position), 'static', 'the page is free again');
+        await s.openSheet(); b = await box();
+        // A quick flick from the list, shorter than a slow pull has to be. A busy machine can send it slowly: then once more.
+        for (let i = 0; i < 4 && await s.on(sheet); i++) { await s.drag(195, b.y + b.height - 130, 80, { steps: 2, ms: 0 }); await wait(400); }
+        await gone();
+        await s.openSheet(); b = await box(); await s.drag(195, b.y + b.height - 130, -150); await wait(300); assert.ok(await s.on(sheet), 'upwards nothing closes');
+        assert.equal(Math.round((await box()).y), Math.round(b.y)); await s.back(); assert.ok(!(await s.on(sheet)));
+        await done(s);
+      }
+    });
+
+    await check('a long list scrolls as before: a finger that pulls it back to its top does not close it', async () => {
+      const s = await open({ viewport: { width: 390, height: 300 } }), { page } = s, top = () => page.locator(sheet).evaluate(e => Math.round(e.scrollTop));
+      await s.openSheet(); assert.ok(await page.locator(sheet).evaluate(e => e.scrollHeight - e.clientHeight > 60), 'positive control: it is longer than the screen');
+      await s.drag(195, 260, -160); await wait(300); const down = await top(); assert.ok(down > 40, 'the list scrolls: ' + down);
+      await s.drag(195, 120, 170); await wait(400); assert.ok(await s.on(sheet), 'still open'); assert.ok((await top()) < down, 'and it scrolled back');
+      await done(s);
+    });
+
+    await check('the cross takes a finger on 44 px and is drawn as before', async () => {
+      const s = await open(), { page } = s; await s.openSheet();
+      const cross = page.locator('[data-stack-sheet-close]'), b = await cross.boundingBox(); assert.deepEqual([b.width, b.height], [36, 36]);
+      const hits = await cross.evaluate((e, m) => { const r = e.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2; return [[-m, 0], [m, 0], [0, -m], [0, m]].map(([dx, dy]) => e.contains(document.elementFromPoint(x + dx, y + dy))); }, 21);
+      assert.deepEqual(hits, [true, true, true, true]);
+      await page.touchscreen.tap(b.x - 2, b.y + 18); await until(async () => !(await s.on(sheet)), 'closed from its margin');
+      await done(s);
+    });
     say(`ALL STACK PHONE BROWSER CHECKS PASSED (${passed})`);
   } finally { await browser.close(); server.closeAllConnections(); server.close(); }
 })().then(() => process.exit(0), error => { console.error(error); process.exit(1); });
