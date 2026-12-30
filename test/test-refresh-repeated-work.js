@@ -96,11 +96,17 @@ test('publication reuses only the exact display calculation the worker already m
   const original = Forecast.recommend;
   let count = 0;
   t.mock.method(Forecast, 'recommend', (...args) => { count++; return original(...args); });
+  // The figures are worked out when a lost purchase asks for them (last-known-figures.js), so this test asks.
+  const Known = require('../scripts/last-known-figures'), create = Known.create;
+  let known = null, asked = 0;
+  t.mock.method(Known, 'create', (...args) => (known = create(...args)));
   function publish(input, answer) {
-    const memory = Memory.create();
+    const memory = Memory.create(), before = count;
     memory.publish('invented', { schema: Memory.SCHEMA, payload },
       { data: input, context: {}, credentialSource: 'env', checkedAt: payload.fetchedAt,
         householdAccountId: '7', lastBudgetAccountId: '7' }, null, null, null, answer);
+    assert.equal(count, before, 'publishing itself makes no recommendation');
+    if (Number.isFinite(known.read()?.surplus)) asked++;
     return memory.exportClear();
   }
   const saved = publish(data, structuredClone(prepared));
@@ -120,4 +126,5 @@ test('publication reuses only the exact display calculation the worker already m
     publish(copy, structuredClone(prepared));
     assert.equal(count, before + 1, 'any changed question is recalculated');
   }
+  assert.ok(asked >= 2, 'the figures that were asked for are there: ' + asked);
 });

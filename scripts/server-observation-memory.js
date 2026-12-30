@@ -9,6 +9,7 @@ const Forecast = require('../public/forecast');
 const PreviousBudget = require('./previous-budget-evidence');
 const ClosedPeriods = require('./closed-period-display');
 const pendingCloseTransfer = require('./closing-pending-transfer');
+const LastKnownFigures = require('./last-known-figures');
 const SCHEMA = 'atlas-provider-observation-memory/v1';
 const ACCOUNT = 'id name display_name institution_name institution type subtype type_name currency balance available_balance available credit_limit limit updated_at balance_as_of balance_last_update date_last_fetched last_fetch plaid_last_successful_update status'.split(' ');
 const CATEGORY = 'id name display_name is_income exclude_from_totals exclude_from_budget is_group is_group_parent archived is_archived group_id'.split(' ');
@@ -353,16 +354,18 @@ function recommendForDisplay(data) {
   } catch (_) { /* Unsupported inputs take the original path. */ }
   return { advice, reading };
 }
-function readingFigures(data, prepared) {
-  try {
-    const input = readingQuestion(data);
-    // The parent may have joined earlier rows or closed periods. Even one
-    // difference requires the normal fresh recommendation.
-    try {
-      if (prepared?.figures && isDeepStrictEqual(prepared.question, input)) return prepared.figures;
-    } catch (_) { /* Fall through to the original calculation. */ }
-    return activeFigures(Forecast.recommend(input.plan, input.asOf, input.options));
-  } catch (_) { return { surplus: null, spent: null }; }
+function readingFigures(data) {
+  try { return questionFigures(readingQuestion(data)); } catch (_) { return { surplus: null, spent: null }; }
+}
+function questionFigures(input) {
+  try { return activeFigures(Forecast.recommend(input.plan, input.asOf, input.options)); }
+  catch (_) { return { surplus: null, spent: null }; }
+}
+// The parent may have joined earlier rows or closed periods. Even one
+// difference requires the normal fresh recommendation.
+function preparedFigures(prepared, question) {
+  try { return prepared?.figures && isDeepStrictEqual(prepared.question, question) ? prepared.figures : null; }
+  catch (_) { return null; }
 }
 // TL D104/D107 (F1 b): a purchase missing from every complete reading for this long no longer refuses a reading.
 const LOST_PURCHASE_HOLD_MS = 24 * 60 * 60 * 1000;
@@ -814,12 +817,17 @@ function create() {
   // restored picture the clock starts again at the first reading that misses the purchase, so it ends later, never
   // earlier; with no restored picture nothing is held, so nothing is refused (as before this clock).
   let missing = null;
-  let lastKnown = null;
-  const rememberKnown = (entry, prepared) => {
-    const f = entry?.credentialSource === 'env' ? readingFigures(entry.data, prepared) : null, p = f && purchasesIn(entry);
-    if (p && [f.surplus, f.spent].every(Number.isFinite))
-      lastKnown = { context: structuredClone(entry.context), householdAccountId: entry.householdAccountId,
-        start: p.start, end: p.end, planFingerprint: entry.planFingerprint, ...f, count: new Set(p.refs).size };
+  // Worked out only when a lost purchase asks (last-known-figures.js).
+  const knownFigures = LastKnownFigures.create(questionFigures);
+  const rememberKnown = (entry, prepared, onlyIfNone = false) => {
+    const p = entry?.credentialSource === 'env' ? purchasesIn(entry) : null;
+    if (!p) return;
+    let question;
+    try { question = readingQuestion(entry.data); } catch (_) { return; } // No question, no figures.
+    // The saves rewrite these lists in the held picture later on.
+    if (question.options.closedPeriods) question.options.closedPeriods = structuredClone(question.options.closedPeriods);
+    knownFigures.note(entry, { context: structuredClone(entry.context), householdAccountId: entry.householdAccountId,
+      start: p.start, end: p.end, planFingerprint: entry.planFingerprint, count: new Set(p.refs).size }, question, preparedFigures(prepared, question), onlyIfNone);
   };
   // When this process published its first reading. What the household was shown before that is known from a restored picture only.
   let firstReadAt = null;
@@ -884,7 +892,7 @@ function create() {
   const shownHere = (delivered, end) => ({ end, refs: delivered?.purchases?.end === end ? delivered.purchases.refs : [],
     ...(firstReadAt && Forecast.financialDate(firstReadAt) <= end ? {} : { unseen: true }) });
   return Object.freeze({
-    clear() { slot = null; pending = null; accepted = null; carried = null; missing = null; lastKnown = null; firstReadAt = null; captureTimes.clear(); },
+    clear() { slot = null; pending = null; accepted = null; carried = null; missing = null; knownFigures.clear(); firstReadAt = null; captureTimes.clear(); },
     // Ruling 4 order against every held entry (both pictures and the session-only delivery); a same-instant conflict
     // with any of them is decided once, against the served picture (LANE-B3), never against an unserved entry.
     // LANE-B5 (TL ruling 4: no lane serves a figure above BASE): only a held picture refuses an older reading. A
@@ -916,10 +924,11 @@ function create() {
       // check instant or later, and what it lost is carried. Ordering still refuses anything older; equal or unknown
       // keeps the refusal, whose served picture is then not higher than the reading.
       const served = held.find(entry => entry.served), servedSpent = served?.stamp.spent();
-      const fallback = !Number.isFinite(served?.stamp.surplus()) && lastKnown && same(lastKnown, context, accountId)
+      const lastKnown = Number.isFinite(served?.stamp.surplus()) || !planFingerprint || !Number.isFinite(servedSpent) ? null : knownFigures.read();
+      const fallback = lastKnown && same(lastKnown, context, accountId)
         && lastKnown.start === current.start && lastKnown.end === current.end
-        && !!planFingerprint && lastKnown.planFingerprint === planFingerprint
-        && Number.isFinite(servedSpent) && servedSpent <= lastKnown.spent && refs.size <= lastKnown.count ? lastKnown : null;
+        && lastKnown.planFingerprint === planFingerprint
+        && servedSpent <= lastKnown.spent && refs.size <= lastKnown.count ? lastKnown : null;
       if (lowerThanServed(next, held, false, null, fallback)) return [];
       // TL D104/D107 (F1 a): a reading that shows more spent than the served picture, and a Surplus that is not higher,
       // is installed too, and what it lost is carried. All four figures must be published, for the same pay period.
@@ -1239,9 +1248,9 @@ function create() {
         // The dated figures of ended periods stand beside those lists.
         if (ended) retained.data.liveOverlay.closedPeriods = { ...structuredClone(ended), ...retained.data.liveOverlay.closedPeriods };
       }
-      if (!nextDisplay) lastKnown = null;
+      if (!nextDisplay) knownFigures.clear();
       else if (retained) {
-        if (!lastKnown && eligible(slot?.display, retained.context, retained.householdAccountId)) rememberKnown(slot.display);
+        if (eligible(slot?.display, retained.context, retained.householdAccountId)) rememberKnown(slot.display, null, true);
         rememberKnown(retained, prepared);
       }
       firstReadAt ??= evidence.payload?.fetchedAt || null;
