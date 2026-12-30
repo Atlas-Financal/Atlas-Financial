@@ -73,8 +73,8 @@
   });
   // The Budget line reads the surplus's household term when Forecast published it as a
   // figure; when the surplus itself is withheld but Forecast still published the folded
-  // Budget figure (surplus.budgetReserve), it reads that; otherwise (a saved close, an
-  // unknown residual) it reads the hold itself, as it always has.
+  // Budget figure (surplus.budgetReserve), it reads that; a saved close with money held beside its
+  // Budget reads the two together (surplusBudget); otherwise it reads the hold itself.
   const BUDGET_RESERVE_SOURCE = 'stackSummary.surplus.budgetReserve';
   function minimumGapSource(view, key) {
     const part = key === 'bills' ? 'other' : key === 'mortgage' ? 'mortgage' : null;
@@ -104,7 +104,7 @@
     if (key === 'budget') {
       if (isAmount(readPath(view, LINE_SOURCES.budget))) return LINE_SOURCES.budget;
       if (isAmount(readPath(view, BUDGET_RESERVE_SOURCE))) return BUDGET_RESERVE_SOURCE;
-      return 'budgetHold';
+      return isAmount(view.stackSummary?.surplusBudget?.amount) ? 'stackSummary.surplusBudget.amount' : 'budgetHold';
     }
     return view.stackSummary?.surplus?.deductions && DEDUCTION_SOURCES[key] || LINE_SOURCES[key];
   };
@@ -434,8 +434,8 @@
     if (!cards && state.creditOpen) state.creditOpen = false;
     const open = state.creditOpen === true;
     // The one amount Surplus takes off for Credit (owner decision, 2026-12-29; it replaces C8 for this line): Forecast's own term, so income
-    // less the lines is the Surplus below, and a dash where the running period has none. A saved period, and a finished one whose Surplus is
-    // the payday transfer, publish no such term: they keep the sum of their rows, paid / total.
+    // less the lines is the Surplus below, and a dash where the running period has none. A saved period has it from its record. One whose
+    // record does not say, and one whose Surplus is the payday transfer, keep the sum of their rows, paid / total.
     const pair = (view.capturedClose || view.role === 'lookback') && !isAmount(readPath(view, lineSource(view, 'credit')))
       ? view.stackSummary?.credit?.totals?.rowTotals : null;
     const creditCell = pair ? '<span class="wf-of">' + ROW_SIDE(pair.paid, pair.total) + ' / ' + ROW_SIDE(pair.total, pair.paid) + '</span>' : cell('credit');

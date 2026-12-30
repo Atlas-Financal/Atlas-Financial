@@ -143,6 +143,35 @@ tests['the last reading keeps what it took off and what the cards had been paid 
   assert.equal(cards(paid[0].back).travelvisa, null, '20 then, 95 now: not known for the moment between');
 };
 
+// #2806. The printed lines of a saved period add up to its Surplus, to the cent, and are the lines from before the save. By hand, household A: 82 of
+// minimums; 200 more to a card 80 was bought on and 30 paid to, 82 + 150; 19 moved without their other side stand in the Budget line, 940 + 19.
+// Household B: 60 to the card for 60 bought, nothing; 75, the 15 beyond.
+tests['a saved period: its lines add up to its Surplus, and are those from before the save'] = async () => {
+  const LINES = ['total', 'bills', 'budget', 'mortgage', 'credit', 'savings-item', 'surplus'], amounts = x => {
+    const html = x.page.blockHtml('waterfall'), published = path => path.split('.').reduce((node, key) => node?.[key], x.view);
+    return Object.fromEntries(LINES.flatMap(name => {
+      const source = html.split(`data-row="${name}"`)[1]?.split('<ul class="wf-cards"')[0].split('data-row=')[0].match(/data-source="([^"]+)"/)?.[1];
+      return source ? [[name, Math.round(published(source) * 100)]] : [];
+    }));
+  };
+  const move = row('chequing-a', '2026-09-28', 1900, { cat: 'Credit Card Payment', payee: 'QW101 TFR-TO 6359999' }), plays = [];
+  for (const [name, extra, credit, budget] of [['A', [], 8200, 94000], ['A, 200 more to a card', toCard(20000, '2026-09-28'), 23200, 94000], ['A, 19 moved', [move], 8200, 95900]]) {
+    const { ended, saved } = await september(extra);
+    plays.push([name, ended, saved, credit, budget]);
+  }
+  for (const [paid, credit] of [[6000, 0], [7500, 1500]]) {
+    const session = driver.session(), read = async (hour, save) => shown((await session.refresh(december(), H.iso(at('2027-01-03', hour)), bank(decemberRows(paid), at('2027-01-03', hour) - 60000), 'ok', save)).data, B);
+    plays.push(['B, ' + paid / 100, await read(9, false), await read(12, true), credit, 20000]);
+  }
+  for (const [name, before, saved, credit, budget] of plays) {
+    const own = amounts(saved);
+    assert.deepEqual([!!before.view.capturedClose, !!saved.view.capturedClose], [false, true], name);
+    assert.deepEqual([own.credit, own.budget], [credit, budget], name);
+    assert.deepEqual(own, amounts(before), name + ': as before the save');
+    assert.equal(own.total - own.bills - own.budget - own.mortgage - own.credit - (own['savings-item'] || 0), own.surplus, name + ': the sum');
+  }
+};
+
 (async () => {
   await driver.ready;
   const log = console.log, err = console.error; console.log = console.error = () => {};

@@ -925,6 +925,11 @@
       if (Number.isFinite(taken?.terms?.credit) && taken.unassignedPayments > 0) {
         view.stackSummary.surplusCredit = { amount: (stackCents(taken.terms.credit) + stackCents(taken.unassignedPayments)) / 100 };
       }
+      if (view.capturedClose && taken?.basis === 'period-formula' && opts?.periodHistoryStatus?.status !== 'unavailable') {
+        const { held, credit: cents } = savedLinesTaken(savedCloseOf(view, opts), plan);
+        if (held > 0 && isStackFigure(view.budgetHold)) view.stackSummary.surplusBudget = { amount: (stackCents(view.budgetHold) + held) / 100 };
+        if (cents !== null) view.stackSummary.surplusCredit = { amount: cents / 100 };
+      }
     }
     return result;
   }
@@ -2821,6 +2826,22 @@
       record?.capturedAt === view.capturedClose.capturedAt && record.content?.kind === 'closing'
       && record.content.period?.start === view.start && record.content.period?.end === view.end) : [];
     return own.length === 1 ? own[0].content.publication || null : null;
+  }
+  // What a saved close took off, for the page's Budget and Credit lines (#2806). Budget: its hold and the posted money held beside it. Credit is
+  // the one line a record does not keep. It is what its other lines leave of the Surplus it saved, where every one of them is there and
+  // stands the same in each place the record has it, and where it can be Credit: at least what the cards were paid beyond their minimums, at
+  // most the minimums as well (one that repaid purchases came off with them). Otherwise nothing, and the line keeps its pair. Display only.
+  function savedLinesTaken(saved, plan) {
+    const terms = saved?.predictedEndingBalanceTerms, surplus = saved?.closeStackSurplus, minimums = new Map(), none = { held: 0, credit: null };
+    const same = (...values) => values.every(value => isStackFigure(value) && stackCents(value) === stackCents(values[0]));
+    if (terms?.closes !== true || surplus?.basis !== 'period-formula') return none;
+    const held = stackCents(terms.heldOutflowSpending || 0), beyond = stackCents(terms.manualCardPaymentBeyondMinimum || 0);
+    const { total, mortgage } = savedHouseholdBills(saved, plan, minimums), most = [...minimums.values()].reduce((sum, cents) => sum + cents, beyond);
+    if (terms.savingsItemSpending || !savedIncomeLines(saved) || !same(terms.periodIncome, saved.incomeTotal) || !same(terms.householdBudgetHold, saved.budgetHold)
+        || !same(terms.balanceAfterDeductions, surplus.amount) || !same(terms.assignedBills, saved.periodBillLoad) || !isStackFigure(total) || !isStackFigure(mortgage)
+        || stackCents(total) + stackCents(mortgage) + most - beyond !== stackCents(terms.assignedBills)) return { held, credit: null };
+    const credit = stackCents(terms.periodIncome) - stackCents(total) - stackCents(mortgage) - stackCents(terms.householdBudgetHold) - held - stackCents(surplus.amount);
+    return { held, credit: credit >= beyond && credit <= most ? credit : null };
   }
   // Whose income a saved close holds, as the record has it: each planned pay by its own saved id and name, everything else in its saved
   // other income. Today's plan is not asked, so a pay renamed, re-classed or taken out of it since changes nothing here. Nothing where
