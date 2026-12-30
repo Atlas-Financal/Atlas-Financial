@@ -2434,7 +2434,9 @@
       // displayRepayment is the part of the payments that went to purchases: 0 when the minimum took it all. Where Forecast publishes the
       // money sent to this card without a doubt (OD-043), the row prints that.
       if (displayAmount(line.displayRepayment) !== null) paid = displayAmount(back) > line.displayRepayment.amount
-        && ['calculated', 'estimated'].includes(back.trust) && Array.isArray(back.reasons) && !back.reasons.length ? 'paidBack' : 'displayRepayment';
+        && ['calculated', 'estimated'].includes(back.trust) && Array.isArray(back.reasons)
+        && (!back.reasons.length || (sent?.trust === 'calculated' && displayAmount(sent) === displayAmount(back)
+          && back.reasons.every(reason => NO_CARD_DOUBT.includes(reason)))) ? 'paidBack' : 'displayRepayment';
       else if (CREDIT_DISPLAY_DEFAULTS.noFeedPostedSent && line.noFeed === true && cents(line.spent?.amount) === null
         && cents(sent?.amount) > 0 && sent.trust === 'calculated' && Array.isArray(sent.reasons) && !sent.reasons.length) paid = 'postedPaymentSent';
       else if (CREDIT_DISPLAY_DEFAULTS.paidBackWhereWithheld && line.activityObservedAt == null && displayAmount(back) !== null

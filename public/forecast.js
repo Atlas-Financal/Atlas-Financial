@@ -10811,6 +10811,10 @@
       const comment = cut === -1 ? '' : m[1].slice(cut).replace(/\s+/g, ' ').toLowerCase();
       const name = head.replace(/\s*\.{3}\s*\d+\s*$/, '').replace(/\s+/g, ' ').trim().toLowerCase();
       let id = Object.hasOwn(PAYING_SIDE_NOTE_CARDS, name) ? PAYING_SIDE_NOTE_CARDS[name] : 'unknown';
+      if (id === 'unknown' && name) { // #2556: short whole-word name fits exactly one known card; plan aliases still only veto
+        const phrase = cardNoteWords(name), fits = new Set();
+        for (const [alias, card] of Object.entries(PAYING_SIDE_NOTE_CARDS)) if (phrase && cardNoteWithin(phrase, cardNoteWords(alias))) fits.add(card);
+        if (fits.size === 1 && !phrase.split(' ').every(CARD_NOTE_GENERIC_WORDS.has.bind(CARD_NOTE_GENERIC_WORDS))) id = [...fits][0]; }
       // A comment naming another spend card makes the segment 'unknown'; one mentioning the HELOC does not (a spend-card
       // payment's note may say where the money came from).
       if (id !== 'unknown' && Object.keys(CARD_PAYMENT_NOTE_CARDS)
