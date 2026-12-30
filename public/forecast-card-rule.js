@@ -9,7 +9,7 @@
   else root.ForecastCardRule = factory;
 })(typeof window !== 'undefined' ? window : globalThis, function createForecastCardRule({
   BILLS_ACCOUNT_ID, addDays, billAssignedAmount, calendarBillSections, calendarHouseholdBudget, cardPeriodMovements, cardStatementDateForDue,
-  classifyCurrentPeriodTransaction, currentPeriodActualsPacket, householdCashLocationId, isCardPaidBill, obligationOccurrences, payingSidePayment, savingsCents,
+  classifyCurrentPeriodTransaction, currentPeriodActualsPacket, householdCashLocationId, obligationOccurrences, payingSidePayment, savingsCents,
   savingsDate, spendingCycle, statementPaymentsReflectedThrough,
 }) {
   // Four questions that stand open for the owner. Each is answered here and nowhere else (test/lib/cards-one-rule/RULE.md).
@@ -97,7 +97,7 @@
     // A bill stands on its card's list from the day Bills counts it or the card shows it, whichever is first.
     for (const cycle of cycles) for (const row of sectionOf.get(cycle.start)) {
       const bill = row.kind === 'bill' && (plan.bills || []).find(one => one?.id === row.id), card = String(bill?.payingAccount ?? '');
-      if (!bill || !isCard(card) || !isCardPaidBill(bill, plan)) continue;
+      if (!bill || !isCard(card)) continue;
       const entry = (packet.representedActuals || []).find(one => one?.id === row.id && [row.date, row.scheduledDate].includes(one.date)), charge = entry && posting(entry);
       const shown = charge && periodOf(charge.date), at = shown && shown < cycle.start ? shown : cycle.start;
       if (!chargedAt.has(at)) chargedAt.set(at, []);
