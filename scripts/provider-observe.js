@@ -10708,6 +10708,8 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
         && MinimumCategory.precedesMarkedStatement(tx, flags.cardPaymentNoteDestination, payeeDestination)
         ? { cardMinimumBeforeClose: true } : {}),
       ...(amount > 0 && MinimumCategory.namesOlderStatement(tx, flags.cardPaymentNoteDestination) ? { cardMinimumOlderStatement: true } : {}),
+      // Which statement that is: only its own minimum, while it is open, is met by the payment (forecast-card-rule.js).
+      ...(amount > 0 && MinimumCategory.statementNamed(tx, flags.cardPaymentNoteDestination) ? { cardMinimumStatement: MinimumCategory.statementNamed(tx, flags.cardPaymentNoteDestination) } : {}),
       ...(amount > 0 && MinimumCategory.namesStatement(tx, flags.cardPaymentNoteDestination) ? { cardMinimumNamed: true } : {}),
       // The note speaks of the minimum in other words: no statement to settle, but not a note that names only the card.
       ...(amount > 0 && flags.cardPaymentNoteDestination && /\bminimum\b/i.test(tx.notes || '') && !MinimumCategory.namesStatement(tx, flags.cardPaymentNoteDestination) ? { cardMinimumMentioned: true } : {}),

@@ -9,7 +9,7 @@
   else root.ForecastCardRule = factory;
 })(typeof window !== 'undefined' ? window : globalThis, function createForecastCardRule({
   BILLS_ACCOUNT_ID, addDays, billAssignedAmount, calendarBillSections, calendarHouseholdBudget, cardPeriodMovements, cardStatementDateForDue,
-  classifyCurrentPeriodTransaction, currentPeriodActualsPacket, householdCashLocationId, obligationOccurrences, payingSidePayment, savingsCents,
+  classifyCurrentPeriodTransaction, currentPeriodActualsPacket, householdCashLocationId, isCardPaidBill, obligationOccurrences, payingSidePayment, savingsCents,
   savingsDate, spendingCycle, statementPaymentsReflectedThrough,
 }) {
   // Four questions that stand open for the owner. Each is answered here and nowhere else (test/lib/cards-one-rule/RULE.md).
@@ -49,13 +49,14 @@
         const card = book(pay.card), line = of(pay.card);
         if (!pay.savings) line.paidBack += left;
         const due = open.filter(row => row.card === pay.card && row.left > 0 && row.due <= period.end);
-        const meets = pay.olderStatement ? [] : due.length ? due : open.filter(row => row.card === pay.card && row.left > 0 && row.close && row.close <= pay.date).slice(0, 1);
+        const meets = pay.statement ? open.filter(row => row.card === pay.card && row.left > 0 && row.close === pay.statement) : due.length ? due : open.filter(row => row.card === pay.card && row.left > 0 && row.close && row.close <= pay.date).slice(0, 1);
+        const older = !!pay.statement && !meets.length; // a statement whose minimum is met, or that a newer one has followed
         const take = key => { const part = Math.min(left, card[key]); card[key] -= part; left -= part; return part; };
         const repays = ask.payDownCardIsLikeAnyCard || !pay.payDown;
         if (pay.savings) take('goal');
         else {
           if (repays && (!pay.namesMinimum || ask.namedMinimumRepaysOlder)) take('old');
-          if (!pay.olderStatement) { if (repays) take('now'); line.off += take('away'); }
+          if (!older) { if (repays) take('now'); line.off += take('away'); }
         }
         const most = Math.max(0, ...meets.map(row => row.left)), rest = Math.min(left, Math.max(0, most - (pay.cents - left)));
         left -= rest;
@@ -95,11 +96,12 @@
     const periodOf = date => cycles.find(cycle => date >= cycle.start && date <= cycle.end)?.start ?? null;
     // A bill stands on its card's list from the day Bills counts it or the card shows it, whichever is first.
     for (const cycle of cycles) for (const row of sectionOf.get(cycle.start)) {
-      if (row.cardPaid !== true || !isCard(row.payingAccount)) continue;
+      const bill = row.kind === 'bill' && (plan.bills || []).find(one => one?.id === row.id), card = String(bill?.payingAccount ?? '');
+      if (!bill || !isCard(card) || !isCardPaidBill(bill, plan)) continue;
       const entry = (packet.representedActuals || []).find(one => one?.id === row.id && [row.date, row.scheduledDate].includes(one.date)), charge = entry && posting(entry);
       const shown = charge && periodOf(charge.date), at = shown && shown < cycle.start ? shown : cycle.start;
       if (!chargedAt.has(at)) chargedAt.set(at, []);
-      chargedAt.get(at).push({ card: String(row.payingAccount), cents: cents(billAssignedAmount(row)), tx: charge?.id });
+      chargedAt.get(at).push({ card, cents: cents(billAssignedAmount(row)), tx: charge?.id });
     }
     const billTx = new Set([...chargedAt.values()].flat().map(row => row.tx).filter(Boolean));
     const periods = cycles.map(cycle => {
@@ -134,7 +136,7 @@
         if (!found && at < 0) continue;
         if (at >= 0) nameless.splice(at, 1);
         payments.push({ id: tx.id, card: found, date: tx.date, cents: cents(tx.amount), savings, weekly: !savings && householdCashLocationId(tx) !== BILLS_ACCOUNT_ID, payDown: payDown.has(found),
-          olderStatement: tx.cardMinimumOlderStatement === true, namesMinimum: tx.cardMinimumNamed === true });
+          statement: tx.cardMinimumStatement || null, namesMinimum: tx.cardMinimumNamed === true });
       }
       return { start: cycle.start, end: cycle.end, ended, charges, uncounted, goals, returns, payments };
     });
