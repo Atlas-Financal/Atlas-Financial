@@ -1,7 +1,11 @@
 'use strict';
 // What today's Budget page prints, for suites whose page half was written for the old one: the Surplus, the bill rows, and every
-// Budget line with the purchases its sheet lists. Read from the page as drawn; nothing is computed here.
+// Budget line with the purchases its sheet lists. Read from the page as drawn; nothing is computed here. The page prints the
+// Surplus in whole dollars (owner, Dale, 2026-12-29, #2765): `surplus` is the amount the page was given, to the cent, and the
+// print is held against it here.
 // `p` is the acceptance harness's open page (test/acceptance/harness.js withBudget).
+const assert = require('node:assert/strict');
+const { printed } = require('./whole-dollars');
 async function readLivePage(p) {
   const got = await p.page.evaluate(() => {
     const flat = text => String(text || '').replace(/\s+/g, ' ').trim();
@@ -14,14 +18,17 @@ async function readLivePage(p) {
       return { id: row.getAttribute('data-stack-sheet').slice(7), text: pieces(row),
         purchases: [...sheet.querySelectorAll('.stack-sheet-tx li')].map(li => [...li.children].map(pieces).join(' ')) };
     });
-    return { surplus: flat(root.querySelector('.wf-slab .n')?.textContent), lines,
+    const cell = root.querySelector('.wf-slab .n'), key = root.querySelector('[data-stack-period][aria-pressed="true"]')?.dataset.stackPeriod;
+    const view = StackBlocks.context().recommendation.payPeriodViews.find(row => row.start === key);
+    return { surplus: flat(cell?.textContent), given: cell?.dataset.source.split('.').reduce((node, part) => node?.[part], view) ?? null, lines,
       bills: [...root.querySelectorAll('[data-stack-sheet^="bill:"]')].map(pieces) };
   });
-  // "+$1,000" and "+$990.01" as the hand figures are written: "$1,000.00", "$990.01". '' when no figure is printed.
-  const amount = /^([+\u2212-]?)(\$[\d,]+)(\.\d\d)?$/.exec(got.surplus);
+  assert.equal(got.surplus, got.given === null ? '' : printed(got.given, true), 'the Surplus is printed in whole dollars from the amount the page was given');
+  // 990.01 as the hand figures are written: "$990.01". '' when no figure is printed.
+  const cents = got.given === null ? '' : (got.given < 0 ? '\u2212$' : '$') + Math.abs(got.given).toLocaleString('en-CA', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   // Other spending last, as the old page had it.
   const lines = [...got.lines].sort((a, b) => (a.id === 'other-spending') - (b.id === 'other-spending'));
-  return { surplus: amount ? (amount[1] === '+' ? '' : amount[1]) + amount[2] + (amount[3] || '.00') : '', bills: got.bills,
+  return { surplus: cents, bills: got.bills,
     household: lines.map(line => [line.text, ...line.purchases].join(' \u00b7 ')).join(' | ') };
 }
 module.exports = { readLivePage };
