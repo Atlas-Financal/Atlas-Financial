@@ -129,6 +129,10 @@ async function main() {
     const bootRoot = boot.document.__root;
     const sees = phrase => boot.document.created.some(node => node.textContent.includes(phrase));
     await until(() => sees('Updating. Current data is not available yet.'), 'cold open explicitly says it is updating');
+    // Owner Dec 30: a cold page that has started has a polite status, not a second visible refresh box.
+    const bootNotice = boot.document.created.find(node => node.hasAttribute('data-boot-notice'));
+    assert.ok(bootNotice.hasAttribute('data-said-above') && bootNotice.getAttribute('role') === 'status');
+    assert.equal(boot.document.created.filter(node => node.textContent === 'Check for updated data').length, 0);
     archived = true;
     await until(() => bootApp.data?.liveOverlay?.retainedRefresh?.observedAt === saved.liveOverlay.retainedRefresh.observedAt,
       'the same tab installs the verified dated archive before the refresh finishes');
