@@ -92,8 +92,8 @@ console.log('5. L-001: no arithmetic on money in the shell');
   // with the one line that prints it; any other arithmetic, in it or beside it, is still found below.
   const LEFT = `    leftOf({ part, whole, still, word = 'left', over = false }) {
       const known = value => typeof value === 'number' && Number.isFinite(value);
-      if (!known(part) || !known(whole)) return null;
-      const cents = Math.round((known(still) ? still : whole) * 100) - (known(still) ? 0 : Math.round(part * 100));
+      if (!known(part) || !known(whole) || (still !== undefined && !known(still))) return null;
+      const cents = still !== undefined ? Math.round(still * 100) : Math.round(whole * 100) - Math.round(part * 100);
       return over && cents < 0 ? { amount: -cents / 100, word: 'over' } : { amount: Math.max(0, cents) / 100, word };
     },
 `, PRINTS = "      const printed = left ? StackBlocks.pairMoney(left.amount, 0) : '\\u2014';\n";

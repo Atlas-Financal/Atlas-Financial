@@ -542,17 +542,17 @@
     // CORE1-r4 R10b (S3, owner decision): the big number is the actual dated Savings balance (the Balance figure below), over the
     // goals still to be covered: Forecast's published totals.needed (each goal of the roster less what its spending has met; a dash
     // when withheld). The bar is that ratio, capped at 100% (full when nothing is left to cover). Rows, badges, Over goal, Spent and Still to fund are unchanged.
-    // What is still to go is Forecast's own totals.stillToFund (the goals' cost less what each has, as the rows below print it): part of
-    // the balance can belong to purchases already made, and then the two amounts alone would say too little.
+    // What is still to go is Forecast's own totals.stillToFund (the goals' cost less what each has, as the rows below print it), and
+    // a dash where it has none: part of the balance can belong to purchases already made, and then the two amounts alone say too little.
     if (headGrossKnown) return strip('savings', 'Savings', balanceLabel, pairMoney(t.balance, t.needed), needed != null ? pairMoney(t.needed, t.balance) : DASH,
       isNum(t.balance) && isNum(t.needed) ? (t.needed > 0 ? fill(t.balance, t.needed) : 100) : 0, detailLine + body, ' / ', null,
-      isEst(t.trust), true, null, false, null, { part: t.balance, whole: t.needed, still: t.stillToFund, did: 'saved', word: 'to go' });
+      isEst(t.trust), true, null, false, null, { part: t.balance, whole: t.needed, still: isNum(t.stillToFund) ? t.stillToFund : null, did: 'saved', word: 'to go' });
     if (headGrossKnown) return strip('savings', 'Savings', balanceLabel, fundedGross, goalTotal,
       fundedGross != null && goalTotal != null ? fill(t.fundedGross, t.goal) : 0, detailLine + body, ' / ', null, headEst, true);
     if (!known && isNum(t.balance)) return strip('savings', 'Savings', balanceLabel || 'Balance', money(t.balance), null, 0, detailLine + body, null, null, headEst, true);
     return strip('savings', 'Savings', balanceLabel, known ? saved : null, known ? needed : null,
       known ? fill(t.saved, t.needed) : 0, detailLine + body, ' / ', null, headEst, true, null, false, null,
-      { part: known ? t.saved : null, whole: known ? t.needed : null, still: t.stillToFund, did: 'saved', word: 'to go' });
+      { part: known ? t.saved : null, whole: known ? t.needed : null, still: isNum(t.stillToFund) ? t.stillToFund : null, did: 'saved', word: 'to go' });
   }
 
   // Bills account (Dale's decision recorded on #821; lead brief #1620 7181064255): the Bills bank account, read from

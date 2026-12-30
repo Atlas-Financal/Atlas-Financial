@@ -142,12 +142,12 @@ try {
       return this.money(value, { cents: alike && this.money(value, { cents: true }) !== this.money(beside, { cents: true }) });
     },
     // What is left of a card head's two amounts (owner, Dale, 2026-12-30), the ONE difference of money the page takes: from the
-    // unrounded amounts, in cents, and null where either is not published. `still` is Forecast's own figure for what is left,
-    // where it has one; it goes first. More than the whole is nothing left, or with `over` the amount above it.
+    // unrounded amounts, in cents, null where either is not published; with `over`, more than the whole is the amount above it.
+    // `still`, where a card passes it, is Forecast's own figure for what is left: it alone is printed, and null is no figure.
     leftOf({ part, whole, still, word = 'left', over = false }) {
       const known = value => typeof value === 'number' && Number.isFinite(value);
-      if (!known(part) || !known(whole)) return null;
-      const cents = Math.round((known(still) ? still : whole) * 100) - (known(still) ? 0 : Math.round(part * 100));
+      if (!known(part) || !known(whole) || (still !== undefined && !known(still))) return null;
+      const cents = still !== undefined ? Math.round(still * 100) : Math.round(whole * 100) - Math.round(part * 100);
       return over && cents < 0 ? { amount: -cents / 100, word: 'over' } : { amount: Math.max(0, cents) / 100, word };
     },
     // A card head's amounts with the button that lies over them: a tap switches them to what is left and back (turnAmounts).

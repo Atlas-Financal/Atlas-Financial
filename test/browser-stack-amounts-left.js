@@ -19,8 +19,9 @@ let checks = 0;
 const same = (actual, expected, label) => { assert.deepEqual(actual, expected, label); checks++; };
 const ok = (value, label) => { assert.ok(value, label); checks++; };
 
-const NOW = { bills: [100, 400], credit: [250, 900], budget: [1200, 1000], savings: [500, 2000] };
-const NEXT = { bills: [null, 300], credit: [0, 80], budget: [0, 700], savings: [600, 600] };
+// Credit and Savings: the head's two amounts, then what Forecast says is left.
+const NOW = { bills: [100, 400], credit: [250, 900, 650], budget: [1200, 1000], savings: [500, 2000, 1500] };
+const NEXT = { bills: [null, 300], credit: [600, 385, 385], budget: [0, 700], savings: [600, 600] };
 const CARDS = ['bills', 'budget', 'credit', 'savings'];
 
 // The page's own Forecast, with the invented amounts published in place of the fixture's.
@@ -38,8 +39,8 @@ function publish(amounts) {
       Object.assign(view.stackSummary, {
         bills: { ...view.stackSummary.bills, paid: at.bills[0], other: at.bills[1], trust: 'calculated', paidTrust: 'calculated' },
         savings: { items: [{ id: 'trip', label: 'Invented trip', saved: at.savings[0], needed: at.savings[1], trust: 'calculated' }],
-          totals: { balance: at.savings[0], saved: at.savings[0], needed: at.savings[1], goal: at.savings[1], fundedGross: at.savings[0], trust: 'calculated' } } });
-      view.stackSummary.credit.totals = { ...view.stackSummary.credit.totals, rowTotals: { paid: at.credit[0], total: at.credit[1] } };
+          totals: { balance: at.savings[0], saved: at.savings[0], needed: at.savings[1], goal: at.savings[1], fundedGross: at.savings[0], stillToFund: at.savings[2] ?? null, trust: 'calculated' } } });
+      view.stackSummary.credit.totals = { ...view.stackSummary.credit.totals, rowTotals: { paid: at.credit[0], total: at.credit[1] }, rowsLeft: at.credit[2] ?? null };
     }
     return result;
   };
@@ -133,14 +134,15 @@ async function tapping(browser) {
   }
 
   // New figures arrive in the open page; then another pay period, and back.
-  await page.evaluate(publish, { now: { ...NOW, bills: [150, 400], savings: [700, 2000] }, next: NEXT });
+  await page.evaluate(publish, { now: { ...NOW, bills: [150, 400], savings: [700, 2000, 1300] }, next: NEXT });
   await page.locator('[data-stack-refresh]').tap();
   await page.waitForFunction(() => document.querySelector('[data-stack-slot="bills"] .sc-f').innerText.includes('250'));
   same(await heads(page), { ...lefts, bills: '$250 left', savings: '$1,300 to go' }, 'a refresh keeps the choice and brings the new figure');
   await button(page, 'budget').tap();
   const chips = await page.evaluate(() => { const all = [...document.querySelectorAll('[data-stack-period]')].map(c => c.dataset.stackPeriod), at = all.indexOf(document.querySelector('[aria-current="date"]').dataset.stackPeriod); return [all[at], all[at + 1]]; });
   await page.locator(`[data-stack-period="${chips[1]}"]`).click();
-  same(await heads(page), { bills: '\u2014', budget: '$0 / $700', credit: '$80 left', savings: '$0 to go' }, 'so does another pay period; a withheld amount leaves a dash');
+  same(await heads(page), { bills: '\u2014', budget: '$0 / $700', credit: '$385 left', savings: '\u2014' },
+    'so does another pay period; a withheld amount leaves a dash, and Credit and Savings say what Forecast says, not the difference of their two amounts');
   await button(page, 'bills').tap();
   same((await heads(page)).bills, '\u2014 / $300', 'the dash of the two amounts');
   await button(page, 'bills').tap();
@@ -154,8 +156,8 @@ async function tapping(browser) {
 }
 
 async function standing(browser) {
-  const long = { bills: [100000, 200000], credit: [100000, 200000], budget: [200000, 100000], savings: [100000, 200000] };
-  const small = { bills: [0, 5], credit: [0, 5], budget: [0, 5], savings: [0, 5] };
+  const long = { bills: [100000, 200000], credit: [100000, 200000, 100000], budget: [200000, 100000], savings: [100000, 200000, 100000] };
+  const small = { bills: [0, 5], credit: [0, 5, 5], budget: [0, 5], savings: [0, 5, 5] };
   const none = { bills: [null, null], credit: [null, null], budget: [null, null], savings: [null, 5] };
   for (const width of [360, 390, 430]) for (const now of [NOW, long, small, none]) {
     const { page } = await open(browser, { width, now });

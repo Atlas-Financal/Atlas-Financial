@@ -355,14 +355,12 @@
     const paidClass = 'stack-credit-x' + (covered && !useCombined ? ' is-good' : '');
     // The bar shows the ratio its heading prints (OD-052): the sum of the rows where the heading is that sum.
     const [barPaid, barTotal] = t.rowTotals ? [t.rowTotals.paid, t.rowTotals.total] : [applied, target];
-    // The amounts switch to what is left on a tap (StackBlocks.headAmounts). A subtotal, or one side alone, leaves that unknown: a dash.
-    // Forecast's creditBreakdown.stillToPayBack counts earlier purchases too, so it is not what is left of these two amounts.
-    const tap = (part, whole, partial) => figure => (window.StackBlocks.headAmounts
-      ? window.StackBlocks.headAmounts('credit', figure, { name: 'Credit', part, whole, partial, did: 'paid back' }) : figure);
+    // The amounts switch on a tap to what is left on the rows, Forecast's own figure (totals.rowsLeft), or to a dash where it has none.
     const subtotal = !t.rowTotals && headPaid == null && headSpent == null && subNote && !quietOnly;
-    const amounts = t.rowTotals ? tap(t.rowTotals.paid, t.rowTotals.total)
-      : headPaid != null || headSpent != null ? tap(headPaid, headSpent, !!combinedNote)
-      : subtotal ? tap(subPaid, subTarget, true) : tap(null, observed ? observed.charged : pair ? pair.spent.amount : null);
+    const [part, whole] = t.rowTotals ? [t.rowTotals.paid, t.rowTotals.total] : headPaid != null || headSpent != null ? [headPaid, headSpent]
+      : subtotal ? [subPaid, subTarget] : [null, observed ? observed.charged : pair ? pair.spent.amount : null];
+    const amounts = figure => (window.StackBlocks.headAmounts ? window.StackBlocks.headAmounts('credit', figure,
+      { name: 'Credit', part, whole, still: num(t.rowsLeft) ? t.rowsLeft : null, did: 'paid back' }) : figure);
     // The button that opens the card lies over the whole head, under the one on the amounts: a button cannot hold another.
     return `<section class="stack-credit${open ? ' is-open' : ''}" data-stack-credit>`
       + `<div class="stack-credit-head"><button class="stack-credit-toggle" type="button" data-stack-credit-toggle aria-expanded="${open}"`

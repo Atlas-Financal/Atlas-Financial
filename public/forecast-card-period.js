@@ -2657,6 +2657,7 @@
   //           purchases count 0 (owner: nothing known reads "$0 / $0"). The HELOC: its supported minimum, else 0.
   //   A held card keeps its own figures (paid as printed; total its spent, its proved $0); an unknown side is $0 (R31, ruling 6 revised; HELD_ROW_UNKNOWN).
   //   CORE1-r4 R31: a minimum settled before the period opened counts 0 (TL: ruling 2 replaced; SETTLED_BEFORE_PERIOD_ROW).
+  //   rowsLeft = what is left to pay on the rows, card by card (creditRowsLeft).
   //   rowTotals = the sum of the rows' known figures, and on the paid side the unnamed payments once (Amendment 3.1-3; R31: no side is ever null for the current period); it need not equal the Credit
   //           deduction (ruling 3). Display only: no deduction, Surplus, minimum or saved figure reads any of it.
   // CORE1-r4 R31 (TL, 2026-12-18: C8 ruling 2 replaced): a minimum settled before the period opened (minimumSettledBeforePeriod)
@@ -2671,6 +2672,8 @@
     'paying-side-coverage-incomplete', 'paying-account-not-observed'];
   const rowAmount = f => (f && typeof f === 'object' && typeof f.amount === 'number' && Number.isFinite(f.amount) ? f.amount : null);
   const rowPaid = f => (f && f.amount === 0 && Array.isArray(f.reasons) && f.reasons.some(r => ROW_PLACEHOLDER.includes(r)) ? null : rowAmount(f));
+  const rowPaidKey = line => line.creditDisplay?.paid
+    || (line.confirmedPaymentTotal ? 'confirmedPaymentTotal' : line.paymentAboveSpending ? 'paymentAboveSpending' : 'currentPurchaseRepayment');
   function creditRowOf(line) {
     const held = line.cardActivityHold === true;
     const minimum = rowAmount(line.minimum);
@@ -2689,9 +2692,7 @@
       return { paid: orZero(rowPaid(line.paidBack)), total: Math.max(target !== null && target > 0 && !unknownZero ? target : 0, minimumDue),
         held: false, exact: false };
     }
-    const key = line.creditDisplay?.paid
-      || (line.confirmedPaymentTotal ? 'confirmedPaymentTotal' : line.paymentAboveSpending ? 'paymentAboveSpending' : 'currentPurchaseRepayment');
-    const paid = rowPaid(line[key]);
+    const paid = rowPaid(line[rowPaidKey(line)]);
     const spent = rowAmount(line.creditDisplay?.spent === 'displaySpent' ? line.displaySpent : line.spent);
     const exact = !!(line.paymentAboveSpending || line.confirmedPaymentTotal);
     // CORE1-r4 R45 (display only): a payment assigned to this card by its provisional "(by amount)" note (R44; paidBack's one reason
@@ -2739,6 +2740,31 @@
     return { ...credit, unassignedConfirmed: { amount: left / 100, trust: left ? 'estimated' : 'calculated', reasons: [] },
       totals: { ...credit.totals, combinedRepaid: creditHeadTotals(credit.lines, credit.unconfirmedPayments.filter(row => row?.ownMove !== true)).combinedRepaid } };
   }
+  // What is left to pay on the rows (owner, Dale, 2026-12-30: "whats left to pay for minumums and credit spent, not total remaining to pay
+  // back on all credit"): each row's total less what that card was paid, never below zero, added up. So one card paid above its share
+  // hides nothing of another, and a payment with no card named, being on no row, lowers nothing. It can differ from the heading's two
+  // amounts. Display only. null where a counted card is held or a figure behind its row is unknown, although the row prints $0 for it (R31).
+  // A saved close's rows say themselves whether they are known (closedCredit).
+  const creditRowsLeft = (lines, isKnown = rowIsKnown) => (lines.some(line => line && (!line.creditRow || line.creditRow.held || !isKnown(line))) ? null
+    : lines.reduce((sum, line) => sum + (line ? Math.max(0, Math.round(line.creditRow.total * 100) - Math.round(line.creditRow.paid * 100)) : 0), 0) / 100);
+  // No payment was found, or the period has not begun: nothing paid. A payment that may be this card's names no card and lowers nothing.
+  const NOTHING_PAID = ['paid-unavailable', 'paid-unavailable-counted-as-zero', 'repayment-zero-unproved', 'no-confirmed-paying-side-payments',
+    'card-payment-destination-unconfirmed', 'future-not-observed'];
+  function rowIsKnown(line) {
+    if (line.creditRow.paid === null || line.creditRow.total === null || line.cardActivityHold === true) return false;
+    const says = (figure, reason) => Array.isArray(figure?.reasons) && figure.reasons.includes(reason);
+    const known = figure => rowAmount(figure) !== null && ROW_TRUST.includes(figure.trust);
+    if (!known(line.minimum) && !says(line.minimum, 'no-minimum-due-in-period')) return false;
+    // A card without a transaction feed counts by its minimum. A card credit of unknown purpose is ignored (amendment 3.3); a movement
+    // nobody can name is not.
+    const spent = line.id === 'heloc' || line.state === 'not-a-spend-card' || known(line.spent) || says(line.spent, 'future-not-observed')
+      || (line.displaySpent ? known(line.displaySpent) && !says(line.displaySpent, 'card-movement-unconfirmed') : line.noFeed === true);
+    if (!spent) return false;
+    if (line.creditRow.total === 0 || rowPaid(line.paidBack) !== null || (line.id !== 'heloc' && rowPaid(line[rowPaidKey(line)]) !== null)) return true;
+    const reasons = line.paidBack?.reasons || [];
+    return reasons.some(reason => reason === 'no-confirmed-paying-side-payments' || reason === 'future-not-observed')
+      && reasons.every(reason => NOTHING_PAID.includes(reason));
+  }
   // Amendment 3.1-3: `unnamedCents`, the posted card payments no card is known for (Surplus takes the same figure off), are on no row and
   // count once in the heading's paid side.
   function publishCreditRows(credit, allUnnamedCents = 0) {
@@ -2747,7 +2773,7 @@
     const lines = credit.lines.map(line => (line && typeof line === 'object' ? withOtherAccounts({ ...line, creditRow: creditRowOf(line) }) : line));
     const rows = lines.filter(line => line && line.creditRow).map(line => line.creditRow);
     const side = k => (rows.some(row => row[k] === null) ? null : rows.reduce((sum, row) => sum + Math.round(row[k] * 100), k === 'paid' ? unnamedCents : 0) / 100);
-    return { ...credit, lines, totals: { ...(credit.totals || {}), rowTotals: { paid: side('paid'), total: side('total') } } };
+    return { ...credit, lines, totals: { ...(credit.totals || {}), rowTotals: { paid: side('paid'), total: side('total') }, rowsLeft: creditRowsLeft(lines) } };
   }
   // The view a page draws. The current period publishes its {paid, total} pairs; a finished or upcoming one gets the same pairs from
   // the same rule when it is drawn (rulings of 2026-12-21), so its published record stays exactly as it was. A saved close is
@@ -2813,5 +2839,5 @@
       && !!period && spendingCycle(plan, payments[0].date)?.start === period;
   }
   const withoutHeldMinimums = (plan, row, dates, read) => dates.filter(occurrence => !minimumHeldByPayment(plan, row, occurrence, read));
-  return { countedCards, continuedStatements, withoutHeldMinimums, payerCoverageRefOf, namesOneCard, publishCreditRows, cardPaymentsOnly, creditDisplayView, creditDisplayKeys, currentPurchaseRemainder, collectStatementNote, publishStatementNotes, publish, stackCards, stackCreditLines, rememberMinimumBillRows, earlyMinimumPayments, creditHeadTotals, cardBalanceTotal, withIndependentProgress, hasOpenCreditTarget, heldCardIds, confirmedPaymentSent, minimumPayerFigure, closedPayer, payerCards };
+  return { countedCards, continuedStatements, withoutHeldMinimums, payerCoverageRefOf, namesOneCard, publishCreditRows, creditRowsLeft, cardPaymentsOnly, creditDisplayView, creditDisplayKeys, currentPurchaseRemainder, collectStatementNote, publishStatementNotes, publish, stackCards, stackCreditLines, rememberMinimumBillRows, earlyMinimumPayments, creditHeadTotals, cardBalanceTotal, withIndependentProgress, hasOpenCreditTarget, heldCardIds, confirmedPaymentSent, minimumPayerFigure, closedPayer, payerCards };
 });

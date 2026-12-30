@@ -91,14 +91,15 @@ test('one amount alone has nothing to switch to', () => {
   assert.deepEqual(head('savings', view(savings({ balance: 50, balanceHeadTrust: 'calculated' }))), { button: false });
 });
 
-test('Credit: the sum of the rows less what is paid back', () => {
-  const at = (paid, total) => head('credit', view(credit({ rowTotals: { paid, total } })));
-  assert.deepEqual(at(250, 900), { pair: '$250 / $900', left: '$650 left', name: 'Credit: $250 of $900 paid back. Show what is left' });
-  assert.equal(at(105, 25).left, '$0 left', 'more paid back than spent is nothing left');
-  assert.equal(at(null, 25).left, '\u2014');
+test('Credit: the page prints Forecast\'s one figure, whatever its two amounts are', () => {
+  const at = (paid, total, rowsLeft) => head('credit', view(credit({ rowTotals: { paid, total }, ...(rowsLeft === undefined ? {} : { rowsLeft }) })));
+  assert.deepEqual(at(250, 900, 650), { pair: '$250 / $900', left: '$650 left', name: 'Credit: $250 of $900 paid back. Show what is left' });
+  assert.equal(at(600, 385, 385).left, '$385 left', 'not the difference of the two amounts');
+  assert.equal(at(400, 400, 0).left, '$0 left');
+  assert.equal(at(250, 900, null).left, '\u2014', 'withheld by Forecast');
+  assert.equal(at(250, 900).left, '\u2014', 'not published: never a difference of the page\'s own');
   assert.equal(head('credit', view(credit({}))).left, '\u2014', 'a head without figures');
-  const one = head('credit', view(credit({ currentRepaid: figure(80), currentSpent: figure(null, 'unavailable') })));
-  assert.equal(one.left, '\u2014', 'one side alone');
+  assert.equal(head('credit', view(credit({ currentRepaid: figure(80), currentSpent: figure(100) }))).left, '\u2014', 'a head that is not the sum of its rows');
 });
 
 test('Credit: a subtotal of some cards leaves what is left unknown', () => {
@@ -107,12 +108,13 @@ test('Credit: a subtotal of some cards leaves what is left unknown', () => {
   assert.deepEqual([head('credit', view(credit(some, lines))).pair, head('credit', view(credit(some, lines))).left], ['$30 / $80 Subtotal', '\u2014']);
 });
 
-test('Savings: Forecast\'s own still to fund, else the difference of the two amounts', () => {
+test('Savings: Forecast\'s own still to fund, and a dash where it has none', () => {
   const at = totals => head('savings', view(savings({ goal: 1, fundedGross: 1, ...totals })));
   assert.deepEqual(at({ balance: 500, needed: 2000, stillToFund: 1500 }), { pair: '$500 / $2,000', left: '$1,500 to go', name: 'Savings: $500 of $2,000 saved. Show what is left' });
   assert.equal(at({ balance: 1000, needed: 700, stillToFund: 200 }).left, '$200 to go', 'part of the balance belongs to purchases already made: Forecast\'s figure, never $0');
-  assert.equal(at({ balance: 500, needed: 2000, stillToFund: null }).left, '$1,500 to go');
-  assert.equal(at({ balance: 900, needed: 700 }).left, '$0 to go');
+  assert.equal(at({ balance: 900, needed: 700, stillToFund: 0 }).left, '$0 to go');
+  assert.equal(at({ balance: 2440, needed: 1300, stillToFund: null }).left, '\u2014', 'one goal is not funded: never "$0 to go"');
+  assert.equal(at({ balance: 500, needed: 2000 }).left, '\u2014', 'never the difference of the two amounts');
   assert.equal(at({ balance: null, needed: 700, stillToFund: 200 }).left, '\u2014', 'a dash in the head stays a dash');
 });
 
@@ -121,14 +123,55 @@ test('until the first tap the figure\'s own element is what it was', () => {
   assert.ok(draw('credit', view(credit({ rowTotals: { paid: 250, total: 900 } }))).includes('data-stack-credit-total><span class="stack-credit-x">$250</span><i> / $900</i></span>'));
 });
 
-test('Credit counts this period\'s spending or minimum, never a balance or an earlier debt (owner, Dale, 2026-12-30)', () => {
-  const { publishCreditRows } = require('../public/forecast-card-period');
-  const card = (id, spent, minimum, paid, more) => ({ id, label: 'Invented ' + id, spent: figure(spent), minimum: figure(minimum), currentPurchaseRepayment: figure(paid), paidBack: figure(paid), ...more });
-  const published = publishCreditRows({ totals: {}, lines: [
-    card('spends', 300, 25, 100, { balance: figure(5000), target: { ...figure(1200), priorPurchaseRepayment: 900 }, stillToPayBack: figure(1100) }), // 300, not 325 and not 1,200
-    card('quiet', 10, 40, 0, { balance: figure(8000), target: figure(40) }), // its minimum is the larger
-    { id: 'heloc', label: 'Invented line', minimum: figure(60), paidBack: figure(0), balance: figure(20000), target: figure(60) }, // its minimum alone
-  ] });
-  const own = head('credit', view({ credit: published }));
-  assert.deepEqual([own.pair, own.left], ['$100 / $400', '$300 left']);
+// Forecast's own figure, on the rows it publishes. Every "left" is written by hand: what each card still asks for, never below zero, added up.
+const Period = require('../public/forecast-card-period');
+const NONE_DUE = { amount: null, trust: 'unavailable', reasons: ['no-minimum-due-in-period'] };
+const unknown = (...reasons) => ({ amount: null, trust: 'unavailable', reasons });
+const NOT_PAID = unknown('paid-unavailable', 'repayment-zero-unproved', 'no-confirmed-paying-side-payments', 'card-payment-destination-unconfirmed');
+const card = (id, paid, spent, more) => ({ id, label: 'Invented ' + id, spent: figure(spent), minimum: NONE_DUE, currentPurchaseRepayment: figure(paid), paidBack: figure(paid), ...more });
+const loc = (paid, minimum) => ({ id: 'heloc', label: 'Invented line', spent: unknown('not-a-spend-card'), minimum: minimum === null ? NONE_DUE : figure(minimum), paidBack: figure(paid) });
+const publish = (lines, unnamedCents) => Period.publishCreditRows({ totals: {}, lines }, unnamedCents);
+const PAIRS = [
+  ['one card above its share, two unpaid', [card('a', 0, 271), card('b', 0, 114.2), card('c', 600, 0)], '$600 / $385', 385.2, '$385 left'],
+  ['two cards, one overpaid', [card('a', 500, 300), card('b', 0, 200)], '$500 / $500', 200, '$200 left'],
+  ['two cards, none overpaid', [card('a', 100, 300), card('b', 0, 200)], '$100 / $500', 400, '$400 left'],
+  ['three cards, one with a minimum only', [card('a', 1200, 300), card('b', 0, 0, { minimum: figure(50) }), card('c', 0, 400)], '$1,200 / $750', 450, '$450 left'],
+  ['a card without a feed, its minimum not paid', [card('a', 500, 300), { ...card('b', 0, 0), noFeed: true, spent: unknown('account-transaction-evidence-unavailable'),
+    minimum: figure(50), currentPurchaseRepayment: unknown('current-purchase-allocation-unavailable'), paidBack: NOT_PAID }], '$500 / $350', 50, '$50 left'],
+  ['the line of credit paid extra', [loc(1000, 50), card('a', 0, 600)], '$1,000 / $650', 600, '$600 left'],
+  ['the line of credit\'s minimum not paid', [loc(0, 50), card('a', 500, 300)], '$500 / $350', 50, '$50 left'],
+  ['pending purchases count', [card('a', 500, 300), card('b', 0, 260, { spent: { ...figure(260, 'estimated'), reasons: ['includes-pending'] } })], '$500 / $560', 260, '$260 left'],
+  ['everything paid', [card('a', 300, 300), loc(50, 50)], '$350 / $350', 0, '$0 left'],
+  ['spending and minimum: the larger, never a balance or an earlier debt (owner, Dale, 2026-12-30)', [
+    card('spends', 100, 300, { minimum: figure(25), balance: figure(5000), target: { ...figure(1200), priorPurchaseRepayment: 900 }, stillToPayBack: figure(1100) }),
+    card('quiet', 0, 10, { minimum: figure(40), balance: figure(8000) }), { ...loc(0, 60), balance: figure(20000) }], '$100 / $400', 300, '$300 left'],
+  ['an upcoming period: nothing is spent yet', [card('a', 0, 0, { spent: unknown('future-not-observed'), minimum: figure(80), currentPurchaseRepayment: unknown('current-purchase-allocation-unavailable'),
+    paidBack: { ...figure(0), reasons: ['paid-unavailable-counted-as-zero', 'future-not-observed'] } })], '$0 / $80', 80, '$80 left'],
+];
+for (const [name, lines, pair, left, says] of PAIRS) test('Credit, card by card: ' + name, () => {
+  const published = publish(lines), own = head('credit', view({ credit: published }));
+  assert.deepEqual([published.totals.rowsLeft, own.pair, own.left], [left, pair, says]);
+});
+
+test('Credit: a payment with no card named is on no row and lowers nothing', () => {
+  const published = publish([card('a', 0, 300)], 30000), own = head('credit', view({ credit: published }));
+  assert.deepEqual([own.pair, own.left], ['$300 / $300', '$300 left']);
+});
+
+test('Credit: one card with an unknown or held figure leaves what is left unknown', () => {
+  const NO_READING = unknown('account-transaction-evidence-unavailable'), full = card('b', 100, 100);
+  for (const [name, line] of Object.entries({
+    held: card('a', 0, 0, { cardActivityHold: true }),
+    'held, its spending known': card('a', 100, 300, { cardActivityHold: true }),
+    'spending not read': card('a', 0, 0, { spent: NO_READING }),
+    'a movement nobody can name': card('a', 0, 0, { spent: NO_READING, displaySpent: { ...figure(80, 'estimated'), reasons: ['card-movement-unconfirmed'] } }),
+    'minimum withheld': card('a', 0, 20, { minimum: unknown('bills-split-unavailable') }),
+    'payments not read': card('a', 0, 20, { currentPurchaseRepayment: unknown('current-purchase-allocation-unavailable'), paidBack: unknown('paid-unavailable', 'paying-account-not-observed') }),
+    'the line of credit\'s payments not read': { ...loc(0, 60), paidBack: unknown('paid-unavailable', 'paying-side-coverage-incomplete') },
+    'the line of credit\'s minimum withheld': { ...loc(0, 60), minimum: unknown('bills-split-unavailable') },
+  })) {
+    const published = publish([line, full]);
+    assert.equal(published.totals.rowsLeft, null, name);
+    assert.equal(head('credit', view({ credit: published })).left, '\u2014', name);
+  }
 });
