@@ -11312,8 +11312,16 @@
   }
 
   // representedIncomeTransactionIds for one transaction, without listing every other.
+  // Inside a run every row of its packet asks this: there the list is made once for each amount the child benefit can have.
   function isRepresentedIncomeTransaction(id, opts, plan) {
     const packet = currentPeriodActualsPacket(opts);
+    const known = recommendationReads?.packet === packet ? recommendationReads.plans.get(plan)?.incomeIds : null;
+    if (known) {
+      const override = opts.incomeOverrides?.[CHILD_BENEFIT_STREAM_ID], scenario = opts.scenario;
+      let row = known.find(one => Object.is(one.override, override) && one.scenario === scenario);
+      if (!row) known.push(row = { override, scenario, ids: representedIncomeTransactionIds(opts, plan) });
+      return row.ids.has(id);
+    }
     const rows = packet && Array.isArray(packet.representedActuals)
       ? packet.representedActuals : [];
     return rows.some(row => row && row.transactionId != null && String(row.transactionId) === id)
@@ -11546,7 +11554,7 @@
       return ask();
     } finally { recommendationReads = null; }
   }
-  const planReads = () => ({ classifications: new Map(), payerReads: [] });
+  const planReads = () => ({ classifications: new Map(), payerReads: [], incomeIds: [] });
   // The exported recommend(): opens the scope above around one recommend()
   // call and drops it when the outermost call returns or throws.
   function recommendWithIncomeTxFacts(plan, asOf, opts) {
