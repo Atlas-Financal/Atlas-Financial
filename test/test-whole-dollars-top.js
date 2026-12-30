@@ -54,6 +54,15 @@ const ok = (label, fn) => { fn(); checks++; console.log('  PASS  ' + label); };
       for (const shown of [head(), row('credit'), row('card')]) assert.ok(shown.replace(/\s+/g, ' ').includes(text), text + ': ' + shown);
     }
   });
+  ok('the same for the heads of Bills and Budget', () => {
+    const head = kind => stripMarkup(new RegExp('data-stack-card="' + kind + '"[\\s\\S]*?</summary>').exec(page.blockHtml('cards'))[0]);
+    const { bills } = view.stackSummary, { household } = view.budgetProgress;
+    for (const [paid, total, text] of [[41.7, 42, '$41.70 / $42'], [41.7, 41.7, '$42 / $42'], [41.7, 60.5, '$42 / $61']]) {
+      Object.assign(bills, { paid, other: total }); household.actual.amount = paid; household.planned.amount = total;
+      view.stackSummary.budgetUnsorted = null; redraw();
+      for (const kind of ['bills', 'budget']) assert.ok(head(kind).replace(/\s+/g, ' ').includes(text), kind + ' ' + text + ': ' + head(kind));
+    }
+  });
   const heads = [...page.blockHtml('cards').matchAll(/<summary[\s\S]*?<\/summary>/g)].map(m => m[0]).join('');
   ok('no cents in the periods, the top card, its labels, or a head', () => {
     for (const [name, html] of [['periods', page.blockHtml('timeline')], ['top card', page.blockHtml('waterfall')], ['heads', heads]]) assert.doesNotMatch(html, CENTS, name);

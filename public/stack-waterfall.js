@@ -49,9 +49,9 @@
   const exactMoney = (value, signed) => money(value, { signed });
   // A single dated payment or purchase, to compare with the bank: to the cent.
   const bankMoney = value => money(value, { cents: true });
-  // SEAM1-r6 (TL ruling 2): the one shared Credit pair format (StackBlocks.creditPairMoney), whole dollars too, with cents only
+  // SEAM1-r6 (TL ruling 2): the one shared Credit pair format (StackBlocks.pairMoney), whole dollars too, with cents only
   // where the two sides differ but round to the same dollar. The other side goes along with each side of a pair.
-  const repaymentMoney = (v, beside) => globalThis.StackBlocks.creditPairMoney(v, beside);
+  const repaymentMoney = (v, beside) => globalThis.StackBlocks.pairMoney(v, beside);
 
   // The one place each printed row names its published source.
   const LINE_SOURCES = Object.freeze({

@@ -120,12 +120,12 @@ try {
       if (text === (fmt === CENTS ? ZERO_CENTS : ZERO)) return text;
       return (value < 0 ? '\u2212' : signed ? '+' : '') + text;
     },
-    // SEAM1-r6 (TL ruling 2; display only): the ONE format of the Credit paid back / spent pair and its unassigned note, used
-    // by both the Credit head and the waterfall's Credit line so the two surfaces print the same pair in the same form: whole
+    // SEAM1-r6 (TL ruling 2; display only): the ONE format of a "paid / total" pair, used by the heads of Bills, Budget and Credit
+    // (and Credit's unassigned note) and by the waterfall's Credit line, so that every surface prints a pair in the same form: whole
     // dollars, as every head and every line of the top card (owner, Dale, 2026-12-29: "clean up the view and get rid of the cents").
     // `beside` is the other side of the pair: where the two differ but would print the same dollar, both print their cents, so a
     // pair never looks complete when it is not ($41.70 / $42).
-    creditPairMoney(value, beside) {
+    pairMoney(value, beside) {
       const alike = typeof beside === 'number' && this.money(value) === this.money(beside);
       return this.money(value, { cents: alike && this.money(value, { cents: true }) !== this.money(beside, { cents: true }) });
     },

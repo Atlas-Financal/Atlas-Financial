@@ -30,8 +30,8 @@
     && (exact || roundedToZero(v)) });
   const paidMoney = r => progressMoney(r.x, r.sentOnly || r.exactPayment || hidesShortfall(r.x, r.target));
   // SEAM1-r6 (TL ruling 2; display only): the Credit head pair and its unassigned note use the ONE Credit pair format the
-  // waterfall's Credit line uses (StackBlocks.creditPairMoney), so both surfaces print the same pair in the same form.
-  const pairMoney = (v, beside) => window.StackBlocks.creditPairMoney(v, beside);
+  // waterfall's Credit line uses (StackBlocks.pairMoney), so both surfaces print the same pair in the same form.
+  const pairMoney = (v, beside) => window.StackBlocks.pairMoney(v, beside);
 
   // A figure whose published trust is unknown or unavailable is no amount, even with a number printed beside it: a dash, never $0.
   const UNKNOWN_TRUST = ['unknown', 'unavailable'];

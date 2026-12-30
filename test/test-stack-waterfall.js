@@ -38,13 +38,13 @@ const ok = (cond, label, detail = '') => {
 const FILE = path.join(__dirname, '..', 'public', 'stack-waterfall.js');
 // 6. Registration: a shell registry present before the file loads receives it.
 const registered = [];
-// The block prints through the shell's one money format, so the stub carries the real shell's money and creditPairMoney.
+// The block prints through the shell's one money format, so the stub carries the real shell's money and pairMoney.
 const shellMoney = (() => {
   const sandbox = { window: {}, location: { search: '' }, URLSearchParams, Intl, Map, Number, String, Object, Array, JSON, Math, console };
   require('node:vm').runInNewContext(fs.readFileSync(path.join(__dirname, '..', 'public', 'stack-shell.js'), 'utf8'), sandbox);
   return sandbox.window.StackBlocks;
 })();
-globalThis.StackBlocks = { register: (name, fn) => registered.push([name, fn]), money: shellMoney.money, creditPairMoney: shellMoney.creditPairMoney };
+globalThis.StackBlocks = { register: (name, fn) => registered.push([name, fn]), money: shellMoney.money, pairMoney: shellMoney.pairMoney };
 const W = require(FILE);
 
 // Independent of the block and the shell: whole dollars, half away from zero, in the equation as in the Credit details (Dale, 2026-12-29).

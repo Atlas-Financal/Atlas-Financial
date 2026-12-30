@@ -39,7 +39,7 @@ const cards = (() => {
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '..', 'public', 'stack-shell.js'), 'utf8'), sandbox);
   const shell = sandbox.window.StackBlocks;
   globalThis.StackBlocks = { register: () => {}, isEstimated: shell.isEstimated, estClass: shell.estClass,
-    budgetTrust: shell.budgetTrust, barWidth: shell.barWidth, money: shell.money, creditPairMoney: shell.creditPairMoney };
+    budgetTrust: shell.budgetTrust, barWidth: shell.barWidth, money: shell.money, pairMoney: shell.pairMoney };
   return require('../public/stack-cards.js');
 })();
 

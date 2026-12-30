@@ -44,6 +44,10 @@
   function money(v) {
     return isNum(v) ? root.StackBlocks.money(v) : null;
   }
+  // One side of a head's pair, with its other side: whole dollars, cents only where the two differ but round alike.
+  function pairMoney(v, beside) {
+    return isNum(v) ? root.StackBlocks.pairMoney(v, beside) : null;
+  }
 
   // Forecast's trust word travels with its figure (CLAUDE.md: tag every figure). Only
   // 'estimated' needs a mark; 'unavailable' figures are null and print nothing.
@@ -219,7 +223,7 @@
       var archived = split.atClose;
       // The same bills the head counts. Where today's plan cannot sort the saved rows, all of them.
       var saved = root.StackWaterfall?.savedBillRows?.(view, archived?.listed);
-      var recordedPaid = money(archived?.paid), recordedTotal = money(archived?.total);
+      var recordedPaid = pairMoney(archived?.paid, archived?.total), recordedTotal = pairMoney(archived?.total, archived?.paid);
       if (recordedPaid != null && recordedTotal == null) recordedTotal = '—';
       var state = view.capturedClose.closingState;
       // CORE1-r4 R30 (M1): "At close" only; no "Provisional" or "Status unknown".
@@ -233,8 +237,8 @@
     // checked Bills rows) over the Bills total, as Budget prints spent / budget, and the bar is the shell's one
     // shared drawing ratio of the two, as Budget's. An unpublished paid is a dash and an empty bar, never $0.
     var display = split.minimumGapDisplay && split.minimumGapDisplay.other;
-    var paid = money(split.paid === 0 && split.paidTrust === 'unavailable' ? null : split.paid);
-    var total = money(display ? display.amount : split.other);
+    var paidFigure = split.paid === 0 && split.paidTrust === 'unavailable' ? null : split.paid, totalFigure = display ? display.amount : split.other;
+    var paid = pairMoney(paidFigure, totalFigure), total = pairMoney(totalFigure, paidFigure);
     var annual = annualRows(view);
     var body = '<ul class="sc-list">' + rows.map(function (r) {
       return stateRow(billName(r.label || r.name) || 'Bill', r, billTarget('bill', r), view);
@@ -329,15 +333,15 @@
     if (!isNum(subtotal)) subtotal = get(hh, ['knownSubtotal', 'amount']);
     if (isNum(subtotal) && isNum(unsorted)) subtotal = Math.round((subtotal + unsorted) * 100) / 100; // CORE1-r4 R14 (B2b)
     if (!isNum(spent) && isNum(subtotal) && view.role === 'active' && !view.capturedClose)
-      return strip('budget', 'Budget', 'Subtotal', money(subtotal), money(planned), 0, body, ' / ', null, true, true, 'known spending / budget', true);
+      return strip('budget', 'Budget', 'Subtotal', pairMoney(subtotal, planned), pairMoney(planned, subtotal), 0, body, ' / ', null, true, true, 'known spending / budget', true);
     // SEAM1-r2 D5 (Manual p.8): a category with no target from any source leaves the plan total unresolved, so the
     // head is a labelled Subtotal with a dash for the plan; the category rows keep their own figures.
     if (view.role === 'active' && !view.capturedClose && !isNum(planned) && cats.some(function (c) { return c.targetMissing === true; }))
       return strip('budget', 'Budget', 'Subtotal', head, DASH, 0, body, ' / ', null, hhEst, true, 'spent / budget subtotal', true);
-    var planText = money(planned);
+    var planText = pairMoney(planned, spent);
     // No visible descriptor under the name (Dale, 2026-11-20); the words stay for a screen reader only.
-    if (adjusted) return strip('budget', 'Budget', 'Spent / set aside', head, reserve, fill(spent, reserveFigure), body, ' / ', null, hhEst, true);
-    return strip('budget', 'Budget', '', head, planText, fill(spent, planned), cats.length ? body : '', ' / ', null, hhEst, true, 'spent / budget');
+    if (adjusted) return strip('budget', 'Budget', 'Spent / set aside', pairMoney(spent, reserveFigure), reserve == null ? reserve : pairMoney(reserveFigure, spent), fill(spent, reserveFigure), body, ' / ', null, hhEst, true);
+    return strip('budget', 'Budget', '', pairMoney(spent, planned), planText, fill(spent, planned), cats.length ? body : '', ' / ', null, hhEst, true, 'spent / budget');
   }
 
   // Savings (owner rule, Dale 2026-11-20): the savings balance poured into the goals, nearest due first. Forecast
