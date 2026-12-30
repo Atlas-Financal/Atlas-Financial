@@ -172,6 +172,9 @@
     // The bank's own words name the card of a posted payment from Bills, where neither the note nor the category names another.
     const wordsCard = tx => (tx.pending === false && householdCashLocationId(tx) === BILLS_ACCOUNT_ID && isCard(tx.cardPaymentDestination) && [tx.minimumCategoryDebt, tx.cardPaymentNoteDestination].every(id => !id || id === tx.cardPaymentDestination)
       && payingSidePayment(tx)?.reason !== 'card-payment-destination-conflict' ? tx.cardPaymentDestination : null);
+    const records = (plan.obligations || []).filter(row => row?.effect === 'payment' && isCard(row.debtId)).flatMap(row => (Array.isArray(row.sentPayments) ? row.sentPayments : [])
+      .filter(one => one?.confirmed === true && one.pending === false && one.intent === 'minimum' && savingsDate(one.postedOn) && cents(one.amount) > 0)
+      .map(one => ({ card: String(row.debtId), date: one.postedOn, cents: cents(one.amount) })));
     const periods = cycles.map(cycle => {
       const ended = cycle.end < asOf, role = ended ? 'lookback' : 'active';
       const budget = calendarHouseholdBudget(plan, asOf, cycle.start, cycle.end, role, { ...opts, cardCoverageReuse: undefined });
@@ -243,6 +246,13 @@
           statement: tx.cardMinimumStatement || null, olderStatement: tx.cardMinimumOlderStatement === true, namesMinimum: tx.cardMinimumNamed === true };
         if (payment.cents > 0) payments.push(payment);
         if (bounced.get(tx)) payments.push({ ...payment, cents: bounced.get(tx), bounced: true });
+      }
+      // A minimum the household itself recorded as sent (sentPayments): the ledger's debit of that amount where there is one, else the record.
+      for (const record of records.filter(one => one.date >= cycle.start && one.date <= cycle.end)) {
+        const own = payments.find(pay => !pay.savings && !pay.recorded && pay.cents === record.cents && (!pay.card || pay.card === record.card)
+          && pay.date >= addDays(record.date, -3) && pay.date <= addDays(record.date, 3));
+        if (own) Object.assign(own, { card: record.card, recorded: true });
+        else payments.push({ id: 'recorded ' + record.card + ' ' + record.date, card: record.card, date: record.date, cents: record.cents, savings: false, weekly: false, payDown: payDown.has(record.card), recorded: true });
       }
       return { start: cycle.start, end: cycle.end, ended, charges, uncounted, goals, returns, payments, unclear, over };
     });
