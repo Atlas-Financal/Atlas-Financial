@@ -227,6 +227,13 @@ try {
     ? state.recommendation.payPeriodViews.filter(v => v && typeof v.start === 'string') : []);
   const keyOf = view => view.start;
   const currentKey = (list = views()) => state.heldPaydayKey || list.find(v => v.role === 'active')?.start;
+  // #2721. The period the household's day (app.js) is in. On a page left open over midnight on payday that is the next one, and only the labels
+  // move to it: every figure stays the one of the reading, and so does the period that is shown.
+  function todayKey(list = views()) {
+    const key = currentKey(list), day = typeof householdDayNow === 'function' ? householdDayNow() : null;
+    const over = day && list.some(v => keyOf(v) === key && v.end < day);
+    return (over && list.find(v => v.start <= day && day <= v.end)?.start) || key;
+  }
   // A completed period whose saved close could not be read (Forecast's savedHistoryUnavailable marker, and no saved
   // close) is a rebuild from today's plan, not the period. The Stack page prints no figure for it, never that rebuild
   // (it would read one way on a first load and another after the saved close loads): the shell hands every block and chip
@@ -415,7 +422,7 @@ try {
   }
 
   function timelineHtml(hideCash) {
-    const list = views(), now = currentKey(list);
+    const list = views(), now = todayKey(list);
     const chips = list.map(view => {
       const key = keyOf(view), published = view.stackSummary?.surplus;
       const estimate = view.role === 'active' && !view.capturedClose && !view.lookback
@@ -448,7 +455,7 @@ try {
   // "Last pay period" on the one before it, "Past" on earlier ones. A future period shows no chip (owner: no
   // "Projected" word). The order is Forecast's own list of periods.
   function periodChip(view) {
-    const list = views(), i = list.indexOf(view), key = currentKey(list), now = list.findIndex(v => keyOf(v) === key);
+    const list = views(), i = list.indexOf(view), key = todayKey(list), now = list.findIndex(v => keyOf(v) === key);
     if (keyOf(view) === key) return 'This pay period';
     if (now < 0 || i < 0 || i > now || view.timelineRole === 'future' || view.evidenceState === 'projected') return '';
     return i === now - 1 ? 'Last pay period' : 'Past';
@@ -458,7 +465,7 @@ try {
     if (!view) return '';
     const chip = periodChip(view);
     return `<h2 class="stack-period-range">${esc(rangeLabel(view))}</h2>`
-      + (chip ? `<span class="stack-period-chip" data-stack-period-now${chip === 'This pay period' ? ' data-stack-current-label' : ''}>${esc(chip)}</span>` : '');
+      + (chip ? `<span class="stack-period-chip" data-stack-period-now${chip === 'This pay period' && keyOf(view) === currentKey() ? ' data-stack-current-label' : ''}>${esc(chip)}</span>` : '');
   }
 
   // In the info panel, only this forecast follows the selected period.
@@ -605,7 +612,7 @@ try {
       }
       const chip = event.target.closest('[data-stack-period]');
       const now = event.target.closest('[data-stack-now]');
-      const key = chip ? chip.getAttribute('data-stack-period') : now ? currentKey() : null;
+      const key = chip ? chip.getAttribute('data-stack-period') : now ? todayKey() : null;
       if (!key) return;
       const motion = key !== state.selectedPeriodKey && periodMotion(el);
       centre = true;
@@ -614,7 +621,7 @@ try {
       state.chose = !!chip;
       returnTo = null;
       // Kept for a reload unless the page opens there by itself: the current period is a choice too while a saved close is shown.
-      visit({ period: key !== currentKey() || state.savedBudgetClose ? key : undefined });
+      visit({ period: key !== todayKey() || state.savedBudgetClose ? key : undefined });
       if (key !== state.selectedPeriodKey) state.selectedPeriodKey = key;
       renderAll();
       const pressed = el.querySelector(`[data-stack-period="${CSS.escape(key)}"]`);
@@ -623,7 +630,7 @@ try {
     });
     el.addEventListener('scroll', () => showNow(el), true); // the row of periods
     // "Today" stays true on a page that is left open over midnight, or comes back from the background the next morning.
-    const readTime = () => { if (state.ready && !document.hidden) drawTime(el); };
+    const readTime = () => { if (state.ready && !document.hidden) { drawTime(el); drawDay(el); } };
     document.addEventListener?.('visibilitychange', readTime);
     if (typeof setInterval === 'function') setInterval(readTime, 60000);
     el.addEventListener('click', slideCard, true); // before the Credit card's own listener changes it
@@ -640,9 +647,22 @@ try {
     const line = el.querySelector('[data-stack-updated]'), text = savedShown() ? '' : lastUpdated(state.data);
     if (line && line.textContent !== text) line.textContent = text;
   }
+  // The same minute reads the day: on payday the labels go over to the new period (todayKey), nothing else is drawn again.
+  function drawDay(el) {
+    const key = todayKey(), marked = el.querySelector('[data-stack-period][aria-current]');
+    if (!marked || marked.getAttribute('data-stack-period') === key) return;
+    for (const chip of el.querySelectorAll('[data-stack-period]')) {
+      const on = chip.getAttribute('data-stack-period') === key;
+      chip.classList.toggle('is-now', on);
+      if (on) chip.setAttribute('aria-current', 'date');
+      else chip.removeAttribute('aria-current');
+    }
+    el.querySelector('[data-stack-period-head]').innerHTML = periodHeadHtml();
+    showNow(el);
+  }
   // "Now" is there only while it has something to do: another period is shown, or the current one is scrolled out of its row.
   function showNow(el) {
-    const now = el.querySelector('[data-stack-now]'), key = currentKey();
+    const now = el.querySelector('[data-stack-now]'), key = todayKey();
     if (!now) return;
     const row = el.querySelector('[data-stack-chips]')?.getBoundingClientRect?.();
     const chip = key && el.querySelector('[data-stack-period][aria-current]')?.getBoundingClientRect?.();

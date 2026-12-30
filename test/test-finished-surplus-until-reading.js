@@ -169,6 +169,34 @@ tests['a payday transfer that has posted is final before the reading'] = async (
   assert.equal(page.context().recommendation.payPeriodViews.find(view => view.start === DEC.start).stackSummary.surplus.basis, 'posted-payday-transfer');
   assert.deepEqual([finished[0], finished[2]], ['+$1,000', '+$1,000']);
 };
+// #2557: the figure of an older reading is not the period's last word. It says the day of that reading and is an estimate; its lines stay.
+tests['a bank reading from before the last day says its day, and keeps every line'] = async () => {
+  for (const [read, says] of [['2026-12-30', 'Dec 30'], ['2026-12-31', 'Dec 31']]) for (const mode of ['ok', 'late503']) {
+    const { open } = await household([evening()]), look = async (...reading) => {
+      const { finished, page } = await shown((await open(...reading)).data), text = words(page.blockHtml('waterfall'));
+      const { trust, terms } = page.context().recommendation.payPeriodViews.find(view => view.start === DEC.start).stackSummary.surplus;
+      page.selectPeriod(JAN);
+      return { finished, trust, sum: terms && Math.round((terms.income - terms.bills - terms.mortgage - terms.household - terms.credit) * 100) / 100, day: text.match(/As of (\w+ \d+)/)?.[1], bills: /Bills \$1,464\.10/.test(text), running: /As of/.test(words(page.blockHtml('waterfall'))) };
+    };
+    if (read === '2026-12-30') { // this household's reading of the last day never came
+      const session = driver.session(), all = [...EVERY, evening()], old = { list: at(read, 10) };
+      await session.refresh(canonical(), new Date(at('2026-12-20', 12)).toISOString(), snapshot(all, { list: at('2026-12-20', 10) }));
+      await session.refresh(canonical(), new Date(at(read, 11)).toISOString(), snapshot(all, old));
+      Object.assign(open, { rows: all });
+      for (const day of [JAN, '2027-01-02']) {
+        const { finished, page } = await shown((await session.refresh(canonical(), new Date(at(day, 5)).toISOString(), snapshot(all, old), mode)).data);
+        const { trust } = page.context().recommendation.payPeriodViews.find(view => view.start === DEC.start).stackSummary.surplus, text = words(page.blockHtml('waterfall'));
+        assert.deepEqual([finished, trust, text.match(/As of (\w+ \d+)/)?.[1], /Bills \$1,464\.10/.test(text)], [RAN, 'estimated', says, true], day + ' ' + mode);
+      }
+      continue;
+    }
+    for (const day of [JAN, '2027-01-02']) {
+      assert.deepEqual(await look(day, 5, { list: LAST_DAY }, mode), { finished: RAN, trust: 'estimated', sum: 923.5, day: says, bills: true, running: false }, day + ' ' + mode);
+    }
+    const after = await look('2027-01-03', 9, { list: at('2027-01-03', 7) });
+    assert.deepEqual([after.finished, after.trust, after.day], [CLOSE, 'calculated', undefined], 'read after the last day');
+  }
+};
 tests['more bought after the reading than was left in the Budget: the named limit'] = async () => { // 300 of 201.55 left: true 825.05, shown 923.50 as while it ran
   const { see } = await household([evening(300)]);
   assert.deepEqual((await see(JAN, 5, { list: LAST_DAY })).finished, RAN);
