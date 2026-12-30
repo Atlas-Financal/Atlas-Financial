@@ -375,13 +375,13 @@ const asksYes = m => !!m && m.who === 'money' && /(?:^|\s)OK\?$/.test(m.text.tri
 const SAYS = /^(?:y|yes|yep|yeah|yup|ok|okay|sure|no|nope|nah|do it|go ahead|please do|cancel|stop|leave it|wait|hold on|not that one|dont|don['\u2019]t)\b/i;
 // What Money has or may have. The server's word counts beside this page's: a second try that got nowhere takes nothing back.
 const CLOSES = new Set(['sending', 'sent', 'held', 'maybe', 'answered', 'gone']);
-// The question that a typed yes or no answers: the only one open here, and the last thing Money said. Not a no while a yes is under
-// way, which is meant to stop that one. The server has the last word (scripts/money-bridge.js).
+// The question that a typed yes or no answers: the only one open here, the last thing Money said, and in sight for STILL_MS. Not a no
+// while a yes is under way, which is meant to stop that one. The server names none by itself (scripts/money-bridge.js).
 const PLAIN = /^(?:y|yes|yep|yeah|yup|ok|okay|sure|do it|go ahead|please do|no|nope|nah)[\s.!]*$/i;
 function meant(text) {
   if (!PLAIN.test(text)) return null;
   const open = questions(), q = open[0];
-  return open.length === 1 && chat.findLast(m => m.who === 'money') === q && !(/^n/i.test(text) && chat.some(m => m.remote && m.decides && ['sending', 'sent', 'maybe'].includes(m.state))) ? q : null;
+  return open.length === 1 && chat.findLast(m => m.who === 'money') === q && ui.box && performance.now() - q.drawn >= STILL_MS && !(/^n/i.test(text) && chat.some(m => m.remote && m.decides && ['sending', 'sent', 'maybe'].includes(m.state))) ? q : null;
 }
 function questions(upTo = chat, without = null) {
   let list = [];
@@ -433,7 +433,8 @@ function draw(m, before) {
   const node = h('li', { class: 'money-line ' + (me ? 'money-me' : 'money-it'), 'data-who': m.who },
     h('small', { class: (me ? about || !last || last.who !== m.who : quote) ? '' : 'money-sr' }, me ? PEOPLE[m.who] + (about ? ' about ' + about : '') : quote || mine.name),
     h('p', {}, m.text));
-  m.node = node; m.note = null;
+  m.node = node; m.note = null; m.drawn = Infinity;
+  requestAnimationFrame(() => requestAnimationFrame(() => { m.drawn = performance.now(); })); // as in stand()
   return node;
 }
 const signOf = m => noteOf(m) + (canAgain(m) ? '+' : '');

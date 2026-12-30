@@ -155,7 +155,7 @@ function createConversation(clock) {
     // Nothing is awaited between this and say(), so of two answers at once exactly one passes.
     outdated({ line: named, nonce, text }) {
       prune();
-      const sent = list.find(m => m.nonce === nonce), line = named ?? sent?.line ?? null;
+      const sent = list.find(m => m.nonce === nonce), line = named ?? sent?.line ?? (sent && WORD.test(sent.text) ? sent.closes : null); // a bare ok sent again, too
       // A typed yes when the only question already has its yes or no, and Money is still at it: the second one, like a second tap.
       if (!sent && line === null && WORD.test(text) && !STOP.test(text) && !unanswered().length && undecided()) return true;
       if (line === null) return false;
@@ -168,12 +168,11 @@ function createConversation(clock) {
       // The same message sent again (a phone that lost the reply): the one that is here, never a second one.
       const known = list.find(m => m.nonce === nonce);
       if (known) return { message: known, known: true };
-      // A typed yes or no with exactly one question open is its answer, as if it had been tapped. Not when Money has said something
-      // else since: an "ok" to that must not confirm an older question. Nor a no while a yes is under way: that one is meant to stop it.
+      // Only the page names the question a yes or no answers (line), for only the page knows what its writer had in sight: an "ok" can be
+      // meant for something this server never heard of. Without a name a typed one is an ordinary message; it does close the one
+      // question that is open, so that a yes from the other phone comes second.
       const asked = unanswered(), only = asked.length === 1 ? asked[0] : null, word = WORD.test(text);
-      let closes = null;
-      if (line === null && only && word && list.findLast(m => m.who === 'money') === only && !(STOP.test(text) && undecided())) line = only.id;
-      else if (line === null && only && (word || STOP.test(text) || SAYS.test(text))) closes = only.id;
+      const closes = line === null && only && (word || STOP.test(text) || SAYS.test(text)) ? only.id : null;
       const decides = line !== null || (word && asked.length > 0);
       return { message: add({ id: id(), who, text, picks, nonce, line, closes, decides, sentAt: clock(), asked: line && { to: lineOf(line).to, text: lineOf(line).text }, state: 'sending', at: clock() }), known: false };
     },

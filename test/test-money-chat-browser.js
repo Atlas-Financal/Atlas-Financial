@@ -501,6 +501,23 @@ const stop = s => new Promise(resolve => { s.close(resolve); s.closeAllConnectio
       await b.write('no'); const no = await sent(4, 'typed no'); assert.deepEqual([no.text, no.answering], ['no', two]); await a.context.close(); await b.context.close();
     });
 
+    await check('an ok to something the page answered itself is no Yes to an older question, not when sent again and not beside a second phone', async () => {
+      await anew(); const a = await open(phone), { page } = a, heard = (s, text) => s.page.locator('.money-it p', { hasText: text }).waitFor(); await page.locator('#money-bot').tap();
+      const ask = async text => { const n = inbox.length; await a.write(text); const { id } = await sentAfter(n + 1, text); await post(id, 'Move ' + text + '. OK?'); await heard(a, 'Move ' + text); await wait(1000); return id; };
+      const local = async () => { const n = inbox.length, k = (await a.lines('it')).length; await a.write('What is the surplus?'); await until(async () => (await a.lines('it')).length === k + 1, 'answered here'); assert.equal(inbox.length, n, 'and Money hears nothing of it'); };
+      const names = m => [m.text, m.answering, m.question], done = async () => { await post(inbox.at(-1).id, 'Fine ' + inbox.length + '.'); await heard(a, 'Fine ' + inbox.length + '.'); };
+      await ask('one'); await local(); const b = await open(phone); await b.page.locator('#money-bot').tap(); await heard(b, 'Move one'); await wait(1000);
+      await a.write('ok'); assert.deepEqual(names(await sentAfter(2, 'ok')), ['ok', null, null]);
+      await b.page.locator('.money-yes').tap(); await b.page.locator('.money-note', { hasText: 'This question has changed.' }).waitFor(); assert.equal(inbox.length, 2, 'the second phone comes second'); await done();
+      const two = await ask('two'); await a.write('ok'); assert.deepEqual(names(await sentAfter(4, 'ok')), ['ok', two, 'Move two. OK?'], 'right after the question it is its answer'); await done();
+      await ask('three'); await local(); accept = 404; await a.write('ok'); const again = page.locator('.money-note button', { hasText: 'Send again' }); await again.waitFor(); accept = 200; const n = inbox.length; await wait(1200); await again.tap();
+      assert.deepEqual(names(await sentAfter(n + 1, 'sent again')), ['ok', null, null]); await done();
+      await a.write('four'); await until(() => inbox.at(-1).text === 'four', 'four'); await page.fill('#money-msg', 'ok'); // the question comes in while the ok is already written
+      await page.evaluate(() => new MutationObserver((_, o) => { if (!document.getElementById('money-log').textContent.includes('Move four')) return; o.disconnect(); document.getElementById('money-bar').requestSubmit(); }).observe(document.getElementById('money-log'), { childList: true, subtree: true }));
+      await post(inbox.at(-1).id, 'Move four. OK?'); await until(() => inbox.at(-1).text === 'ok', 'at once'); assert.deepEqual(names(inbox.at(-1)), ['ok', null, null], 'nobody has read it that fast');
+      await a.context.close(); await b.context.close();
+    });
+
     await check('the figure never rests on an amount or an arrow, on the page and in a drawer, on a small phone too', async () => {
       for (const [side, viewport] of [['right', phone.viewport], ['right', { width: 375, height: 553 }], ['left', phone.viewport]]) {
         const s = await open({ ...phone, viewport }), { page } = s, bot = page.locator('#money-bot'); await bot.waitFor();
