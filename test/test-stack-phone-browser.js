@@ -150,6 +150,32 @@ const until = async (test, label, ms = 8000) => { const end = Date.now() + ms; w
       await s.drag(195, 300, -100); await wait(300); assert.ok(await y() > start + 40, 'positive control: beside the bar it scrolls');
       await done(s);
     });
+    await check('large text: the dates stay in one piece; at a phone\'s own width nothing changes', async () => {
+      const s = await open(), { page } = s;
+      const look = async width => {
+        await page.setViewportSize({ width, height: 700 }); await wait(120);
+        return page.evaluate(() => {
+          const lines = sel => { const range = document.createRange(); range.selectNodeContents(document.querySelector(sel)); return new Set([...range.getClientRects()].map(r => Math.round(r.top))).size; };
+          const top = sel => Math.round(document.querySelector(sel).getBoundingClientRect().top), title = document.querySelector('.stack-top h1').getBoundingClientRect();
+          document.querySelector('[data-stack-updated]').textContent = 'as of Dec 29, 12:02 a.m.'; // the longest usual one
+          return { date: lines('[data-stack-updated]'), period: lines('.stack-period-range'), below: top('.stack-asof') >= Math.round(title.bottom) - 2, wide: document.documentElement.scrollWidth - innerWidth };
+        });
+      };
+      for (const width of [339, 300, 260]) assert.deepEqual(await look(width), { date: 1, period: 1, below: true, wide: 0 }, width + ' px');
+      for (const width of [340, 375, 390, 430]) { const at = await look(width); assert.ok(at.date <= 2 && at.period === 1 && !at.below && at.wide === 0, width + ' px: ' + JSON.stringify(at)); }
+      await done(s);
+    });
+
+    await check('the bar above the page has the page\'s own colour, in light mode too', async () => {
+      for (const colorScheme of ['light', 'dark']) {
+        const s = await open({ colorScheme }), { page } = s;
+        const [bar, body] = await page.evaluate(() => {
+          const tag = [...document.querySelectorAll('meta[name="theme-color"]')].find(m => !m.media || matchMedia(m.media).matches), probe = document.createElement('i');
+          probe.style.color = tag.content; document.body.append(probe); return [getComputedStyle(probe).color, getComputedStyle(document.body).backgroundColor];
+        });
+        assert.equal(bar, body, colorScheme); await done(s);
+      }
+    });
     say(`ALL STACK PHONE BROWSER CHECKS PASSED (${passed})`);
   } finally { await browser.close(); server.closeAllConnections(); server.close(); }
 })().then(() => process.exit(0), error => { console.error(error); process.exit(1); });
