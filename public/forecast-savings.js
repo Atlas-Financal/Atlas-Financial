@@ -190,8 +190,11 @@
       cost.taggedSpend = { ...cost.taggedSpend, sheetOnly: true,
         ...(members.some(member => member.commitmentCost?.taggedSpend?.trust === 'estimated') ? { trust: 'estimated' } : {}) };
     }
-    // #2755: only one goal has a from-pay tag, so a group carries that member's part as it is.
-    const fromPay = members.map(member => member.commitmentCost?.taggedSpend?.fromPay).find(Boolean);
+    // #2836: several members of a group may now have their own distinct paid-by-us purchases.
+    const payParts = members.map(member => member.commitmentCost?.taggedSpend?.fromPay).filter(Boolean);
+    const payCents = payParts.reduce((sum, part) => sum + part.cents, 0);
+    const fromPay = payParts.length > 1 ? payParts.every(part => Number.isSafeInteger(part.cents)) && Number.isSafeInteger(payCents)
+      ? { cents: payCents, recon: payParts.flatMap(part => part.recon) } : { cents: null, recon: [] } : payParts[0];
     if (cost.taggedSpend && fromPay) cost.taggedSpend = { ...cost.taggedSpend, fromPay };
     return cost;
   }
@@ -255,9 +258,9 @@
   function savingsTaggedOnlyCost(plan, row, key, day, opts) {
     if (!['yearly-card-paid-bill', 'dated-reserve-planning'].includes(row?.source) || !savingsDate(row.date)) return null;
     const taggedSpend = savingsTaggedSpendFact(savingsTaggedTalliesFor(plan, day, currentPeriodActualsPacket(opts))?.tallies?.get(key));
-    // Only a qualified tally is published here. An absent, incomplete or ambiguous one leaves the detail exactly as it was (no Spent
-    // figure, and the Goal the card row already carries), never a zero and never a newly dashed Goal.
-    if (taggedSpend?.status !== 'known') return null;
+    // Only a qualified tally is published here, unless an independently named paid-by-us part needs its split beside the unknown part.
+    // Other absent, incomplete or ambiguous tallies keep their detail exactly as it was; no invented zero or newly dashed Goal.
+    if (taggedSpend?.status !== 'known' && !taggedSpend?.fromPay) return null;
     const result = unavailableCommitmentCost(day), point = savingsCents(row.need);
     if (point != null) result.originalCost = { status: 'known', amount: point / 100, range: null };
     // A pending part (a charge or a refund) has not settled: Remaining is no stronger than an estimate until it posts and replaces it.
