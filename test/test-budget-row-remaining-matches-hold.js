@@ -101,12 +101,14 @@ for (const [refund, spent, printed] of [[120, -40, 150], [105, -25, 150], [80, 0
     'refund ' + refund + ': available now 500 - reserve - the printed remainder - 25');
 }
 
-console.log('2. A negative-hold Other row (purchase and refund join Other): no Remaining printed, never $0.00');
+// RE-POINT (#2624, one pot, amendment 3.7): the pot holds the larger of all planned (150) and all spent (80 - 120 = -40), so 150. Fuel holds them and
+// Other nothing. Other's hold read -40 before: 110 held in all, 40 too little while the period runs.
+console.log('2. An Other row that got more back than it spent holds nothing (purchase and refund join Other): no Remaining printed, never $0.00');
 {
   const { s } = cardWorld(priorRefund(120), { ...secondPeriod, edit: probeEdit });
   eq(s.period.householdBudget.map(r => [r.id, r.hold, r.spent, r.remaining]),
-    [['fuel', 150, 0, 150], ['other-spending', -40, -40, null]], 'published rows');
-  eq([s.coverage.reservedCash, s.period.fromTodayFunding.availableNow], [80, 500 - 80 - (150 + hold(-40, -40)) - 25],
+    [['fuel', 150, 0, 150], ['other-spending', 0, -40, null]], 'published rows');
+  eq([s.coverage.reservedCash, s.period.fromTodayFunding.availableNow], [80, 500 - 80 - (150 + hold(0, -40)) - 25],
     'available now 500 - 80 - (150 + 0) - 25 = 245');
 }
 

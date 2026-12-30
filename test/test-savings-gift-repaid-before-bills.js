@@ -118,6 +118,9 @@ const CASES = [
     originalOptions, 0, [1550, 1800, 1800, 1800]],
   // 1,000 - 150 Budget (50 of it on the card, 100 more from Weekly in the next period) and 100 from Bills after payday, 50 of which repay October's 50.
   ['a gift repaid before payday, Bills after it', [food('2026-10-19'), ...acrossPayday], { income: 1000, budget: 150, spent: 100 }, 1, [800, 850, 850, 850]],
+  // The same with 120 from Savings: 100 for the gift, and the 20 on top repay nothing of October's 50. Bills repays them whole, 50 go beyond.
+  ['a gift repaid with 20 on top before payday, Bills after it', [food('2026-10-19'), gift('2026-10-20', 100), ...sent('2026-10-21', 120, SAVINGS), ...sent('2026-10-24', 100, BILLS)],
+    { income: 1000, budget: 150, spent: 100 }, 1, [800, 850, 850, 850]],
   ['two gifts and two Savings payments across payday', [food('2026-10-19'), gift('2026-10-20', 110), gift('2026-10-23', 90), ...sent('2026-10-24', 120, SAVINGS), ...sent('2026-10-25', 100, SAVINGS),
     ...sent('2026-10-26', 200, BILLS)], originalOptions, 1, [1550, 1850, 1850, 1850]],
   // 30 repay part of the 50 first; Savings then finds the whole gift open; 20 of the 200 repay the rest of the 50.

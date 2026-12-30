@@ -50,7 +50,7 @@ function observe(x) {
   const disabled = O.observe({ ...clone(x), salaryDiagnostic: false });
   const conserved = clone(report); delete conserved.observationReceipt.salaryMatcherDiagnostic;
   eq(conserved, disabled, 'entire observation conserved with candidate diagnostics enabled');
-  if (old) eq(conserved, minimumCategoryExpectation(old.observe(clone(x)), x, old),
+  if (old) eq(minimumCategoryExpectation.withoutMoneyBackMarks(conserved), minimumCategoryExpectation(old.observe(clone(x)), x, old),
     'immutable main financial matcher conservation with exact empty protocol additions');
   eq(JSON.stringify(x), unchanged, 'ledger/mapping/schedule remain immutable');
   const diag = report.observationReceipt.salaryMatcherDiagnostic;
