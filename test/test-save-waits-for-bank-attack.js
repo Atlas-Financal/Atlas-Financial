@@ -123,6 +123,50 @@ it('11. nobody read the bank around the end of the period: saved later, and neve
   await saves([], [1700, 1700], '2027-01-03', { days: [days[0], DAY, ...days.slice(1)], restart: ['2027-01-04'] });
 });
 
+// The review of record (at 8c1c3cb4d), its two blockers. Pay 2,000, nothing else spent there; here beside the 300 of groceries: 1,700 and 1,700.
+it('12. a pending row whose date moves into the next period has not posted', async () => {
+  // 100 of December 31 is dated January 1 on that day, still pending, and posts on January 4. Where it posts it counts, and nothing is saved before.
+  const moved = { date: '2027-01-01', from: GONE, until: at('2027-01-04', 5) }, days = DAYS;
+  const row1 = held(100), row2 = { ...row1, ...moved };
+  const settled = (date, more = {}) => ({ ...row1, date, pending: false, from: at('2027-01-04', 5), until: undefined, ...more });
+  await saves([row1, row2, settled(DAY)], [1600, 1700], '2027-01-04', { days });
+  await saves([row1, row2, settled('2027-01-01')], [1700, 1600], '2027-01-04', { days });
+  await saves([row1, row2, settled(DAY, { id: 9811, plaid: 'p1', ...LINK })], [1600, 1700], '2027-01-04', { days });
+  // Another amount and another number while it is pending: the first is waited for to the limit, the second until it has posted.
+  await saves([row1, held(120, { id: 9802, plaid: 'h2', from: GONE, until: at('2027-01-04', 5) }), posts(DAY, 120, '2027-01-04', { from: at('2027-01-04', 5), pplaid: 'h2' })], [1580, 1700], GIVEN_UP, { days });
+  // Pending for good, dated January: neither December nor January is ever final.
+  const got = await play([...FOOD, row1, { ...row2, until: undefined }], { days, restart: RESTART });
+  for (const saver of ['refresh', 'timer']) assert.deepEqual(got[saver].slice(1).map(item => item?.final || false), [false, false], saver);
+});
+
+it('13. a card that is silent over three paydays holds its period all that time', async () => {
+  // 80 is pending on December 31, and the card delivers nothing until February 5. By hand 1,620 and 1,700.
+  const back = at('2027-02-05', 5), days = [...DAYS, ...span('2027-01-28', '2027-01-31'), ...span('2027-02-04', '2027-02-14')];
+  const silent = date => (date > DAY && date < '2027-02-05' ? { travelvisa: at(DAY, 20) } : {});
+  for (const listed of [true, false]) { // its old rows are still listed, or no longer
+    const got = await play([...FOOD, held(80, { until: listed ? back : GONE }, 'travelvisa'), posts(DAY, 80, '2027-02-05', { ...LINK, from: back }, 'travelvisa')],
+      { days, restart: ['2027-01-15', '2027-01-29', '2027-02-05'], accounts: silent, dropped: !listed });
+    assert.deepEqual([listed, got.refresh[1]?.final && got.refresh[1].amount, got.timer[1]?.final || false], [listed, 1620, false]);
+    assert.ok(got.first.refresh >= '2027-02-05', got.first.refresh);
+  }
+});
+
+it('14. the kept list is lost while a card is silent: an older period is not saved for its age', async () => {
+  // As 13, but on January 20 a new server finds no kept picture. Nobody knows any more what was open, so December waits until every account has delivered on five
+  // more days: the card from February 5, to February 10. By hand 1,620.
+  const back = at('2027-02-05', 5), days = [...DAYS, ...span('2027-01-20', '2027-01-31'), ...span('2027-02-01', '2027-02-14')];
+  const silent = date => (date > DAY && date < '2027-02-05' ? { travelvisa: at(DAY, 20) } : {});
+  const got = await play([...FOOD, held(80, {}, 'travelvisa'), posts(DAY, 80, '2027-02-05', { ...LINK, from: back }, 'travelvisa')],
+    { days, restart: ['2027-01-20', '2027-01-29'], forget: ['2027-01-20'], accounts: silent, dropped: true });
+  assert.deepEqual([got.refresh[1], got.timer[1]?.final || false], [{ amount: 1620, final: true }, false]);
+  assert.ok(got.first.refresh >= '2027-02-05', got.first.refresh);
+});
+
+it('15. a card without any sync field has only the days on which it was read: its vanished row is let go like any other', async () => {
+  await saves([held(80, {}, 'mbna')], [1700, 1700], GIVEN_UP, { feedless: ['mbna'] });
+  await saves([held(80, {}, 'mbna'), posts(DAY, 80, '2027-01-04', LINK, 'mbna')], [1620, 1700], '2027-01-04', { feedless: ['mbna'] });
+});
+
 // The list itself. A reading: the account's own sync day, and what it lists.
 const reading = (checked, day, refs = [], more = {}) => ({ checkedAt: checked + 'Z', listStart: DEC.start, asOf: checked.slice(0, 10), synced: new Map([['a', day], ['b', checked.slice(0, 10)]]), present: new Set(),
   rows: refs.map(ref => ({ ref, account: 'a', date: DAY, amount: 60 })), ...more });
@@ -136,7 +180,7 @@ it('a day of an account counts once, only when it delivered, only from a whole r
   assert.deepEqual(days(list), ['2027-01-02'], 'three readings of one day');
   list = run(list, reading('2027-01-03T20:00:00', '2027-01-02'), reading('2027-01-04T20:00:00', '2027-01-02'));
   assert.deepEqual(days(list), ['2027-01-02'], 'the other account delivered, this one did not');
-  list = run(list, reading('2027-01-05T20:00:00', '2027-01-05', [], { listStart: null }), reading('2027-01-06T20:00:00', undefined), reading('2027-01-07T20:00:00', null));
+  list = run(list, reading('2027-01-05T20:00:00', '2027-01-05', [], { listStart: null }), reading('2027-01-07T20:00:00', null));
   assert.deepEqual(days(list), ['2027-01-02'], 'cut short, and an account whose sync nobody can say');
   assert.equal(Open.judge(list, reading('2027-01-20T20:00:00', '2027-01-02'), DEC).waits, true, 'weeks without a delivery');
   list = run(list, reading('2027-01-08T20:00:00', '2027-01-08'));
@@ -144,6 +188,23 @@ it('a day of an account counts once, only when it delivered, only from a whole r
   // Listed again: it begins anew.
   list = run(list, reading('2027-01-09T20:00:00', '2027-01-09', ['x']), reading('2027-01-10T20:00:00', '2027-01-10'));
   assert.deepEqual([list.rows[0].since, days(list)], ['2027-01-10', []]);
+});
+
+it('a row the bank still lists as pending is not decided, whatever became of its date or amount', () => {
+  const missing = run(after31(), reading('2027-01-01T20:00:00', '2027-01-01'), reading('2027-01-02T20:00:00', '2027-01-02')), still = { pending: new Set(['x']), present: new Set(['x']) };
+  // Its date has moved out of the period: not among the period's rows, but listed. It was gone before, and that no longer counts.
+  const moved = reading('2027-01-03T20:00:00', '2027-01-03', [], still), list = run(missing, moved);
+  assert.deepEqual([list.rows[0].done, list.rows[0].gone, Open.judge(list, moved, DEC).waits], [undefined, undefined, true]);
+  // Taken for posted, then pending again: open. And posted, whatever its date: decided.
+  const posted = reading('2027-01-04T20:00:00', '2027-01-04', [], { present: new Set(['x']) }), again = reading('2027-01-05T20:00:00', '2027-01-05', [], still);
+  assert.equal(Open.judge(run(list, posted), posted, DEC).waits, false);
+  assert.equal(Open.judge(run(list, posted, again), again, DEC).waits, true);
+});
+
+it('a list that this version cannot read says nothing', () => {
+  for (const list of [null, {}, { end: DEC.end }, { end: DEC.end, rows: [], seen: true }, { end: DEC.end, ends: {} }, { end: DEC.end, final: true }]) assert.equal(Open.readable(list), false, JSON.stringify(list));
+  assert.equal(Open.readable(after31()), true);
+  assert.equal(Open.readable(Open.finish(after31())), true);
 });
 
 it('two servers count together, no day twice', () => {
@@ -170,7 +231,8 @@ it('the end of the period is seen account by account, and only the sync of the a
   const ends = (...readings) => run(null, ...readings).ends, on = (a, b, checked) => reading(checked + 'T20:00:00', a, [], { synced: new Map([['a', a], ['b', b], ['no feed', undefined]]) });
   assert.deepEqual(ends(on('2026-12-30', DAY, DAY)), { a: {}, b: { seen: true } }, 'read on the last day, but one account had not delivered it');
   assert.deepEqual(ends(on('2026-12-30', '2027-01-01', '2027-01-01')), { a: {}, b: { seen: true } });
-  assert.deepEqual(ends(on(DAY, '2027-01-03', '2027-01-03')), { a: { seen: true }, b: { since: '2027-01-03', days: [] } }, 'its last day, delivered late');
+  assert.deepEqual(ends(on('2026-12-30', '2026-12-30', '2026-12-30'), on(DAY, '2027-01-03', '2027-01-03')), { a: { seen: true }, b: { since: '2027-01-03', days: [] } }, 'its last day, delivered late');
+  assert.deepEqual(ends(on(DAY, '2027-01-03', '2027-01-03')), { a: {}, b: { since: '2027-01-03', days: [] } }, 'the same, and nobody had read the period in time');
   assert.deepEqual(ends(on(null, '2027-01-01', '2027-01-01')), { a: {}, b: { seen: true } }, 'a failed sync');
   assert.deepEqual(ends(reading('2027-01-01T20:00:00', '2027-01-01', [], { listStart: null })), {}, 'a reading cut short');
   // Two servers: what either has seen is seen.

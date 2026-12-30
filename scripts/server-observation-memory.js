@@ -446,6 +446,13 @@ function endedBefore(data, start) {
   return Forecast.spendingCycle(data.plan, Forecast.addDays(start, -1));
 }
 
+// The pay periods that ended before the one starting on `start`, the last one first.
+function endedPeriods(data, start) {
+  const periods = [];
+  for (let next = endedBefore(data, start); next && periods.length < OpenRows.ENDED_PERIODS; next = endedBefore(data, next.start)) periods.push({ start: next.start, end: next.end });
+  return periods;
+}
+
 function closeReading(data) {
   const reading = periodPurchases(data);
   if (!reading) return null;
@@ -464,7 +471,7 @@ function closeReading(data) {
   }
   return { start: reading.start, asOf: reading.asOf, present: reading.present, checkedAt, synced,
     windowStart: whole ? window.startDate : null, listStart: listed ? window.startDate : null,
-    rows: OpenRows.listed(data) };
+    rows: OpenRows.listed(data), pending: OpenRows.pendingRefs(data) };
 }
 
 function wholeForClose(period, current) {
@@ -536,10 +543,11 @@ function postedLacks(period, known, current) {
 
 // The rows of a period that the bank has not decided (period-open-rows.js), as these pictures know them, oldest first: each picture's kept
 // list, and its own rows, for one from before the list existed.
+const listOf = (lists, period) => (Array.isArray(lists) ? lists.find(list => list?.end === period.end && OpenRows.readable(list)) : undefined);
 function openList(period, pictures, seed) {
   let list = seed || null;
   for (const picture of [...pictures].sort((a, b) => (a.checkedAt < b.checkedAt ? -1 : 1))) {
-    list = OpenRows.join(list, picture.openRows?.find(row => row.end === period.end));
+    list = OpenRows.join(list, listOf(picture.openRows, period));
     if (list?.at >= picture.checkedAt) continue; // its own rows are in its list
     try { list = OpenRows.advance(list, closeReading(picture.data), period); } catch (_) { /* It says nothing. */ }
   }
@@ -604,6 +612,11 @@ function olderCloseGap({ older, current, known }, stored) {
   if (!check?.posted?.length && !OpenRows.undecided(open.list) && !unseen) return undefined;
   return (stored && !stored.data) || (check?.posted?.length && postedLacks(older.period, check, current)) || open.waitsForMissing || unseen ? 'lost' : false;
 }
+// May the period of this row (closeWaits) be saved for good, as far as the rows the bank has not decided go? Only with an answer: a period
+// without a list, or one whose list this reading cannot complete, waits.
+function decided(row, current, stored, scope) {
+  return !!row?.period && !openJudged(row, current, stored, scope).waits;
+}
 // Kept with a picture: what the close of its period, and of the one before it, will be asked for, with all that the
 // `earlier` pictures say. `lost` has the time each purchase was first missing; one the open period has given up waiting for
 // (F1, LOST_PURCHASE_HOLD_MS) stays listed with that time, so no other server's picture makes it new again.
@@ -638,8 +651,9 @@ function joinClosedPeriods(picture, earlier, timed = []) {
     return advancePurchaseCheck(period, before, current, picture.data);
   }).filter(Boolean);
   // From the first day of a period, so that a row that vanished early in it is not waited for once it has ended.
-  const openRows = [{ start: own.start, end: own.end }, latest, older].filter(Boolean).map(period => {
-    const [mine, theirs] = [picture.openRows, timed].map(lists => lists?.find(row => row.end === period.end));
+  // Every ended period that a save may still try has its list, so that none is saved for good because its list was dropped.
+  const openRows = [{ start: own.start, end: own.end }, ...endedPeriods(picture.data, own.start)].map(period => {
+    const [mine, theirs] = [picture.openRows, timed].map(lists => listOf(lists, period));
     return OpenRows.advance(openList(period, peers, OpenRows.join(mine, theirs)), current, period);
   }).filter(list => list && (list.rows.length || list.read || Object.keys(list.ends || {}).length || list.final));
   // A sent transfer gone from the list is missing for the page too: it keeps the period's last reading, or a dash.
@@ -652,7 +666,7 @@ function joinClosedPeriods(picture, earlier, timed = []) {
       ...(lostPosted.size ? { lostPosted: [...lostPosted.values()] } : {}), ...(purchaseChecks.length ? { purchaseChecks } : {}) } } : {}) };
   // Beside the data, not in it: only the two saves ask for it, so the page never gets it. What older periods were saved without stays too.
   const ends = new Set(openRows.map(list => list.end)), saved = new Map([...timed, ...[picture, ...peers].flatMap(entry => entry.openRows || [])]
-    .filter(list => list.final && list.rows.length && !ends.has(list.end)).map(list => [list.end, list]));
+    .filter(list => list?.final && OpenRows.readable(list) && list.rows.length && !ends.has(list.end)).map(list => [list.end, list]));
   const lists = [...openRows, ...[...saved.values()].sort((a, b) => (a.end < b.end ? 1 : -1))].slice(0, OpenRows.KEPT_PERIODS);
   if (lists.length) picture.openRows = lists;
 }
@@ -1001,10 +1015,12 @@ function create() {
         period, scope, purchaseCheck: purchaseCheck(period, pictures), openRows: openList(period, pictures, timedOpen(scope, period)) };
       const prior = endedBefore(data, period.start);
       const older = prior && { period: prior, purchaseCheck: purchaseCheck(prior, pictures), openRows: openList(prior, pictures, timedOpen(scope, prior)) };
-      const ready = [known, older].filter(row => (row?.purchaseCheck?.posted?.length || OpenRows.undecided(row?.openRows))
+      // Older ones still: a save that catches up asks for them too (period-history-refresh-capture.js catchUp).
+      const earlier = endedPeriods(data, period.start).slice(1).map(ended => ({ period: ended, openRows: openList(ended, pictures, timedOpen(scope, ended)) }));
+      const ready = [known, older, ...earlier].filter(row => (row?.purchaseCheck?.posted?.length || OpenRows.undecided(row?.openRows))
         && wholeForClose(row.period, current) && !postedLacks(row.period, row.purchaseCheck, current) && !openJudged(row, current).waits)
         .map(row => row.period.end).join(',');
-      return { current, known, older, ready };
+      return { current, known, older, earlier, ready };
     },
     // The same knowledge for the timed save, which makes its own reading elsewhere. A restored picture that no refresh has
     // confirmed yet counts here: it can only make the close wait.
@@ -1334,4 +1350,4 @@ function capturedPageInputs(payload) {
       ? { provedPayerReceipts: provedPayerReceipts(payload.provedPayerReceipts) } : {}) };
 }
 module.exports = { SCHEMA, recommendForDisplay, sourceInputs, capturedPageInputs, amountFixedDerivation, billPaymentHistory, billPieces, completeTransactionCohort,
-  heldRowCohort, planWithheld, displayHoldCodes, displayWithheld, olderEvidence, periodPurchases, closeReading, closeGap, olderCloseGap, openJudged, joinClosedPeriods, create };
+  heldRowCohort, planWithheld, displayHoldCodes, displayWithheld, olderEvidence, periodPurchases, closeReading, closeGap, olderCloseGap, openJudged, decided, joinClosedPeriods, create };

@@ -11,6 +11,8 @@ const identity = { schema: H.identity.schema, billPaymentPayees: [], rules: [{ e
 const driver = require('./refresh-household/driver')(path.join(__dirname, '..', '..'), { identity });
 driver.setMap(H.accountMap);
 const PERIODS = [['2026-12-04', '2026-12-17'], ['2026-12-18', '2026-12-31'], ['2027-01-01', '2027-01-14']].map(([start, end]) => ({ start, end }));
+// The periods the timer can meet; the results are of the first three.
+const ENDED = [...PERIODS, { start: '2027-01-15', end: '2027-01-28' }, { start: '2027-01-29', end: '2027-02-11' }, { start: '2027-02-12', end: '2027-02-25' }];
 const DEC = PERIODS[1], JAN = PERIODS[2];
 const canonical = () => {
   const data = H.canonical(), plan = data.plan;
@@ -20,7 +22,7 @@ const canonical = () => {
   return data;
 };
 const row = (acct, date, dollars, more = {}) => ({ acct, date, cents: Math.round(dollars * 100), from: at(date, 8), ...more });
-const PAY = ['2026-12-04', '2026-12-18', '2027-01-01', '2027-01-15'].map(date => row('chequing-a', date, -2000, { cat: 'Payroll', payee: 'Invented Employer', from: at(date, 0) }));
+const PAY = ['2026-12-04', '2026-12-18', '2027-01-01', '2027-01-15', '2027-01-29', '2027-02-12'].map(date => row('chequing-a', date, -2000, { cat: 'Payroll', payee: 'Invented Employer', from: at(date, 0) }));
 const saved = session => PERIODS.map(period => {
   const record = session.rows.map(item => JSON.parse(item.record).content).filter(item => item.kind === 'closing' && item.period.start === period.start).at(-1);
   return record ? { amount: record.publication.closeStackSurplus?.amount ?? null, final: record.closingState === 'complete-at-capture' } : null;
@@ -29,24 +31,27 @@ const saved = session => PERIODS.map(period => {
 /* Plays `rows` over `days`. Each day the household's page is refreshed at noon (`visits`: which days; the timer's server too), and just after midnight the
  * timer tries the period that ended last. Returns for both savers what December and January are saved with, the day December was first saved,
  * the page's own December figure per day, what the timer's log said, and the notes of both logs per day. `restart`: days on which both servers start anew.
- * `accounts`: accounts that stopped delivering. `unsaved`: no save before that day, so the archive is empty until then. `mode`: how the bank answers the refresh of a day (test/lib/refresh-household/driver.js). */
-async function play(rows, { days, visits = () => true, timerVisits = visits, restart = [], synced, accounts, mode = () => 'ok', unsaved } = {}) {
-  const all = rowsFor({ rows: () => [...PAY, ...rows], drop: () => true }), refreshed = driver.session(), timed = driver.session();
+ * `accounts`: accounts that stopped delivering; `dropped`: their rows are no longer listed.
+ * `feedless`: accounts without any sync field. `forget`: days on which the kept picture is lost. `unsaved`: no save before that day, so the archive is empty until then. `mode`: how the bank answers the refresh of a day (test/lib/refresh-household/driver.js). */
+async function play(rows, { days, visits = () => true, timerVisits = visits, restart = [], synced, accounts, dropped = false, feedless = [], forget = [], mode = () => 'ok', unsaved } = {}) {
+  const all = rowsFor({ rows: () => [...PAY, ...rows], drop: () => true }), books = [{ rows: [], picture: null }, { rows: [], picture: null }], [refreshed, timed] = books.map(shared => driver.session(shared));
   const step = (date, hour) => {
     const now = at(date, hour), bank = H.snapshot(all, synced ? Math.min(now - 60000, synced(date, hour)) : now - 60000);
     // Accounts with a last sync of their own: { account: time }, and what they have shown until then.
     for (const [acct, last] of Object.entries(accounts?.(date, hour) || {})) {
       const id = H.ACCT[acct], old = H.snapshot(all, last), own = bank.accounts.findIndex(row => row.id === id);
       bank.accounts[own] = old.accounts.find(row => row.id === id);
-      bank.transactions = [...bank.transactions.filter(row => row.plaid_account_id !== id), ...old.transactions.filter(row => row.plaid_account_id === id)];
+      bank.transactions = [...bank.transactions.filter(row => row.plaid_account_id !== id), ...(dropped ? [] : old.transactions.filter(row => row.plaid_account_id === id))];
     }
+    for (const acct of feedless) for (const key of ['last_fetch', 'last_import', 'plaid_last_successful_update', 'updated_at']) delete bank.accounts.find(row => row.id === H.ACCT[acct])[key];
     return [canonical(), H.iso(now), bank];
   };
   const page = {}, first = {}, said = {}, notes = { refresh: {}, timer: {} };
   const note = (saver, session, date) => { if (!first[saver] && saved(session)[1]?.final) first[saver] = date; };
   for (const date of days) {
+    if (forget.includes(date)) for (const shared of books) shared.picture = null;
     if (restart.includes(date)) { refreshed.restart(); timed.restart(); }
-    const ended = PERIODS.filter(period => period.end < date).at(-1);
+    const ended = ENDED.filter(period => period.end < date).at(-1);
     if (ended && !(date < unsaved)) { said[date] = await timed.timed(...step(date, 0.1), ended); notes.timer[date] = timed.notes.at(-1); }
     note('timer', timed, date);
     if (timerVisits(date)) await timed.refresh(...step(date, 12), mode(date), false);

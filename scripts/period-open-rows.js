@@ -3,7 +3,8 @@
  * every kind of row, money in and out, a purchase, a payment, a move between own accounts, pay. A list of kinds always missed one.
  *
  * The saved figure needs no matching: it counts posted rows, each in the period of its own date. This file only says how long to wait.
- *   A row still listed as pending keeps its period open, without a limit. A pending charge and its pending release are two such rows.
+ *   A row still listed as pending keeps its period open, without a limit, also when the bank has moved its date out of the period meanwhile. A
+ *   pending charge and its pending release are two such rows.
  *   It is decided when it has posted, at any amount and date: the same ledger row, or one that the bank itself links to it. An equal text and
  *   amount is no link: it can be another purchase, and the first one still posts.
  *   Any other row that is gone may come back. It is waited for until its account has delivered LIMIT_DAYS more days, one per day of its own
@@ -20,8 +21,8 @@ const LIMIT_DAYS = 5;
 // So long after the end of its period, what still holds it open is said in the log, so that somebody looks: a row that is still listed as
 // pending, or an account that no longer delivers.
 const OVERDUE_DAYS = 7;
-// So many finished periods keep what they were saved without.
-const KEPT_PERIODS = 26;
+// So many ended periods keep a list while they are not saved, and so many in all keep what they were saved without.
+const ENDED_PERIODS = 6, KEPT_PERIODS = 26;
 
 const inside = (date, period) => date >= period.start && date <= period.end;
 
@@ -36,6 +37,12 @@ const openIn = (packet, period) => openRows(packet).filter(tx => inside(tx.date,
 // The open rows of a reading, for the list.
 const listed = data => openRows(data.liveOverlay.currentPeriodActuals).map(tx => ({ ref: typeof tx.coverageRef === 'string' ? tx.coverageRef : null,
   account: tx.atlasAccountId || tx.account || null, date: tx.date, amount: Number(tx.amount) }));
+
+// Every row the bank still lists as pending, whatever its date or amount: none of these has posted.
+const pendingRefs = data => new Set(data.liveOverlay.currentPeriodActuals.transactions
+  .filter(tx => tx?.pending === true && tx.cardPendingExcess !== true && typeof tx.coverageRef === 'string').map(tx => tx.coverageRef));
+// A list as this version writes it; any other says nothing.
+const readable = list => Array.isArray(list?.rows) && (list.final === true || (!!list.ends && typeof list.ends === 'object'));
 
 // Days on which an account delivered, after the day the wait began: each once.
 const counted = (since, ...days) => [...new Set(days.flat())].filter(day => day > since).sort().slice(0, LIMIT_DAYS);
@@ -76,19 +83,23 @@ function advance(list, reading, period) {
   const open = reading.rows.filter(row => row.ref && inside(row.date, period)), here = new Set(open.map(row => row.ref));
   const learn = row => rows.set(row.ref, rows.has(row.ref) ? joinRow(rows.get(row.ref), row) : row);
   for (const row of open) learn({ ...row, listed: at });
+  for (const { ref, account, date, amount } of [...rows.values()]) if (!here.has(ref) && reading.pending?.has(ref)) { here.add(ref); learn({ ref, account, date, amount, listed: at }); }
   const next = { end: period.end, first: list?.first < at ? list.first : at, at: list?.at > at ? list.at : at, ...(list?.read ? { read: true } : {}), ends: { ...list?.ends } };
+  const today = Forecast.financialDate(at);
   if (reading.listStart && reading.listStart <= period.start) {
     for (const { ref, account, date, amount, listed: last, gone } of [...rows.values()]) {
-      const day = reading.synced.get(account), row = { ref, account, date, amount, listed: last };
+      // An account without any sync of its own has only the days on which the list was read.
+      const day = reading.synced.has(account) ? reading.synced.get(account) === undefined ? today : reading.synced.get(account) : null, row = { ref, account, date, amount, listed: last };
       if (here.has(ref) || last >= at) continue;
       if (reading.present.has(ref)) learn({ ...row, done: at });
       else if (day) learn({ ...row, gone: at, since: day, days: gone ? [day] : [] });
     }
     // The end of the period, account by account. One without any sync of its own (a card without a feed) has nothing to deliver.
-    const payday = Forecast.addDays(period.end, 1), today = Forecast.financialDate(at);
+    // A clock that still stands on the last day is an answer only to somebody who read the period in time: later its rows can have been dropped.
+    const payday = Forecast.addDays(period.end, 1), inTime = Forecast.financialDate(next.first) <= payday;
     if (today >= period.end && today <= payday) next.read = true;
     for (const [account, day] of reading.synced) if (day !== undefined) next.ends[account] = joinEnd(next.ends[account],
-      !day || day < period.end ? {} : day <= payday ? { seen: true } : { since: day, days: next.ends[account]?.since ? [next.ends[account].since, day] : [] });
+      !day || day < period.end ? {} : day <= payday ? inTime ? { seen: true } : {} : { since: day, days: next.ends[account]?.since ? [next.ends[account].since, day] : [] });
   }
   return { ...next, rows: [...rows.values()] };
 }
@@ -116,4 +127,4 @@ const finish = list => (list.final ? list : { end: list.end, final: true,
 // The two things the log says of it, as fixed codes.
 const NOTES = Object.freeze({ overdue: 'history-closing-row-still-undecided', without: 'history-closing-saved-without-missing-row' });
 
-module.exports = { LIMIT_DAYS, OVERDUE_DAYS, KEPT_PERIODS, NOTES, openRows, openIn, listed, join, advance, judge, undecided, finish };
+module.exports = { LIMIT_DAYS, OVERDUE_DAYS, ENDED_PERIODS, KEPT_PERIODS, NOTES, openRows, openIn, listed, pendingRefs, readable, join, advance, judge, undecided, finish };
