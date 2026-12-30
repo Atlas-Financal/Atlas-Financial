@@ -338,7 +338,8 @@ function projectFromAdvice(advice, data, opts, asOf) {
     limitations: {
       ...(advice?.cardPurchaseCoverage ? { cardPurchaseCoverage: {
         status: advice.cardPurchaseCoverage.status, reason: advice.cardPurchaseCoverage.reason,
-        ...(Forecast.cardPaymentDoubtOnly(advice.cardPurchaseCoverage) ? { paymentDoubtOnly: true } : {}),
+        // Such a doubt changes no figure, where there is one.
+        ...(Forecast.cardPaymentDoubtOnly(advice.cardPurchaseCoverage) && Number.isFinite((advice.payPeriodViews || []).find(view => view.role === 'active')?.stackSummary?.surplus?.amount) ? { paymentDoubtOnly: true } : {}),
       } } : {}),
       source: 'Forecast.currentPeriodAction / Forecast.paydayAllocation.risks',
       remainingClaim: planUnavailable ? 'unavailable' : remainingClaim,

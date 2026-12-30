@@ -614,8 +614,8 @@ function surfaces(r, ids = ['travelvisa'], scopedPending = false, held = null) {
     const d = line.deduction;
     if (held !== null) assert.equal(cents(line.target.amount), 2500, id + ' line target is the minimum');
     if (held === 'duplicate') {
-      // Known limit, left until after the switch: the Surplus is withheld and nothing comes off.
-      assert.equal(d.amount, 0, id + ' nothing comes off a doubled row');
+      // Known limit, left until after the switch: the Surplus is withheld.
+      assert.equal(d.amount, 25, id + ' the open minimum: a doubled row covers none of it');
       assert.equal(r.s.surplus.amount, null, id + ' Surplus withheld on a doubled row');
     }
     if (d.amount !== null) {
@@ -956,8 +956,9 @@ async function compact(p) {
   }
   for (const name of ['carry', 'lateCarry']) {
     const unnamed = observe(p, name);
-    assert.deepEqual([unnamed.s.credit.totals.minimumsDue.amount, unnamed.s.surplus.amount], [0, 850],
-      name + ': an unnamed transfer does not establish a carry');
+    // The card's receipt names the 20 (OD-044), so 5 of the statement's 25 is still open: 850 - 5, or inside what was bought since (3.8).
+    assert.deepEqual([unnamed.s.credit.totals.minimumsDue.amount, unnamed.s.surplus.amount], [0, name === 'carry' ? 845 : 850],
+      name + ': the 5 still open, once');
     const r = observe(p, name, x => {
       x.payload.transactions.find(tx => tx.account_id === 3001 && tx.amount === 20).notes = 'card payment: Travel Visa';
     });
