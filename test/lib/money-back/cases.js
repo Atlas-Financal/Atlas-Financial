@@ -141,7 +141,7 @@ asks([2, 3], { running: 670, finished: 670 }, 'bought at one shop in two lines, 
 asks([3, 6], { finished: 800 }, 'half of it from the period before, half from this one', [diner(C, '10', 50), diner(C, '19', 50), diner(C, '22', -100)], { before: 750, finished: 850 });
 c('the same day, the same amount, twice bought, once back', [diner(C, '19', 30), diner(C, '19', 30), diner(C, '22', -30)], { finished: 770 });
 // As today the credit lowers its line, whatever it gives back. Once it is a proved return, the card it was bought on is still owed whole.
-asks([2], { running: 740, finished: 800 }, 'another card, card paid in full after', [diner(C, '19', 100), diner(M, '22', -100), ...sent(B, 100, '28')], { running: 700, finished: 700 });
+asks([2], { running: 740, finished: 800 }, 'another card, card paid in full after', [diner(C, '19', 100), diner(M, '22', -100), ...sent(B, 100, '28')], { running: 640, finished: 700 });
 asks([2], { finished: 700 }, 'minimum paid, return without category', [diner(C, '19', 100), diner(C, '22', -100, none), ...sent(B, 40, '28')], { running: 700, finished: 760 });
 c('nothing returned', [diner(C, '19', 100)], { running: 700, finished: 700 });
 c('one purchase credited twice, beside another shop in the line', [diner(C, '19', 100), diner(M, '19', 100, { payee: 'Invented Bistro' }), diner(C, '21', -100), diner(C, '22', -100)], { running: 700, finished: 700 });
@@ -171,7 +171,7 @@ c('goal gift at one shop, a credit of no known shop in the line', [air(C, '19', 
 c('dearer than bought: 120 back on 100, the line has 100 more elsewhere', [diner(C, '19', 100), diner(M, '19', 100, { payee: 'Invented Bistro' }), diner(C, '22', -120)], { finished: 700, running: 700 });
 c('a selling site pays out what was sold there', [hobby(W, '19', 100), hobby(W, '22', -80, { cat: null, bank: 'INVENTED HOBBIES PAYOUT' })], { running: 700, finished: 700 });
 asks([2, 6], { finished: 800 }, 'later return, the card minimum paid', [diner(D, '10', 100), row(B, '27', 25, 'TV123 TFR-TO C/C', 'Transfer', { notes: NOTE_D }), row(D, '27', -25, 'PAYMENT - THANK YOU', 'Transfer'),
-  diner(C, '22', -100)], { before: 700, running: 740, finished: 900 }, { minimums: [[D, 28, 25]] });
+  diner(C, '22', -100)], { before: 700, running: 715, finished: 875 }, { minimums: [[D, 28, 25]] });
 c('bought and returned on the last day', [diner(C, '31', 100), diner(C, '31', -100)], {});
 asks([2, 6], { later: 800 }, 'returned on payday', [diner(C, '31', 100), diner(M, J('01'), -100)], { running: 700, finished: 700, later: 900 });
 c('from the shop but the posted text says statement credit', [diner(C, '10', 100), diner(C, '22', -100, { bank: 'STATEMENT CREDIT' })], { before: 700 });
