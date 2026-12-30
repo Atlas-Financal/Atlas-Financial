@@ -187,7 +187,7 @@
       const sent = txs.filter(tx => tx.amount > 0 && (tx.pending === false || !ended && tx.pending === true && tx.pendingPostedDuplicate !== true) && tx.date >= cycle.start && tx.date <= cycle.end && !isCard(accountOf(tx))
         && ['household-cash', 'household-reserve'].includes(tx.accountRole) && tx.representedBill !== true).sort((a, b) => a.date.localeCompare(b.date));
       const cameBack = [], credits = new Set(), less = new Map(), bounced = new Map(), open = tx => cents(tx.amount) - (less.get(tx) || 0) - (bounced.get(tx) || 0);
-      const cardOf = tx => payingSidePayment(tx)?.cardId || (isCard(tx.minimumCategoryDebt) ? tx.minimumCategoryDebt : null), pays = tx => tx.cardPaymentIdentity === true || !!cardOf(tx);
+      const cardOf = tx => payingSidePayment(tx)?.cardId || (isCard(tx.minimumCategoryDebt) ? tx.minimumCategoryDebt : null), pays = tx => tx.cardPaymentIdentity === true || !!payingSidePayment(tx) || !!cardOf(tx);
       const add = (map, tx, value) => map.set(tx, (map.get(tx) || 0) + value);
       // Money that came back in the same period never left: each credit takes back the last payment of its amount from that account to that card,
       // or that much of the last larger one.
@@ -204,7 +204,7 @@
         // The bank's own credit may not say whose payment it gives back: beside the card's return, amount and account do.
         const creditOf = one => txs.find(tx => cents(tx.amount) === -value && accountOf(tx) === accountOf(one) && tx.pending === false && !tx.isIncome && !tx.representedBill && !credits.has(tx)
           && tx.internalTransferIdentity !== true && tx.externalCashDeposit !== true && tx.date >= one.date && tx.date <= cycle.end && !cardOf(tx)
-          && (tx.cardPaymentIdentity === true || !tx.categoryLabel || TRANSFER_CATEGORY_LABELS.has(normalizeCategoryLabel(tx.categoryLabel))));
+          && (pays(tx) || !tx.categoryLabel || TRANSFER_CATEGORY_LABELS.has(normalizeCategoryLabel(tx.categoryLabel))));
         const one = could.find(tx => cardOf(tx) && open(tx) === value) || could.find(creditOf), credit = one && creditOf(one);
         if (!one) continue;
         if (credit) credits.add(credit);
