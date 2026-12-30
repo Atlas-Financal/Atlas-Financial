@@ -1,7 +1,8 @@
 'use strict';
 
 // What the page may show for a pay period that has ended, kept with the last clear picture (and saved with it):
-//   readings  the period's Surplus as last read while it was open, with the day of that reading, for a period with no saved close;
+//   readings  the period's Surplus as last read while it was open, with the day of that reading, for a period with no saved close, and
+//             what it took off besides its Budget and bills (`beside`; `held` of it is in the household term), in cents;
 //   reviews   the corrections to a saved close that were already proved (previous-budget-evidence.js);
 //   reads     what the whole bank reads showed of it since then, one reading per period, so that a purchase that came in late (amendment
 //             3.12) stays counted after a restart and when it drops out of the bank read. With what the cards had been paid back while a
@@ -22,11 +23,13 @@ function lastReading(data, start) {
   try {
     const asOf = Forecast.budgetAsOf(data), period = Forecast.spendingCycle(data.plan, asOf);
     if (!period || period.start >= start) return null;
-    const surplus = Forecast.recommend(data.plan, asOf, Forecast.budgetRecommendInputs(data))
-      .payPeriodViews.find(view => view.role === 'active' && view.start === period.start)?.stackSummary?.surplus;
+    const view = Forecast.recommend(data.plan, asOf, Forecast.budgetRecommendInputs(data))
+      .payPeriodViews.find(row => row.role === 'active' && row.start === period.start), surplus = view?.stackSummary?.surplus;
     const amount = surplus?.amount, budget = surplus?.terms?.household;
+    const cents = value => Math.round((value || 0) * 100), unnamed = cents(surplus?.unassignedPayments), held = cents(budget) - cents(view?.budgetHold);
     return Number.isFinite(amount) && Number.isFinite(budget)
-      ? { start: period.start, end: period.end, amount, budget, asOf, unnamed: Math.round((surplus.unassignedPayments || 0) * 100) } : null;
+      ? { start: period.start, end: period.end, amount, budget, asOf, unnamed,
+        ...(Number.isFinite(surplus.terms.credit) && Number.isFinite(view.budgetHold) && held >= 0 ? { beside: cents(surplus.terms.credit) + unnamed + held, held } : {}) } : null;
   } catch (_) { return null; }
 }
 

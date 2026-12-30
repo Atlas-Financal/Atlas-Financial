@@ -216,7 +216,8 @@
       if (!spentRows.length || !spentRows.every(item => item.reconMatchesSpent === true && !item.withheldReason && !item.projected
         && Number.isFinite(item.spent))) return null;
       const drawn = CardPeriodMovement.creditDisplayView(view)?.stackSummary?.credit;
-      return { unnamed: unidentifiedPaymentCents(drawn),
+      const beside = besideByPeriod.get(view);
+      return { unnamed: unidentifiedPaymentCents(drawn), ...(Number.isSafeInteger(beside) ? { beside } : {}),
         rows: spentRows.map(({ id, label, spent, recon }) => ({ id, label, spent, entries: (recon || []).filter(reconRowCounted).map(({ id, amount }) => ({ id, amount })) })),
         credit: { paid: drawn?.totals?.rowTotals?.paid ?? null, rows: (drawn?.lines || []).filter(line => line?.creditRow).map(line => [line.id, line.creditRow.paid, line.creditRow.total > (line.minimum?.amount || 0) ? line.creditRow.total : line.spent?.amount || 0, bought(line),
           line.id !== 'heloc' && line.minimumPaidBefore || 0]) } };
@@ -611,6 +612,7 @@
       // The amount built from them is withheld below; only an independent proof may keep one.
       const heldPlanTerms = !actual && !planTerms && view.role === 'active' && !view.capturedClose
         ? planTermsUnderHold.get(view) || null : null;
+      keepBesideBudget(view, bills, credit, result?.cardPurchaseCoverage, opts);
       const saved = actual || closedLessUnidentified(view, lastDaySurplus(view, stackSurplus(view, bills, planTerms || heldPlanTerms, payDownExtraCents(view, credit, result?.cardPurchaseCoverage)), opts), credit, opts);
       const surplus = revisedBudget(view, saved, opts, asOf) || saved;
       // #1980: a card purchase Forecast cannot match holds the whole operating
@@ -990,6 +992,17 @@
   function payDownExtraCents(view, credit, coverage, refs = null) {
     const extra = periodCardCreditByPeriod.get(view)?.payDownCents || 0;
     return extra > 0 ? extra - payDownUnidentifiedCents(extra, credit, coverage, view, refs) : 0;
+  }
+  // #2523. What a finished period's Surplus takes off besides its Budget and bills, in cents, each payment once: its Credit term, what nobody
+  // named, and posted cash that belongs to no category, such as a payment on the line of credit. closed-period-display.js keeps the same of a
+  // period's last reading, so that a later read shows what came in since.
+  const besideByPeriod = new WeakMap();
+  function keepBesideBudget(view, bills, credit, coverage, opts) {
+    if (!(view.timelineRole === 'past' || view.lookback === true) || view.capturedClose || !Array.isArray(bills?.cardMinimums)) return;
+    const held = stackCents(view.heldOutflowsToConfirm?.unexplainedPostedCash ?? ownerUnreadableResidual(view) ?? 0);
+    const cents = bills.cardMinimums.reduce((sum, card) => sum + stackCents(card.amount), 0) - (periodCardCreditByPeriod.get(view)?.closedMinimumOffset || 0)
+      + payDownExtraCents(view, credit, coverage) + unidentifiedPaymentCents(credit, false, view, opts) + held;
+    if (Number.isSafeInteger(cents)) besideByPeriod.set(view, cents);
   }
   function payDownUnidentifiedCents(extra, credit, coverage, view, refs = null) {
     const known = refs || new Set((credit?.unconfirmedPayments || []).map(p => CardPeriodMovement.payerCoverageRefOf(p)));
@@ -2412,11 +2425,15 @@
     const spent = Math.max(sum((view.householdBudget || []).map(item => (Number.isFinite(item?.spent) ? stackCents(item.spent) : 0))),
       sum([...reads.reduce(laterSpending, new Map(reads.flatMap(read => read.rows.map(([id]) => [id, 0])))).values()]));
     const unnamed = Number.isSafeInteger(row?.unnamed) ? Math.max(0, ...reads.map(read => read.unnamed - row.unnamed)) : 0;
+    // #2523. So does a payment on a card or the line of credit that a later read has and the reading had not. One already in the reading, or
+    // one that repays purchases of the period, takes nothing more.
+    const beside = !Number.isSafeInteger(row?.beside) ? 0 : Math.max(0, ...reads.filter(read => Number.isSafeInteger(read.beside))
+      .map(read => Math.max(0, sum(read.rows.map(([, cents]) => cents)) - stackCents(row.budget) + row.held) + read.beside - row.beside));
     if (!isStackFigure(row?.budget))
       return { amount: null, terms: null, trust: 'unavailable', projected: surplus?.projected === true, reason: STACK_SURPLUS_UNAVAILABLE,
         ...(surplus?.deductions ? { deductions: surplus.deductions } : {}) };
     const { reason, capturedAt, recordedBalance, ...rest } = surplus;
-    return { ...rest, terms: null, amount: (stackCents(row.amount) - Math.max(0, spent - stackCents(row.budget)) - unnamed) / 100,
+    return { ...rest, terms: null, amount: (stackCents(row.amount) - Math.max(beside, Math.max(0, spent - stackCents(row.budget)) + unnamed)) / 100,
       trust: 'estimated', basis: 'last-recorded-snapshot', asOf: row.asOf };
   }
   // The whole reads of a finished period kept since it ended, oldest first (scripts/closed-period-display.js).

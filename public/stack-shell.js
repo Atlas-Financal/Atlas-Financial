@@ -332,6 +332,13 @@ try {
     return { ...only(ran, key => !ofRunning(key)), openingKnown: false, role: 'past', timelineRole: 'past', householdBudget: spent(ran.householdBudget),
       ...only(over, key => ENDED_KEYS.includes(key)), bills, stackSummary: stacks };
   }
+  // #2557. What a finished period shows before a reading from after its last day is not its last word: it says the day of its reading and is tagged
+  // no stronger than estimated, as a figure kept from a last reading does (stack-waterfall.js), and its lines stay.
+  function untilRead(view, day) {
+    const surplus = view.stackSummary?.surplus;
+    return surplusOf(view) === null || surplus.basis === 'last-recorded-snapshot' ? view
+      : { ...view, stackSummary: { ...view.stackSummary, surplus: { ...surplus, trust: 'estimated', basis: 'last-reading', asOf: day } } };
+  }
   // One bank reading gives one answer until a newer one comes. A kept reading of the old period's last day is read for the new period's first
   // day, whatever day the page is opened, exactly as the server reads it on the payday itself (liveOverlay.paydayViewAsOf).
   function onPayday(data) {
@@ -372,7 +379,7 @@ try {
     const rows = [];
     for (const v of recommendation.payPeriodViews) {
       if (v.start === held.cycle.start) continue;
-      if (v.start === held.priorStart) rows.push(endedPeriod(v));
+      if (v.start === held.priorStart) rows.push(untilRead(endedPeriod(v), data.meta.asOf));
       else if (v.start > held.priorStart && v.start < held.cycle.start) rows.push({ ...identity(v), role: 'past', timelineRole: 'past' });
       else rows.push(v);
     }
@@ -1231,6 +1238,7 @@ try {
         .payPeriodViews.find(v => v.start === finished.start && surplusOf(v) !== null) : null;
       // With the Budget let go a period never has less than with it set aside: one dated back that says so is not shown.
       if (ran && (blank || late.meta.asOf === d.meta.asOf || surplusOf(ran) <= surplusOf(finished))) periodViews[i] = endedPeriod(ran, finished);
+      if (blank || open) periodViews[i] = untilRead(periodViews[i], (late || d).meta.asOf);
     }
     state.settlementFacts = settlement.kind === 'unavailable' && typeof Forecast !== 'undefined'
       && typeof Forecast.budgetSettlementIndependentFacts === 'function'

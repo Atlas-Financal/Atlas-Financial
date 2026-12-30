@@ -504,10 +504,11 @@
       ? surplus.budgetTargetMissing.filter(label => typeof label === 'string' && label) : [];
     // CORE1-r4 R30 (M1): a withheld Surplus is its name and a dash; no "Budget target missing" sentence.
     const dash = amount === null ? DASH : '';
-    // A last recorded snapshot says when it was recorded (Dale 2026-12-01); it is never presented as a close.
+    // A last recorded snapshot says when it was recorded (Dale 2026-12-01); it is never presented as a close. So does a finished period that
+    // still waits for a reading from after its last day (stack-shell.js untilRead).
     const asOf = swept ? '<span class="wf-asof" data-source="stackSummary.surplus.asOf">Transferred '
       + escape(dueFormat.format(new Date(surplus.asOf + 'T12:00:00Z'))) + ': the amount moved to savings</span>'
-      : amount !== null && surplus.basis === 'last-recorded-snapshot' && /^\d{4}-\d{2}-\d{2}$/.test(surplus.asOf || '')
+      : amount !== null && ['last-recorded-snapshot', 'last-reading'].includes(surplus.basis) && /^\d{4}-\d{2}-\d{2}$/.test(surplus.asOf || '')
       ? `<span class="wf-asof" data-source="stackSummary.surplus.asOf">As of ${escape(dueFormat.format(new Date(surplus.asOf + 'T12:00:00Z')))}</span>` : '';
     // Surplus subtracts linked savings-item spending, so the rows show it: its own line, the published term as is, only when
     // Forecast published it and it is not zero. A zero or absent term adds nothing, so the markup is exactly what it was.
