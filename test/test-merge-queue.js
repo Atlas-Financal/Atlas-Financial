@@ -131,21 +131,17 @@ for (const [context, [file, jobId]] of Object.entries(REQUIRED)) {
   const name = /^    name: (.*)$/m.exec(job);
   ok((name ? name[1].trim() : jobId) === context, `job ${jobId} reports the required context "${context}"`);
   if (AGGREGATED[context]) {
-    // Only the simulator has phase barriers.
+    // The parts start at once: a part that waits only makes the gate later, and one with a condition of its own can stay out.
     const dependencies = AGGREGATED[context];
     ok((job.match(/^    if:/gm) || []).length === 1 && /^    if: \$\{\{ always\(\) \}\}$/m.test(job),
       `job ${jobId} runs always() and has no condition that could skip it in the queue`);
     ok(new RegExp(`^    needs: \\[${dependencies.join(', ')}\\]$`, 'm').test(job), `job ${jobId} has exactly its required dependencies`);
     for (const shardId of dependencies) {
       const shard = (src.split(new RegExp(`\\n  ${shardId}:\\n`))[1] || '').split(/\n  [A-Za-z0-9_-]+:\n/)[0];
-      const expected = shardId === 'replay' ? ['    needs: [early1, early2, early3, early4, early5]']
-        : shardId.startsWith('late') ? ['    needs: [replay]'] : [];
-      const condition = shardId === 'replay' ? ['    if: ${{ !cancelled() && (' + NOT_DRAFT + ') }}']
-        : shardId.startsWith('late') ? ["    if: ${{ !cancelled() && needs.replay.outputs.validated == 'true' }}"]
-          : shardId === 'savings-consumer-guard' ? [] : [IF_NOT_DRAFT];
+      const condition = shardId === 'savings-consumer-guard' ? [] : [IF_NOT_DRAFT];
       ok(shard.length > 0 && JSON.stringify(shard.match(/^    if:.*$/gm) || []) === JSON.stringify(condition) &&
-        JSON.stringify(shard.match(/^    needs:.*$/gm) || []) === JSON.stringify(expected),
-        `aggregated job ${shardId} has only its required phase condition and predecessors`);
+        !/^    needs:/m.test(shard),
+        `aggregated job ${shardId} has only the condition for drafts and waits for no other job`);
       if (dependencies === simulator && shardId !== 'replay')
         ok(shard.includes('      PART: ' + shardId + '\n'), 'simulator assigns ' + shardId);
     }
