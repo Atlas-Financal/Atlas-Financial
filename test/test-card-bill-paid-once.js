@@ -4,8 +4,9 @@
  * only the rest is extra (Amendments 3.8 and 3.11). By hand, bill 100, purchases P in the Budget, minimum M, Bills paid B:
  *   open pay period  1500 income - 200 Budget - 100 - (the larger of M, B and P + 100, less P + 100)
  *   saved close      1500 - P - 100 - the same rest
- * What Bills sends after the next statement closed repays the bill and the purchases first, whether its note names that statement or only
- * the card: only what goes beyond them comes off, and the whole payment counts toward that minimum (question 2 of test/lib/cards-one-rule).
+ * What Bills sends after the next statement closed, with a note naming that statement, first pays its minimum, due after the payday: it
+ * comes off here once and repays no bill and no purchase. Only the rest of the payment does. With a note naming only the card it repays
+ * the bill and the purchases first: only what goes beyond them comes off, and the whole payment still counts toward that minimum.
  * A purchase tagged for a Savings goal is no bill: Savings pays it by default (Amendment 3.5). It comes off nowhere, and repaying the card
  * for it is no extra either; only what Bills pays beyond everything on the card is (test-goal-purchase-repaid-by-bills.js).
  *
@@ -50,10 +51,10 @@ function proveCardBill() {
     ['60 due, Bills paid 130', [pay(18, 130)], 1170, undefined, { minimum: 60 }],
     ['120 due, Bills paid 130', [pay(18, 130)], 1170, undefined, { minimum: 120 }],
   ]) rows.push(['a ' + kind + ' bill, ' + name, paid, hand, closed, { ...none, edit: bill(pending), ...options }]);
-  // 60 due on Oct 28, after the payday of Oct 23; its statement closed on Oct 14: 1500 - 200 - 100 - what goes beyond the bill.
+  // 60 due on Oct 28, after the payday of Oct 23; its statement closed on Oct 14: 1500 - 200 - 100 - the part for the 60 - what goes beyond the bill.
   for (const [kind, pending] of [['posted', false], ['pending', true]]) for (const [name, paid, hand, closed] of [
-    ['40 of the next minimum paid early', [pay(18, 40)], 1200, 1400],
-    ['the bill and 30 more of the next 60 paid', [pay(18, 130)], 1170, 1370],
+    ['40 of the next minimum paid early', [pay(18, 40)], 1160, 1360],
+    ['the next 60 and 70 of the bill paid', [pay(18, 130)], 1140, 1340],
     ['the next 60, the bill and 30 more paid', [pay(18, 190)], 1110, 1310],
     ['40 paid before that statement closed', [pay(12, 40)], 1200, 1400],
     // The card line alone: 1500 - 200 - 100 - what goes beyond the 100: nothing, 30 and 90.

@@ -2,7 +2,7 @@
 /* #2577: the lines of a card's sheet give the Still owing it shows. Earlier purchases to repay is what was owing from before this pay
  * period, before this period's payments come off; Paid back takes them off once. By hand, for every payment:
  *   still owing = earlier + spent - paid back, never below 0; where the minimum is more than all that was bought, minimum - paid back.
- * Forecast's own remainder is pinned beside it as it was; Surplus is what left Bills beyond the purchases already counted (test/lib/cards-one-rule).
+ * Only the sheet moves: Forecast's published figures and Surplus are pinned beside it as they were.
  *
  * Invented world: see ledger-simulator/card-ended-purchase-carry.js. `node test/test-card-sheet-lines-add-up.js`
  */
@@ -32,12 +32,13 @@ const CASES = [
   ['150 paid, a payment that names no card', 200, 0, 100, 25, unnamed(paid(150, NOW)), 'Spent $100, Paid back $150, Earlier $200, Still owing $150', 300, 850],
   ['150 paid, still pending', 200, 0, 100, 25, pending(paid(150, NOW)), 'Spent $100, Paid back $150, Earlier $200, Still owing $150', 300, 850],
   ['30 paid against 5 earlier and 40 now', 100, 95, 40, 30, paid(30, NOW), 'Spent $40, Paid back $30, Earlier $5, Still owing $15', 15, 850],
-  ['nothing bought now, 40 paid', 100, 45, 0, 30, paid(40, NOW), 'Minimum $30, Paid back $40, Earlier $55, Still owing $15', 55, 850],
+  ['nothing bought now, 40 paid', 100, 45, 0, 30, paid(40, NOW), 'Minimum $0, Paid back $40, Earlier $55, Still owing $15', 55, 850],
   // Where the minimum is the larger, what is left of it is owing, as before.
-  ['80 paid of a minimum of 100, 60 bought in all', 100, 45, 5, 100, paid(80, NOW), 'Spent $5, Paid back $80, Still owing $20', 75, 830], // 45 + 80 sent for 105 bought: 20 beyond
-  ['55 paid of a minimum of 60', 100, 45, 0, 60, paid(55, NOW), 'Minimum $60, Paid back $55, Still owing $5', 60, 850], // 45 + 55 sent for 100 bought
-  // What an earlier period sent toward this minimum is already off the earlier purchases: it does not come off again.
-  ['30 of the minimum sent before, nothing now', 100, 45, 0, 30, [], 'Minimum $30, Paid back $30, Earlier $55, Still owing $55', 85, 850],
+  ['80 paid of a minimum of 100, of which 45 was sent early, 60 bought in all', 100, 45, 5, 100, paid(80, NOW), 'Spent $5, Paid back $80, Earlier $55, Still owing $0', 75, 800],
+  ['55 paid of a minimum of 60', 100, 45, 0, 60, paid(55, NOW), 'Minimum $15, Paid back $55, Earlier $55, Still owing $0', 60, 835],
+  // #2806 (6): what an earlier period sent toward this minimum is already off the earlier purchases: it stays off both the
+  // minimum and the Paid back figure of this period, and is not subtracted again.
+  ['30 of the minimum sent before, nothing now', 100, 45, 0, 30, [], 'Minimum $0, Paid back $0, Earlier $55, Still owing $55', 85, 850],
   // Over the limit: at least that amount is owing, whatever was paid.
   ['300 paid and 20 over the limit', 200, 0, 100, 25, paid(300, NOW), 'Spent $100, Paid back $300, Earlier $200, Over the limit by $20, Still owing $20', 200, 850, { limit: 1000, cardBalance: 1020 }],
   // No earlier purchases, and a payment nobody can pair yet: as before.

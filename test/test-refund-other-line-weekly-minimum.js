@@ -79,8 +79,7 @@ const tests = {
     await finished([M, restaurant('tdcc', '19', 150), groceries('tdcc', '27', -120), ...sent(WEEKLY, 42)], 628);
   },
   async 'more than the minimum from Weekly, and part from Weekly and part from Bills'() {
-    // What Weekly sends beyond everything on the card comes off as well (question 1 of test/lib/cards-one-rule): 670 - 30 - (150 - 30) = 520.
-    await finished([M, B, back(), ...sent(WEEKLY, 150)], 520);
+    await finished([M, B, back(), ...sent(WEEKLY, 150)], 628);
     await finished([M, B, back(), ...sent(WEEKLY, 20, '23'), ...sent(BILLS, 22)], 628);
   },
   async 'equal rows: two purchases, two returns'() {
@@ -137,11 +136,11 @@ const tests = {
   },
   async 'control: Bills repaid a purchase of the period before, and met the minimum with it'() {
     // 100 of Dec 10 came off its own period. The 100 from Bills repays it and meets the 42 (#2525): only the 30 come off, 670 - 30 = 640.
-    // What Weekly sends after that is no minimum any more: 142 sent for the 100 and the 30, so 12 beyond: 628 (question 1 of test/lib/cards-one-rule).
-    // The same household that bought 30 and returned nothing reads the same.
+    // What Weekly sends after that is no minimum any more, and Weekly's own extra takes nothing off: 640 still. It was 628 before #2525,
+    // when the minimum came off beside the older purchase. The same household that bought 30 and returned nothing reads the same.
     const older = [groceries('tdcc', '10', 100), ...sent(BILLS, 100, '19'), M], bought = groceries('tdcc', '19', 30);
     await finished([...older, B, back()], 640);
-    await finished([...older, B, back(), ...sent(WEEKLY, 42)], 628);
+    await finished([...older, B, back(), ...sent(WEEKLY, 42)], 640);
     await finished([...older, bought, ...sent(WEEKLY, 42)], 640);
     // 42 more from Bills is Bills' own money: 142 sent for 100 + 30, 12 beyond: 628.
     await finished([...older, B, back(), ...sent(BILLS, 42)], 628);

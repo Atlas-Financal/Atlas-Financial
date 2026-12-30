@@ -73,7 +73,7 @@ const OLD = '1111111', NEW = '2222222';
           await page.locator('#stack-root [data-stack-block="waterfall"] > *').first().waitFor({ state: 'attached' });
           assert.equal(await page.locator('.running-build').innerText(), `Running commit ${OLD}`);
           const figures = await page.locator('#stack-root [data-stack-pile]').innerText();
-          const initialData = requests.filter(r => r.startsWith('/data.json')).length;
+          const initialData = requests.filter(r => r.startsWith('/data.json') && !r.includes('refresh=status')).length;
           await page.evaluate(() => {
             localStorage.setItem('synthetic-saved-answer', 'kept');
             const input = document.createElement('textarea');
@@ -89,7 +89,7 @@ const OLD = '1111111', NEW = '2222222';
           await cold.locator('#stack-root [data-stack-block="waterfall"] > *').first().waitFor({ state: 'attached' });
           assert.equal(await cold.locator('.running-build').innerText(), `Running commit ${NEW}`);
           await cold.close();
-          const dataBeforeResume = requests.filter(r => r.startsWith('/data.json')).length;
+          const dataBeforeResume = requests.filter(r => r.startsWith('/data.json') && !r.includes('refresh=status')).length;
           const rootBefore = requests.filter(r => r === '/' || r === '/index.html').length;
           const probesBefore = requests.filter(r => r === '/index.html').length;
           await advance(page); slow = true;
@@ -100,7 +100,7 @@ const OLD = '1111111', NEW = '2222222';
           console.log(JSON.stringify({ engine: engine.name(), width,
             retainedBuild: await page.locator('.running-build').innerText(),
             liveRelease: NEW, resumeShellReads: requests.filter(r => r === '/' || r === '/index.html').length - rootBefore,
-            resumeDataReads: requests.filter(r => r.startsWith('/data.json')).length - dataBeforeResume }));
+            resumeDataReads: requests.filter(r => r.startsWith('/data.json') && !r.includes('refresh=status')).length - dataBeforeResume }));
           assert.equal(await page.locator('[data-app-release]').count(), 1,
             'a retained old document must detect a newer release on resume');
           assert.equal(requests.filter(r => r === '/index.html').length - probesBefore, 1,
@@ -109,7 +109,7 @@ const OLD = '1111111', NEW = '2222222';
           assert.equal(await page.evaluate(() => document.activeElement.id), 'synthetic-draft');
           assert.equal(await page.evaluate(() => window.syntheticPending), true);
           assert.equal(await page.evaluate(() => localStorage.getItem('synthetic-saved-answer')), 'kept');
-          assert.equal(requests.filter(r => r.startsWith('/data.json')).length, dataBeforeResume);
+          assert.equal(requests.filter(r => r.startsWith('/data.json') && !r.includes('refresh=status')).length, dataBeforeResume);
           assert.equal(requests.some(r => r.includes('refresh=force')), false);
           assert.equal(await page.locator('[data-stack-refresh]').getAttribute('aria-label'), 'Load the new version of Atlas');
           assert.equal(await page.locator('#stack-root [data-stack-pile]').innerText(), figures, 'update detection leaves financial rendering unchanged');
@@ -138,7 +138,7 @@ const OLD = '1111111', NEW = '2222222';
           await context.setOffline(true); await advance(page); await resume(page); await waitCheck(page);
           assert.equal(await page.locator('.running-build').innerText(), `Running commit ${NEW}`);
           await context.setOffline(false); error = false;
-          const dataAfter = requests.filter(r => r.startsWith('/data.json')).length;
+          const dataAfter = requests.filter(r => r.startsWith('/data.json') && !r.includes('refresh=status')).length;
           await page.evaluate(() => {
             Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
             document.dispatchEvent(new Event('visibilitychange'));
@@ -146,7 +146,7 @@ const OLD = '1111111', NEW = '2222222';
             document.dispatchEvent(new Event('visibilitychange'));
           });
           await waitCheck(page);
-          assert.equal(requests.filter(r => r.startsWith('/data.json')).length, dataAfter, 'visibility resumes do not fetch financial data');
+          assert.equal(requests.filter(r => r.startsWith('/data.json') && !r.includes('refresh=status')).length, dataAfter, 'visibility resumes do not start a provider refresh (passive status reads permitted)');
           await page.goto(base + '/away'); await page.goBack();
           await page.locator('#stack-root [data-stack-block="waterfall"] > *').first().waitFor({ state: 'attached' });
           assert.equal(await page.locator('.running-build').innerText(), `Running commit ${NEW}`);

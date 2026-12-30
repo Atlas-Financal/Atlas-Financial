@@ -18,7 +18,7 @@ const CASES = [
   ['only the first', ['2026-10-14'], [810, 850, 850]],
   ['only the second, the first one due', ['2026-11-04'], [850, 850, 810], { firstDue: '2026-11-26' }],
   ['the first on time, the second early', ['2026-10-24', '2026-11-04'], [850, 810, 770]],
-  ['both sent early, 25 bought between', ['2026-10-14', '2026-11-04'], [810, 825, 810], { buys: [bought('2026-10-28', 25)] }],
+  ['both sent early, 25 bought between', ['2026-10-14', '2026-11-04'], [810, 825, 810], { buys: [bought('2026-10-28', 25)], named: 785 }],
 ];
 let failures = 0, checks = 0;
 for (const down of [true, false]) for (const [what, days, [before, open, end], { firstDue = '2026-10-26', buys = [], named } = {}] of CASES)

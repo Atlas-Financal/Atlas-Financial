@@ -74,7 +74,7 @@ for (const [card, how] of [['mbna', 'bank'], ['mbna', 'category'], ['travelvisa'
   same(left(read(card, [pay(60, { notes: 'card payment: TD Cash Back Visa' })])), beside(630, [60]), name + '60, the note names another card');
   same(left(read(card, [pay(60, { notes: 'card payment: some card' })])), beside(630, [60]), name + '60, the note names a card nobody knows');
   same(left(read(card, [pay(60, { notes: 'minimum: ' + CARD[card].mark + ', 2026-10-17 statement' })])), beside(630, [60]), name + '60, marked for the next statement');
-  same(left(read(card, [pay(60)], { edit: (x, row) => x.data.plan.obligations.push({ ...row, id: 'second', amount: 40 }) })), beside(how === 'bank' ? 650 : 590, [60]), name + 'two known minimums'); // the bank names the card: 60 of the 200
+  same(left(read(card, [pay(60)], { edit: (x, row) => x.data.plan.obligations.push({ ...row, id: 'second', amount: 40 }) })), beside(590, [60]), name + 'two known minimums');
   same(left(read(card, [pay(60)], { edit: (x, row) => { row.sentPayments = [{ scheduledDate: row.date, amount: 160, currency: 'cad', intent: 'minimum', confirmed: true, pending: false, postedOn: '2026-09-19', source: 'Invented' }]; } })),
     beside(630, [60]), name + 'the 160 is recorded as sent');
   same(left(read(card, [pay(60, {}, 'bills', '2026-09-19')], { minimum: 100, due: '2026-09-28', edit: (x, row) => {

@@ -192,13 +192,14 @@
     }
     // #2755: only one goal has a from-pay tag, so a group carries that member's part as it is.
     const fromPay = members.map(member => member.commitmentCost?.taggedSpend?.fromPay).find(Boolean);
-    if (cost.taggedSpend?.status === 'known' && fromPay) cost.taggedSpend = { ...cost.taggedSpend, fromPay };
+    if (cost.taggedSpend && fromPay) cost.taggedSpend = { ...cost.taggedSpend, fromPay };
     return cost;
   }
 
   function savingsTaggedSpendFact(tally) {
     if (!tally) return null;
-    if (tally.withheld) return { status: 'withheld', amount: null, range: null, reason: 'tag-tally-withheld' };
+    if (tally.withheld) return { status: 'withheld', amount: null, range: null, reason: 'tag-tally-withheld',
+      ...(tally.fromPay ? { fromPay: tally.fromPay } : {}) };
     return { status: 'known', amount: tally.cents / 100, range: null,
       ...(tally.pendingCents > 0 ? { pendingAmount: tally.pendingCents / 100 } : {}),
       ...(tally.pendingRefundCents > 0 ? { pendingRefundAmount: tally.pendingRefundCents / 100 } : {}),
@@ -228,10 +229,18 @@
   }
   // The one Spent of a goal on its row, its sheet and in the assistant: what Savings paid and what was paid from pay.
   savingsLinkTarget.withFromPay = function (spend) {
-    if (spend?.status !== 'known' || !spend.fromPay) return spend;
-    const { fromPay, ...own } = spend, total = fromPay.cents == null ? null : savingsCents(spend.amount) + fromPay.cents;
-    return Number.isSafeInteger(total) && total >= 0 ? { ...own, amount: total / 100, recon: [...(own.recon || []), ...fromPay.recon] }
-      : { status: 'withheld', amount: null, range: null, reason: 'tag-tally-withheld' };
+    if (!spend?.fromPay) return spend;
+    const { fromPay, ...own } = spend;
+    const savings = spend.status === 'known' ? savingsCents(spend.amount) : null;
+    const pay = Number.isSafeInteger(fromPay.cents) ? fromPay.cents : null;
+    const combinedCents = savings == null || pay == null ? null : savings + pay;
+    // #2833: expose the two inputs to this display, never a new funding fact.
+    // A net refund which makes the combined Spent negative cannot prove a
+    // displayed paid-by-us amount; retain the independently known Savings part.
+    const breakdown = { fromSavings: savings == null ? null : savings / 100,
+      paidByUs: pay == null || (pay < 0 && (combinedCents == null || combinedCents < 0)) ? null : pay / 100 };
+    return Number.isSafeInteger(combinedCents) && combinedCents >= 0 ? { ...own, amount: combinedCents / 100, breakdown, recon: [...(own.recon || []), ...fromPay.recon] }
+      : { status: 'withheld', amount: null, range: null, reason: 'tag-tally-withheld', breakdown };
   };
   function savingsCommitmentTaggedSpend(plan, row, asOf, opts) {
     const tallies = savingsTaggedTalliesFor(plan, asOf, currentPeriodActualsPacket(opts))?.tallies;
@@ -744,8 +753,8 @@
     result.status = 'available';
     return result;
   }
-  // #1834: item attribution (category or tag) is not a link to the purchase.
-  // Consume the provider's explicit group, never a merchant/amount resemblance.
+  // #1834: a category names the item, not the purchase, so only the provider's explicit group links such a refund, never a merchant/amount resemblance.
+  // The goal's own tag does say what came back: OD-062 counts the tagged purchases "minus tagged refunds", grouped or not (#2511).
   function qualifySavingsRefundLinks(result, raw, transactions) {
     const itemRefs = new Set(raw.links.filter(link => ['commitment', 'group'].includes((link.goalRef || link.tagGoalRef)?.kind)).map(link => link.ref));
     const candidates = result.evidence.filter(row => row.direction === 'refund' && row.linkRefs.some(ref => itemRefs.has(ref))
@@ -767,8 +776,9 @@
     const posted = tx => tx?.savingsPostingEvidence === 'posted' && tx.pending === false
       && tx.currency?.toLowerCase() === 'cad' && !tx.pendingPostedAmbiguous
       && !tx.pendingPostedDuplicate && !tx.coverageCurrencyConflict;
+    const loose = [], given = []; // what came back already: of a purchase of which goal and day, and how much
     for (const row of candidates) {
-      const refund = byId.get(row.transactionRef);
+      const refund = byId.get(row.transactionRef), own = row.linkRefs.filter(ref => tagRefs.has(ref));
       // An unsettled refund cannot affect cash, even with native membership.
       if (!posted(refund)) continue;
       const key = refund.parentId == null ? null : String(refund.parentId);
@@ -791,13 +801,25 @@
         && Number.isSafeInteger(total) && total === savingsCents(parent.amount, true)
         && purchase?.direction === 'charge' && (purchase.state === 'posted'
           || purchase.reason === 'conflicting-links' && rawByRef.get(purchase.transactionRef)?.tagPostingState === 'posted') && sameItem;
-      if (!proved) Object.assign(row, { state: 'unresolved', reason: 'refund-unlinked', occurrenceKey: null });
+      if (!proved && own.length === 1 && row.reason !== 'refund-unlinked') loose.push({ row, tag: own[0], cents: -savingsCents(refund.amount, true) });
+      else if (!proved) Object.assign(row, { state: 'unresolved', reason: 'refund-unlinked', occurrenceKey: null });
       else {
+        given.push({ tag: tag[0], date: charge.date, cents: -savingsCents(refund.amount, true) });
         if (row.state === 'posted' && !row.linkRefs.includes(tag[0])) row.linkRefs.push(tag[0]);
         // Exactly one posted purchase. Its refunds in aggregate cannot
         // consume a different purchase to make an excess look resolved.
         if (total < 0) Object.assign(row, { state: 'unresolved', reason: 'refund-exceeds-charges', occurrenceKey: null });
       }
+    }
+    // A return with the goal's tag and no group: it gives back what the goal bought until that day and has not had back yet, and no more.
+    // refundCents is the part that counts, where that is not the whole return. Nothing left to give back: it stays an unlinked refund.
+    for (const { row, tag, cents } of loose.sort((a, b) => a.row.date.localeCompare(b.row.date))) {
+      const bought = result.evidence.reduce((sum, item) => sum + (item.direction === 'charge' && item.date <= row.date && item.linkRefs.includes(tag)
+        && (item.state === 'posted' || rawByRef.get(item.transactionRef)?.tagPostingState === 'posted') ? savingsCents(byId.get(item.transactionRef)?.amount, true) || 0 : 0), 0);
+      const counted = Math.min(cents, bought - given.reduce((sum, back) => sum + (back.tag === tag && back.date <= row.date ? back.cents : 0), 0));
+      if (!(counted > 0)) { Object.assign(row, { state: 'unresolved', reason: 'refund-unlinked', occurrenceKey: null }); continue; }
+      given.push({ tag, date: row.date, cents: counted });
+      if (counted < cents) row.refundCents = counted;
     }
   }
 
@@ -971,7 +993,7 @@
         && (extraState || rescuedPurchaseDate || row.occurrenceKey === key);
       const qualified = resolved && hits[0].history === 'complete';
       evidence.push({ transactionRef: row.transactionRef, date: row.date, direction: row.direction,
-        ...(rescuedPurchaseDate ? { refundPurchaseDate: rescuedPurchaseDate } : {}),
+        ...(rescuedPurchaseDate ? { refundPurchaseDate: rescuedPurchaseDate } : {}), ...(row.refundCents ? { refundCents: row.refundCents } : {}),
         linkRefs: hits.map(link => link.ref), occurrenceKey: qualified ? key : null, state: qualified ? state : 'unresolved',
         reason: qualified ? null : resolved ? 'tag-coverage-incomplete'
           : tagConflict ? 'conflicting-links' : row.reason || 'conflicting-links' });
@@ -1176,19 +1198,23 @@
           || row.refundPurchaseDate && row.refundPurchaseDate >= link.effectiveFrom && row.refundPurchaseDate <= link.effectiveThrough));
       if (link.status !== 'linked' || link.history !== 'complete') {
         const coverageIncomplete = link.status === 'linked' && rows.every(row => row.reason === 'tag-coverage-incomplete');
-        tallies.set(key, coverageIncomplete ? { ...withheld, coverageIncomplete } : withheld);
+        const fromPay = savingsFromPayTally(link, txById, packet);
+        tallies.set(key, { ...withheld, ...(coverageIncomplete ? { coverageIncomplete } : {}),
+          ...(fromPay ? { fromPay: { cents: null, recon: [] } } : {}) });
         continue;
       }
       const couldBelong = row => (!row.taggedOwner || row.taggedOwner === key)
         && (!savingsDate(row.date) || row.date >= link.effectiveFrom && row.date <= link.effectiveThrough
           || row.refundPurchaseDate && row.refundPurchaseDate >= link.effectiveFrom && row.refundPurchaseDate <= link.effectiveThrough);
-      if (uncertain.some(couldBelong)) { tallies.set(key, withheld); continue; }
+      const fromPay = savingsFromPayTally(link, txById, packet);
+      const withheldHere = fromPay ? { ...withheld, fromPay } : withheld;
+      if (uncertain.some(couldBelong)) { tallies.set(key, withheldHere); continue; }
       let charges = 0, refunds = 0, pendingCharges = 0, pendingRefunds = 0;
       const recon = [];
       for (const row of rows) {
         if (row.state === 'unresolved') break;
         const tx = txById.get(row.transactionRef);
-        const cents = savingsCents(tx?.amount, true);
+        const cents = row.refundCents ? -row.refundCents : savingsCents(tx?.amount, true);
         if (cents == null) break;
         const pending = row.state === 'pending';
         if (cents > 0) { charges += cents; if (pending) pendingCharges += cents; }
@@ -1200,9 +1226,8 @@
       const known = recon.length === rows.length && refunds <= charges
         && (charges !== refunds || packet.savingsLinks.asOf === asOf)
         && [charges, refunds, pendingCharges, pendingRefunds].every(Number.isSafeInteger);
-      const fromPay = known ? savingsFromPayTally(link, txById, packet) : null;
       tallies.set(key, known ? { ...ledgerFact(charges - refunds, 'calculated'),
-        pendingCents: pendingCharges, pendingRefundCents: pendingRefunds, recon, ...(fromPay ? { fromPay } : {}) } : withheld);
+        pendingCents: pendingCharges, pendingRefundCents: pendingRefunds, recon, ...(fromPay ? { fromPay } : {}) } : withheldHere);
     }
     return tallies;
   }
@@ -1442,7 +1467,7 @@
         // reaches these rows (the observer leaves it unresolved above).
         let chargeCents = 0, refundCents = 0;
         for (const item of rows) {
-          const cents = savingsCents(txById.get(item.transactionRef)?.amount, true);
+          const cents = item.refundCents ? -item.refundCents : savingsCents(txById.get(item.transactionRef)?.amount, true);
           if (cents > 0) chargeCents += cents;
           else if (item.state !== 'pending') refundCents -= cents;
         }

@@ -63,8 +63,8 @@ const close = o => Pg.project(History.captureClosing({ payload: o.payload, data:
       check(kind + 'the day after, ' + name, await served([before, reading(rows, NEXT, { payDown })]), [[920, SHOWN], [hand, SHOWN]]);
       check(kind + 'the saved close, ' + name, close(reading(rows, PAYDAY, { payDown, time: PAYDAY + 'T07:01:00.000Z' })), end);
     }
-    // A payment still pending at payday that may be the posted one's copy: an everyday card waits for it, as before. Never above the 1,320 by hand.
-    check(kind + 'the saved close, one payment and its copy still there', close(reading([...alone, ...early], PAYDAY, { payDown, time: PAYDAY + 'T07:01:00.000Z' })), payDown ? 1320 : undefined);
+    // With a payment still pending at payday no Surplus is saved for the period, as before.
+    check(kind + 'the saved close, one payment and its copy still there', close(reading([...alone, ...early], PAYDAY, { payDown, time: PAYDAY + 'T07:01:00.000Z' })), undefined);
     // (4) A refund of the same 80 beside one posted payment of 80. Alone it is told apart by its text: 920. Posted with its own pending copy
     // it keeps the old doubt, because a refund is no payment. That doubt holds a transfer, never the payment: the 30 comes off here too.
     const refund = (more = {}) => [A, -80, { payee: 'Invented store', category: null, ...more }];

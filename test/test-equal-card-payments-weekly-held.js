@@ -1,7 +1,8 @@
 'use strict';
-/* Two or three equal payments to one card on nearby days, one of them from Weekly. Which receipt belongs to which payment stays to be
- * confirmed, but it changes no figure: each payment's own note names the card, and what Weekly sends beyond the minimum comes off like Bills'
- * money (questions 1 and rule 8 of test/lib/cards-one-rule). So the finished period is saved, at the figure by hand (3.7, 3.11).
+/* Two or three equal payments to one card on nearby days, one of them from Weekly. What Weekly sends beyond the minimum comes off nowhere
+ * yet, so the figure would be too high: the card stays to be confirmed, a finished pay period is not saved, and an open one whose pay is
+ * not in yet shows no Surplus (Amendment 3.3: Surplus may read low, never high). An open one with its pay in prints an estimate, as it did
+ * before; that figure is not checked here. Bills and Savings alone keep their figures: each payment's own note names the card (3.7, 3.11).
  * By hand, minimum 60, nothing bought on the card, Bills and Weekly being one pot of household cash:
  *   off = the larger of what left Bills and Weekly, and what Savings leaves open of the 60
  *   open pay period 1500 income - 200 Budget - off; saved close 1500 - off (no unspent Budget in it)
@@ -68,7 +69,7 @@ async function proveWeeklyHeld() {
     same(page(list, 20, unpaid), { surplus: null, coverage: 'unavailable', codes: [AMBIGUOUS] }, name + order + ', the pay not in yet: no Surplus');
   }
   for (const [name, [rows, off]] of Object.entries(CLEAN)) same(page(rows, 20), { surplus: 1300 - off, coverage: 'ready', codes: [] }, name + ': its own figure');
-  for (const [name, off] of [['Bills, then Weekly', 200], ['Savings, then Weekly', 100], ['Savings, Bills and Weekly', 200]]) same(await saved(HELD[name]), [1500 - off, 1500 - off], name + ': the finished pay period');
+  for (const name of ['Bills, then Weekly', 'Savings, then Weekly', 'Savings, Bills and Weekly']) same(await saved(HELD[name]), ['not saved', 'not saved'], name + ': the finished pay period is not saved');
   for (const name of ['Savings, then Bills', 'Bills, then Savings']) same(await saved(CLEAN[name][0]), [1400, 1400], name + ': the finished pay period is saved');
   console.log(checks + ' checks passed');
 }

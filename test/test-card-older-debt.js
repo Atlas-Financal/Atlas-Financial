@@ -1,8 +1,7 @@
 'use strict';
 // What an earlier pay period already counted on a card, a purchase or interest, is older debt: a payment repays it without it coming off
-// again (owner, Dec 21; card rules 1 and 3, Dec 23). What Weekly repaid is no longer there for Bills to repay. By the one card rule
-// (test/lib/cards-one-rule/RULE.md) a note that names the minimum changes nothing of that, and what Weekly pays beyond everything comes off
-// like Bills' money (questions 2 and 1 there). Everything invented; hand sums from the money that leaves the accounts.
+// again (owner, Dec 21; card rules 1 and 3, Dec 23). What Weekly repaid is no longer there for Bills to repay. A note that names the minimum
+// pays that first. Everything invented; hand sums from the money that leaves the accounts.
 
 const assert = require('node:assert/strict');
 const { printed: inDollars } = require('./lib/whole-dollars');
@@ -157,18 +156,17 @@ const worlds = [
     row('2026-12-23', A, 60, 'Transfer', { payee: 'PAYMENT REVERSAL' }),
     row('2026-12-23', WEEKLY, -60, 'Transfer', { payee: 'MBNA PAYMENT REVERSAL' }), ...bills()], 810],
   ['D', [purchase(90), row('2026-12-20', B, 20), ...weekly(35), ...bills()], 805, { direct: 40 }],
-  ['Bills first', [purchase(60), ...bills(), ...pay(WEEKLY, 60, '2026-12-28')], 1000 - 90 - 100 - 60],
+  ['Bills first', [purchase(60), ...bills(), ...pay(WEEKLY, 60, '2026-12-28')], 810],
   ['minimum', a, 750, { minimum: 25 }],
   ['later-read minimum', [purchase(29.70), ...weekly(29.70), ...bills(84.80)],
-    1250 - 120 - 29.70 - 84.80,
+    [1045.20, 1250 - 120 - 29.70 - 84.80, 1015.50, 1015.50],
     { direct: 120, budget: 120, income: 1250, minimum: 84.80, read: '2026-12-24' }],
   ['older', [row('2026-12-15', A, 60), ...weekly(), ...bills()], 750, { direct: 150 }],
   ['older Bills alone', [row('2026-12-15', A, 60), ...bills()], 810, { direct: 150 }],
-  ['pending', [purchase(60), ...bills(), ...pay(WEEKLY, 60, '2026-12-22', true)], [1000 - 90 - 100 - 60, 810, 810, 810]], // on its way it has left; a finished period reads what posted
-  ['posted January', [purchase(60), ...bills(), ...pay(WEEKLY, 60, '2026-12-22', true)], [750, 810, 810, 810],
+  ['pending', [purchase(60), ...bills(), ...pay(WEEKLY, 60, '2026-12-22', true)], 810],
+  ['posted January', [purchase(60), ...bills(), ...pay(WEEKLY, 60, '2026-12-22', true)], 810,
     { posted: [purchase(60), ...bills(), ...pay(WEEKLY, 60, '2027-01-02')] }],
-  // The 20 stays on the card: 90 + 60 + 100 left the accounts. While the period runs the Budget keeps its 150: 1000 - 150 - (160 - 40).
-  ['refund', [...group(9201, purchase(60), row('2026-12-29', A, -20)), ...weekly(), ...bills()], [730, 750, 750, 750]],
+  ['refund', [...group(9201, purchase(60), row('2026-12-29', A, -20)), ...weekly(), ...bills()], [750, 770, 770, 770]],
   // Case 78. December counted the $120, and its $80 payment left $40 open.
   // In January Weekly repays that $40. Bills can use zero of its $100 against purchases.
   ['Case 78 carried purchase', [...december, ...pay(WEEKLY, 40, '2027-01-04', false, TRAVEL), ...januaryBills],
@@ -203,8 +201,8 @@ const worlds = [
   // 80 bought before, counted then. The payment meets the minimum of 60 and repays the 80: nothing comes off twice.
   ['older 80, minimum 60 paid', [older, ...travel(60)], 850, due],
   ['older 80, 100 paid: 20 beyond', [older, ...travel(100)], 830, due],
-  ['older 80, 60 paid, the note names the minimum', [older, ...travel(60, '\nminimum: TD Travel Visa, 2026-12-12 statement')], 850, due],
-  ['older 80, the note speaks of the minimum', [older, ...travel(60, ' (December 12 statement minimum)')], 850, due],
+  ['older 80, 60 paid, the note names the minimum', [older, ...travel(60, '\nminimum: TD Travel Visa, 2026-12-12 statement')], 790, due],
+  ['older 80, the note speaks of the minimum', [older, ...travel(60, ' (December 12 statement minimum)')], 790, due],
   ['older 80 returned before, 60 paid', [older, row('2026-12-16', TRAVEL, -80), ...travel(60)], 790, due],
   ['older 30, 60 paid: 30 beyond', [row('2026-12-14', TRAVEL, 30), ...travel(60)], 820, due],
   ['older 80 and 40 now, 60 paid', [older, row('2026-12-20', TRAVEL, 40), ...travel(60)], 850, { ...due, direct: 110 }],
