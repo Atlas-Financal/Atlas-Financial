@@ -1,6 +1,6 @@
 'use strict';
 // Independent invented ledger: $1,000 cash and $800 debt, one $49.37
-// payment against a $43.19 minimum. Close at $950.63/$750.63, once.
+// payment against a $43.19 minimum. Close at $950.63/$750.63, once. The period loses the $49.37 that left.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -67,7 +67,7 @@ for (const card of Object.values(Category.CATEGORIES)) check(`${card}: actual co
   const advice = F.recommend(live.data.plan, NOW, { debts: live.data.debts,
     currentPeriodActuals: live.report.currentPeriodActuals });
   assert.equal(advice.cardMinimumPayments.status, 'ready');
-  assert.equal(advice.defaultView.balanceAfterDeductions, -43.19);
+  assert.equal(advice.defaultView.balanceAfterDeductions, -49.37); // all that left Bills, the 6.18 beyond the minimum too (Amendment 3.11)
   const row = advice.defaultView.bills.find(b => b.id === x.eventId && b.date === DUE);
   assert.ok(row); assert.equal(row.householdPaymentStatus, 'paid'); assert.equal(row.cashPaid, 49.37);
   assert.equal(headerActual(live, row), 49.37, 'header uses posted category payment, not the 43.19 requirement');
@@ -418,7 +418,7 @@ check('advancing refreshes retain current evidence without claiming future or du
     const s = F.cardMinimumState(data.plan, day); assert.equal(s.status, 'ready'); assert.equal(s.payments.length, 1);
     assert.equal(s.payments[0].cashPaid, 49.37); assert.equal(F.startingCashAmount(data.plan), 950.63);
     const advice = F.recommend(data.plan, day, { debts: data.debts, currentPeriodActuals: live.report.currentPeriodActuals });
-    assert.equal(advice.defaultView.balanceAfterDeductions, -43.19);
+    assert.equal(advice.defaultView.balanceAfterDeductions, -49.37); // all that left Bills, the 6.18 beyond the minimum too (Amendment 3.11)
     const row = advice.defaultView.bills.find(b => b.id === 'triangle' && b.date === DUE);
     assert.ok(row); assert.equal(row.status, 'PAID'); assert.equal(row.remaining, 0);
     assert.deepEqual(data.plan.opening.representedEvents, []);

@@ -113,7 +113,7 @@
   const walked = new WeakMap();
   function cardRuleBooks(plan, asOf, debts, opts = {}) {
     const packet = currentPeriodActualsPacket(opts);
-    if (!packet || !Array.isArray(debts)) return null;
+    if (!CardPeriodMovement || !packet || !Array.isArray(debts)) return null; // a harness without the Card module
     const run = recommendationCardAnswers(), mine = run && walked.get(run) || [];
     const same = mine.find(one => one.packet === packet && one.plan === plan && one.asOf === asOf && one.debts === debts);
     if (same) return same.books;
