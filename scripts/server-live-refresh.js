@@ -1567,6 +1567,8 @@ if (!isMainThread) {
           displayWitness: () => readBrowserDisplay(canonical, env, options.browserActor) === delivery });
         options.onServedPath?.('retained'); // stored response, not a new job or source replay
         const data = structuredClone(delivery.data);
+        if (data.liveOverlay?.applied === false && data.liveOverlay.operatingPlan === 'unavailable'
+          && !data.liveOverlay.observedAsOf && !data.liveOverlay.fetchedAt) data.liveOverlay.calendarAsOf = financialDay();
         logPageSlot('none', 'stored-browser-delivery', data.liveOverlay?.retainedRefresh?.attempt?.reason, env);
         return data;
       }
@@ -1644,6 +1646,9 @@ if (!isMainThread) {
     options.onServedPath?.('canonical');
     const data = Live.withoutCompleteRefresh(Live.failedOverlay(canonical, retry?.reason || 'current-observation-unavailable', { quiet: true,
       operatingEvaluation: noPictureEvaluation ||= require('./operating-answer').createRefreshEvaluation() }));
+    // A cold shell's calendar is not an observation. Keep the canonical
+    // opening/evidence dates untouched, and give the page a separate day.
+    data.liveOverlay.calendarAsOf = financialDay();
     logPageSlot('none', 'no-compatible-picture', null, env);
     return data;
   }
