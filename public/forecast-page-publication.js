@@ -690,10 +690,17 @@
           && !Number.isFinite(line.deduction?.amount));
         if (result.scopedCardRefresh === true && surplus.terms && (result.sharedCardRefresh || heldDeductionOpen)) delete surplus.terms.credit;
       }
-      if (!view.capturedClose && view.role === 'lookback' && closeCardHold(result?.cardPurchaseCoverage, view.start)
-        && !lookup.cardPaymentDoubtOnly(result.cardPurchaseCoverage)) {
+      // A still-present payer-side pending payment is not proved to be
+      // the posted debit's copy merely by an amount/date duplicate flag.
+      // An exact settled successor is already collapsed by the observer.
+      const unresolvedPendingPayer = !view.capturedClose && view.role === 'lookback'
+        && (currentPeriodActualsPacket(opts)?.transactions || []).some(tx => tx.pending === true && tx.amount > 0
+          && tx.date >= view.start && tx.date <= view.end && ['household-cash', 'household-reserve'].includes(tx.accountRole)
+          && tx.pendingTreatment !== 'confirmed-settled' && !!lookup.payingSidePayment(tx));
+      if (!view.capturedClose && view.role === 'lookback' && (unresolvedPendingPayer
+        || closeCardHold(result?.cardPurchaseCoverage, view.start) && !lookup.cardPaymentDoubtOnly(result.cardPurchaseCoverage))) {
         surplus.cardCloseHeld = true;
-        if (!actual && surplus.basis !== 'last-recorded-snapshot') {
+        if (unresolvedPendingPayer || !actual && surplus.basis !== 'last-recorded-snapshot') {
           surplus.amount = null;
           surplus.terms = null;
           surplus.trust = 'unavailable';

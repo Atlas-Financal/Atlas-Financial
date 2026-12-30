@@ -2457,9 +2457,38 @@
     // but the existence of an ended book is not proof of any occurrence.
     // Leave unpaid/partly paid or contested rows to the incumbent close
     // qualifier, which can carry a known unpaid amount without guessing.
-    const cardRuled = obligation => (opts.debts || []).some(debt => String(debt?.id) === String(obligation.debtId))
-      && !!cardRuleBooks(plan, asOf, opts.debts, opts)?.some(one => one.start === period.start && one.ended
-        && one.cards.get(String(obligation.debtId))?.open === 0);
+    const cardRuled = (obligation, row, scheduledDate, allowUnpaid = false) => {
+      const id = String(obligation.debtId), books = cardRuleBooks(plan, asOf, opts.debts, opts) || [];
+      const book = books.find(one => one.start === period.start && one.ended);
+      if (!book || book.crossPeriodReturns.has(id) || !(opts.debts || []).some(debt => String(debt?.id) === id)) return false;
+      const facts = book.minimumFacts.filter(fact => fact.card === id && fact.obligationId === obligation.id
+        && fact.due === row.date && fact.scheduled === (scheduledDate || row.scheduledDate || row.date)
+        && fact.cents === savingsCents(row.planned));
+      if (facts.length !== 1) return false;
+      const [fact] = facts, line = book.cards.get(id);
+      if (fact.left === 0 && line?.open === 0) return true;
+      // A whole, known unpaid occurrence is carried once. A partial or
+      // possibly paid minimum must still qualify through the old checks.
+      if (!allowUnpaid) return false;
+      // A debit before the statement closed, an earlier refund/cancellation,
+      // or an unknown statement date can leave the issuer amount unresolved.
+      // Only the wholly unpaid shape with NO relevant payer evidence qualifies.
+      const earlier = books.filter(one => one.start <= period.start), assigned = new Map(earlier.flatMap(one => [...one.paymentCards]));
+      const priorDoubt = earlier.some(one => one.unnamed > 0 || one.spent.length || [...one.paymentCards.values()].some(card => !card || card === id))
+        || (packet.transactions || []).some(tx => tx.date <= period.end && (
+          tx.cardPaymentReversal === true && String(tx.atlasAccountId || tx.account) === id
+          || ['household-cash', 'household-reserve'].includes(tx.accountRole) && tx.amount !== 0
+            && [tx.cardPaymentNoteDestination, tx.cardPaymentDestination, tx.minimumCategoryDebt].includes(id)
+            // An exact receipt may beat a by-amount suggestion. It does not
+            // beat a genuine named payer or a minimum category.
+            && !(tx.amount > 0 && tx.cardPaymentNoteDestination === id && tx.cardPaymentNoteByAmount === true
+              && assigned.get(tx.id) && assigned.get(tx.id) !== id && tx.cardPaymentDestination !== id && tx.minimumCategoryDebt !== id)));
+      return !priorDoubt && fact.left === fact.cents && fact.cents > 0 && line?.open === fact.cents
+        && line.paidBack === 0 && line.off === 0 && book.unnamed === 0 && !book.spent.length
+        && [...book.paymentCards.values()].every(Boolean) && row.actual == null
+        && savingsCents(row.remaining) === fact.cents && row.status === 'planned' && row.settlement === 'unverified'
+        && row.paymentPending !== true;
+    };
     const settledActual = (rows, direction) => {
       if (!readable || invalidEvidence || !Array.isArray(rows)) return unknown(actualReason || 'Actual evidence unavailable.');
       let amount = 0, missing = 0, known = 0, trust = 'calculated';
@@ -2536,7 +2565,7 @@
         if (nativeMinimum) {
           const key = row.id + '@' + scheduledDate;
           // Sent, but not what of it left in this period: the card rule knows both.
-          if (!sends.length && past && complete && row.notReliedUpon !== true && row.settlement !== 'not-relied-upon' && cardRuled(obligation)) {
+          if (!sends.length && past && complete && row.notReliedUpon !== true && row.settlement !== 'not-relied-upon' && cardRuled(obligation, row, scheduledDate)) {
             known++;
             evidence.push({ id: row.id, date: row.date, scheduledDate, actual: 0, unpaid: row.planned, kind: 'minimum-carried' });
             continue;
@@ -2593,7 +2622,7 @@
           known++; // no actual receipt/payment after the observation boundary
         } else if (obligation && past && complete && row.notReliedUpon !== true
             && (!contradiction || row.settlement === 'unverified' && ['planned', 'still due'].includes(row.status))
-            && cardRuled(obligation)) {
+            && cardRuled(obligation, row, scheduledDate, true)) {
           // Paid or not, what this minimum takes off and what of it goes on into the next period is the card rule's one answer
           // (forecast-card-rule.js): the period waits for nobody (OD-055).
           known++;
