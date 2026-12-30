@@ -113,6 +113,9 @@ function checkPrinted(page, { rows, head }) {
   }
   assert.deepEqual([totals.rowTotals.paid, totals.rowTotals.total], head, 'the published head');
   assert.equal(printedHead(page.card), pairText(head), 'the printed head');
+  // The bar is the ratio of that head (OD-052), full at most, empty with nothing to pay back.
+  const bar = Number(page.card.match(/class="stack-credit-bar"[^>]*><i style="width:([\d.]+)%"/)[1]);
+  assert.equal(bar, head[1] ? Number((Math.min(1, head[0] / head[1]) * 100).toFixed(1)) : 0, 'the bar follows the head');
   assert.match(require('./lib/credit-line').lineText(dropdown), /^\u2212 Credit (?:\$[\d,.]+|\u2014)$/, 'the Credit line is one amount');
 }
 
@@ -494,8 +497,6 @@ test('a payment against a zero-target card stays out of the published totals and
         [0, target, 19, 0]);
       assert.deepEqual([totals.paidBack.amount, totals.target.amount, totals.targetCovered.value],
         [0, target, false], 'the zero-target payment stays on its own row and out of the published totals');
-      // The 19 fills no part of the bar: nothing is paid toward the other card's minimum.
-      assert.equal(Number(page.card.match(/class="stack-credit-bar"[^>]*><i style="width:([\d.]+)%"/)[1]), 0);
       // The rows after the receipt are their own test, right below.
       if (rows.length === 1) checkPrinted(page, zeroTargetPrinted(target));
     }
@@ -764,7 +765,7 @@ test('an unidentified reversal withholds the head even if no minimum is due', as
   assert.ok(totals.minimumsPaid.reasons.includes('payment-direction-unresolved'));
 });
 
-test('an unidentified reversal withholds the due card checks, coverage bar and remaining amount', async () => {
+test('an unidentified reversal withholds the due card checks and remaining amount', async () => {
   const page = await render(THIRD, [
     payment(EXACT), payment(undefined, { id: 'undirected-return', date: THIRD, amount: -43 }),
   ]);
@@ -790,7 +791,6 @@ test('an unidentified reversal withholds the due card checks, coverage bar and r
   // the sheet's Paid back and Still owing are dashes beside the plan's 20.
   checkPrinted(page, { rows: { travelvisa: [43, 20] }, head: [43, 20] });
   assert.doesNotMatch(row, /aria-label="Minimum covered|is-good|stack-credit-tick is-on/);
-  assert.match(page.card, /class="stack-credit-bar[^"]*"[^>]*><i style="width:0(?:\.0)?%"/);
   const sheet = page.sheet('travelvisa');
   assert.match(plain(sheet), / Minimum \$20 Paid back — Still owing — Transactions /, 'the unidentified return withholds the paid part of the minimum');
   assert.doesNotMatch(sheet, /✓|stack-credit-x is-good/);
