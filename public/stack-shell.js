@@ -359,7 +359,7 @@ try {
         const proved = [view, ...saved, ...original].find(v => v?.start === view.start && v.end === view.end
           && role === 'past' && (v.capturedClose || provedSurplus(v)));
         if (proved) rows.set(view.start, { ...proved, role, timelineRole, lookback: true });
-        else rows.set(view.start, { ...empty(view, HISTORY_IDENTITY_KEYS), id: view.id || role + ':' + view.start,
+        else rows.set(view.start, { ...empty(view, HISTORY_IDENTITY_KEYS), id: view.id || [role, view.start].join(':'),
           start: view.start, end: view.end, role, timelineRole, lookback: role === 'past', operatingPlanUnavailable: true,
           stackSummary: { ...empty(view.stackSummary), surplus: { amount: null, terms: null, trust: 'unavailable', projected: false } } });
       }
