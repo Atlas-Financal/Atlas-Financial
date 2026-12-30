@@ -7,6 +7,7 @@
  * "Saved" is the real refresh (worker, kept copy, replay) or the real scheduled save, and then the real PostgreSQL store's own append with its
  * projection, over the injected session of the store's tests; the row is read back through the store. `node test/test-saved-history-own-ids.js` */
 const fs = require('node:fs');
+const { budgetsAnswer } = require('./lib/ledger-without-budgets');
 const path = require('node:path');
 const threads = require('node:worker_threads');
 // The refresh worker loads this file too: the invented bill rules stand in for the household's there as well.
@@ -82,7 +83,7 @@ async function using(shape, run) {
     const url = new URL(req.url, 'http://127.0.0.1'), q = url.searchParams;
     const rows = now.rows.filter(row => q.get('is_pending') === 'true' ? row.is_pending : row.date >= (q.get('start_date') || '') && row.date <= (q.get('end_date') || '9'));
     const body = { '/me': { id: 1, account_id: 424242 }, '/plaid_accounts': { plaid_accounts: now.accounts }, '/manual_accounts': { manual_accounts: [] }, '/categories': { categories: now.categories },
-      '/tags': { tags: now.tags }, '/recurring_items': { recurring_items: now.items }, '/transactions': { transactions: rows, has_more: false } }[url.pathname.replace(/^\/v2/, '')];
+      '/tags': { tags: now.tags }, '/recurring_items': { recurring_items: now.items }, '/transactions': { transactions: rows, has_more: false } }[url.pathname.replace(/^\/v2/, '')] || budgetsAnswer(url.pathname);
     res.writeHead(body ? 200 : 404, { 'content-type': 'application/json' }); res.end(JSON.stringify(body || {}));
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
