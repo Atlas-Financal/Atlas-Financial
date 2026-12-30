@@ -3,7 +3,7 @@
    transfer pairing and current-period classification. Moved from public/forecast.js unchanged; Forecast supplies
    the helpers they use through its registry. */
 (function (root, factory) {
-  factory.publicExports = ['pendingHoldReleases', 'provenPendingSavingsMoves', 'otherIncomeReceiptEligible', 'bankHoliday', 'householdBankHoliday'];
+  factory.publicExports = ['pendingHoldReleases', 'provenPendingSavingsMoves', 'otherIncomeReceiptEligible', 'bankHoliday', 'householdBankHoliday', 'missingPayBusinessDaysAfter'];
   if (typeof module !== 'undefined' && module.exports && typeof require === 'function') module.exports = factory;
   else root.ForecastLedgerReading = factory;
 })(typeof window !== 'undefined' ? window : globalThis, function createForecastLedgerReading(lookup) {
@@ -1752,6 +1752,15 @@
     '2027-09-06', '2027-09-30', '2027-10-11', '2027-11-11', '2027-12-27', '2027-12-28',
   ]);
   function householdBankHoliday(date) { return HOUSEHOLD_BANK_HOLIDAYS.has(date); }
+  function missingPayBusinessDaysAfter(date, asOf) {
+    if (!date || !asOf || asOf <= date) return 0;
+    let count = 0;
+    for (let i = 1, day = addDays(date, 1); day && day <= asOf && i <= 62; i += 1, day = addDays(day, 1)) {
+      const weekday = new Date(day + 'T12:00:00Z').getUTCDay();
+      if (weekday !== 0 && weekday !== 6 && !householdBankHoliday(day)) count += 1;
+    }
+    return count;
+  }
 
   // Close: no business day lies between the two dates (businessDaysAfter: Monday to Friday), nor one `isHoliday` does not excuse.
   function transferSidesClose(a, b, isHoliday = () => false) {
@@ -2112,6 +2121,6 @@
   return {
     ownTransferName, unassignedDebitKind, otherIncomeReceiptEligible, heldOutflowCycleSpend, postedUnassignedCashIds, pendingPostedDuplicateIdSet, pendingHoldReleases, heldOutflowReader,
     budgetSupportingRowSink, classifyCurrentPeriodTransactionCore, sumCategoryActuals, groupedRefundShare, pairHouseholdInternalMovements, repeatBillPaymentIds, householdRowSpent, ownerAllowanceListing, provenPendingSavingsMoves,
-    ownerCategoryCreditShare, lineOfCreditPayments, paidFromPayCategory, bankHoliday, householdBankHoliday,
+    ownerCategoryCreditShare, lineOfCreditPayments, paidFromPayCategory, bankHoliday, householdBankHoliday, missingPayBusinessDaysAfter,
   };
 });

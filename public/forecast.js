@@ -408,7 +408,6 @@
     get budgetBreakdown() { return budgetBreakdown; },
     get budgetIncomeHoldWithoutPicture() { return budgetIncomeHoldWithoutPicture; },
     get businessDaysAfter() { return businessDaysAfter; },
-    get missingPayBusinessDaysAfter() { return missingPayBusinessDaysAfter; },
     get MISSING_DEPOSIT_BUSINESS_DAYS() { return MISSING_DEPOSIT_BUSINESS_DAYS; },
     get calendarIncomeContribution() { return calendarIncomeContribution; },
     get capitalisingCashMinimumOccurrences() { return capitalisingCashMinimumOccurrences; },
@@ -10393,18 +10392,14 @@
   // A pending credit near it never changes that: it only adds the hint "Possible pending deposit". Business days are
   // weekdays in the household's America/Vancouver date, excluding the verified 2027 household bank closures.
   const MISSING_DEPOSIT_BUSINESS_DAYS = 2;
-  function businessDaysAfter(date, asOf, newYearOff, missingPayWait = false) {
+  function businessDaysAfter(date, asOf, newYearOff) {
     if (!date || !asOf || asOf <= date) return 0;
     let count = 0;
     for (let i = 1, day = addDays(date, 1); day && day <= asOf && i <= 62; i += 1, day = addDays(day, 1)) {
       const weekday = new Date(day + 'T12:00:00Z').getUTCDay();
-      if (weekday !== 0 && weekday !== 6 && !(newYearOff && day.endsWith('-01-01'))
-          && !(missingPayWait && householdBankHoliday(day))) count += 1;
+      if (weekday !== 0 && weekday !== 6 && !(newYearOff && day.endsWith('-01-01'))) count += 1;
     }
     return count;
-  }
-  function missingPayBusinessDaysAfter(date, asOf) {
-    return businessDaysAfter(date, asOf, false, true);
   }
   // A HINT, never a settlement (Grok Bot's ruling): a pending credit into household cash that could be this
   // paycheque. The packet names no income for a pending credit, so each pending credit is assigned to at most ONE
@@ -14136,7 +14131,7 @@
   const {
     heldOutflowCycleSpend, postedUnassignedCashIds, pendingPostedDuplicateIdSet, pendingHoldReleases, heldOutflowReader,
     budgetSupportingRowSink, classifyCurrentPeriodTransactionCore, sumCategoryActuals, groupedRefundShare, pairHouseholdInternalMovements, householdRowSpent, ownerAllowanceListing, provenPendingSavingsMoves,
-    ownerCategoryCreditShare, lineOfCreditPayments, paidFromPayCategory, ownTransferName, householdBankHoliday,
+    ownerCategoryCreditShare, lineOfCreditPayments, paidFromPayCategory, ownTransferName, missingPayBusinessDaysAfter,
   } = registry.useModule(typeof module !== 'undefined' && module.exports && typeof require === 'function'
     ? require('./forecast-ledger-reading') : root.ForecastLedgerReading);
   Object.assign(classifyCurrentPeriodTransaction, { postedUnassignedCashIds, lineOfCreditPayments });
