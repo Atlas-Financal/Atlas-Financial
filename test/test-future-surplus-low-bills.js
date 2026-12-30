@@ -3,7 +3,8 @@
 // its Credit, though neither reads a balance. Real refresh and the real page scripts; an archive in memory only.
 // Invented: pay 1,000 a period, Budget 100, a card minimum of 40 due on the 30th. The running period is October 9 to 22, with groceries of 150
 // from the everyday account and 300 on the card, 50 of unknown source received by the card. By hand:
-//   running 1,000 - 150 - 300 = 550; October 23 to November 5: 1,000 - 100 - 40 = 860; the period after it, with no minimum: 1,000 - 100 = 900.
+//   running 1,000 - 150 - 300 = 550. October 23 to November 5: 1,000 - 100 = 900: the minimum of 40 repays part of the 300 that came off in October
+//   (test/lib/cards-one-rule/RULE.md, 6), and payday shows the same 900. The period after it, with no minimum: 900 as well.
 // The yardstick for every other household: the same rows with plenty of money in Bills, where the figures were always shown.
 const assert = require('node:assert/strict');
 const path = require('node:path');
@@ -71,7 +72,7 @@ async function read(rows, bills, home = {}, days = ['2026-10-15']) {
   return out;
 }
 const amounts = reading => reading.later.map(period => period.amount);
-const HOLD = ['coverage-bills-backing-unconfirmed'], BY_HAND = [860, 900, 860, 900, 860];
+const HOLD = ['coverage-bills-backing-unconfirmed'], BY_HAND = [900, 900, 900, 900, 900], NOTHING_BOUGHT = [860, 900, 860, 900, 860]; // before the 300 stood on the card its minimums came off whole
 
 const tests = {};
 tests['every later period shows its own income less its own deductions'] = async () => {
@@ -82,33 +83,33 @@ tests['every later period shows its own income less its own deductions'] = async
 };
 tests['on the page: Surplus is a figure and the two Credit headings agree'] = async () => {
   const [{ data }] = await read([UNKNOWN], SHORT), page = await loadStackPage({ data: JSON.parse(JSON.stringify(data)), periods: { monthly: [] } });
-  for (const [start, credit, surplus] of [['2026-10-23', 40, 860], ['2026-11-06', 0, 900]]) {
+  for (const [start, credit, asked, surplus] of [['2026-10-23', 0, 40, 900], ['2026-11-06', 0, 0, 900]]) {
     page.selectPeriod(start);
     const text = block => stripMarkup(page.blockHtml(block)).replace(/\s+/g, ' ');
     assert.match(text('waterfall'), new RegExp('− Credit \\$' + credit + ' .*Surplus after deductions \\+\\$' + surplus));
-    assert.match(text('credit'), new RegExp('\\$0 / \\$' + credit + ' Invented travelvisa'));
+    assert.match(text('credit'), new RegExp('\\$0 / \\$' + asked + ' Invented travelvisa'));
   }
 };
 tests['the figure does not jump: before the doubt, during it, the day Bills is filled up, and on payday'] = async () => {
   const filled = [row('savings', '2026-10-19', 2500, 'AB987 TFR-TO 7000001', 'Transfer'), row('chequing-a', '2026-10-19', -2500, 'AB987 TFR-FR 7000003', 'Transfer')];
   for (const rows of [[UNKNOWN], [UNKNOWN, ...filled]]) {
     const days = await read(rows, SHORT, {}, ['2026-10-12', '2026-10-15', '2026-10-20', '2026-10-23']);
-    assert.deepEqual(days.slice(0, 3).map(amounts), [BY_HAND, BY_HAND, BY_HAND]);
-    assert.deepEqual([days[3].running, amounts(days[3])], [860, BY_HAND.slice(1)]);
+    assert.deepEqual(days.slice(0, 3).map(amounts), [NOTHING_BOUGHT, BY_HAND, BY_HAND]);
+    assert.deepEqual([days[3].running, amounts(days[3])], [900, BY_HAND.slice(1)]);
   }
 };
 const households = {
-  'a card that is only paid down, its minimum of 30 due as well: 830': [[UNKNOWN], { payDown: true }, 830],
-  'that card received the unknown payment': [[received(50, '2026-10-14', 'cashback')], { payDown: true }, 830],
-  'that card was paid 90 this period': [[UNKNOWN, sent(90, '2026-10-12', CASHBACK), received(90, '2026-10-12', 'cashback')], { payDown: true }, 830],
-  'a purchase still pending on the card': [[UNKNOWN, row('travelvisa', '2026-10-14', 70, 'Invented Shop', 'Groceries', { pending: true })], {}, 860],
-  'a purchase still pending on the other card': [[UNKNOWN, row('cashback', '2026-10-14', 70, 'Invented Shop', 'Groceries', { pending: true })], {}, 860],
-  'rent of 400 on the 2nd: 460': [[UNKNOWN], { rent: 400 }, 460],
-  'an older purchase never paid back': [[UNKNOWN, row('travelvisa', '2026-09-30', 80)], {}, 860],
-  'a payment from Bills that names no card': [[UNKNOWN, sent(75, '2026-10-14')], {}, 860],
-  'money back for a purchase': [[UNKNOWN, row('travelvisa', '2026-10-14', -40)], {}, 860],
+  'a card that is only paid down, its minimum of 30 due as well: 870': [[UNKNOWN], { payDown: true }, 870],
+  'that card received the unknown payment': [[received(50, '2026-10-14', 'cashback')], { payDown: true }, 870],
+  'that card was paid 90 this period': [[UNKNOWN, sent(90, '2026-10-12', CASHBACK), received(90, '2026-10-12', 'cashback')], { payDown: true }, 870],
+  'a purchase still pending on the card': [[UNKNOWN, row('travelvisa', '2026-10-14', 70, 'Invented Shop', 'Groceries', { pending: true })], {}, 900],
+  'a purchase still pending on the other card': [[UNKNOWN, row('cashback', '2026-10-14', 70, 'Invented Shop', 'Groceries', { pending: true })], {}, 900],
+  'rent of 400 on the 2nd: 500': [[UNKNOWN], { rent: 400 }, 500],
+  'an older purchase never paid back': [[UNKNOWN, row('travelvisa', '2026-09-30', 80)], {}, 900],
+  'a payment from Bills that names no card': [[UNKNOWN, sent(75, '2026-10-14')], {}, 900],
+  'money back for a purchase': [[UNKNOWN, row('travelvisa', '2026-10-14', -40)], {}, 900],
   'a payment the card returned': [[UNKNOWN, sent(100, '2026-10-10', TRAVEL), received(100, '2026-10-10'),
-    row('travelvisa', '2026-10-14', 100, 'PAYMENT REVERSED', 'Credit Card Payment')], {}, 860] };
+    row('travelvisa', '2026-10-14', 100, 'PAYMENT REVERSED', 'Credit Card Payment')], {}, 900] };
 for (const [name, [rows, home, next]] of Object.entries(households)) tests['as with plenty of money in Bills: ' + name] = async () => {
   const [[short], [plenty]] = [await read(rows, SHORT, home), await read(rows, PLENTY, home)];
   assert.deepEqual([short.codes, plenty.codes], [HOLD, []]);
