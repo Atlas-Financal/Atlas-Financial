@@ -156,6 +156,8 @@ function purchaseKey(account, date, merchant, amount) {
 // not outlive its row: kept beside its copy under a new id it would count twice, too high. A missing hold gives way to its posted copy
 // under a new id, or when three days brought no posting.
 // So does one the close had counted that is no spending any more: a payment or a bill piece named since changes nothing (amendment 3.3).
+// Only the page knows the close: `stopped` lists each such row with the first read that did not count it and, unless the first read of all had
+// it, the last one before it came; then the last that counted it, the first where one came later, and its reference. Those of the first read stay in the sums, later ones are out of them (finishedReads).
 // What each card bought follows the same purchases: its posted rows, its holds, and the ones that are only missing.
 // A row without a bank record of its own stays in its category's figure and is not followed.
 // A purchase that was split goes on as its parts, and parts as the purchase when the split is undone (`there`: split-purchase.js replaced):
@@ -167,7 +169,12 @@ function regrouped(prior, there) {
   for (const [ref, place] of gone) {
     const { gone: since, ...row } = prior.get(ref);
     out.delete(ref);
-    for (const [other, , cents] of place) if (!prior.has(other)) out.set(other, { ...row, cents });
+    for (const [other, , cents] of place) {
+      if (prior.has(other)) continue;
+      // Put together again, it had stopped being spending only where every part had, and with the last of them (finishedReads).
+      const { stopped, ...part } = row, twin = out.get(other), since = !twin ? stopped : twin.stopped && stopped && (twin.stopped > stopped ? twin.stopped : stopped);
+      out.set(other, { ...part, cents, ...(since ? { stopped: since } : {}) });
+    }
   }
   return out;
 }
@@ -175,6 +182,8 @@ const HOLD_WAIT_MS = 3 * 24 * 60 * 60 * 1000;
 function wholeRead(previous, next, there) {
   const byId = indexBy(next.transactions, tx => tx.id), prior = regrouped(previous?.ledger, there), ledger = new Map(), sums = new Map(), fresh = new Set();
   const labels = new Map((previous?.read.rows || []).concat((next.whole?.rows || []).map(row => [row.id, 0, row.label])).map(([id, , label]) => [id, label]));
+  // What this read itself counts of a bill's payment beyond its period (forecast-recommend.js withLateBillRest).
+  const beyond = (next.whole?.rows || []).flatMap(row => row.entries).reduce((sum, { id, amount }) => sum + (String(id).endsWith(':beyond') ? Math.round(amount * 100) : 0), 0);
   for (const { id, spent, entries } of next.whole?.rows || []) {
     let rest = Math.round(spent * 100);
     for (const { id: local, amount } of entries) {
@@ -183,25 +192,37 @@ function wholeRead(previous, next, there) {
       // An e-transfer filed as a transfer has a bank text only while it is pending: its posted copy is told without it.
       const key = purchaseKey(tx.atlasAccountId, tx.date, tx.eTransferDescriptor === true ? null : tx.originalMerchant, tx.amount), cents = Math.round(amount * 100), hold = tx.savingsPostingEvidence === 'pending';
       rest -= cents;
-      ledger.set(ref, { id, account: tx.atlasAccountId, cents, hold, atStart: prior ? prior.get(ref)?.atStart === true : true, ...(hold ? { key } : {}) });
+      const was = prior?.get(ref), atStart = prior ? was?.atStart === true : true;
+      ledger.set(ref, { id, account: tx.atlasAccountId, cents, hold, atStart, ...(atStart ? {} : was ? { after: was.after ?? previous.read.base, ...(was.came ? { came: was.came } : {}) } : { after: previous.read.at, came: next.checkedAt }), ...(hold ? { key } : {}) });
       if (!hold && !prior?.has(ref)) fresh.add(key);
     }
     sums.set(id, rest);
   }
   if (!sums.size) return previous;
   for (const [ref, row] of prior || []) {
-    if (ledger.has(ref) || (next.byRef.has(ref) ? !row.atStart : row.cents < 0 || row.hold && fresh.delete(row.key))) continue;
-    const gone = row.gone ?? next.checkedAt;
-    if (!row.hold) ledger.set(ref, row);
-    else if (Date.parse(next.checkedAt) - Date.parse(gone) < HOLD_WAIT_MS) ledger.set(ref, { ...row, gone });
+    if (ledger.has(ref) || !next.byRef.has(ref) && (row.cents < 0 || row.hold && fresh.delete(row.key))) continue;
+    const gone = row.gone ?? next.checkedAt, kept = !next.byRef.has(ref) || row.stopped ? row
+      : { ...row, stopped: next.checkedAt, last: previous.read.at, ...(row.atStart ? {} : { after: row.after ?? previous.read.base }) };
+    if (!row.hold) ledger.set(ref, kept);
+    else if (Date.parse(next.checkedAt) - Date.parse(gone) < HOLD_WAIT_MS) ledger.set(ref, { ...kept, gone });
   }
   const cards = new Map(next.whole.credit.rows.map(([id, , , bought]) => [id, bought])), own = new Map();
   for (const [ref, row] of ledger) {
+    if (row.stopped && !row.atStart) continue;
     sums.set(row.id, (sums.get(row.id) || 0) + row.cents);
     own.set(row.account, (own.get(row.account) || 0) + row.cents); // also one whose category the ledger does not say
     if ((row.hold || !next.byRef.has(ref)) && cards.has(row.account)) cards.set(row.account, cards.get(row.account) + row.cents);
   }
-  return { ledger, read: { base: previous?.read.base ?? next.checkedAt, at: next.checkedAt, asOf: next.asOf, unnamed: Math.max(previous?.read.unnamed || 0, next.whole.unnamed), rows: [...sums].map(([id, cents]) => [id, cents, labels.get(id) || id]),
+  // Money beside the Budget (forecast-page-publication.js keepBesideBudget) that a read no longer has stays, except where a later purchase explains it: the payment repaid that one.
+  const spent = rows => rows.reduce((total, [, cents]) => total + cents, 0), was = previous?.read, now = next.whole.beside;
+  const beside = Number.isSafeInteger(was?.beside) ? Math.max(now ?? was.beside, was.beside - Math.max(0, spent([...sums]) - spent(was.rows))) : now;
+  const stopped = [...ledger].filter(([, row]) => row.stopped).map(([ref, row]) => [row.id, row.cents, row.stopped, row.atStart ? null : row.after, row.last || null, row.came || null, ref]);
+  // What the reads counted, by category, whenever that changed: [the read before, this read, amounts]. The close can have counted more than the
+  // first read after it (forecast-page-publication.js laterSpending). An older version kept only its last amounts: they stand for its reads.
+  const amounts = [...sums], seen = !previous ? [] : previous.read.totals || [[previous.read.base, previous.read.at, previous.read.rows.map(([id, cents]) => [id, cents])]];
+  const totals = isDeepStrictEqual(seen.at(-1)?.[2], amounts) ? seen : [...seen, [previous?.read.at ?? next.checkedAt, next.checkedAt, amounts]].slice(-40);
+  return { ledger, read: { base: previous?.read.base ?? next.checkedAt, totals, at: next.checkedAt, asOf: next.asOf, unnamed: Math.max(previous?.read.unnamed || 0, next.whole.unnamed), ...(Number.isSafeInteger(beside) ? { beside } : {}),
+    ...(next.whole.ownMoves > 0 ? { ownMoves: next.whole.ownMoves } : {}), ...(stopped.length ? { stopped } : {}), ...(beyond > 0 ? { beyond } : {}), rows: [...sums].map(([id, cents]) => [id, cents, labels.get(id) || id]),
     credit: { paid: next.whole.credit.paid, rows: next.whole.credit.rows.map(([id, paid, total, , early]) => [id, paid, Math.max(total, cards.get(id) / 100, (own.get(id) || 0) / 100), early]) } } };
 }
 

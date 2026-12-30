@@ -657,10 +657,9 @@ const available = (state, value, why) => assert.equal(state.period.fromTodayFund
 // postedHistoryDaysForCarriedSettlement), and Forecast needs history from the
 // confirmed opening through the as-of (public/forecast.js,
 // coverage-history-incomplete). When the opening is older than the window, the
-// first day of history is no longer read. Since #2206 the reader reaches back up
-// to CASH_OPENING_HISTORY_DAYS (366) when the cash plan and the card coverage
-// share one opening date; when the two dates differ it keeps
-// RECONCILE_HISTORY_DAYS (120).
+// first day of history is no longer read. Since #2531 the reader reaches back to
+// the opening however old it is, whether or not the cash plan shares its date, up
+// to OPENING_HISTORY_DAYS (1096, three years).
 //
 // Invented numbers only. World (test/fixtures/card-coverage-aggregate-world.js):
 // Bills 500, one card with debt 400, one 80 card purchase on the opening day,
@@ -669,6 +668,7 @@ const available = (state, value, why) => assert.equal(state.period.fromTodayFund
 //   18th, then 31 + 30 + 31 = 92, then 16 January days: 12 + 92 + 16 = 120)
 //   opening + 121 days = 2027-01-17
 //   opening + 366 days = 2027-09-19, opening + 367 days = 2027-09-20 (no leap day between)
+//   opening + 1096 days = 2029-09-18 (three years, one leap day), + 1097 days = 2029-09-19
 // and the window start the reader should ask for is the as-of minus the days it
 // returns, also worked by hand below. The 80 purchase is unpaid on every day,
 // so the reserve is 80 whenever coverage is ready.
@@ -713,7 +713,8 @@ const available = (state, value, why) => assert.equal(state.period.fromTodayFund
   check(plusDays(OPENING, 366) === '2027-09-19', 'opening + 366 days is 2027-09-19');
   check(plusDays(OPENING, 367) === '2027-09-20', 'opening + 367 days is 2027-09-20');
   check(O.RECONCILE_HISTORY_DAYS === 120, 'the reconcile history cap is 120 days (got ' + O.RECONCILE_HISTORY_DAYS + ')');
-  check(O.CASH_OPENING_HISTORY_DAYS === 366, 'the shared opening cap is 366 days (got ' + O.CASH_OPENING_HISTORY_DAYS + ')');
+  check(plusDays(OPENING, 1096) === '2029-09-18', 'opening + 1096 days is 2029-09-18');
+  check(O.OPENING_HISTORY_DAYS === 1096, 'the opening is read for 1096 days (got ' + O.OPENING_HISTORY_DAYS + ')');
 
   // 1. Inside the horizon the reader reaches back to the opening and coverage is
   //    ready with the unpaid 80 reserved. Day 0, a mid-point and day 119.
@@ -726,8 +727,7 @@ const available = (state, value, why) => assert.equal(state.period.fromTodayFund
     check(s.coverage.reservedCash === 80, 'day ' + n + ': the unpaid 80 is reserved (got ' + s.coverage.reservedCash + ')');
   }
 
-  // 2. Day 120 is the last ready day: the reader asks for exactly the cap, the
-  //    window starts on the opening itself, and the reserve is still 80.
+  // 2. Day 120: the window starts on the opening itself, and the reserve is still 80.
   {
     const asOf = '2027-01-16';
     const s = observe(asOf);
@@ -741,10 +741,11 @@ const available = (state, value, why) => assert.equal(state.period.fromTodayFund
     check(!s.advice.cardCoverageUnavailable, 'day 120: the plan does not report card coverage unavailable');
   }
 
-  // 3. Day 121 with a shared opening is still inside the 366-day read (#2206).
-  {
+  // 3. Day 121 is read like day 120, with one shared opening (#2206) and with two (#2531).
+  const SPLIT = '2026-12-11';
+  for (const cashOpening of [undefined, SPLIT]) {
     const asOf = '2027-01-17';
-    const s = observe(asOf);
+    const s = observe(asOf, undefined, cashOpening);
     check(s.days === 121, 'day 121: the reader asks for 121 days (got ' + s.days + ')');
     check(s.derivedStart === OPENING, 'day 121: the window starts on the opening day (got ' + s.derivedStart + ')');
     check(s.derivedStart === plusDays(asOf, -121), 'day 121: window start is the as-of minus 121 days');
@@ -756,22 +757,20 @@ const available = (state, value, why) => assert.equal(state.period.fromTodayFund
     check(!s.advice.cardCoverageUnavailable, 'day 121: the plan does not report card coverage unavailable');
   }
 
-  // The last day the shared opening is read.
-  {
-    const asOf = '2027-09-19';
-    const s = observe(asOf);
-    check(s.days === 366, 'day 366: the reader asks for 366 days (got ' + s.days + ')');
-    check(s.derivedStart === OPENING, 'day 366: the window starts on the opening day (got ' + s.derivedStart + ')');
-    check(s.rows === 1, 'day 366: the opening-day purchase is still read');
-    check(s.coverage.status === 'ready' && issues(s).length === 0, 'day 366: coverage ready ' + JSON.stringify(issues(s)));
-    check(s.coverage.reservedCash === 80, 'day 366: the unpaid 80 is reserved (got ' + s.coverage.reservedCash + ')');
+  // More than a year later, and the last day the opening is read.
+  for (const [asOf, n] of [['2027-09-19', 366], ['2027-09-20', 367], ['2029-09-18', 1096]]) for (const cashOpening of [undefined, SPLIT]) {
+    const s = observe(asOf, undefined, cashOpening);
+    check(s.days === n, 'day ' + n + ': the reader asks for ' + n + ' days (got ' + s.days + ')');
+    check(s.derivedStart === OPENING, 'day ' + n + ': the window starts on the opening day (got ' + s.derivedStart + ')');
+    check(s.rows === 1, 'day ' + n + ': the opening-day purchase is still read');
+    check(s.coverage.status === 'ready' && issues(s).length === 0, 'day ' + n + ': coverage ready ' + JSON.stringify(issues(s)));
+    check(s.coverage.reservedCash === 80, 'day ' + n + ': the unpaid 80 is reserved (got ' + s.coverage.reservedCash + ')');
   }
 
-  // 3b and 3c. The first withheld day: day 121 when the openings are split, day 367 when they are shared. The window
+  // 3b and 3c. The first withheld day, day 1097, whether the openings are split or shared. The window
   // starts one day after the opening, the opening-day purchase is no longer read, and coverage is withheld for the
   // history stamp alone.
-  const SPLIT = '2026-12-11';
-  const WITHHELD = [['split openings, day 121', '2027-01-17', SPLIT, 120], ['shared opening, day 367', '2027-09-20', undefined, 366]];
+  const WITHHELD = [['split openings, day 1097', '2029-09-19', SPLIT, 1096], ['shared opening, day 1097', '2029-09-19', undefined, 1096]];
   for (const [name, asOf, cashOpening, cap] of WITHHELD) {
     const s = observe(asOf, undefined, cashOpening);
     check(s.days === cap, name + ': the reader still asks for ' + cap + ' days (got ' + s.days + ')');
@@ -800,7 +799,7 @@ const available = (state, value, why) => assert.equal(state.period.fromTodayFund
 
   // 5. The boundary is exact, 20 days either side: every day up to the cap is
   //    ready with 80 reserved and every later day is withheld. No second cliff.
-  for (const [name, cap, cashOpening] of [['split openings', 120, SPLIT], ['shared opening', 366, undefined]]) {
+  for (const [name, cap, cashOpening] of [['split openings', 1096, SPLIT], ['shared opening', 1096, undefined]]) {
     let lastReady = null;
     let firstWithheld = null;
     let bad = null;
