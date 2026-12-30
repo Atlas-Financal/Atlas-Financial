@@ -243,7 +243,8 @@
   // A designated no-feed card is one whose spending Forecast does not publish; if it ever did, the card would be observed and print its pair.
   const unobservedNoFeed = line => line.noFeed === true && amountOf(line.spent) == null;
   const minimumOnlyRow = line => line.id !== 'heloc' && line.state !== 'not-a-spend-card' && line.cardActivityHold !== true
-    && (unobservedNoFeed(line) || provedZeroSpent(line));
+    && (unobservedNoFeed(line) || provedZeroSpent(line)
+      || creditIgnoredZero(line) && line.displaySpent?.reasons?.includes('card-refund-proved-display-zero'));
   function minimumFigureHtml(line, view) {
     const published = amountOf(line.minimum);
     const reasons = line.minimum && Array.isArray(line.minimum.reasons) ? line.minimum.reasons : [];

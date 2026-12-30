@@ -18,6 +18,8 @@
   // Private planning evidence only. Never a payment or a cash movement.
   const budgetedPurchases = new WeakSet();
   const annualFeeRefunds = new WeakSet();
+  // Card-specific return proof for display only. Never part of the repayment, hold or canonical charge calculation.
+  const displayedRefunds = new WeakMap();
   // Display only: a card credit the ledger files as a payment, and a card fee by the ledger's fee category.
   const filedPayments = new WeakSet(), cardFees = new WeakSet();
   const postedReturns = new WeakSet();
@@ -898,6 +900,23 @@
           ...(kind === 'charge' && classification?.tagged === true ? { potFunded: true } : {}),
           ...(chargeCategoryUnconfirmed ? { chargeCategoryUnconfirmed,
             otherChargeCounted: primitives.otherChargeCounted?.(tx) === true } : {}) };
+        // A standalone credit can be proved against the same purchase by Forecast's one return reader without being a
+        // qualifying return for the purchase-coverage calculation. This proof is solely for the printed current-period Spent.
+        if (role === 'current' && fullCoverage && kind === 'credit-unconfirmed' && value < 0 && tx.pending === false
+            && tx.savingsPostingEvidence === 'posted' && !replaced && !tx.pendingPostedAmbiguous && !tx.pendingPostedDuplicate
+            && !tx.contradictoryEvidence && !duplicateCards.has(id) && !aliasCards.has(id)) {
+          const answer = primitives.displayRefundShare?.(tx);
+          const part = answer?.purchases?.length === 1 ? answer.purchases[0] : null;
+          const originals = part?.ref ? rows.filter(row => row?.coverageRef === part.ref) : [];
+          const original = originals.length === 1 ? originals[0] : null;
+          if (part && part.account === id && part.late === false && part.cents === -value && answer.excess === 0
+              && original && (original.atlasAccountId || original.account) === id && original.accountRole === 'revolving-credit'
+              && original.pending === false && original.savingsPostingEvidence === 'posted' && safeMoney(original) >= -value
+              && original.date >= start && original.date <= tx.date && !original.pendingPostedAmbiguous
+              && !original.pendingPostedDuplicate && !original.contradictoryEvidence && !skipParent(original, packet)) {
+            displayedRefunds.set(published, part.cents);
+          }
+        }
         if (id !== 'heloc' && tx.pending === true && !replaced && value > 0 && primitives.lookalikeTwin?.(tx) === true) lookalikeTwins.add(published);
         // A fee reversal lowers this card's net charges, not the separate
         // household purchases available to overlap its minimum.
@@ -1202,7 +1221,8 @@
       // CORE1-r4 R5 (amendment 3.3(2); REPRO3 RC2/RC3): creditIgnoredSpent is the same rows' Spent with the unknown-purpose credit
       // ignored (it adds nothing to Spent; it only withholds it). Internal, like the rest of creditBound: display only (displaySpent).
       const creditBound = spent.amount === null && creditOnly ? { spentUpper: (spentCents - potFundedCents) / 100, counted: chargeCents / 100,
-        creditIgnoredSpent: spentCents / 100, unconfirmedCredit: unconfirmedCreditCents / 100 } : null;
+        creditIgnoredSpent: spentCents / 100, unconfirmedCredit: unconfirmedCreditCents / 100,
+        displayedRefundCents: (card.posted || []).reduce((sum, row) => sum + (displayedRefunds.get(row) || 0), 0) } : null;
       // Amendment 3.8: a movement nobody can name withholds Spent, not the purchases beside it. Their sum, without it: display only (displaySpent).
       const knownSpent = spent.amount === null && !gaps.length && spentCents > 0 && spentReasons.includes('card-movement-unconfirmed')
         && spentReasons.every(r => ['card-movement-unconfirmed', 'card-credit-purpose-unconfirmed', 'includes-pending', 'charge-category-unconfirmed'].includes(r))
@@ -2109,8 +2129,12 @@
       // Spent and the current-purchase repayment read as if the credit were absent (displaySpent, displayRepayment). The published
       // spent, paid, net, target, deduction (its creditBound), minimums, coverage and release are unchanged; nothing else reads these.
       const creditIgnoredCents = card.creditBound ? cents(card.creditBound.creditIgnoredSpent) : null;
+      const displayRefund = Math.min(creditIgnoredCents ?? 0, card.creditBound?.displayedRefundCents || 0);
+      const displayRefundZero = displayRefund > 0 && creditIgnoredCents === displayRefund
+        && cents(card.creditBound.unconfirmedCredit) === displayRefund;
       const displaySpent = publication.role === 'current' && !future && card.id !== 'heloc' && creditIgnoredCents !== null && creditIgnoredCents >= 0
-        ? { amount: creditIgnoredCents / 100, trust: 'estimated', reasons: ['card-credit-purpose-unconfirmed'] } : null;
+        ? { amount: (creditIgnoredCents - displayRefund) / 100, trust: 'estimated', reasons: ['card-credit-purpose-unconfirmed',
+          ...(displayRefundZero ? ['card-refund-proved-display-zero'] : [])] } : null;
       const displayRepayment = displaySpent && cents(currentRepayment.amount) === null
         ? currentPurchaseRepayment(published(card.id), publication, displaySpent, repaymentHeld,
           unconfirmedPayments.some(row => doubtsCard(row, card.id)), displayProof, true) : null;

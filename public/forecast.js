@@ -616,6 +616,8 @@
       // The one hold/release decision (pendingHoldReleases): both legs are left off the card's rows and Spent.
       holdReleaseLeg: tx => pendingHoldReleaseLeg(tx, packet), hasExplicitFuelEvidence, isConfirmedFuelMerchant,
       otherChargeCounted: tx => opts.otherCardCharges?.has(tx) === true,
+      // Display proof comes from the existing shared return reader, never the Budget category fallback.
+      displayRefundShare: tx => moneyBackShare(tx, packet, plan, {}, window.start, window.end < asOf ? window.end : asOf),
       classify: (tx, selectedPlan) => classifyCurrentPeriodTransaction(tx, selectedPlan,
         Object.assign({}, opts, { currentPeriodActuals: packet, useActuals: true })),
     });
