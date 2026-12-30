@@ -142,6 +142,14 @@ const until = async (test, label, ms = 8000) => { const end = Date.now() + ms; w
       await page.touchscreen.tap(b.x - 2, b.y + 18); await until(async () => !(await s.on(sheet)), 'closed from its margin');
       await done(s);
     });
+    await check('a finger on the writing bar does not move the page behind it', async () => {
+      const s = await open(), { page } = s, y = () => page.evaluate(() => Math.round(scrollY));
+      await page.evaluate(() => window.scrollTo({ top: 120, behavior: 'instant' })); await page.locator('#money-bot').tap(); await wait(200);
+      const start = await y(), bar = await page.locator('#money-bar').boundingBox();
+      for (const x of [170, 72, 350]) { await s.drag(x, bar.y + 27, -170); await wait(250); assert.equal(await y(), start, 'from the field, the writer and Send'); }
+      await s.drag(195, 300, -100); await wait(300); assert.ok(await y() > start + 40, 'positive control: beside the bar it scrolls');
+      await done(s);
+    });
     say(`ALL STACK PHONE BROWSER CHECKS PASSED (${passed})`);
   } finally { await browser.close(); server.closeAllConnections(); server.close(); }
 })().then(() => process.exit(0), error => { console.error(error); process.exit(1); });

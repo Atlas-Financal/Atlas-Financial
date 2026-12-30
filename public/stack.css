@@ -200,6 +200,10 @@ html.stack-view .stack-retry button { font: inherit; font-weight: 700; padding: 
   background: var(--stack-ink); color: var(--stack-bg); cursor: pointer; }
 html.stack-view .stack-retry button:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
 
+/* A finger on the chat's writing bar (money-bot.css draws it) does not take the page behind it along. Sideways stays: a long
+ * message is moved in its field. */
+html.stack-view #money-stage #money-bar, html.stack-view #money-stage #money-bar * { touch-action: pan-x pinch-zoom; }
+
 /* The page column, the cash-details panel and its info button. These rules were in the previous page's stylesheets
  * (budget-blend.css, budget-polish.css, budget-surface.css) and are what the Stack page used from them; moved here when
  * those files were deleted (C1 S7). Only the rules that matched the Stack page's own elements are kept. */
