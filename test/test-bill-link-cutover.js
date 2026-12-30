@@ -111,7 +111,10 @@ const EARLIER = { spotify: '2026-09-01', 'rehearsal-space': '2026-11-01' };
 const STACKTV_CUTOVER = '2026-11-01';
 {
   const billIds = new Set(data.plan.bills.map(b => b.id));
-  const links = identity.rules.filter(r => (r.lunchMoneyRecurringIds || []).length && billIds.has(r.eventId));
+  const named = identity.rules.filter(r => (r.lunchMoneyRecurringIds || []).length && billIds.has(r.eventId));
+  // A bill named by several items takes no item's timing, so its rule records no start month (#2722: one item for each part of the bill).
+  const parts = named.filter(r => r.lunchMoneyRecurringIds.length > 1), links = named.filter(r => r.lunchMoneyRecurringIds.length === 1);
+  ok(J(parts.map(r => [r.eventId, r.linkedFrom])) === J([['bell', undefined]]), 'only the phone bill is named by several items, without linkedFrom', J(parts.map(r => [r.eventId, r.linkedFrom])));
   const bad = links.filter(r => r.linkedFrom !== (r.eventId === 'stacktv' ? STACKTV_CUTOVER : EARLIER[r.eventId] || '2026-12-01')).map(r => [r.eventId, r.linkedFrom]);
   ok(links.length > 0 && bad.length === 0, `${links.length} bill links, each with its linkedFrom`, J(bad));
   for (const id of Object.keys(EARLIER)) {

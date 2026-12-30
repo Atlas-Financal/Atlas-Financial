@@ -35,7 +35,9 @@ console.log('1. The committed rules name each owner-provided id exactly once');
 const owners = {};
 for (const r of identity.rules) for (const x of r.lunchMoneyRecurringIds || []) owners[x] = (owners[x] || []).concat(r.eventId);
 for (const [id, rid] of Object.entries(LINKS)) ok(J(owners[rid]) === J([id]), `${id} → ${rid}, one rule`, J(owners[rid]));
-for (const rid of ['3722173', '3722165', '3722147', '3722158', '3722163', '3722170', '3722167'])
+// #2722: the phone bill is charged in two parts, one item each. Both name it, so neither sets its day or amount.
+for (const rid of ['3722147', '3833236']) ok(J(owners[rid]) === J(['bell']), `${rid} → bell, one rule`, J(owners[rid]));
+for (const rid of ['3722173', '3722165', '3722158', '3722163', '3722170', '3722167'])
   ok(!owners[rid], `${rid} is not linked (see the merge card)`);
 
 console.log('2. An invented item moves each linked row; nothing else moves');
