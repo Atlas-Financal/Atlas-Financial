@@ -14089,7 +14089,7 @@
     moneyBackShare, moneyBackLate, moneyBackExpected, MONEY_BACK_QUESTIONS, lineOfCreditPayments, paidFromPayCategory, ownTransferName,
   } = registry.useModule(typeof module !== 'undefined' && module.exports && typeof require === 'function'
     ? require('./forecast-ledger-reading') : root.ForecastLedgerReading);
-  Object.assign(classifyCurrentPeriodTransaction, { postedUnassignedCashIds, lineOfCreditPayments, MONEY_BACK_QUESTIONS });
+  Object.assign(classifyCurrentPeriodTransaction, { postedUnassignedCashIds, lineOfCreditPayments, MONEY_BACK_QUESTIONS, moneyBackExpected });
 
   const {
     OWNER_PAID_SOURCE, SAVINGS_LEDGER_SOURCE, budgetSavingsCashSeed, savingsCents,
