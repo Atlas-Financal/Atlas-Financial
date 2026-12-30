@@ -17,8 +17,7 @@ const Capture = require('../scripts/period-history-refresh-capture');
 const Forecast = require('../public/forecast');
 const History = require('../scripts/private-period-history');
 const Live = require('../scripts/live-plan');
-const { project } = require('../scripts/private-period-history-postgres');
-const { memoryArchive } = require('./ledger-simulator/previous-day-period-close');
+const { memoryArchive, projected } = require('./ledger-simulator/previous-day-period-close');
 const { world } = require('./fixtures/card-coverage-aggregate-world');
 
 const PERIOD = { start: '2026-10-09', end: '2026-10-22' }, NEXT = '2026-10-23', SAVE = '2026-11-02', WAITS = 'history-closing-incomplete';
@@ -59,7 +58,7 @@ async function save(x, stores = [memoryArchive(), memoryArchive()]) {
 function page(x, saved = []) {
   const { data, report } = Live.fromObservation(x);
   const advice = Forecast.recommend(data.plan, x.payload.fetchedAt.slice(0, 10), { debts: data.debts, currentPeriodActuals: data.liveOverlay.currentPeriodActuals,
-    periods: [], periodHistory: saved.map(project) });
+    periods: [], periodHistory: saved.map(projected) });
   const surplus = view => view.stackSummary.surplus.amount ?? view.balanceAfterDeductions;
   return { surplus: [PERIOD.start, NEXT].map(start => surplus(advice.payPeriodViews.find(row => row.start === start))),
     item: (report || data.liveOverlay).obligationReconciliationReceipt?.occurrences.find(row => row.id === 'trip')?.settlement };

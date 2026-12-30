@@ -1,12 +1,13 @@
 {
  "mode": "module",
  "reason": "registers callbacks the capture never invokes, not modelled by the state matrix",
- "sha256": "011afddc8e93a545b19fe6835e3b19fef18096f46e72bb2b84f026c600059597",
+ "sha256": "8a9f129ad5a8fe2d2ac42a5950d9580374245e6e9bf78d69a40a34432bb721da",
  "deferred": [
   "document-listener:input",
   "document-listener:submit",
   "listener:error",
   "listener:load",
+  "mutation-observer",
   "window-listener:load"
  ]
 }
