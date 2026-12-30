@@ -39,15 +39,16 @@ function world(o={}){
   return w;
 }
 function figures(o){
+  H.resetCaptures();
   const w=world(o), r=H.dataOf(w);if(r.error)throw r.error;
   const v=F.recommend(r.data.plan,F.budgetAsOf(r.data),F.budgetRecommendInputs(r.data,{periods:{monthly:[]}})).payPeriodViews;
-  const view=start=>{const p=v.find(x=>x.start===start);return {surplus:p?.stackSummary?.surplus?.amount??null,bills:p?.bills?.filter(b=>b.id==='alpha'||b.id==='beta').map(b=>[b.id,b.status,b.stackBillAmount])}};
+  const view=start=>{const p=v.find(x=>x.start===start);return {surplus:p?.stackSummary?.surplus?.amount??null,bills:p?.bills?.filter(b=>b.id==='alpha'||b.id==='beta').map(b=>[b.id,b.status,b.stackBillAmount,b.actual??null,b.remaining])}};
   return {first:view(START),next:view(NEXT),...(o.asOf>='2026-11-06'?{third:view('2026-11-06')}:{}),ties:r.packet?.representedActuals?.filter(a=>a.id==='alpha').map(a=>[a.date,a.actual,a.occurrenceLink,a.paidTie])};
 }
 const positives=[
   ['explicit linked exact',{},1520],
-  ['card different price +20, unowned item', {payer:'card-a',amount:100,ruleLink:false,ruleAmount:true},1500],
-  ['card different price -20, unowned item', {payer:'card-a',amount:60,ruleLink:false,ruleAmount:true},1540],
+  ['card different price +20, unowned item', {payer:'card-a',amount:100,ruleLink:false},1500],
+  ['card different price -20, unowned item', {payer:'card-a',amount:60,ruleLink:false},1540],
   ['renamed linked item',{ruleLink:false},1520],
   ['paid from Weekly not Bills',{account:'chequing-b',amount:100},1500],
   ['paid from card not Bills',{account:'card-a',amount:60},1540],
@@ -56,8 +57,9 @@ const positives=[
   ['linked and unrelated equal extra',{extra:[{}]},1440],
   ['two linked equal, provider names one',{extra:[{raw:{recurring_id:8101}}]},1440],
   ['unique found-list, no row link',{rowLink:false},1520],
-  ['found-list different price',{rowLink:false,amount:60,ruleAmount:true},1540],
-  ['found-list 100 and unrelated 100',{rowLink:false,amount:100,extra:[{amount:100}]},1400],
+  ['unique exact found-list on Weekly',{account:'chequing-b',ruleLink:false,rowLink:false},1520],
+  ['unique exact found-list on card',{account:'card-a',ruleLink:false,rowLink:false},1520],
+  ['linked 100 and unrelated 100',{amount:100,extra:[{amount:100}]},1400],
   ['native pending twin of the same receipt',{raw:{plaid_metadata:{transaction_id:'posted',pending_transaction_id:'pending',pending:false}},extra:[{pending:true,raw:{plaid_metadata:{transaction_id:'pending',pending:true}}}]},1520],
   ['distinct pending with separate native id',{raw:{plaid_metadata:{transaction_id:'posted',pending_transaction_id:'other-predecessor',pending:false}},extra:[{pending:true,raw:{plaid_metadata:{transaction_id:'separate',pending:true}}}]},1440],
 
@@ -68,6 +70,8 @@ test('uniquely paired receipt: actual once, extra remains spending',()=>{
 test('unproved, contradictory, pending, returned, ambiguous or missing receipt does not establish a new native claim',()=>{
   const negatives=[
     ['two found for one due',{ruleLink:false,extra:[{raw:{recurring_id:8101}}],list:[{date:'2026-10-12',transactionId:'3'},{date:'2026-10-12',transactionId:'20'}]}],
+    ['found-list different price',{ruleLink:false,rowLink:false,amount:60}],
+    ['found-list 100 and unrelated 100',{ruleLink:false,rowLink:false,amount:100,extra:[{amount:100}]}],
     ['unlinked 60 no found',{amount:60,found:false,rowLink:false}],
     ['unlinked 100 no found',{amount:100,found:false,rowLink:false}],
     ['linked 60 fully returned',{ruleLink:false,amount:60,extra:[{amount:-60,date:'2026-10-13',originalName:'PAD RETURN',raw:{recurring_id:8101}}]}],
@@ -82,6 +86,8 @@ test('unproved, contradictory, pending, returned, ambiguous or missing receipt d
     ['not found, no link',{found:false,rowLink:false}],
   ];
   for(const [name,o] of negatives){const got=figures(o);console.log(name,JSON.stringify(got));assert.ok(!(got.ties||[]).some(t=>t[2]==='provider-matched'&&t[3]===true),name);}
+  // 2000 income, 400 already spent and 80 bill still due: unproved debit stays ordinary spending.
+  for(const [o,hand] of [[{ruleLink:false,rowLink:false,amount:60},1460],[{ruleLink:false,rowLink:false,amount:100,extra:[{amount:100}]},1320]]) assert.equal(figures(o).first.surplus,hand);
 });
 test('early provider pair belongs to due period only; no pairing is not new authority',()=>{
   for(const [name,o,first,next] of [
@@ -96,8 +102,16 @@ test('early provider pair belongs to due period only; no pairing is not new auth
 });
 
 test('a late found-list receipt settles the preceding occurrence, not the missing current one',()=>{
-  const got=figures({due:'2026-10-12',post:'2026-11-05',asOf:'2026-11-15',planned:90,amount:55,rowLink:false,expected:['2026-10-12','2026-11-12'],missing:['2026-11-12']});
+  const got=figures({due:'2026-10-12',post:'2026-11-05',asOf:'2026-11-15',planned:90,amount:55,expected:['2026-10-12','2026-11-12'],missing:['2026-11-12']});
   console.log('prior lower actual and current missing',JSON.stringify(got));
   assert.deepEqual(got.ties.map(t=>t.slice(0,2)),[['2026-10-12',55]]);assert.deepEqual([got.first.surplus,got.next.surplus],[1545,1600]);
   assert.equal(got.third.bills[0][1],'still due');assert.equal(got.third.surplus,1510);
+});
+
+// #2837 decision: true row identity binds the actual; exact amount rule holds the remaining planned amount.
+test('native linked exact rule retains unpaid amount, overpayment actual wins',()=>{
+  for(const payer of ['chequing-a','card-a']) for(const [amount,hand] of [[1,1520],[60,1520],[100,1500]]){
+    const got=figures({amount,ruleAmount:true,payer}); console.log('exact linked',payer,amount,JSON.stringify(got));assert.equal(got.first.surplus,hand);assert.equal(got.ties[0][1],amount);
+    assert.deepEqual(got.first.bills[0].slice(3),[amount,Math.max(0,80-amount)]);
+  }
 });

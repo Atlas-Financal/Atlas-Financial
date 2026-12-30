@@ -120,7 +120,7 @@ const pairedItem = (price, payment) => ({
 // The household budget reserves 400. A settled bill takes nothing further. An unmatched bill
 // reserves the full current item amount. The variable bill accepts an underpayment at actual.
 // A payment tied by the recurring link is paid at the actual (OD-050): the 125 rows and the first two rows below.
-// The 60.01 rows sit one cent above 1.5x of the served price: no rule states that a recurring link alone lifts that range, so they stay untied.
+// #2639: the 60.01 date-only row has no uniquely paired occurrence; a genuine native linked + paired receipt settles at actual.
 for (const [price, payment, expectedPaid, expectedRemaining, expectedBalance] of [
   ['130.00', 130, 130, 0, 870],      // full price above 1.5 times the stale plan's 80
   ['130.00', 125, 125, 0, 875],      // below the served price, above the stale cap
@@ -135,10 +135,14 @@ for (const [price, payment, expectedPaid, expectedRemaining, expectedBalance] of
       postedCash: 1400 - payment,
     });
     const row = s.cur[0];
-    const qualified = expectedPaid !== null;
+    const linkedAndPaired = pairing && expectedPaid === null;
+    const paid = linkedAndPaired ? payment : expectedPaid, remaining = linkedAndPaired ? 0 : expectedRemaining;
+    // 1400 - 60.01 - 400 = 939.99, with no second reserve for a proved linked receipt.
+    const balance = linkedAndPaired ? 939.99 : expectedBalance;
+    const qualified = paid !== null;
     ok(row?.amount === Number(price) && row.status === (qualified ? 'PAID' : 'still due')
-      && (row.actual ?? null) === expectedPaid && row.remaining === expectedRemaining
-      && s.billsBalance.remainingBills === expectedRemaining && s.billsBalance.amount === expectedBalance,
+      && (row.actual ?? null) === paid && row.remaining === remaining
+      && s.billsBalance.remainingBills === remaining && s.billsBalance.amount === balance,
       `payment ${payment}, served price ${price}, ${pairing ? 'provider-paired' : 'date-qualified'}: paid, remaining, Bills balance`,
       J([row?.status, row?.actual, row?.remaining, s.billsBalance.amount]));
   }
@@ -230,11 +234,11 @@ async function verifyRepeatRefresh() {
         pendingCoverage: { ...raw.pendingCoverage, truncated: false },
         recurringItems: read([pairedItem(price, tx)]) };
     });
-    // The 80.00 row is paid at 79.50; the 40.00 row (79.50 is above 1.5x of 40) stays untied.
+    // #2639: both uniquely paired native links are the same receipt at actual 79.50; no extra reserve.
     for (const [itemPrice, status, actual, remaining, balance] of [
       ['80.00', 'PAID', 79.5, 0, 920.5],
-      // 1,320.50 - (400 - 79.50) - 40 = 960.
-      ['40.00', 'still due', null, 40, 960],
+      // 1,320.50 - 400 = 920.50 on both reads.
+      ['40.00', 'PAID', 79.5, 0, 920.5],
     ]) {
       price = itemPrice;
       let observation;
@@ -247,11 +251,11 @@ async function verifyRepeatRefresh() {
         && J(canonical) === baseline, 'complete replay-proven provider refresh, same canonical opening');
       ok(row.status === status && row.amount === Number(price) && (row.actual ?? null) === actual
         && row.remaining === remaining && view.billsAccountPeriodBalance.amount === balance,
-        `an unrecorded debit is judged at the current price ${price} on each fresh read`,
+        `a uniquely paired native debit keeps its actual with served price ${price} on each fresh read`,
         J([row.status, row.actual, row.remaining, view.billsAccountPeriodBalance.amount]));
     }
     // A saved close is read from its captured publication, even when the
-    // live rebuilt period would now withhold that debit at the lower price.
+    // current served item price changed.
     const History = require('../scripts/private-period-history');
     const Pg = require('../scripts/private-period-history-postgres');
     w.asOf = '2026-10-24';

@@ -5,7 +5,9 @@
 // Before new bill: running 2183, finished 2823. A $120 bill gives 2063/2703;
 // an unrelated extra 120 is absorbed by running reserve but lowers close to 2583.
 // Earlier Oct 2–15: 2400 − 1300 mortgage − 25/20/15 minimums − 70/85 bills = 885.
-// A $100 confirmed bill gives 2083/2723; $150 gives 2033/2673.
+// Exact $120 bill, true linked $100/$110: keep 20/10 planned, still 2063/2703.
+// Guessed card debit $150 stays spending: 2063 running (inside 790), 2823−120−150=2553 close.
+// True linked $150 counts full amount, 2033/2673.
 const assert=require('node:assert/strict'),path=require('node:path');
 const {H,at,rowsFor,identity,reading}=require('./lib/refresh-household/scenario');
 const NAME='Invented Alpha Net', SHOP='Renamed invented shop', DUE='2026-10-20', PERIOD={start:'2026-10-16',end:'2026-10-29'};
@@ -63,12 +65,13 @@ async function figures({account='chequing-a',posted=DUE,amount=120,found=true,li
   for(const [name,o] of [
     ['found-list only',{running:2063,finished:2703}],
     ['from Weekly, one day late',{account:'chequing-b',posted:'2026-10-21',running:2063,finished:2703}],
-    ['card, linked, actual 100',{account:'cashback',amount:100,link:true,running:2083,finished:2723}],
-    ['card, no row link, actual 150',{account:'cashback',amount:150,running:2033,finished:2673}],
+    ['card, linked exact bill actual 100, 20 remains',{account:'cashback',amount:100,link:true,running:2063,finished:2703}],
+    ['card, no row link, guessed 150',{account:'cashback',amount:150,running:2063,finished:2553}],
+    ['card true link exact bill actual 150',{account:'cashback',amount:150,link:true,running:2033,finished:2673}],
     ['same linked payment plus unrelated extra',{link:true,extra:true,running:2063,finished:2583}],
     ['no payment, still due',{payment:false,running:2063,finished:2703}],
     ['unlinked payment not found',{found:false,running:2063,finished:2583}],
-    ['paid 12 days early, linked and provider paired',{posted:'2026-10-08',amount:110,link:true,priorClose:885,running:2073,finished:2713}],
+    ['paid 12 days early, linked and provider paired',{posted:'2026-10-08',amount:110,link:true,priorClose:885,running:2063,finished:2703}],
   ])console.log(name,JSON.stringify(await figures(o)));
   process.exit(0);
 })().catch(e=>{console.error(e.stack);process.exit(1)});

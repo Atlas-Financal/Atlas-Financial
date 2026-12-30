@@ -125,10 +125,10 @@ console.log('1. Early: LM matched an Oct 12 payment to Nov 1, so Nov 1 is paid i
   const control = serve({ payments: [pay('2026-09-01'), pay('2026-10-01'), pay('2026-10-12')] });
   ok(control.at('2026-11-01')?.status === 'to confirm' && !control.paidOn.has('2026-11-01'), 'control: no read, Nov 1 to confirm',
     control.at('2026-11-01') && control.at('2026-11-01').status);
-  // Control: the same read on a rule that does not opt in changes nothing.
+  // #2794: a native row link and unique occurrence are now sufficient without a custom opt-in.
   const off = serve({ payments: p.map(tx => ({ ...tx })), optIn: false,
     lm: lmRead({ expected: ['2026-09-01', '2026-10-01', '2026-11-01'], found: p }) });
-  ok(due(off.at('2026-11-01')), 'control: not opted in, Nov 1 still due', off.at('2026-11-01') && off.at('2026-11-01').status);
+  ok(off.at('2026-11-01')?.status === 'PAID' && off.at('2026-11-01')?.actual === 80 && off.at('2026-11-01')?.remaining === 0 && off.once, 'native link without opt-in: Nov 1 paid once at 80', off.at('2026-11-01') && off.at('2026-11-01').status);
 }
 
 console.log('2. Late: LM matched Nov 5 to Nov 1; Dec 1 stays due');
@@ -186,8 +186,8 @@ console.log('6. Any inconsistency leaves today\'s behaviour (the incumbent 7-day
     const s = serve({ payments: ps, lm: read(ps) });
     ok(!s.paidOn.has('2026-11-01') && s.at('2026-11-01')?.status === expectedStatus, label + ': Nov 1 ' + expectedStatus, JSON.stringify([...s.paidOn]));
   }
-  // A found payment on another account, or at ten times the amount, is not
-  // accepted either.
+  // A payment from Savings (not Bills/Weekly/card) is not accepted.
+  // Changed price on a genuine linked row is accepted, unlike a guessed list-only match.
   const wrongAcct = [pay('2026-09-01'), pay('2026-10-01'), H.lm({ id: ++nextId, date: '2026-10-12', amount: 80,
     account: 'savings', payee: 'Invented e-transfer', raw: { recurring_id: Number(ID) } })];
   wrongAcct[2].txId = nextId;
@@ -195,7 +195,10 @@ console.log('6. Any inconsistency leaves today\'s behaviour (the incumbent 7-day
   ok(!a.paidOn.has('2026-11-01'), 'a found payment on another account: Nov 1 not settled', JSON.stringify([...a.paidOn]));
   const big = [pay('2026-09-01'), pay('2026-10-01'), pay('2026-10-12', 800)];
   const b = serve({ payments: big, lm: lmRead({ expected, found: big }) });
-  ok(!b.paidOn.has('2026-11-01'), 'a found payment ten times the amount: Nov 1 not settled', JSON.stringify([...b.paidOn]));
+  ok(b.paidOn.has('2026-11-01') && b.at('2026-11-01')?.actual === 800 && b.at('2026-11-01')?.remaining === 0 && b.once, 'a genuine native linked payment at 800 settles 80 plan once at actual 800', JSON.stringify([...b.paidOn]));
+  const guessed = big.map(tx => ({ ...tx })); delete guessed[2].recurring_id;
+  const g = serve({ payments: guessed, lm: lmRead({ expected, found: guessed }) });
+  ok(!g.paidOn.has('2026-11-01'), 'guessed list-only 800 cannot settle an 80 bill', JSON.stringify([...g.paidOn]));
 }
 
 console.log('7. Window roll (Codex P1 on #1284): the same LM report gives the same answer on Nov 30 and Dec 1');

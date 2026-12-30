@@ -486,7 +486,8 @@
       const item = (label, value) => `<div><dt>${escape(label)}</dt><dd class="stack-n">${num(value) ? escape(progressMoney(value, true)) : dash}</dd></div>`;
       return head('Credit', line.label || '') + '<dl>'
         + item(line.closedSheet === 'minimum' ? 'Minimum' : 'Spent', row.total)
-        + item('Paid back', row.paid) + item('Still owing', null) + '</dl>'
+        + item('Paid back', row.paid) + item('Still owing', line.id === 'heloc' && line.closedSheet === 'minimum' && num(row.total) && num(row.paid)
+          ? Math.max(0, Math.round(row.total * 100) - Math.round(row.paid * 100)) / 100 : null) + '</dl>'
         + (line.id === 'heloc' ? '' : cardTransactionsHtml(line, Array.isArray(line.transactions) ? line.transactions : [], h));
     }
     // A repayment that Forecast counted as zero only because it was unavailable is a dash here too, never $0 (the row's rule).

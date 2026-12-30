@@ -6259,6 +6259,17 @@ function nativeBillClaims(input, rules, postedIdCount, returnOnly = new Map()) {
       if (allRules.some(rule => rule?.eventId !== id && ruleCategoryClaims(rule).includes(String(tx.categoryId ?? '')))) continue;
       const scheduled = scheduledOccurrence(plan, id, due);
       if (scheduled.length !== 1 || scheduled[0].date !== due || !(scheduled[0].amount < 0) || !Number.isFinite(scheduled[0].amount)) continue;
+      // A found-list match without a row's native recurring ID is not the
+      // user's link. It may prove only the exact one occurrence/amount, not
+      // confer the linked receipt's changed-price admission. Special amount
+      // rules and the household paying-account boundary still apply.
+      const need = Math.abs(scheduled[0].amount);
+      const exact = Math.abs(amount - need) <= IDENTITY_AMOUNT_EPSILON;
+      if (role === 'household-cash' && !HOUSEHOLD_CHEQUING_ACCOUNT_IDS.has(mapping.canonical.id)) continue;
+      if (!nativeId(tx) && !exact) continue;
+      const exactRemainder = billRules.some(rule => rule.settlesWhen === SETTLES_WHEN_EXACT_SCHEDULED_AMOUNT)
+        && amount + IDENTITY_AMOUNT_EPSILON < need;
+      if (billRules.some(rule => rule.settlesWhen === SETTLES_WHEN_AMOUNT_AT_LEAST) && amount + IDENTITY_AMOUNT_EPSILON < need) continue;
       // A later receipt must not replace an occurrence already paid at the
       // admitted opening. That could be an extra payment, not this bill.
       if ((plan.opening?.representedEvents || []).some(event => event?.id === id && event.date === due
@@ -6274,7 +6285,7 @@ function nativeBillClaims(input, rules, postedIdCount, returnOnly = new Map()) {
       const txKeys = keysByTx.get(txId) || new Set(); txKeys.add(key); keysByTx.set(txId, txKeys);
       const keyTxs = txsByKey.get(key) || new Set(); keyTxs.add(txId); txsByKey.set(key, keyTxs);
       candidates.push({ key, txId, possibleReturn, hit: {
-        [NATIVE_BILL_CLAIM]: true, id, date: due, postingDate: tx.date,
+        [NATIVE_BILL_CLAIM]: true, nativeExactRemainder: exactRemainder, id, date: due, postingDate: tx.date,
         postingDateRelation: LM_MATCHED_RELATION, direction: 'debit',
         providerTransactionId: tx.providerTransactionId, providerAccountId: tx.providerAccountId,
         payee: tx.payee, identity: ruleIdentityLabel(source), identityEvidence: 'recurring', amountNotUsed: true,
@@ -11160,7 +11171,8 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
       // the posted amount. The existing posted verification marker decides the check (OD-071 rank 1, #1698; #2097).
       // D136: with fewer pieces than the bill usually takes, the rest of the plan stays held (no tie: Forecast keeps the plan).
       const short = candidate.tiedShort;
-      if (short && localIds.length < short.usual && amt + BILL_SETTLE_ROUNDING < short.need) row.morePieces = true;
+      if (candidate[NATIVE_BILL_CLAIM] === true && candidate.nativeExactRemainder === true
+        || short && localIds.length < short.usual && amt + BILL_SETTLE_ROUNDING < short.need) row.morePieces = true;
       else if (candidate[NATIVE_BILL_CLAIM] === true || short || (occurrenceBillPaidTie(candidate.id, candidateTransactionIds(candidate), collapsed, opts.identityRules)
         && occurrenceWithinBillRange(candidate.id, candidate.date, candidateTransactionIds(candidate), collapsed,
           opts.plan, opts.identityRules))) row.paidTie = true;
