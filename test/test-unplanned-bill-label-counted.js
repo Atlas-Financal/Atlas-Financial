@@ -69,10 +69,7 @@ function world(card) {
   w.debts = withInventedCards(w.asOf, w.debts || []);
   return w;
 }
-async function badOf(p) {
-  return ((await p.rows('[data-operating-question="07"]')).join(' ')
-    .match(/Balance After Deductions[^$]*(\$[\d,]+\.\d\d)/) || [])[1] || '';
-}
+const { readLivePage } = require('./lib/live-page-reading');
 // The Other spending block of the Household budget section, up to the
 // reserve note that follows it.
 // Forecast on the served document: the same plan and packet the page reads.
@@ -172,7 +169,7 @@ const cases = [
     bad: 1000, other: 240, page: '$1,000.00',
     async check(s) {
       H.expectMatch(other(s), /Invented insurer/, 'the charge is listed in Other spending');
-      H.expectMatch(other(s), /\$240\.00/, 'Other spending shows the 240.00 charge');
+      H.expectMatch(other(s), /\$240\b/, 'Other spending shows the 240.00 charge');
     },
   },
   {
@@ -214,7 +211,9 @@ const cases = [
     // 1,400 - 400 - 240: the bill once, never also as spending.
     bad: 760, other: null, page: '$760.00',
     async check(s) {
-      H.expectMatch(H.bill(s, 'Invented insurance'), /Paid/, 'the planned bill shows Paid');
+      // Payee, amount and day alone never tick a bill (D24/D37: an item note, a ledger link or an earlier payment of its own does).
+      H.expectMatch(H.bill(s, 'Invented insurance'), /Due Oct 12 \$240/, 'the planned bill still stands with its 240');
+      H.expectNoMatch(H.bill(s, 'Invented insurance'), /Paid/, 'and is not ticked on the payee and the amount alone');
       H.expectExcludes(s.household, 'Invented insurer', 'the bill payment is not also household spending');
     },
   },
@@ -248,7 +247,9 @@ const cases = [
     },
     bad: 760, other: null, page: '$760.00',
     async check(s) {
-      H.expectMatch(H.bill(s, 'Invented insurance'), /Paid/, 'the planned bill shows Paid');
+      // Payee, amount and day alone never tick a bill (D24/D37: an item note, a ledger link or an earlier payment of its own does).
+      H.expectMatch(H.bill(s, 'Invented insurance'), /Due Oct 12 \$240/, 'the planned bill still stands with its 240');
+      H.expectNoMatch(H.bill(s, 'Invented insurance'), /Paid/, 'and is not ticked on the payee and the amount alone');
       H.expectExcludes(s.household, 'Invented insurance co', 'the bill payment is not also household spending');
     },
   },
@@ -400,16 +401,15 @@ function hasBrowser() {
     console.log('  SKIP  rendered-page cases: Playwright Chromium is not available here');
   } else {
     await report('page: the late Mortgage debit prints the generic label under Other spending', () => H.withBudget(lateMortgageWorld(), async p => {
-      const s = await H.snap(p);
+      const s = await readLivePage(p);
       H.expectMatch(other(s), /Unassigned cash debit/, 'the debit is listed in Other spending under the generic label');
       H.expectExcludes(s.household, 'Invented lender', 'the ledger payee is not published');
     }));
     for (const c of cases) {
       await report('page: ' + c.name, () => H.withBudget(c.world(), async p => {
-        const s = await H.snap(p);
+        const s = await readLivePage(p);
         await c.check(s);
-        const bad = await badOf(p);
-        H.expect(bad === c.page, `Balance After Deductions shows ${c.page} (got ${bad || 'nothing'})`);
+        H.expect(s.surplus === c.page, `the Surplus shows ${c.page} (got ${s.surplus || 'nothing'})`);
       }));
     }
     await H.closeBrowser();

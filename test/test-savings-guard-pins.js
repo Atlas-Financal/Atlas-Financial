@@ -74,18 +74,17 @@ test('--check passes on an unchanged tree (and is the default mode)', async () =
 
 test('--check fails and names only the entry and short hashes after a one-line edit to a pinned function', async () => {
   const dir = await tinyTree();
-  const before = load(dir).guard.modules['public/tiny.js'].pins.find(p => p.id === 'public/tiny.js#beta#1').sha256;
+  const before = load(dir).guard.modules['public/tiny.js'].pins.find(p => p.id === 'public/tiny.js#beta#1').lines;
   edit(dir, 'public/tiny.js', 'return x * 2;', 'return x * 3;');
   const r = await run(dir, ['--check']);
   assert.equal(r.code, 1);
   assert.match(r.out, /Savings guard pins: differences\./);
   assert.match(r.out, /CHANGED {2}public\/tiny\.js#beta#1/);
-  assert.ok(r.out.includes(before.slice(0, 12)), 'old hash printed');
   assert.match(r.out, /CHANGED  public\/tiny\.js#beta#1  [a-f0-9]{12} -> [a-f0-9]{12}/);
   assert.doesNotMatch(r.out, /covers:|return x/);
   assert.doesNotMatch(r.out, /alpha/);
-  const after = load(dir).guard.modules['public/tiny.js'].pins.find(p => p.id === 'public/tiny.js#beta#1').sha256;
-  assert.equal(after, before, '--check never writes');
+  const after = load(dir).guard.modules['public/tiny.js'].pins.find(p => p.id === 'public/tiny.js#beta#1').lines;
+  assert.deepEqual(after, before, '--check never writes');
 });
 
 test('--write updates only the differing entry, keeps the rest of the manifest, and then --check passes', async () => {
@@ -213,7 +212,7 @@ test('two changes pinning different consumers merge in git without a conflict, a
 test('all structural fields and reasons are digests, never public values', () => {
   const canary = 'SYNTHETIC_PRIVATE_VALUE_8123';
   const guard = { modules: { 'public/tiny.js': { mode: 'module', reason: canary,
-    sha256: 'a'.repeat(64), deferred: [canary] } },
+    source: ['a'.repeat(64)], deferred: [canary] } },
   selectorRegion: [{ id: 'public/forecast.js#sample#1', sha256: 'b'.repeat(64) }],
   pages: { budget: { scripts: [canary], html: 'c'.repeat(64) } }, machinery: {} };
   const text = Pins.format(Pins.diff({}, guard));
@@ -238,7 +237,7 @@ test('malformed public identifiers fail before printing any part of a report', a
     { key, old: null, new: 'a'.repeat(64), change: 'added' },
   ]), /invalid diagnostic identifier/);
   const dir = await tinyTree();
-  const malformed = { ...load(dir).guard, modules: { [bad[0]]: { mode: 'module', sha256: 'a'.repeat(64) } } };
+  const malformed = { ...load(dir).guard, modules: { [bad[0]]: { mode: 'module', source: ['a'.repeat(64)] } } };
   const lines = [];
   await assert.rejects(Pins.main(['--check'], { root: dir, computeGuard: async () => malformed, inputs: () => [] },
     line => lines.push(line)), /invalid diagnostic identifier/);
@@ -449,5 +448,122 @@ test('adjacent edits still conflict, in the source and the pins alike, and keepi
   const resolved = MACHINE_TEXT.replace('const line7 = 7;\n', 'const line7 = 7;\nconst a = 1;\nconst b = 2;\n');
   for (const side of [editA(MACHINE_TEXT), editB(MACHINE_TEXT)]) {
     assert.notDeepEqual(Contract.machineryLines(resolved), Contract.machineryLines(side), 'a kept side does not match the resolved source');
+  }
+});
+
+/* ---- Page pins: one stored hash per line, in order --------------------------
+ * A pinned function and a whole-module page file (public/stack-shell.js) are
+ * stored as the ordered list of their line hashes too. One hash of the whole
+ * text put one committed line in the way of every pair of changes to a file, so
+ * 108 of 371 branch merges between 2026-12-12 and 2026-12-30 stopped on
+ * generated records alone. Proved here, on the real page files:
+ *   1. two branches that change different functions, or different lines of one
+ *      function, merge with no conflict and pass --check with no re-pin;
+ *   2. an unreviewed change still fails --check: before the merge, after it, and
+ *      when only one of the two branches recorded its change;
+ *   3. every kind of change one hash caught is still caught. */
+const pageCompute = (file, whole) => async root => {
+  const text = fs.readFileSync(path.join(root, file), 'utf8');
+  const reach = { reached: new Map([[file, [[0, text.length], ...Contract.definitions(text).defs.map(d => [d.start, d.end])]]]),
+    deferred: new Map(whole ? [[file, new Set(['window-listener:load'])]] : []) };
+  return Contract.sourceGuard(reach, { [file]: text }, { selectorRegion: [], pages: {}, machinery: {} });
+};
+async function pageTree(file, whole, text = fs.readFileSync(path.join(ROOT, file), 'utf8')) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'savings-page-pins-'));
+  fs.mkdirSync(path.join(dir, 'public'));
+  fs.writeFileSync(path.join(dir, file), text);
+  const compute = pageCompute(file, whole);
+  Pins.writeManifest(MDIR(dir), { version: 'invented', guard: await compute(dir) });
+  const env = { ...process.env };
+  for (const k of Object.keys(env)) if (k.startsWith('GIT_')) delete env[k];
+  return { dir, text, write: t => fs.writeFileSync(path.join(dir, file), t),
+    pins: async arg => { const out = []; const code = await Pins.main([arg], { root: dir, computeGuard: compute, inputs: () => [] }, l => out.push(l)); return { code, out: out.join('\n') }; },
+    git: (...args) => spawnSync('git', ['-c', 'core.hooksPath=/dev/null', '-c', 'core.autocrlf=false', '-c', 'user.name=invented', '-c', 'user.email=invented@example.invalid',
+      '-c', 'commit.gpgsign=false', '-c', 'init.defaultBranch=main', ...args], { cwd: dir, env, encoding: 'utf8' }),
+    clean: () => fs.rmSync(dir, { recursive: true, force: true }) };
+}
+// An invented comment line put into the text below line i.
+const below = (text, i, mark) => { const l = text.split('\n'); l.splice(i + 1, 0, '  // ' + mark); return l.join('\n'); };
+const lineOf = (text, at) => text.slice(0, at).split('\n').length - 1;
+
+async function mergeCase(name, file, whole, pick) {
+  const t = await pageTree(file, whole);
+  try {
+    const ok = (...args) => { const g = t.git(...args); assert.equal(g.status, 0, name + ': git ' + args[0] + ' ' + g.stderr); return g.stdout; };
+    const [a, b] = pick(t.text);
+    assert.ok(b - a > 1, name + ': the two edits are apart');
+    ok('init', '-q'); ok('add', '-A'); ok('commit', '-q', '-m', 'base');
+    for (const [branch, line, record] of [['a', a, true], ['b', b, true], ['b-unrecorded', b, false]]) {
+      ok('checkout', '-q', '-b', branch, 'main');
+      t.write(below(t.text, line, 'invented edit ' + branch));
+      assert.equal((await t.pins('--check')).code, 1, name + ': an unreviewed change on branch ' + branch + ' fails');
+      if (record) assert.equal((await t.pins('--write')).code, 0);
+      ok('add', '-A'); ok('commit', '-q', '-m', branch);
+    }
+    // 1. Both changes recorded: a clean merge that needs no re-pin.
+    ok('checkout', '-q', '-b', 'both', 'a');
+    ok('merge', '-q', '--no-edit', 'b');
+    const merged = below(below(t.text, b, 'invented edit b'), a, 'invented edit a');
+    assert.equal(fs.readFileSync(path.join(t.dir, file), 'utf8'), merged, name + ': the merge holds both edits');
+    assert.equal((await t.pins('--check')).code, 0, name + ': the merged record is the merged source\'s record');
+    // 2. One more, unreviewed change of the guarded code after the merge.
+    t.write(below(merged, a, 'invented edit nobody reviewed'));
+    const late = await t.pins('--check');
+    assert.equal(late.code, 1, name + ': an unreviewed change after the merge fails');
+    assert.match(late.out, new RegExp('CHANGED {2}' + file.replace('.', '\\.') + '#'), name);
+    ok('checkout', '-q', '-f', '-b', 'half', 'a');
+    ok('merge', '-q', '--no-edit', 'b-unrecorded');
+    assert.equal((await t.pins('--check')).code, 1, name + ': a merge that brings an unrecorded change fails');
+  } finally { t.clean(); }
+}
+
+test('two branches that change different functions of public/stack-shell.js merge without a conflict; an unreviewed change is still red', async () => {
+  await mergeCase('different functions', 'public/stack-shell.js', true, text => {
+    const defs = Contract.definitions(text).defs.filter(d => /^function/.test(text.slice(d.start)) && text.slice(d.start, d.end).split('\n').length > 3);
+    const inner = defs.filter(d => !defs.some(o => o !== d && d.start < o.start && o.end <= d.end)).sort((x, y) => x.start - y.start);
+    assert.ok(inner.length > 5, 'stack-shell.js has several separate functions');
+    const [first, last] = [inner[1], inner[inner.length - 1]];
+    assert.ok(first.end < last.start && first.name !== last.name);
+    return [lineOf(text, first.start), lineOf(text, last.start)];
+  });
+});
+
+test('two branches that change different lines of one pinned function merge without a conflict; an unreviewed change is still red', async () => {
+  await mergeCase('one function', 'public/forecast-card-purchase-matching.js', false, text => {
+    const d = Contract.definitions(text).defs.find(x => x.name === 'reconcileCardLedger');
+    // Two statement ends far apart, outside template text, inside the one function.
+    const lines = text.split('\n'), from = lineOf(text, d.start), to = lineOf(text, d.end);
+    const ends = [];
+    for (let i = from + 1; i < to - 1; i++) if (/^\s+(const|let) [\w$]+ = [^`]*;$/.test(lines[i])) ends.push(i);
+    assert.ok(ends.length > 10, 'the function is long enough for two separate edits');
+    return [ends[0], ends[ends.length - 1]];
+  });
+});
+
+test('every change one hash of a pinned function or a whole module caught still fails --check', async () => {
+  const text = ['(function (root) {', '  const a = 1;', '  const b = 2;', '', '  function show(x) {', '    const p = x + a;', '    const q = p + b;', "    return 'a  b' + q;", '  }', '  root.show = show;', '})(this);', ''].join('\n');
+  const cases = [
+    ['edited line', text.replace('p = x + a', 'p = x - a')],
+    ['added line', text.replace('    const q', '    void 0;\n    const q')],
+    ['deleted line', text.replace('    const q = p + b;\n', '')],
+    ['reordered lines', text.replace('    const p = x + a;\n    const q = p + b;\n', '    const q = p + b;\n    const p = x + a;\n')],
+    ['duplicated line', text.replace('    const q = p + b;\n', '    const q = p + b;\n    const q = p + b;\n')],
+    ['joined lines', text.replace('const p = x + a;\n    const', 'const p = x + a;    const')],
+    ['whitespace only', text.replace("'a  b'", "'a b'")],
+  ];
+  for (const whole of [true, false]) for (const [name, changed] of cases) {
+    assert.notEqual(changed, text, name + ': the case changes the file');
+    const t = await pageTree('public/page.js', whole, text);
+    try {
+      assert.equal((await t.pins('--check')).code, 0);
+      t.write(changed);
+      const r = await t.pins('--check');
+      assert.equal(r.code, 1, name + ': ' + r.out);
+      assert.match(r.out, whole ? /CHANGED {2}public\/page\.js#module/ : /CHANGED {2}public\/page\.js#show#1/, name);
+      assert.doesNotMatch(r.out, /const|return/, name + ': no source text is printed');
+      // CRLF alone is not a change: the page source has always been read that way.
+      t.write(text.replace(/\n/g, '\r\n'));
+      assert.equal((await t.pins('--check')).code, 0, 'CRLF');
+    } finally { t.clean(); }
   }
 });

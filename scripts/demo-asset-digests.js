@@ -3,7 +3,7 @@
 /* Approved demo asset digests: per-asset diff and refresh helper.
  *
  *   node scripts/demo-asset-digests.js [--check]  verify every prepared demo asset's
- *                                                 whole-file SHA-256 against
+ *                                                 approved record in
  *                                                 scripts/demo-asset-digests/;
  *                                                 exit 1 on any difference (default)
  *   node scripts/demo-asset-digests.js --write    verify privacy on every prepared demo
@@ -18,19 +18,20 @@
  */
 const fs = require('node:fs');
 const path = require('node:path');
+const { createHash } = require('node:crypto');
 const {
   ASSET_FILES, FIXTURE_PATH, DIGESTS_REL,
-  assetDigest, formatDigest, parseDigest, listDigestFiles,
-  digestRecordPath, digestRecordAsset, parseDigestRecord,
+  assetRecord, parseRecord, listDigestFiles, digestRecordPath, digestRecordAsset,
 } = require('./demo-server');
 const { prepareAsset, checkDemoPrivacy } = require('./package-demo');
 
 const ROOT = path.join(__dirname, '..');
-const HASH_RE = /^[0-9a-f]{64}$/;
 
-const shortHash = hash => {
-  if (hash == null) return '-';
-  return HASH_RE.test(hash) ? hash.slice(0, 12) : 'invalid';
+// A record is a list of hashes, so the report names it by the digest of the list.
+const shortHash = record => {
+  if (record == null) return '-';
+  return /^(?:[0-9a-f]{64}\n)+$/.test(record)
+    ? createHash('sha256').update(record).digest('hex').slice(0, 12) : 'invalid';
 };
 
 function readSource(root, name) {
@@ -52,7 +53,7 @@ function computeExpectedDigests(root, fingerprints) {
   }
   const expected = new Map();
   for (const name of ASSET_FILES) {
-    expected.set(name, assetDigest(prepared.get(name)));
+    expected.set(name, assetRecord(name, prepared.get(name)));
   }
   return expected;
 }
@@ -66,20 +67,17 @@ function readExistingDigests(digestsDir, { allowMalformedKnown = false } = {}) {
     const name = digestRecordAsset(rel);
     const raw = fs.readFileSync(path.join(digestsDir, rel), 'utf8');
     if (!name) {
-      let hash;
-      try { hash = parseDigest(raw, rel); } catch { hash = 'invalid'; }
-      stale.push({ name: rel.slice(0, -'.sha256'.length), rel, hash });
+      stale.push({ name: rel.slice(0, -'.sha256'.length), rel, record: raw });
       continue;
     }
-    let hash;
+    let record;
     try {
-      hash = parseDigestRecord(raw, rel, name);
+      record = parseRecord(raw, name);
     } catch (error) {
       if (!allowMalformedKnown) throw error;
-      hash = 'invalid';
+      record = 'invalid';
     }
-    if (!existing.has(name)) existing.set(name, []);
-    existing.get(name).push({ rel, hash });
+    existing.set(name, record);
   }
   return { existing, stale };
 }
@@ -87,55 +85,33 @@ function readExistingDigests(digestsDir, { allowMalformedKnown = false } = {}) {
 function diffDigests(existing, stale, expected) {
   const rows = [];
   for (const name of ASSET_FILES) {
-    const newHash = expected.get(name);
-    const rel = digestRecordPath(name, newHash);
-    const records = existing.get(name) || [];
-    const current = records.find(record => record.rel === rel);
-    const obsolete = records.filter(record => record.rel !== rel);
-    const update = current?.hash !== newHash;
-    if (!update && !obsolete.length) continue;
-    const previous = update && current ? current : obsolete[0];
-    rows.push({
-      change: records.length ? 'changed' : 'added',
-      name,
-      oldHash: previous?.hash ?? null,
-      newHash,
-      write: update ? rel : null,
-      remove: obsolete.map(record => record.rel),
-    });
+    const before = existing.get(name) ?? null;
+    const after = expected.get(name);
+    if (before === after) continue;
+    rows.push({ change: before === null ? 'added' : 'changed', name, before, after, rel: digestRecordPath(name) });
   }
   for (const entry of stale) {
-    rows.push({
-      change: 'removed',
-      name: entry.name,
-      oldHash: entry.hash,
-      newHash: null,
-      write: null,
-      remove: [entry.rel],
-    });
+    rows.push({ change: 'removed', name: entry.name, before: entry.record, after: null, rel: entry.rel });
   }
   return rows.sort((a, b) => a.name.localeCompare(b.name));
 }
 
 function formatDiff(rows) {
   return rows.map(row =>
-    `${row.change.toUpperCase().padEnd(7)}  ${row.name}  ${shortHash(row.oldHash)} -> ${shortHash(row.newHash)}`
+    `${row.change.toUpperCase().padEnd(7)}  ${row.name}  ${shortHash(row.before)} -> ${shortHash(row.after)}`
   ).join('\n');
 }
 
 function writeDigests(digestsDir, rows) {
   const touched = [];
   for (const row of rows) {
-    if (row.write) {
-      const target = path.join(digestsDir, row.write);
+    const target = path.join(digestsDir, row.rel);
+    touched.push(row.rel);
+    if (row.after !== null) {
       fs.mkdirSync(path.dirname(target), { recursive: true });
-      fs.writeFileSync(target, formatDigest(row.newHash));
-      touched.push(row.write);
-    }
-    for (const rel of row.remove) {
-      const target = path.join(digestsDir, rel);
+      fs.writeFileSync(target, row.after);
+    } else {
       fs.rmSync(target);
-      touched.push(rel);
       for (let dir = path.dirname(target);
         dir.startsWith(digestsDir) && dir !== digestsDir && !fs.readdirSync(dir).length;
         dir = path.dirname(dir)) {

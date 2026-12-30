@@ -205,28 +205,7 @@ console.log('\n=== period history projection: a held term is persisted, never dr
   } finally { restoreEnv(); }
 }
 
-function hasBrowser() {
-  try { require.resolve('playwright'); return true; } catch { return false; }
-}
-(async () => {
-  if (!hasBrowser() || process.env.ATLAS_SKIP_BROWSER === '1') {
-    console.log('\n  SKIP  page cases: Playwright Chromium is not available here');
-  } else {
-    console.log('\n=== page: the face shows To confirm only when a held term is published ===');
-    const face = async extra => H.withBudget(world(extra), async p => p.page.evaluate(() => {
-      const slot = document.querySelector('[data-blend-extra-term="heldOutflowSpending"]');
-      const note = document.querySelector('[data-budget-held-outflows-browse]');
-      return { slot: slot ? slot.textContent.replace(/\s+/g, ' ').trim() : null,
-        extras: document.querySelectorAll('[data-blend-extra-term]').length,
-        note: note ? note.textContent.replace(/\s+/g, ' ').trim() : null };
-    }));
-    const none = await face([]);
-    ok(none.extras === 0 && none.slot === null && none.note === null, 'control: no extra face slot and no To confirm note', JSON.stringify(none));
-    const held = await face([mortgage({ pending: true })]);
-    ok(held.extras === 1 && /To confirm\s*\$400\.00/.test(held.slot || ''), 'held: one face slot, To confirm $400.00, copied from the term', JSON.stringify(held));
-    ok(/To confirm \$400\.00 1 payment · not counted as spending/.test(held.note || ''), 'held: the browse note lists one pending payment, not spending', held.note);
-    await H.closeBrowser();
-  }
-  console.log(failures ? `\n${failures} FAILED` : '\nAll held-outflow checks passed');
-  process.exit(failures ? 1 : 0);
-})();
+// The page half stood here until 2026-12-30: it read the "To confirm" slot and note of the old Budget page, which are gone. Its
+// figure, 400.00 held once and out of spending, is checked above (heldOutflowSpending, heldOutflowsToConfirm).
+console.log(failures ? `\n${failures} FAILED` : '\nAll held-outflow checks passed');
+process.exit(failures ? 1 : 0);

@@ -211,6 +211,11 @@ module.exports = { mask, definitions, computeContract, loadSources, CONSUMER_FIL
  *   It is recorded as the ordered list of the normalised residual's line
  *   hashes (residualLines), not one hash, so independent edits to different
  *   module-scope lines do not rewrite one shared value.
+ * - A pin, and a whole-module pin, is the ordered list of its source lines'
+ *   hashes (sourceLines), as the residual and the machinery are. It is lossless:
+ *   any change to the text changes the list. Two reviewed changes to different
+ *   lines write different stored lines, so git merges the records exactly where
+ *   it merges the source, and the merged record is the merged source's record.
  * - Module-scope data that pinned code names is also pinned on its own.
  * - Whole-module fallback: a module that cannot be parsed, whose functions
  *   never execute under the declared states, or that registers
@@ -297,6 +302,13 @@ async function computeGuard(root, inputs) {
 // Nothing is normalised: the machinery is pinned byte for byte, as before.
 function machineryLines(text) {
   return text.split('\n').map(sha);
+}
+// A function's or a whole module's source as the ordered list of its line
+// hashes. As strict as one hash of the text: a changed, added, deleted,
+// reordered or duplicated line changes the list. Only CRLF is read as LF, as
+// sha() has always done for the page source.
+function sourceLines(text) {
+  return text.replace(/\r\n/g, '\n').split('\n').map(sha);
 }
 function machineryPins(root) {
   return Object.fromEntries(MACHINERY.map(f => [f, machineryLines(fs.readFileSync(path.join(root, f), 'utf8'))]));
@@ -387,12 +399,12 @@ function sourceGuard(reach, sources, extra) {
     let parsed, literal = new Uint8Array(text.length);
     try { parsed = definitions(text); mask(text, literal); } catch (error) { parsed = null; }
     if (!parsed) {
-      modules[file] = { mode: 'module', reason: 'scanner could not parse the module', deferred: kinds, sha256: sha(text) };
+      modules[file] = { mode: 'module', reason: 'scanner could not parse the module', deferred: kinds, source: sourceLines(text) };
       continue;
     }
     if (kinds.length && !STATE_MODELLED[file]) {
       modules[file] = { mode: 'module', reason: 'registers callbacks the capture never invokes, not modelled by the state matrix',
-        deferred: kinds, sha256: sha(text) };
+        deferred: kinds, source: sourceLines(text) };
       continue;
     }
     const wrappers = moduleWrappers(parsed.masked);
@@ -414,7 +426,7 @@ function sourceGuard(reach, sources, extra) {
     for (const [start, end] of ranges) {
       const owner = named.filter(d => d.start <= start && end <= d.end + 1)
         .sort((a, b) => (a.end - a.start) - (b.end - b.start))[0];
-      if (owner) pins.set(owner.id, sha(text.slice(owner.start, owner.end)));
+      if (owner) pins.set(owner.id, sourceLines(text.slice(owner.start, owner.end)));
       // Reach outside every definition (the script body, a module wrapper's
       // own code) is covered by the residual pin below.
     }
@@ -423,7 +435,7 @@ function sourceGuard(reach, sources, extra) {
     // widget is) has no established reach: whole-module fallback.
     if (!pins.size && defs.length) {
       modules[file] = { mode: 'module', reason: 'no function executes under the declared states: reach not established',
-        ...(kinds.length ? { deferred: kinds } : {}), sha256: sha(text) };
+        ...(kinds.length ? { deferred: kinds } : {}), source: sourceLines(text) };
       continue;
     }
     // Data a pinned function refers to by name (a constant table, a lookup)
@@ -432,7 +444,7 @@ function sourceGuard(reach, sources, extra) {
     for (const d of named) {
       if (!d.data || pins.has(d.id)) continue;
       if (new RegExp('(?<![\\w$])' + d.name.replace(/\$/g, '\\$') + '(?![\\w$])').test(pinnedText)) {
-        pins.set(d.id, sha(text.slice(d.start, d.end)));
+        pins.set(d.id, sourceLines(text.slice(d.start, d.end)));
       }
     }
     // The residual: every outermost function definition removed; data and
@@ -449,7 +461,7 @@ function sourceGuard(reach, sources, extra) {
     // changes to different module-scope lines touch different stored lines.
     modules[file] = { mode: 'functions', residual: residualLines(normaliseCode(residualText, residualLiteral)),
       ...(kinds.length ? { deferred: kinds, modelled: STATE_MODELLED[file] } : {}),
-      pins: [...pins].sort((a, b) => a[0].localeCompare(b[0])).map(([id, sha256]) => ({ id, sha256 })) };
+      pins: [...pins].sort((a, b) => a[0].localeCompare(b[0])).map(([id, lines]) => ({ id, lines })) };
   }
   return { modules, ...extra };
 }
@@ -544,9 +556,10 @@ function residualLines(normalised) {
  * One small file per guard entry, so independent changes that pin different
  * consumers write different files and merge in git without a conflict:
  *   manifest.json                                the reviewed metadata, census and state matrix (no guard)
- *   guard/modules/<file>.guard/module.json       mode, and reason / sha256 / deferred / modelled when present
+ *   guard/modules/<file>.guard/module.json       mode, and reason / deferred / modelled when present
+ *   guard/modules/<file>.guard/source.sha256     a whole-module pin, one line hash per line, in order
  *   guard/modules/<file>.guard/residual.sha256   the residual, one line hash per line, in order
- *   guard/modules/<file>.guard/pins/<name>#<k>.sha256   one pin
+ *   guard/modules/<file>.guard/pins/<name>#<k>.sha256   one pin, one line hash per line, in order
  *   guard/selector-region.sha256                 '<id> <sha256>' per line, in the compared order
  *   guard/pages/<page>.json                      the page's script list and HTML hash
  *   guard/machinery/<path>.sha256                one machinery file, one line hash per line, in order
@@ -556,7 +569,8 @@ function residualLines(normalised) {
  * computes a pin; the comparison is the contract test's. */
 const MANIFEST_DIR = 'test/fixtures/savings-consumer-manifest';
 const HASH = /^[0-9a-f]{64}$/;
-const MODULE_KEYS = ['mode', 'reason', 'sha256', 'deferred', 'modelled'];
+const MODULE_KEYS = ['mode', 'reason', 'deferred', 'modelled'];
+const MODULE_LISTS = ['source', 'residual'];
 
 function manifestFiles(manifest) {
   const files = new Map();
@@ -566,12 +580,12 @@ function manifestFiles(manifest) {
     const base = 'guard/modules/' + file + '.guard/';
     const head = {};
     for (const k of MODULE_KEYS) if (m[k] !== undefined) head[k] = m[k];
-    for (const k of Object.keys(m)) if (!MODULE_KEYS.includes(k) && k !== 'pins' && k !== 'residual') throw new Error('unknown module field ' + k + ' in ' + file);
+    for (const k of Object.keys(m)) if (!MODULE_KEYS.includes(k) && k !== 'pins' && !MODULE_LISTS.includes(k)) throw new Error('unknown module field ' + k + ' in ' + file);
     files.set(base + 'module.json', JSON.stringify(head, null, 1) + '\n');
-    if (m.residual !== undefined) files.set(base + 'residual.sha256', m.residual.join('\n') + '\n');
+    for (const k of MODULE_LISTS) if (m[k] !== undefined) files.set(base + k + '.sha256', m[k].join('\n') + '\n');
     for (const p of m.pins || []) {
       if (!p.id.startsWith(file + '#') || p.id.slice(file.length + 1).includes('/')) throw new Error('pin id outside its module: ' + p.id);
-      files.set(base + 'pins/' + p.id.slice(file.length + 1) + '.sha256', p.sha256 + '\n');
+      files.set(base + 'pins/' + p.id.slice(file.length + 1) + '.sha256', p.lines.join('\n') + '\n');
     }
   }
   files.set('guard/selector-region.sha256', (guard.selectorRegion || []).map(p => p.id + ' ' + p.sha256).join('\n') + '\n');
@@ -620,12 +634,10 @@ function loadManifest(dir) {
       const head = JSON.parse(read(r));
       for (const k of Object.keys(head)) if (!MODULE_KEYS.includes(k)) fail(r + ': unknown field ' + k);
       Object.assign(mod(m[1]), { head });
-    } else if ((m = /^guard\/modules\/(.+)\.guard\/residual\.sha256$/.exec(r))) {
-      mod(m[1]).residual = lines(r).map(v => hash(r, v));
+    } else if ((m = /^guard\/modules\/(.+)\.guard\/(source|residual)\.sha256$/.exec(r))) {
+      mod(m[1])[m[2]] = lines(r).map(v => hash(r, v));
     } else if ((m = /^guard\/modules\/(.+)\.guard\/pins\/([^/]+)\.sha256$/.exec(r))) {
-      const v = lines(r);
-      if (v.length !== 1) fail(r + ': one hash per pin file');
-      mod(m[1]).pins.push({ id: m[1] + '#' + m[2], sha256: hash(r, v[0]) });
+      mod(m[1]).pins.push({ id: m[1] + '#' + m[2], lines: lines(r).map(v => hash(r, v)) });
     } else if ((m = /^guard\/pages\/([^/]+)\.json$/.exec(r))) {
       guard.pages[m[1]] = JSON.parse(read(r));
     } else if ((m = /^guard\/machinery\/(.+)\.sha256$/.exec(r))) {
@@ -637,15 +649,17 @@ function loadManifest(dir) {
     if (!m.head) fail('module.json missing for ' + file);
     const functions = m.head.mode === 'functions';
     if (functions !== (m.residual !== undefined)) fail(file + ': a residual is required exactly for function-level modules');
+    if (functions === (m.source !== undefined)) fail(file + ': a source record is required exactly for whole-module entries');
     if (!functions && m.pins.length) fail(file + ': pins on a whole-module entry');
     guard.modules[file] = { ...m.head,
-      ...(functions ? { residual: m.residual, pins: m.pins.sort((a, b) => a.id.localeCompare(b.id)) } : {}) };
+      ...(functions ? { residual: m.residual, pins: m.pins.sort((a, b) => a.id.localeCompare(b.id)) } : { source: m.source }) };
   }
   return { ...meta, guard };
 }
 
 module.exports.residualLines = residualLines;
 module.exports.machineryLines = machineryLines;
+module.exports.sourceLines = sourceLines;
 module.exports.machineryPins = machineryPins;
 module.exports.MANIFEST_DIR = MANIFEST_DIR;
 module.exports.manifestFiles = manifestFiles;

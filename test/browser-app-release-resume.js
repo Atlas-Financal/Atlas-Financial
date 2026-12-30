@@ -162,4 +162,5 @@ const OLD = '1111111', NEW = '2222222';
     assert.deepEqual(errors, []);
     assert.deepEqual(external, [], 'no external requests');
   } finally { await new Promise(resolve => server.close(resolve)); }
+  console.log('PASS every engine and width: a newer release on a kept page');
 })().catch(e => { console.error(e); process.exitCode = 1; });

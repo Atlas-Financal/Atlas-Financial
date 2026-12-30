@@ -275,19 +275,23 @@ What one comparison observes:
   compare the committed manifest with the source independently and unchanged.
   **Manifest storage.** The manifest is `manifest.json` (the reviewed metadata,
   census and state matrix) plus one small file per guard entry under `guard/`:
-  each pin, each machinery file, each page and each module's header is its own
-  file, and each residual is stored as its ordered list of line hashes (the
-  joined lines are the normalised residual exactly). Each machinery file is
-  stored the same way, as the ordered list of its raw line hashes (byte for
-  byte, nothing normalised), so an edited, added, deleted, reordered or
-  duplicated line is still a difference. Changes that pin different
-  consumers, or edit different module-scope or machinery lines, therefore touch
-  different files or lines and merge in git without a textual conflict; the merged
-  manifest still has to equal the merged source, which the contract test checks
-  on the merge ref. The loader (`loadManifest` in
+  each pin, each whole-module page file, each machinery file, each page and each
+  module's header is its own file. A pin, a whole-module file, a residual and a
+  machinery file are each stored as the ordered list of their line hashes
+  (nothing normalised in the machinery; CRLF read as LF in page source; the
+  residual normalised as above), so an edited, added, deleted, reordered or
+  duplicated line is still a difference. Two changes that git can merge in the
+  source therefore merge in the records too, and the merged records are the
+  merged source's, with no re-pin; the contract test still checks that on the
+  merge ref. **What this does not ask for any more:** a new `--write` when two
+  recorded changes to one function or one file meet without touching the same
+  lines. Each line of the result was recorded by one of the two; whether the two
+  work together is for the test suites on the merge commit, as it already was for
+  two changes to different functions of a function-level module. Still one hash,
+  so still a conflict: each selector-region function and the page HTML. The loader (`loadManifest` in
   `test/lib/savings-consumer-contract.js`) fails closed on any file it does not
   recognise, and a missing, stale or stray file is a difference. A conflict
-  that does occur (the same pin, or the same residual or machinery line) is resolved by
+  that does occur (the same or adjoining lines, or the selector region) is resolved by
   re-running `--write` on the merged source and reviewing its printed diff,
   never by hand-editing hashes. A branch that still carries the old single
   `savings-consumer-manifest.json` resolves the rename once with
@@ -536,7 +540,7 @@ FINISH regeneration and review. The required merge-group check still judges
 what lands. Retire this advisory when an enforced up-to-date check covers
 the same strict digest validation before queue admission.
 
-**The Savings consumer manifest.** `test/fixtures/savings-consumer-manifest.json`
+**The Savings consumer manifest.** `test/fixtures/savings-consumer-manifest/`
 is a reviewed record, not a build output: the contract test fails until a
 change to a pinned function is reviewed and re-pinned
 (`node scripts/savings-guard-pins.js --write`). The queue does not weaken that.
@@ -547,10 +551,12 @@ because regenerating it automatically would discharge the review obligation
 without a review. A `.gitattributes` merge driver would not help either: GitHub
 ignores custom merge drivers when it builds merge and queue commits. Most past
 manifest conflicts came from the catch-up merges the queue removes. When two
-pull requests really do re-pin the same entry, git reports a conflict and the
-right value is neither side's, so resolve it on the pull request branch like
-this: merge `main`, take `main`'s copy of the manifest
-(`git checkout --theirs test/fixtures/savings-consumer-manifest.json`), run
+pull requests change the same lines, git reports a conflict in the source and in
+the records, and the right record is neither side's, so resolve it on the pull
+request branch like this: merge `main`, resolve the source, take `main`'s copy of
+the generated records
+(`git checkout origin/main -- test/fixtures/savings-consumer-manifest/guard`; `manifest.json`
+beside it is edited by hand, so merge that one), run
 `node scripts/savings-guard-pins.js` to see this pull request's own entries
 against the combined source, review them, then run it with `--write` and paste
 the printed diff into the merge card as usual.
