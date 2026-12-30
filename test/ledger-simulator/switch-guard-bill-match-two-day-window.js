@@ -1,7 +1,15 @@
 'use strict';
 const { assert, serve, world, bill, debit, text, waterfallRows, money } = require('./switch-guard-lib');
+const { printed } = require('../lib/whole-dollars');
 
 // The owner's rule 3. Two calendar days either side of the 14th, inclusive.
+// The published Surplus of the period on screen, to the cent; the page prints it in whole dollars (Dale, 2026-12-29).
+function surplusOf(page) {
+  const { amount } = page.context().recommendation.payPeriodViews.find(view => view.start === page.selectedKey()).stackSummary.surplus;
+  assert.equal(waterfallRows(page).surplus, printed(amount, true), 'the page prints ' + amount);
+  return amount;
+}
+
 async function proveBillMatchTwoDayWindow() {
   // Keep the posted cents even though the card displays whole dollars.
   // OD-050: one good piece of evidence pays the bill in full at the posted amount, so 39.75 on a 40 bill is paid at 39.75
@@ -13,7 +21,7 @@ async function proveBillMatchTwoDayWindow() {
     const { page } = await serve(w);
     const card = text(page.blockHtml('cards'));
     const figures = [money(card.match(/Bills (\S+) \/ /)?.[1]), money(card.match(/Budget spent \/ budget (\S+)/)?.[1]),
-      money(card.match(/Other spending (\S+)/)?.[1]), money(waterfallRows(page).surplus)];
+      money(card.match(/Other spending (\S+)/)?.[1]), surplusOf(page)];
     assert.deepEqual(figures, [paid, spent, spent, surplus], 'posted payment and spending for ' + amount);
     assert.ok(card.includes(paid ? 'Invented power Paid Oct 14 $' + paid + ' \u2713' : 'Invented power Due Oct 14 $40'));
     const view = page.context().recommendation.payPeriodViews.find(v => v.role === 'active');

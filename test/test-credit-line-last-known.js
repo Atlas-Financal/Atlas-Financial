@@ -95,7 +95,7 @@ function read(data, F = Forecast) {
   const s = view.stackSummary;
   return { result, view, s, line: s.credit.lines.find(l => l.id === 'travelvisa') };
 }
-// What the page prints, "paid / total": the head and Travel's row in the Credit stack, then the Credit line and Travel's row in the
+// What the page prints, "paid / total": the head and Travel's row in the Credit stack, then Travel's row in the
 // waterfall. By hand (amendments 3.6 and 3.8): paid = the known payments; total = the larger of the purchases shown and the minimum
 // due; nothing known prints $0; the head adds the rows, and no other card has any activity here.
 function printed(page) {
@@ -106,9 +106,9 @@ function printed(page) {
   };
   const stack = page.blockHtml('credit'), wf = page.sandbox.StackWaterfall.html(page.context(), { creditOpen: true });
   return [pair(stack, /data-stack-credit-total[^>]*>([\s\S]*?)<span class="stack-credit-go"/), pair(stack, /data-stack-sheet="card:travelvisa"([^\n]*?)<\/button>/),
-    pair(wf, /data-row="credit"([\s\S]*?)<\/button>/), pair(wf, /data-debt-id="travelvisa"([\s\S]*?)<\/li>/)];
+    pair(wf, /data-debt-id="travelvisa"([\s\S]*?)<\/li>/)];
 }
-const allFour = value => JSON.stringify([value, value, value, value]);
+const allThree = value => JSON.stringify([value, value, value]);
 // Warm memory, then the given newer refresh, served as the page reads it.
 function warmThen(options) {
   const memory = Memory.create();
@@ -171,7 +171,7 @@ function membersAgree(r, label) {
   const page = await loadStackPage({ data: thinCase.data });
   ok(page.status() === 'rendered', 'the Stack page renders the served data');
   // The retained line: 25 paid of max(117, 25) = 117.
-  ok(JSON.stringify(printed(page)) === allFour('$25 / $117'), 'both heads and both Travel rows print the retained $25 / $117', JSON.stringify(printed(page)));
+  ok(JSON.stringify(printed(page)) === allThree('$25 / $117'), 'both heads and both Travel rows print the retained $25 / $117', JSON.stringify(printed(page)));
   // Surplus by hand: 1000 income - 150 groceries allowance = 850. The 117 bought is inside the 150, and the 25 paid is inside the 117.
   ok(held.s.surplus.amount === 850, 'Surplus is 850', JSON.stringify(held.s.surplus.amount));
 
@@ -182,7 +182,7 @@ function membersAgree(r, label) {
     && cold.s.creditBreakdown.stillToPayBack.amount === null,
     'with an exact minimum payment and no warm reading, what is left is withheld with its reason: the charges are not known, so 25 - 25 = 0 is only a lower bound');
   const coldPage = await loadStackPage({ data: thinCase.thin.data });
-  ok(JSON.stringify(printed(coldPage)) === allFour('$25 / $25'), 'cold, both heads and both rows print the known 25 paid of the known 25 minimum', JSON.stringify(printed(coldPage)));
+  ok(JSON.stringify(printed(coldPage)) === allThree('$25 / $25'), 'cold, both heads and both rows print the known 25 paid of the known 25 minimum', JSON.stringify(printed(coldPage)));
   membersAgree(cold, 'cold');
 
   console.log('3. Genuinely newer evidence wins');
@@ -215,7 +215,7 @@ function membersAgree(r, label) {
     && JSON.stringify(payer.s.credit.unconfirmedPayments) === JSON.stringify(payerCold.s.credit.unconfirmedPayments),
     'the deduction, Surplus, payment evidence and decisions stay on the current (gap) observation');
   const payerPage = await loadStackPage({ data: payerCase.data });
-  ok(JSON.stringify(printed(payerPage)) === allFour('$25 / $117'), 'the retained line prints $25 / $117 in both heads and both Travel rows', JSON.stringify(printed(payerPage)));
+  ok(JSON.stringify(printed(payerPage)) === allThree('$25 / $117'), 'the retained line prints $25 / $117 in both heads and both Travel rows', JSON.stringify(printed(payerPage)));
   // Never carried across changed charges, a reversal, a cold start or another household; newer complete data replaces it.
   const changed = read(warmThen({ payerSyncFailed: true, extra: true }).data);
   ok(!changed.line.activityObservedAt && changed.s.creditBreakdown.stillToPayBack.amount === null, 'a payer gap with changed charges (129): not carried, a dash');

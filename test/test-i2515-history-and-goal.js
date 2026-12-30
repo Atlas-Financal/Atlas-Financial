@@ -88,7 +88,7 @@ test('saved and current publications and all other rendered figures are preserve
   const page = await render();
   const saved = page.blockHtml('waterfall');
   const past = page.context().recommendation.payPeriodViews[0];
-  assert.match(saved, /data-budget-result-amount>\$280\.00/);
+  assert.match(saved, /data-budget-result-amount>\$280</);
   assert.equal(page.selectPeriod(current), current);
   assert.equal(page.context().recommendation.payPeriodViews[1].stackSummary.surplus.amount, 177);
   const cards = page.blockHtml('cards').replace(/(<li[^>]*data-stack-sheet="savings:commitment:trip")[\s\S]*?<\/li>/, '$1</li>');
@@ -103,7 +103,7 @@ test('saved Hydro disclosure shows today’s history', async () => {
   const page = await render({ overlay: { operatingPlan: 'unavailable' } });
   const html = page.blockHtml('waterfall');
   assert.match(html, /data-saved-close[\s\S]*data-period-bill="hydro"/);
-  assert.match(html, /data-budget-result-amount>\$280\.00/);
+  assert.match(html, /data-budget-result-amount>\$280</);
   assert.equal(page.context().recommendation.payPeriodViews[0].bills[0].actual, 120);
   assert.match(billSection(html), /aria-label="Dec 2026: \$120\.00 paid, 2026-12-24"/);
   assert.match(stripMarkup(billSection(html)), /Dec 2026 \$120\.00 2026-12-24/);

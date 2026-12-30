@@ -37,7 +37,8 @@ async function proveOverduePayroll() {
   assert.equal(grace.payroll.actual, null);
   assert.equal(grace.payroll.depositStatus, undefined);
   assert.equal(grace.period.stackSummary.income.total.amount, terms(73).pay / 100);
-  assert.match(grace.html, /data-source="stackSummary\.income\.dale\.amount">\$2,314\.42</);
+  assert.equal(grace.period.stackSummary.income.dale.amount, 2314.42);
+  assert.match(grace.html, /data-source="stackSummary\.income\.dale\.amount">\$2,314</);
 
   const late = await readStack(5);
   assert.equal(late.payroll.actual, null);
@@ -53,15 +54,11 @@ async function proveOverduePayroll() {
     '#1701 overdue unpaid payroll supplies no active Stack income; Surplus counts only what the bank received',
   );
   assert.match(late.html, /data-source="stackSummary\.income\.dale\.amount" data-unpublished="true"><\/span>/);
-  assert.match(late.html, /data-source="stackSummary\.surplus\.amount">[\u2212-]\$682\.36</u);
+  assert.match(late.html, /data-source="stackSummary\.surplus\.amount">[\u2212-]\$682</u);
   assert.doesNotMatch(late.html, /Surplus after deductions<\/div>[^\n]*class="wf-dash"/u, 'a figure, not a dash');
   assert.equal(late.period.stackSummary.surplus.terms?.credit, late.period.stackSummary.creditBreakdown.total,
     'the overdue payroll hold keeps the independently published Credit deduction');
-  // The printed Credit line is paid / total, the sum of its rows, minimum included (D348). By hand each row's total is the larger of its
-  // purchases and its minimum: 34.37 (for 2.11), 11.03 and 80.90 (for 2.12 at most), together 126.30, and nothing is paid yet: $0.
-  // A fractional total prints with its cents.
-  const creditLine = late.html.match(/data-row="credit"[\s\S]*?<\/button>/)[0].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
-  assert.match(creditLine, /Credit \$0 \/ \$126\.30$/, 'nothing paid of 126.30');
+  require('../lib/credit-line').assertCreditLine(late.html, late.period, 'the line is that deduction');
 
   const short = await readStack(5, 200_000);
   assert.equal(short.payroll.actual, -2000);

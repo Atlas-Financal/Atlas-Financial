@@ -5,6 +5,7 @@
 // period or before (the rule of Dec 22): only what goes beyond them comes off, and all of it still counts toward the minimum. The bill's word, what is still owing and what Surplus holds say the same.
 // The real refresh and the real page on the launch test's invented household. `node test/test-one-payment-one-job.js`
 const path = require('node:path');
+const { wholeCents } = require('./lib/whole-dollars');
 process.env.ATLAS_REPLAY_ROOT = path.resolve(__dirname, '..');
 const J = require('./release-replay/journal'), Atlas = require('./release-replay/atlas'), { readPage } = require('./release-replay/page');
 const { World, say } = Atlas;
@@ -121,10 +122,13 @@ const money = value => (Number.isFinite(value) ? (value / 100).toFixed(2) : Stri
     feed.spoil({ transactions: rows => rows.map(row => (noted.has(row.id) ? { ...row, notes: noted.get(row.id) } : row)) });
     feed.day(day);
     const { data, error } = await Atlas.server(feed.base, Atlas.archive()).read(day, { history: false, canonical: household(day, records, closes) });
-    const page = error ? null : await Atlas.loadStackPage({ data }), shown = error ? error.message : readPage(page).lines.surplus;
+    const page = error ? null : await Atlas.loadStackPage({ data }), line = error ? null : readPage(page).lines.surplus;
+    // The amount behind the printed line, to the cent; the line itself is in whole dollars (Dale, 2026-12-29).
+    const open = page?.context(), figure = open?.recommendation.payPeriodViews.find(v => v.start === open.selectedPeriodKey)?.stackSummary?.surplus;
+    const behind = figure?.amount ?? figure?.planningEstimate?.amount, shown = error ? error.message : Number.isFinite(behind) ? Math.round(behind * 100) : null;
     // The minimums fall in the period from payday on: the next one that evening, the running one the day after.
     const view = page?.context().recommendation.payPeriodViews.find(v => v.end >= day && v.start >= (day.endsWith('-05') ? '2026-11-06' : day.endsWith('-06') ? '2026-11-06' : '2026-12-04'));
-    const wrong = [...(shown === hand ? [] : ['Surplus ' + money(shown)]),
+    const wrong = [...(shown === hand ? [] : ['Surplus ' + money(shown)]), ...(error || line === (hand === null ? null : wholeCents(hand)) ? [] : ['the page prints ' + money(line)]),
       ...Object.entries(left).filter(([card, cents]) => !view || owing(view, card) !== cents).map(([card, cents]) => `${card} owing ${view ? money(owing(view, card)) : '-'} for ${money(cents)}`),
       ...(page && day.endsWith('-04') ? Object.entries(left).filter(([card, cents]) => asked(page, card) !== cents).map(([card, cents]) => `${card} card asks ${money(asked(page, card))} for ${money(cents)}`) : [])];
     sum += shown; if (total && day === days.at(-1)[0] && sum !== total) wrong.push(`both days ${money(sum)} for ${money(total)}`);

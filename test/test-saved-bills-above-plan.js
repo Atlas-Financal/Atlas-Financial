@@ -9,6 +9,7 @@
  * `node test/test-saved-bills-above-plan.js`
  */
 const test = require('node:test'), assert = require('node:assert/strict');
+const { whole } = require('./lib/whole-dollars');
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm');
 if (!fs.existsSync(path.join(__dirname, '..', '.git'))) Object.assign(process.env, { RENDER: 'true', RENDER_GIT_COMMIT: 'a'.repeat(40) });
 const { H, household, archive, visit, clockOf } = require('./fixtures/saved-history-household');
@@ -68,7 +69,7 @@ for (const [what, paid, figures, mortgage = 500] of [
   for (const record of await save(x)) {
     const before = JSON.stringify(record), shown = view(x, [record]);
     assert.deepEqual([shown.capturedClose.kind, ...head(shown)], ['closing', ...figures, mortgage]);
-    const money = amount => '$' + amount.toLocaleString('en-CA', { minimumFractionDigits: amount % 1 ? 2 : 0 });
+    const money = amount => '$' + whole(amount).toLocaleString('en-CA');
     assert.deepEqual([line(shown, 'bills'), line(shown, 'mortgage')], ['\u2212 Bills ' + money(figures[1]), '\u2212 Mortgage ' + money(mortgage)]);
     assert.equal(JSON.stringify(record), before, 'the saved record is not touched');
   }
@@ -86,5 +87,5 @@ test('a difference the rows do not explain stays a dash, and so do two explanati
     assert.deepEqual(head(view(x, [other])), expected, cents / 100 + ' beside the rows');
   }
   const shown = view(x, [Object.assign(structuredClone(record), { content: { ...record.content, publication: { ...record.content.publication, periodBillLoad: load + 1 } } })]);
-  assert.deepEqual([line(shown, 'bills'), line(shown, 'mortgage')], ['\u2212 Bills and debt payments $682.50', null]);
+  assert.deepEqual([line(shown, 'bills'), line(shown, 'mortgage')], ['\u2212 Bills and debt payments $683', null]);
 });

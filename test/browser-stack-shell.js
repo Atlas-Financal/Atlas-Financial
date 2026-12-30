@@ -27,7 +27,7 @@ const { chromium } = require('playwright');
 const fx = require('./fixtures/budget-surface-data');
 
 const root = path.join(__dirname, '..');
-const SYNC_AT = '2026-08-20T16:10:00.000Z';
+const SYNC_AT = '2026-08-20T16:10:00.000Z', READ_AT = '2026-08-20T18:00:00.000Z'; // the fixture's reading, later that day
 const shots = process.env.STACK_SHELL_SHOTS || null;
 let checks = 0;
 const ok = (cond, label, detail = '') => { assert.ok(cond, label + (detail ? ' — ' + detail : '')); checks++; console.log('  PASS  ' + label); };
@@ -106,7 +106,7 @@ const settle = page => page.evaluate(() => new Promise(r => requestAnimationFram
     const d = served();
     const views = F.recommend(d.plan, d.meta.asOf, F.budgetRecommendInputs(d, {})).payPeriodViews;
     ok(view.title === 'Budget' && view.current === true, 'title "Budget"; no other page markup is visible and the Stack root is shown', JSON.stringify([view.title, view.current]));
-    ok(view.updated === asOf(SYNC_AT), 'the "as of" time reads the overlay sync instant', view.updated);
+    ok(view.updated === asOf(READ_AT), 'the "as of" time is the time of the reading', view.updated);
     ok(view.chips.length === views.length && view.chips.every((c, i) => c.key === views[i].start),
       `one chip per published pay period, in order (${views.length})`);
     const active = views.find(v => v.role === 'active');
@@ -298,16 +298,18 @@ const settle = page => page.evaluate(() => new Promise(r => requestAnimationFram
           canRefresh: !!document.querySelector('[data-stack-refresh]:enabled'),
           status: document.querySelector('[data-stack-refresh-status]')?.textContent,
           text: document.querySelector('[data-stack-updated]')?.textContent ?? null }));
-        r.fmt = [SYNC_AT, RETAINED, ATTEMPT].map(asOf);
+        r.fmt = [SYNC_AT, RETAINED, ATTEMPT, READ_AT].map(asOf);
         r.errors = x.errors;
         await x.page.close();
         return r;
       };
       const live = await line({});
-      ok(live.cls && live.text === live.fmt[0], 'live: the line is the sync instant', live.text);
+      ok(live.cls && live.text === live.fmt[3], 'live: the line is the time of the reading', live.text);
+      const oldSync = await line({ mutate: d => { d.liveOverlay.currentPeriodActuals.lastSuccessfulSyncAt = RETAINED; } });
+      ok(oldSync.cls && oldSync.text === oldSync.fmt[1], 'a bank sync of an earlier day dates the page instead', oldSync.text);
       const retainedSync = await line({ mutate: d => { d.liveOverlay.retainedRefresh = { observedAt: RETAINED, attempt: { checkedAt: ATTEMPT } }; } });
       ok(retainedSync.cls && retainedSync.text === retainedSync.fmt[0],
-        'a retained refresh with a bank sync instant: the line is the sync instant', retainedSync.text);
+        'a retained refresh with a bank sync of another day: the line is the sync instant', retainedSync.text);
       const retainedNoSync = await line({ mutate: d => {
         d.liveOverlay.retainedRefresh = { observedAt: RETAINED, attempt: { checkedAt: ATTEMPT } };
         delete d.liveOverlay.currentPeriodActuals.lastSuccessfulSyncAt;

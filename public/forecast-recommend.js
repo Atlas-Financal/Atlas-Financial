@@ -2735,7 +2735,8 @@
   // occurrence's own linked posted rows carries Grok Bot's "bill verified" marker (billVerifiedNote, stamped by the
   // observer on posted rows only). A row also linked to another occurrence fails the link above, so its marker never
   // verifies this one (one note, one occurrence). Rule 17: the marker is read, never matched or inferred.
-  function budgetBillPostedLink(row, asOf, opts) {
+  // accounts 'several': only a bill whose payments stand on more than one account (one fee of each); else only one account's.
+  function budgetBillPostedLink(row, asOf, opts, accounts) {
     const packet = currentPeriodActualsPacket(opts);
     // Legacy availability selectors accept absent/unrecognized coverage.
     // Exact actual display needs an explicit complete stamp, without changing
@@ -2777,7 +2778,7 @@
         && (item.id !== row.id || item.date !== row.date)
         && [item.transactionId, ...(Array.isArray(item.transactionIds) ? item.transactionIds : [])]
           .some(id => ids.includes(id)))) return null;
-    let totalCents = 0, account = null, lastPosted = null, verified = false;
+    let totalCents = 0, account = null, several = false, lastPosted = null, verified = false;
     for (const id of ids) {
       const found = packet.transactions.filter(tx => tx && tx.id === id);
       const project = tx => {
@@ -2796,14 +2797,14 @@
       if (!projected.length || projected.some(tx => !tx)
         || projected.some(tx => JSON.stringify(tx) !== JSON.stringify(projected[0]))) return null;
       const tx = projected[0];
-      if (account && account !== tx.account) return null;
+      if (account && account !== tx.account) several = true;
       if (found.some(row => row.billVerifiedNote === true)) verified = true;
       account = tx.account;
       totalCents += Math.round(tx.amount * 100);
       if (!lastPosted || tx.date > lastPosted) lastPosted = tx.date;
     }
     // tied: every entry of the occurrence carries the bill-paid tie (observer billPaidTie; ordinaryBillPaidTie).
-    return lastPosted === claim.postedOn
+    return several === (accounts === 'several') && lastPosted === claim.postedOn
       && Math.abs(totalCents) === Math.abs(Math.round(row.actual * 100))
       ? { verified, tied: matches.every(item => item.paidTie === true) } : null;
   }

@@ -25,7 +25,7 @@ async function proveUnknownCreditBesideEqualRows() {
     const reading = await read(day, rows);
     assert.equal(reading.plan, 'live', why);
     assert.deepEqual(facts(reading), expected, why);
-    assert.match(reading.html, /data-source="stackSummary\.surplus\.amount">\+\$2,932\.06/, why + ': the page shows its figures');
+    assert.match(reading.html, /data-source="stackSummary\.surplus\.amount">\+\$2,932</, why + ': the page shows its figures');
   };
   // In and out of Bills: the same day, one day later ((1,530 + 5) x 6 / 7 = 1,315.71), three days later (1,545 x 4 / 7 = 882.86), or out first.
   for (const [label, payee] of [['Transfer'], ['Uncategorised'], ['Transfer', 'SEND E-TFR ***Q7x']]) {

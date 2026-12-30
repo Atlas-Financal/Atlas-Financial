@@ -23,7 +23,7 @@ async function proveBudgetReserveParity() {
   // less that deduction, an estimate: 161.72 and 475. 3.3 decision 1: Surplus counts the pay as 0 while it is not confirmed
   // (due Sep 25, no verified receipt on Oct 4), so it reads -1,238.28 and -925. The plan figure is never money to spend.
   for (const [other, reserve, target, balance, surplus, invalidTarget] of [
-    [1034.19, '$1,238.28', '$925', 161.72, -1238.28, false],
+    [1034.19, '$1,238', '$925', 161.72, -1238.28, false],
     [137.26, '$925', '$925', 475, -925, false],
     [137.26, '', '', null, null, true],
   ]) {
@@ -53,7 +53,7 @@ async function proveBudgetReserveParity() {
       assert.deepEqual([current.terms.income, current.terms.household, current.trust, current.incomeBasis],
         [0, -surplus, 'estimated', 'verified-only'], 'current Surplus is an estimate that counts no unconfirmed pay');
       const printed = page.blockHtml('waterfall').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
-      const shown = '−$' + (-surplus).toLocaleString('en-US');
+      const shown = require('../lib/whole-dollars').printed(surplus);
       assert.ok(printed.endsWith('Surplus after deductions ' + shown), 'the page prints current Surplus ' + shown);
     }
     if (reserve) await proveNoReserveOnRecordedBases(page, input.start);
