@@ -217,7 +217,7 @@
         && Number.isFinite(item.spent))) return null;
       const drawn = CardPeriodMovement.creditDisplayView(view)?.stackSummary?.credit;
       const beside = besideByPeriod.get(view);
-      const ownMoves = (drawn?.unconfirmedPayments || []).reduce((sum, row) => sum + (row?.ownMove === true && row.amount > 0 ? stackCents(row.amount) : 0), 0);
+      const ownMoves = (drawn?.unconfirmedPayments || []).reduce((sum, row) => sum + (row?.ownMove === true && !row.fromSavings && row.amount > 0 ? stackCents(row.amount) : 0), 0);
       return { unnamed: unidentifiedPaymentCents(drawn), ...(ownMoves > 0 ? { ownMoves } : {}), ...(Number.isSafeInteger(beside) ? { beside } : {}),
         rows: spentRows.map(({ id, label, spent, recon }) => ({ id, label, spent, entries: (recon || []).filter(reconRowCounted).map(({ id, amount }) => ({ id, amount })) })),
         credit: { paid: drawn?.totals?.rowTotals?.paid ?? null, rows: (drawn?.lines || []).filter(line => line?.creditRow).map(line => [line.id, line.creditRow.paid, line.creditRow.total > (line.minimum?.amount || 0) ? line.creditRow.total : line.spent?.amount || 0, bought(line),
@@ -2543,7 +2543,11 @@
     // All of a category the record has no row for is late: too much at most, where the record's Budget held some of it without a row.
     const labels = new Map(reads.flatMap(read => read.rows.map(([id, , label]) => [id, label || id])));
     for (const id of labels.keys()) if (!counted.some(row => row.id === id)) before.set(id, 0);
-    const whole = reads.filter(read => read.asOf <= asOf);
+    // What stopped being spending before the close was read is not in the record, and nothing that came late.
+    const inClose = read => { const rows = new Map(read.rows.map(([id, cents]) => [id, cents]));
+      for (const [id, cents, since] of read.off || []) if (Date.parse(since) <= Date.parse(closeReadAt)) rows.set(id, (rows.get(id) || 0) - cents);
+      return { ...read, rows: [...rows] }; };
+    const whole = reads.filter(read => read.asOf <= asOf).map(inClose);
     for (const [id, cents] of whole.reduce((rows, read) => laterSpending(rows, read, read.base === closeReadAt), before)) {
       if (cents === before.get(id)) continue;
       const old = counted.find(row => row.id === id) || { id, label: labels.get(id), planned: null, trust: 'unavailable', spent: 0, hold: 0 };

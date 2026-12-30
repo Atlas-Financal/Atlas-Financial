@@ -155,10 +155,12 @@ function purchaseKey(account, date, merchant, amount) {
 // not outlive its row: kept beside its copy under a new id it would count twice, too high. A missing hold gives way to its posted copy
 // under a new id, or when three days brought no posting.
 // So does one the close had counted that is no spending any more: a payment or a bill piece named since changes nothing (amendment 3.3).
+// Whether a close had counted it only the page knows: `off` says since when it is none, `since` for one that has just become none. A close
+// read after that never had it (revisedBudget). After a start the last read may be another program's, which counted by its own rules.
 // What each card bought follows the same purchases: its posted rows, its holds, and the ones that are only missing.
 // A row without a bank record of its own stays in its category's figure and is not followed.
 const HOLD_WAIT_MS = 3 * 24 * 60 * 60 * 1000;
-function wholeRead(previous, next) {
+function wholeRead(previous, next, since = next.checkedAt) {
   const byId = indexBy(next.transactions, tx => tx.id), prior = previous?.ledger, ledger = new Map(), sums = new Map(), fresh = new Set();
   const labels = new Map((previous?.read.rows || []).concat((next.whole?.rows || []).map(row => [row.id, 0, row.label])).map(([id, , label]) => [id, label]));
   for (const { id, spent, entries } of next.whole?.rows || []) {
@@ -177,9 +179,9 @@ function wholeRead(previous, next) {
   if (!sums.size) return previous;
   for (const [ref, row] of prior || []) {
     if (ledger.has(ref) || (next.byRef.has(ref) ? !row.atStart : row.cents < 0 || row.hold && fresh.delete(row.key))) continue;
-    const gone = row.gone ?? next.checkedAt;
-    if (!row.hold) ledger.set(ref, row);
-    else if (Date.parse(next.checkedAt) - Date.parse(gone) < HOLD_WAIT_MS) ledger.set(ref, { ...row, gone });
+    const gone = row.gone ?? next.checkedAt, kept = next.byRef.has(ref) && !row.off ? { ...row, off: since } : row;
+    if (!row.hold) ledger.set(ref, kept);
+    else if (Date.parse(next.checkedAt) - Date.parse(gone) < HOLD_WAIT_MS) ledger.set(ref, { ...kept, gone });
   }
   const cards = new Map(next.whole.credit.rows.map(([id, , , bought]) => [id, bought])), own = new Map();
   for (const [ref, row] of ledger) {
@@ -190,8 +192,9 @@ function wholeRead(previous, next) {
   // Money beside the Budget (forecast-page-publication.js keepBesideBudget) that a read no longer has stays, except where a later purchase explains it: the payment repaid that one.
   const spent = rows => rows.reduce((total, [, cents]) => total + cents, 0), was = previous?.read, now = next.whole.beside;
   const beside = Number.isSafeInteger(was?.beside) ? Math.max(now ?? was.beside, was.beside - Math.max(0, spent([...sums]) - spent(was.rows))) : now;
+  const off = [...ledger.values()].filter(row => row.off).map(row => [row.id, row.cents, row.off]);
   return { ledger, read: { base: previous?.read.base ?? next.checkedAt, at: next.checkedAt, asOf: next.asOf, unnamed: Math.max(previous?.read.unnamed || 0, next.whole.unnamed), ...(Number.isSafeInteger(beside) ? { beside } : {}),
-    ...(next.whole.ownMoves > 0 ? { ownMoves: next.whole.ownMoves } : {}), rows: [...sums].map(([id, cents]) => [id, cents, labels.get(id) || id]),
+    ...(next.whole.ownMoves > 0 ? { ownMoves: next.whole.ownMoves } : {}), ...(off.length ? { off } : {}), rows: [...sums].map(([id, cents]) => [id, cents, labels.get(id) || id]),
     credit: { paid: next.whole.credit.paid, rows: next.whole.credit.rows.map(([id, paid, total, , early]) => [id, paid, Math.max(total, cards.get(id) / 100, (own.get(id) || 0) / 100), early]) } } };
 }
 
@@ -200,6 +203,9 @@ function followed(kept, { start, end }) {
   const read = kept?.data.liveOverlay?.closedPeriods?.reads?.find(row => row.start === start && row.end === end)?.list.at(-1);
   return Array.isArray(read?.ledger) ? { ledger: new Map(read.ledger), read } : null;
 }
+
+// Just after a kept read: what it still counted and the first read of this server does not, stopped counting then.
+const after = known => (known ? new Date(Date.parse(known.read.at) + 1).toISOString() : undefined);
 
 // What wholeRead takes from a bank read, and no more. A server that began without the saved picture holds it until it meets that one.
 function wholeInputs({ whole, transactions, byRef, checkedAt, asOf }) {
@@ -213,7 +219,7 @@ function wholeInputs({ whole, transactions, byRef, checkedAt, asOf }) {
 function follow(budget, saved) {
   if (!budget.latest || saved?.householdAccountId !== budget.householdAccountId || !isDeepStrictEqual(saved.context, budget.context)) return null;
   const theirs = followed(saved, budget);
-  return theirs && theirs.read.base !== budget.whole?.read.base ? wholeRead(theirs, budget.latest) : null;
+  return theirs && theirs.read.base !== budget.whole?.read.base ? wholeRead(theirs, budget.latest, after(theirs)) : null;
 }
 
 function advance(previous, display, activity, payload, kept) {
@@ -227,7 +233,7 @@ function advance(previous, display, activity, payload, kept) {
     const { start, end, budget, balances, asOf } = next, known = followed(kept, next);
     return { context, householdAccountId, start, end, checkedAt,
       base: { start, end, budget, balances, asOf, checkedAt, transfer: next.transfer, proof: pendingProof(budget, payload, start) },
-      seen: new Set(next.byRef.keys()), purchases: purchaseKeys(next), verified: new Map(), whole: wholeRead(known, next), latest: known ? null : wholeInputs(next),
+      seen: new Set(next.byRef.keys()), purchases: purchaseKeys(next), verified: new Map(), whole: wholeRead(known, next, after(known)), latest: known ? null : wholeInputs(next),
       older: next.older.map(row => ({ start: row.start, end: row.end, read: wholeRead(null, { ...next, whole: row.whole }).read })) };
   }
   if (!(Date.parse(checkedAt) > Date.parse(previous.checkedAt))) return previous;

@@ -14,6 +14,7 @@
  *      January 3, the first reading after it    2,000 - 200 - 120       = 1,680   saved, once, by the refresh and by the timer alike
  *      with 75 to the card in place of 60, 15 beyond what was bought:       1,665
  *    January 1 to 14: 2,000 - 400 = 1,600 on every day.
+ * C. The change of version: page and record of a period the older version had read, below.
  * `node test/test-january-together.js [part of a name]` */
 const assert = require('node:assert/strict'), path = require('node:path');
 const { H, at, rowsFor, identity } = require('./lib/refresh-household/scenario');
@@ -61,7 +62,8 @@ const cardSheet = (x, id) => ['Spent', 'Paid back', 'Still owing'].map(name => (
 // main (#2765): a move of own money that the ledger files under card payments is no payment to a card. #2769 (#2507): a period that has ended and is
 // not saved yet shows what every card bought and was paid back, as on its last evening.
 tests['Credit: an ended period shows its cards, and a move of own money is on none of them, before and after the save'] = async () => {
-  const { evening, ended, saved } = await september([row('chequing-a', '2026-09-28', 1900, { cat: 'Credit Card Payment', payee: 'QW101 TFR-TO 6359999' })]);
+  for (const account of ['chequing-a', 'savings']) {
+  const { evening, ended, saved } = await september([row(account, '2026-09-28', 1900, { cat: 'Credit Card Payment', payee: 'QW101 TFR-TO 6359999' })]);
   const head = x => text(x.page.blockHtml('credit')).match(/\$[\d,.]+ \/ \$[\d,.]+/)[0];
   for (const x of [evening, ended]) assert.deepEqual([cardSheet(x, 'travelvisa'), cardSheet(x, 'tdcc')], [['$80', '$30', '$50'], ['$40', '$0', '$40']]);
   // 30 + 82 paid back of 120 + 82: the 19 is in neither.
@@ -70,6 +72,7 @@ tests['Credit: an ended period shows its cards, and a move of own money is on no
   // A saved period with such a row still open keeps it off the paid side too.
   const credit = viewOf(driver.advise(saved.data), A).stackSummary.credit;
   assert.deepEqual([credit.unconfirmedPayments.map(item => item.ownMove), credit.unassignedConfirmed.amount], [[true], 0]);
+  }
 };
 // main (#2765): a bill the bank took from two accounts, together its plan, is paid. #2769 (#2742): a bill keeps its check when the period is saved.
 tests['Bills: a fee from two accounts has its check while it runs, after the end and after the save'] = async () => {
@@ -140,6 +143,37 @@ tests['the last reading keeps what it took off and what the cards had been paid 
   assert.equal(cards(paid[0].back).cashback, 0, 'nothing then, nothing now: known');
   assert.equal(cards(paid[0].back).travelvisa, null, '20 then, 95 now: not known for the moment between');
 };
+
+// The change of version in January. The older version counts the bank's own 50 to Savings as spent and has read the ended period for days, unsaved.
+// This one starts on what it kept and saves. By hand, household A without the fee and the cards: 3,100 - 250 - 82 - 820 = 1,948, on the page as in
+// the record; with 30 more bought in the period and first seen after the save 1,918, the record as it was. Had the older version saved it, its 1,898
+// would stand, and 1,868 with the 30. Here a bank read without the accounts' last digits stands for the older version: it counts the 50 the same way.
+const ENDS = { 'chequing-b': '5274', savings: '8391' };
+for (const saver of ['the refresh', 'the timer']) for (const [name, known, restart, hand, late] of [
+  ['the older version read it, this one saves it', '2026-10-05', true, 1948, 1918],
+  ['the same without a new start', '2026-10-05', false, 1948, 1918],
+  ['the older version had saved it', '2026-10-07', true, 1898, 1868]]) {
+  // Filed otherwise while one version runs, and the timer saves before the server has read it: no telling whether the close had it. It then reads
+  // 50 too low on the page, as before.
+  if (!restart && saver === 'the timer') continue;
+  tests[`page and record say the same: ${name}, ${saver}`] = async () => {
+    const session = driver.session(), rows = rowsFor({ rows: () => [row('chequing-b', '2026-09-25', 82000), row('chequing-b', '2026-09-30', 3000, { from: at('2026-10-08', 8) }),
+      ...[['chequing-b', 5000, 'PTS TO: 0045612' + ENDS.savings], ['savings', -5000, 'PTS FRM: 0045612' + ENDS['chequing-b']]]
+        .map(([acct, cents, oname], i) => row(acct, '2026-09-24', cents, { cat: null, payee: 'Invented transfer', oname, plaid: 'V' + i }))] });
+    for (const [day, hour] of [['2026-10-01', 20], ['2026-10-02', 12], ['2026-10-04', 12], ['2026-10-05', 12], ['2026-10-06', 12], ['2026-10-07', 12], ['2026-10-09', 12], ['2026-10-16', 12]]) {
+      const time = at(day, hour), save = day >= '2026-10-05', read = when => {
+        const own = H.snapshot(rows, when);
+        for (const account of own.accounts) { const id = Object.keys(H.ACCT).find(key => H.ACCT[key] === account.id); if (ENDS[id] && day >= known) account.mask = ENDS[id]; }
+        return own;
+      };
+      if (day === known && restart || day === '2026-10-16') session.restart();
+      if (save && saver === 'the timer') await session.timed(H.canonical(), H.iso(time - 600000), read(time - 660000), { start: A, end: '2026-10-01' });
+      const { view } = await shown((await session.refresh(H.canonical(), H.iso(time), read(time - 60000), 'ok', save)).data, A), what = day + ' ' + hour;
+      assert.deepEqual(closes(session, A), save ? [hand] : [], what + ', the record');
+      assert.equal(view.stackSummary.surplus.amount, !save ? 1898 : day < '2026-10-08' ? hand : late, what + ', the page');
+    }
+  };
+}
 
 (async () => {
   await driver.ready;
