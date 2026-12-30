@@ -188,8 +188,9 @@
       const shop = tx => String(tx?.displayedPayee || tx?.originalMerchant || '').trim().toLowerCase();
       for (const card of movement?.cards || []) for (const row of ended ? [] : card.pending || []) {
         const tx = byId.get(row.id);
-        if (row.amount > 0 && counted.has(row.id) && (CardPeriodMovement.lookalikeRow(row) || shop(tx) && txs.some(other => other.pending === false && other.amount > 0 && accountOf(other) === accountOf(tx)
-          && shop(other) === shop(tx) && other.date >= tx.date && other.date <= addDays(tx.date, 3)))) doubled.add(row.id);
+        if (row.amount > 0 && counted.has(row.id) && (CardPeriodMovement.lookalikeRow(row) || txs.some(other => other.pending === false && other.amount > 0 && accountOf(other) === accountOf(tx)
+          && (other.amount === tx.amount ? other.date >= addDays(tx.date, -3) : shop(tx) && shop(other) === shop(tx) && other.amount > tx.amount && other.date > tx.date)
+          && other.date <= addDays(tx.date, 3)))) doubled.add(row.id);
       }
       // What the ledger calls a transfer, a refund or income while the card shows a charge: nobody can say, so it comes off beside the Budget, also where
       // the Budget listed it.
@@ -251,7 +252,8 @@
       for (const [tx, id] of named) if (id) claim(tx, id);
       const payments = [];
       for (const [tx, id] of named) {
-        const savings = fromSavings(tx), found = id || (savings ? null : claim(tx, null)) || categoryCard(tx) || (isCard(payingSidePayment(tx)?.byAmountCard) ? payingSidePayment(tx).byAmountCard : null) || wordsCard(tx);
+        const savings = fromSavings(tx), found = id || (savings ? null : claim(tx, null)) || categoryCard(tx) || (!savings && isCard(payingSidePayment(tx)?.byAmountCard) ? payingSidePayment(tx).byAmountCard : null) || wordsCard(tx);
+        if (!found && savings && payingSidePayment(tx)?.byAmountCard) continue; // Savings by amount only is a guess: it repays nothing
         const at = found ? -1 : nameless.findIndex(row => row.date === tx.date && row.cents === cents(tx.amount) && row.savings === savings);
         if (!found && at < 0) continue;
         if (at >= 0) nameless.splice(at, 1);
