@@ -609,7 +609,7 @@ try {
   const savedShown = () => (state.savedBudgetClose?.start === state.selectedPeriodKey ? state.savedBudgetClose : null);
   function drawTime(el) {
     const line = el.querySelector('[data-stack-updated]'), text = savedShown() ? '' : lastUpdated(state.data);
-    if (line.textContent !== text) line.textContent = text;
+    if (line && line.textContent !== text) line.textContent = text;
   }
   // "Now" is there only while it has something to do: another period is shown, or the current one is scrolled out of its row.
   function showNow(el) {

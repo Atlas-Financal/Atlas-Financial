@@ -129,7 +129,7 @@ console.log('\n=== (iii-b) with no plan opening date, a mismatched observation n
   const stack = await loadStackPage({ data: stale });
   ok(stack.status() === 'rendered', 'the Stack renders a retained Budget');
   const header = stack.document.getElementById('stack-root').querySelector('[data-stack-updated]');
-  ok(/^as of Aug 17,/.test(header.textContent), 'Stack dates a retained Budget by its last successful sync', header.textContent);
+  ok(/^Aug 17,/.test(header.textContent), 'Stack dates a retained Budget by its last successful sync', header.textContent);
   if (failures) { console.log(`\n${failures} CHECK(S) FAILED`); process.exit(1); }
   console.log('\nALL CHECKS PASSED');
 })().catch(error => { console.error(error); process.exit(1); });

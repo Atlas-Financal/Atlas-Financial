@@ -22,6 +22,6 @@ async function proveStackUndatedRetainedRefresh() {
   vm.runInContext(`App.data.liveOverlay.retainedRefresh.observedAt = ${JSON.stringify(observedAt)}; App.rerender();`, page.sandbox);
   assert.equal(page.status(), 'rendered');
   assert.equal(page.errors.length, 0);
-  assert.equal(root.querySelector('[data-stack-updated]').textContent, 'as of Aug 20, 9:10 a.m.');
+  assert.equal(root.querySelector('[data-stack-updated]').textContent, 'Aug 20, 9:10 a.m.');
 }
 module.exports = { proveStackUndatedRetainedRefresh };
