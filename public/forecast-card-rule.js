@@ -260,7 +260,7 @@
         if (!found && at < 0) continue;
         if (at >= 0) nameless.splice(at, 1);
         const payment = { id: tx.id, ref: tx.coverageRef, card: found, date: tx.date, cents: open(tx), savings, weekly: !savings && householdCashLocationId(tx) !== BILLS_ACCOUNT_ID, payDown: payDown.has(found),
-          statement: tx.cardMinimumStatement || null, olderStatement: tx.cardMinimumOlderStatement === true, namesMinimum: tx.cardMinimumNamed === true };
+          statement: tx.cardMinimumStatement || null, olderStatement: tx.cardMinimumOlderStatement === true, namesMinimum: tx.cardMinimumNamed === true, disputed: tx.cardMinimumDisagreement === true || tx.cardMinimumUnknown === true };
         if (payment.cents > 0) payments.push(payment);
         if (bounced.get(tx)) payments.push({ ...payment, cents: bounced.get(tx), bounced: true });
       }
@@ -268,6 +268,7 @@
       for (const record of records.filter(one => one.date >= cycle.start && one.date <= cycle.end)) {
         const own = payments.find(pay => !pay.savings && !pay.recorded && pay.cents === record.cents && (!pay.card || pay.card === record.card)
           && pay.date >= addDays(record.date, -3) && pay.date <= addDays(record.date, 3));
+        if (own?.disputed) continue; // the ledger and the record disagree about it: neither minimum is met
         if (own) Object.assign(own, { card: record.card, recorded: true });
         else payments.push({ id: 'recorded ' + record.card + ' ' + record.date, card: record.card, date: record.date, cents: record.cents, savings: false, weekly: false, payDown: payDown.has(record.card), recorded: true });
       }
