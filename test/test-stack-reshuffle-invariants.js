@@ -410,7 +410,7 @@ function waterfall(view, html) {
   // #1980: a card hold keeps the terms (printed above) but publishes no surplus amount: nothing to subtract to.
   if (s.surplus.amount === null) return;
   const subtract = ([income, ...outflows]) => income - outflows.reduce((a, b) => a + b, 0);
-  assert.equal(cents(s.surplus.amount), subtract(terms.map(([, raw]) => cents(raw))), 'waterfall cents');
+  assert.equal(cents(s.surplus.amount), subtract(terms.map(([, raw]) => cents(raw))), 'the published terms add up to the published Surplus, to the cent');
 }
 function cardTile(html, line) {
   const card = capture(

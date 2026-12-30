@@ -90,14 +90,13 @@ async function provePaydayTransferSurplus() {
   const cents = await view(small.data);
   assert.equal(cents.surplus.amount, 0.49);
   assert.equal(cents.surplus.basis, 'posted-payday-transfer');
-  assert.match(cents.html, /data-source="stackSummary\.surplus\.amount">\+\$0\.49<\/span>/);
-  assert.match(cents.chip, /data-stack-chip-amount>\+\$0\.49<\/span>/);
+  assert.match(cents.html, /data-source="stackSummary\.surplus\.amount">\$0<\/span>/);
+  assert.match(cents.chip, /data-stack-chip-amount>\$0<\/span>/);
   const current = await view(small.data, date(14));
   assert.equal(current.surplus.amount, 1833.03);
-  assert.match(current.html, /data-source="stackSummary\.surplus\.amount">\+\$1,833\.03<\/span>/);
-  // OUTDATED display (product comment public/stack-shell.js:331 "CORE1-r3: one Surplus figure, one home ... cents when fractional"): the chip prints the same exact amount as the waterfall line above (+$1,833.03),
-  // as it already does for the 0.49 and 43.21 chips here. The old chip rounded to whole dollars. Same figure, exact cents.
-  assert.match(current.chip, /data-stack-chip-amount>\+\$1,833\.03<\/span>/);
+  assert.match(current.html, /data-source="stackSummary\.surplus\.amount">\+\$1,833<\/span>/);
+  // The chip prints what the waterfall line above prints, in whole dollars (Dale, 2026-12-29). The published amounts are checked to the cent.
+  assert.match(current.chip, /data-stack-chip-amount>\+\$1,833<\/span>/);
   const early = await view(pending.data);
   assert.notEqual(early.surplus.basis, 'posted-payday-transfer');
 
@@ -240,7 +239,7 @@ async function provePaydayTransferSurplus() {
   assert.equal(third.surplus.amount, 43.21);
   assert.equal(third.surplus.basis, 'posted-payday-transfer');
   assert.equal(third.surplus.asOf, date(17));
-  assert.match(third.chip, /data-stack-chip-amount>\+\$43\.21<\/span>/);
+  assert.match(third.chip, /data-stack-chip-amount>\+\$43<\/span>/);
   const day4 = await readAt(18, [transfer(11, 4321, { when: 18 })], 'T18:15:00.000Z');
   const fourth = await view(day4.data);
   // Four days after payday is no sweep; the finished period reads from actuals (2087.17), never as a posted transfer.

@@ -101,7 +101,7 @@ async function stackHead(data) {
     vm.runInNewContext(realRead.call(fs, path.join(root, 'public', 'stack-shell.js'), 'utf8'), box);
     const shell = box.window.StackBlocks;
     const STACK = { register: () => {}, isEstimated: shell.isEstimated, estClass: shell.estClass, budgetTrust: shell.budgetTrust,
-      barWidth: shell.barWidth, money: shell.money, billName: shell.billName };
+      barWidth: shell.barWidth, money: shell.money, pairMoney: shell.pairMoney, billName: shell.billName };
     const load = source => { const b = { module: { exports: {} }, window: { StackBlocks: STACK }, StackBlocks: STACK, Intl, Date };
       vm.runInNewContext(source, b); return b.module.exports; };
     const F = require('../public/forecast');

@@ -3,6 +3,7 @@
 // a better reading comes. Real controller and refresh worker, real server and page, an invented household and bank.
 // `node test/test-dated-view-kept.js [name of one case]`
 const assert = require('node:assert/strict');
+const { printed: inDollars } = require('./lib/whole-dollars');
 const Fixture = require('./fixtures/budget-surface-data');
 const helpers = require('./test-server-observation-memory');
 const { loadStackPage } = require('./lib/budget-page-harness');
@@ -201,7 +202,7 @@ const CASES = {
       assert.equal(await of(data), ran, what);
       assert.equal(await of({ ...data, periodHistory: [first] }), ran, what + ', with the opening row');
       assert.equal(await of({ ...data, periodHistory: [first, sameDay] }), ran, what + ', with a row of the reading\'s own day');
-      assert.equal(await of({ ...data, periodHistory: [first, saved('closing', '2026-08-28', 777.77)] }), '2026-08-14 +$777.77', what + ', with its close');
+      assert.equal(await of({ ...data, periodHistory: [first, saved('closing', '2026-08-28', 777.77)] }), '2026-08-14 ' + inDollars(777.77, true), what + ', with its close');
     }
   },
   // Friday's balances stand until Monday. Sunday is the first day they are two days old.
@@ -407,7 +408,7 @@ const CASES = {
     const close = { ...saved.content, revisionId: 'close' }, correction = { ...kept[0], revisionId: 'correction' };
     const empty = Live.withoutCompleteRefresh(Live.failedOverlay(later.data, 'provider-unavailable', { quiet: true })), full = Live.fromObservation(later).data;
     const text = (page, start) => { page.selectPeriod(start); return page.blockHtml('waterfall').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' '); };
-    for (const [rows, printed] of [[[close], '+$87.65'], [[close, correction], '+$55.50']]) {
+    for (const [rows, printed] of [[[close], inDollars(87.65, true)], [[close, correction], inDollars(55.5, true)]]) {
       const periodHistory = await Read.earlierCloses(store, rows), ordinary = { ...full, periodHistory }, without = { ...empty, periodHistory };
       delete ordinary.liveOverlay.currentPeriodActuals; // only the saved rows speak, not a reading that is newer than they are
       const own = list => list.find(row => row.startsWith(START));

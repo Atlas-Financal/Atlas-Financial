@@ -7,6 +7,7 @@
  *
  * The real refresh and the real page, in an invented household (test/lib/refresh-household). `node test/test-credit-line-is-taken-off.js` */
 const assert = require('node:assert/strict');
+const { amountsBehind, printed: inDollars } = require('./lib/whole-dollars');
 const path = require('node:path');
 const { H, at, rowsFor, identity } = require('./lib/refresh-household/scenario');
 const { loadStackPage } = require('./lib/budget-page-harness');
@@ -39,9 +40,12 @@ function check(page, start, name, keepsPair = false) {
 }
 function adds(page, start, name) {
   const { lines, view } = check(page, start, name);
-  const taken = ['bills', 'budget', 'mortgage', 'credit', 'savings-item'].map(key => cents(lines[key]) || 0);
+  // The page prints whole dollars (Dale, 2026-12-29). The amounts behind the lines, each checked against its print, add up to the cent.
+  const behind = amountsBehind(page.blockHtml('waterfall').replace(/<ul class="wf-cards"[\s\S]*?<\/ul>/g, ''), view), exact = {};
+  for (const [key, text] of Object.entries(lines)) { const source = Object.keys(behind).find(name => page.blockHtml('waterfall').split('data-row="' + key + '"')[1]?.split('data-row=')[0].includes('data-source="' + name + '"')); if (source && cents(text) !== null) exact[key] = Math.round(behind[source] * 100); }
+  const taken = ['bills', 'budget', 'mortgage', 'credit', 'savings-item'].map(key => exact[key] || 0);
   assert.notEqual(cents(lines.credit), null, name + ': the line has its amount');
-  assert.equal(cents(lines.total) - taken.reduce((a, b) => a + b, 0), cents(lines.surplus), name + ': ' + JSON.stringify(lines));
+  assert.equal(exact.total - taken.reduce((a, b) => a + b, 0), exact.surplus, name + ': ' + JSON.stringify(lines));
   return { lines, view };
 }
 
@@ -83,9 +87,9 @@ function adds(page, start, name) {
   assert.match(line(view), /\u2014$/);
   view.capturedClose = { source: 'period-history' };
   view.stackSummary.credit.totals.rowTotals = { paid: 100, total: 312.45 };
-  assert.equal(line(view), '$100 / $312.45');
+  assert.equal(line(view), `$100 / ${inDollars(312.45)}`);
   view.stackSummary.credit.totals.rowTotals = { paid: null, total: 312.45 };
-  assert.equal(line(view), '\u2014 / $312.45');
+  assert.equal(line(view), `\u2014 / ${inDollars(312.45)}`);
   delete view.stackSummary.credit;
   assert.match(line(view), /\u2014$/);
   console.log('PASS a dash while running, the pair in a saved period');

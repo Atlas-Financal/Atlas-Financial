@@ -26,11 +26,11 @@ test('archived receipt lines retain the saved contribution and receipt qualifica
   assert.equal(page.status(), 'rendered');
   assert.equal(page.selectedKey(), START);
   const html = stripMarkup(page.blockHtml('waterfall'));
-  assert.match(html, /Income \$10,125\.00/);
-  assert.match(html, /Invented planned.*planned \+\$3,000\.00/);
-  assert.match(html, /Invented unverified.*received Unavailable Original plan \$4,000\.00/);
-  assert.match(html, /Invented posted.*received \+\$2,000\.00 Original plan \$1,900\.00/);
-  assert.match(html, /Invented missing.*received Unavailable Original plan \$1,000\.00/);
-  assert.match(html, /Other income \$25\.00/);
-  assert.doesNotMatch(html, /\+\$2,800\.00|\+\$4,100\.00|\+\$1,000\.00/);
+  assert.match(html, /Income \$10,125\b/);
+  assert.match(html, /Invented planned.*planned \+\$3,000\b/);
+  assert.match(html, /Invented unverified.*received Unavailable Original plan \$4,000\b/);
+  assert.match(html, /Invented posted.*received \+\$2,000 Original plan \$1,900\b/);
+  assert.match(html, /Invented missing.*received Unavailable Original plan \$1,000\b/);
+  assert.match(html, /Other income \$25\b/);
+  assert.doesNotMatch(html, /\+\$2,800\b|\+\$4,100\b|\+\$1,000\b/);
 });

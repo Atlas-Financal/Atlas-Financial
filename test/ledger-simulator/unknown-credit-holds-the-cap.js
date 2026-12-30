@@ -96,10 +96,11 @@ async function proveUnknownCreditHoldsTheCap() {
   // second pay that never came has left income and Surplus. By hand: 2,314.42 - 682.36 = 1,632.06. It was 3,614.42 and 2,932.06.
   const later = await read(DAY + 5, []);
   const never = await ignored([topUp(true)[1]], 1300, 'other side never arrives', DAY + 5, facts(later), later);
-  for (const text of ['income\\.total\\.amount">\\$2,314\\.42', 'bills\\.other">\\$78\\.90', 'surplus\\.terms\\.household">\\$481\\.39', 'surplus\\.amount">\\+\\$1,632\\.06']) {
+  for (const text of ['income\\.total\\.amount">\\$2,314<', 'bills\\.other">\\$79<', 'surplus\\.terms\\.household">\\$481<', 'surplus\\.amount">\\+\\$1,632<']) {
     assert.match(never.html, new RegExp('data-source="stackSummary\\.' + text), 'the page shows ' + text);
   }
-  assert.equal(never.recommendation.payPeriodViews.find(view => view.start === PERIOD).balanceAfterDeductions, 1632.06);
+  const { stackSummary: { income, bills, surplus }, balanceAfterDeductions } = never.recommendation.payPeriodViews.find(view => view.start === PERIOD);
+  assert.deepEqual([income.total.amount, bills.other, surplus.terms.household, surplus.amount, balanceAfterDeductions], [2314.42, 78.9, 481.39, 1632.06, 1632.06], 'and to the cent');
 }
 
 module.exports = { proveUnknownCreditHoldsTheCap };

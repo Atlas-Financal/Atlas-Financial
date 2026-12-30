@@ -75,7 +75,7 @@ async function proveCreditDropdownPaymentDetails() {
   // the difference, 40.00 - 39.76 = 0.24.
   assert.match(near.card, /Invented card \$360 \$39\.76 \/ \$40$/, 'the Credit card row reads as the dropdown row');
   assert.match(near.sheet, / Minimum \$40\.00 Paid back \$39\.76 Still owing \$0\.24 /, 'the sheet, to the cent');
-  assert.match(near.billsAccount, /\u2212\$0\.36 now/, 'small overdraft is not zero');
+  assert.match(near.billsAccount, /\$0 now/, 'a small overdraft prints $0 in the head, whole dollars (Dale, 2026-12-29)');
   // The closed period deducted its scheduled minimum. The journal paid part of that minimum.
   const complete = await render(await read(14, 20), date(0));
   assert.match(complete.head, /Credit \$25$/);

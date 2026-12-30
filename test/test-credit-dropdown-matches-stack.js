@@ -247,12 +247,12 @@ async function run() {
     return page.sandbox.StackWaterfall.html(page.context(), { creditOpen: true });
   };
   // Mutant C: a "≥" before the total.
-  const mutantC = mutantDropdown(page2, '</i> ${ROW_SIDE(line.creditRow.total)}', '</i> ≥ ${ROW_SIDE(line.creditRow.total)}');
+  const mutantC = mutantDropdown(page2, '</i> ${ROW_SIDE(line.creditRow.total, line.creditRow.paid)}', '</i> ≥ ${ROW_SIDE(line.creditRow.total, line.creditRow.paid)}');
   assert.throws(() => assertNoOtherWords(mutantC), /≥/);
   ok(true, 'MUTANT C caught: a "≥" in the dropdown is detected');
 
   // Mutant D: the dropdown prints the paid part of the minimum over the minimum instead of the row's own pair.
-  const mutantD = mutantDropdown(page4, '${ROW_SIDE(line.creditRow.paid)} <i aria-hidden="true"> / </i> ${ROW_SIDE(line.creditRow.total)}',
+  const mutantD = mutantDropdown(page4, '${ROW_SIDE(line.creditRow.paid, line.creditRow.total)} <i aria-hidden="true"> / </i> ${ROW_SIDE(line.creditRow.total, line.creditRow.paid)}',
     '${ROW_SIDE(line.minimumPaid?.amount)} <i aria-hidden="true"> / </i> ${ROW_SIDE(line.minimum?.amount)}');
   assert.throws(() => assertPrinted(page4, rows4, '$20 / $0', mutantD), /the Credit dropdown/);
   ok(true, 'MUTANT D caught: the dropdown no longer prints the stack\'s pair');

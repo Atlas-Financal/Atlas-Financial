@@ -37,7 +37,7 @@ async function proveOverduePayroll() {
   assert.equal(grace.payroll.actual, null);
   assert.equal(grace.payroll.depositStatus, undefined);
   assert.equal(grace.period.stackSummary.income.total.amount, terms(73).pay / 100);
-  assert.match(grace.html, /data-source="stackSummary\.income\.dale\.amount">\$2,314\.42</);
+  assert.match(grace.html, /data-source="stackSummary\.income\.dale\.amount">\$2,314</);
 
   const late = await readStack(5);
   assert.equal(late.payroll.actual, null);
@@ -53,7 +53,7 @@ async function proveOverduePayroll() {
     '#1701 overdue unpaid payroll supplies no active Stack income; Surplus counts only what the bank received',
   );
   assert.match(late.html, /data-source="stackSummary\.income\.dale\.amount" data-unpublished="true"><\/span>/);
-  assert.match(late.html, /data-source="stackSummary\.surplus\.amount">[\u2212-]\$682\.36</u);
+  assert.match(late.html, /data-source="stackSummary\.surplus\.amount">[\u2212-]\$682</u);
   assert.doesNotMatch(late.html, /Surplus after deductions<\/div>[^\n]*class="wf-dash"/u, 'a figure, not a dash');
   assert.equal(late.period.stackSummary.surplus.terms?.credit, late.period.stackSummary.creditBreakdown.total,
     'the overdue payroll hold keeps the independently published Credit deduction');

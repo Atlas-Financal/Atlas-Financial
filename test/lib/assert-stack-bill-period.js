@@ -2,6 +2,7 @@
 
 const assert = require('node:assert/strict');
 const { assertCreditLine } = require('./credit-line');
+const { printed } = require('./whole-dollars');
 
 const sources = {
   bills: 'stackSummary.bills.other',
@@ -10,13 +11,6 @@ const sources = {
   credit: 'stackSummary.credit.totals.minimumsDue',
   surplus: 'stackSummary.surplus.amount',
 };
-
-function dollars(amount, signed = false, exact = false) {
-  const shown = exact ? Math.abs(amount) : Math.round(Math.abs(amount));
-  const sign = shown && amount < 0 ? '−' : shown && signed ? '+' : '';
-  const digits = Number.isInteger(shown) ? 0 : 2;
-  return sign + '$' + shown.toLocaleString('en-CA', { minimumFractionDigits: digits, maximumFractionDigits: digits });
-}
 
 // Each expected occurrence is a bill from the invented input together with its
 // independently assigned calendar date. The roster must contain it exactly once.
@@ -55,7 +49,7 @@ function assertStackBillPeriod(page, start, figures, occurrences) {
     } else {
       assert.equal(publishedAmount, expected, `${row} published to the cent`);
       assert.doesNotMatch(cell[2], /data-unpublished/, `${row} available`);
-      assert.equal(cell[3], dollars(expected, row === 'surplus', true), `${row} displayed amount`);
+      assert.equal(cell[3], printed(expected, row === 'surplus'), `${row} displayed amount`);
     }
   }
 
@@ -71,7 +65,7 @@ function assertStackBillPeriod(page, start, figures, occurrences) {
   for (const [index, [bill]] of occurrences.entries()) {
     const { html } = rows.find(r => r.key === keys[index]);
     assert.equal(/class="sc-n">([^<]*)</.exec(html)?.[1], bill.label, 'bill name');
-    assert.equal(/class="sc-a(?: [^"]*)?"[^>]*>([^<]*)</.exec(html)?.[1], dollars(bill.amount), 'bill amount');
+    assert.equal(/class="sc-a(?: [^"]*)?"[^>]*>([^<]*)</.exec(html)?.[1], printed(bill.amount), 'bill amount');
   }
 }
 
