@@ -443,7 +443,7 @@
             bucket.cents += value;
             if (!Number.isSafeInteger(bucket.cents)) bucket.gaps.add('transaction-amount-unqualified');
             bucket.reasons.add('card-payment-by-amount');
-            bucket.debits.push({ date: tx.date, cents: value, ref: tx.coverageRef,
+            bucket.debits.push({ date: tx.date, cents: value, ref: tx.coverageRef, guessed: true,
               bills: (tx.atlasAccountId || tx.account || tx.accountId) === primitives.billsAccountId });
             bucket.later = (bucket.later || 0) + value;
             continue;
@@ -522,7 +522,7 @@
     const activity = (rows, figure) => figure.amount === null ? null
       : rows.slice().sort((a, b) => a.date.localeCompare(b.date)).map(row => {
         const shown = { date: row.date, amount: row.cents / 100 };
-        shownDebits.set(shown, [row.ref]);
+        if (!row.guessed) shownDebits.set(shown, [row.ref]); // a guess by amount is listed on the card's sheet, but its row does not count it
         return shown;
       });
     const figures = (id, issuerMinimums) => {

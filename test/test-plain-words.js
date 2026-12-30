@@ -34,7 +34,8 @@ const ROWS = [row(9101, 'chequing-a', '2026-09-24', 4300, 'TV123 TFR-TO C/C', { 
   row(9105, 'travelvisa', '2026-09-23', 1200, 'Invented Grocer', { cat: 'Groceries' })];
 const sheets = page => [...new Set([...['cards', 'credit', 'waterfall'].map(name => page.blockHtml(name)).join('').matchAll(/data-stack-sheet="([^"]+)"/g)].map(m => m[1]))];
 
-// The Bills account list beside every card's own sheet: a payment names a card there exactly when that card lists the same payment.
+// The Bills account list beside every card's own sheet: a payment names a card there exactly when that card lists the same
+// payment and counts it.
 async function both(list) {
   const session = driver.session(), rows = rowsFor({ rows: () => list.map(([amount, payee, notes, more], i) => row(9201 + i, 'chequing-a', '2026-09-24', amount * 100, payee, { notes, ...more })) });
   const snap = H.snapshot(rows, at('2026-09-25', 12) - 600000);
@@ -47,11 +48,12 @@ async function both(list) {
   const credit = text(page.blockHtml('credit'));
   const lists = amount => cards.filter(sheet => new RegExp('Payment sent \\+\\$' + amount + '\\b').test(sheet))
     .concat([credit].filter(shown => shown.includes('Invented heloc $12,000 $' + amount + ' / '))); // the line of credit has no list: its row has the sum
-  return list.map(([amount]) => {
+  return list.map(([amount, , , more]) => {
     const [name] = bills.find(([, shown]) => shown === (amount < 0 ? '+$' + -amount : '$' + amount)), on = lists(Math.abs(amount));
     assert.ok(on.length <= 1, 'one card at most lists ' + amount);
-    assert.equal(name.startsWith('Payment to '), on.length === 1, amount + ': ' + name + ' | ' + on.join(' | '));
-    if (on.length) assert.ok(on[0].includes(name.slice('Payment to '.length)), name + ' | ' + on[0]);
+    if (more?.guess) assert.ok(on.length === 1 && credit.includes('Invented travelvisa $900 $0 / $0'), 'the sheet lists it, the row does not count it: ' + credit);
+    assert.equal(name.startsWith('Payment to '), on.length === 1 && !more?.guess, amount + ': ' + name + ' | ' + on.join(' | '));
+    if (name.startsWith('Payment to ')) assert.ok(on[0].includes(name.slice('Payment to '.length)), name + ' | ' + on[0]);
     return name;
   });
 }
@@ -60,7 +62,7 @@ const SAME = [
   ['a note for one card and a minimum category for another', [[111, OUT, TRAVEL, { raw: { category_id: 900 } }]], ['Card payment *']],
   ['a note with two cards', [[114, OUT, TRAVEL + '; card payment: MBNA']], ['Card payment *']],
   ['a guess by amount beside money that came back: Credit has a dash', [[112, OUT, TRAVEL + ' (by amount)'], [-113, BACK, TRAVEL]], ['Card payment *', 'Card payment *']],
-  ['a guess by amount alone: Credit lists it on that card', [[112, OUT, TRAVEL + ' (by amount)']], ['Payment to Invented travelvisa']],
+  ['a guess by amount alone: listed on the card, not counted in its row', [[112, OUT, TRAVEL + ' (by amount)', { guess: true }]], ['Card payment *']],
   ['money back alone', [[-113, BACK, TRAVEL]], ['Card payment *']],
   ['a plain note, and the line of credit', [[115, OUT, TRAVEL], [119, OUT, 'card payment: HELOC']], ['Payment to Invented travelvisa', 'Payment to Invented heloc']],
   ['payees that are spelled like our own words', [[121, 'Transfer', null, { cat: 'Misc' }], [122, 'Card payment', null, { cat: 'Misc' }], [123, 'Transaction', null, { cat: 'Misc' }]], ['Transfer', 'Card payment', 'Transaction']],
