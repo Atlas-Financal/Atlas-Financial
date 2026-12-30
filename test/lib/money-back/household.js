@@ -26,7 +26,7 @@ driver.setMap({ schema: 'atlas-provider-account-map/v1', provider: 'lunchmoney',
     ...Object.entries(CARDS).map(([id, n]) => ({ providerAccountId: String(n), canonical: { collection: 'debts', id }, atlasRole: 'revolving-credit' }))] });
 const OPEN = { [KEPT]: 700, [BILLS]: 5000, [WEEKLY]: 3000, [SAVINGS]: 3000 };
 const category = (id, label, plannedPayday) => ({ id, label, class: 'essential', plannedPayday, confidence: 'confirmed', from: [label] });
-const household = ({ minimums = [], income = [], bills = [] } = {}) => ({ meta: { asOf: START, title: 'Invented household' }, accounts: [], revolvingExtra: [],
+const household = ({ minimums = [], income = [], bills = [], plan = [200, 60] } = {}) => ({ meta: { asOf: START, title: 'Invented household' }, accounts: [], revolvingExtra: [],
   debts: Object.keys(CARDS).map(id => ({ id, label: 'Invented ' + id, structure: 'Revolving', secured: false, balance: 500, pending: 0, rate: 0, limit: 8000, statementCloseDay: 8, evidenceDate: START })),
   plan: { opening: { asOf: START, representedEvents: [] }, windowDays: 28, defaults: { targetBuffer: 0, extraDebtMonthly: 0 },
     startingCash: { breakdown: Object.keys(CASH).filter(id => id !== KEPT).map(id => ({ id, label: 'Invented ' + id, value: OPEN[id], evidenceDate: START, confidence: 'confirmed' })), heldElsewhere: [{ id: KEPT, value: OPEN[KEPT], class: 'purpose-reserve' }] },
@@ -40,12 +40,12 @@ const household = ({ minimums = [], income = [], bills = [] } = {}) => ({ meta: 
     savingsPoolObservation: { asOf: START, accounts: [SAVINGS, KEPT].map(accountId => ({ accountId, value: OPEN[accountId], currency: 'CAD', source: 'provider-observe:lunchmoney',
       evidenceDate: START, pendingState: 'clear' })) },
     cardPurchaseCoverage: { rule: 'aggregate-per-card-per-pay-period', payDownOnly: [P], opening: { asOf: START, confirmed: true, currency: 'cad', fundingAccountId: BILLS, purchases: [] } },
-    budget: { categories: [category('groceries', 'Groceries', 200), category('restaurants', 'Restaurants', 60)] } } });
+    budget: { categories: [category('groceries', 'Groceries', plan[0]), category('restaurants', 'Restaurants', plan[1])] } } });
 const PAYS = ['2026-11-06', '2026-11-20', '2026-12-04', '2026-12-18', '2027-01-01', '2027-01-15'].map(date => ({ acct: BILLS, date, amount: -1000, payee: 'Invented Employer', cat: 'Payroll' }));
 const FOOD = ['2026-11-09', '2026-11-23', '2026-12-07', '2026-12-21', '2027-01-04'].map(date => ({ acct: WEEKLY, date, amount: 200, payee: 'Invented Grocer', cat: 'Groceries' }));
 const at = (day, hour) => new Date(Date.parse(day + 'T00:00:00Z') + (hour + 8) * 3600000);
 const full = d => d.length === 2 ? '2026-12-' + d : d;
-function snapshot(rows, day, hour, form) {
+function snapshot(rows, day, hour, { form, groupDay } = {}) {
   const when = new Date(at(day, hour) - 600000).toISOString();
   const seen = rows.map((r, i) => ({ ...r, id: r.id || 500001 + i })).filter(r => (full(r.from || r.date)) <= day && !(r.until && day >= full(r.until)));
   const moved = id => seen.filter(r => r.acct === id && !r.pending).reduce((sum, r) => sum + r.amount, 0);
@@ -57,7 +57,7 @@ function snapshot(rows, day, hour, form) {
   for (const g of new Set(seen.filter(r => r.group).map(r => r.group))) {
     const m = seen.filter(r => r.group === g), e = m.map(entry);
     if (e.length < 2) { continue; }
-    parents.push({ ...e[0], id: 700000 + g, date: e.at(-1).date, amount: e.reduce((sum, r) => sum + Number(r.amount), 0).toFixed(4), payee: 'Invented group', original_name: 'Invented group', plaid_account_id: null, manual_account_id: null,
+    parents.push({ ...e[0], id: 700000 + g, date: groupDay === 'first' ? e[0].date : e.at(-1).date, amount: e.reduce((sum, r) => sum + Number(r.amount), 0).toFixed(4), payee: 'Invented group', original_name: 'Invented group', plaid_account_id: null, manual_account_id: null,
       is_group_parent: true, group_parent_id: null, tag_ids: m.filter(r => r.groupTag).map(r => r.groupTag), children: e.map(r => ({ ...r, manual_account_id: null })) });
   }
   let list = [...seen.map(r => { const e = entry(r); if (!parents.some(p => p.id === e.group_parent_id)) e.group_parent_id = null; return e; }), ...parents];
@@ -73,7 +73,7 @@ const closes = (s, period) => { const saved = s.rows.map(r => JSON.parse(r.recor
 const viewOf = (data, start) => driver.advise(data).payPeriodViews.find(v => v.start === start);
 const surplus = (data, start) => viewOf(data, start)?.stackSummary?.surplus?.amount ?? null;
 async function play(rows, o = {}) {
-  const all = [...PAYS, ...FOOD, ...rows], step = (day, hour) => [household(o), at(day, hour).toISOString(), snapshot(all, day, hour, o.form)];
+  const all = [...PAYS, ...FOOD, ...rows], step = (day, hour) => [household(o), at(day, hour).toISOString(), snapshot(all, day, hour, o)];
   const [timed, pressed] = [driver.session(), driver.session()];
   const one = list => list.every(figure => figure === list[0]) ? list[0] : list;
   for (const s of [timed, pressed]) await s.refresh(...step('2026-12-17', 12), 'ok', false);

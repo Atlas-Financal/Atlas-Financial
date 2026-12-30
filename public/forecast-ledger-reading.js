@@ -1354,7 +1354,7 @@
       const matched = parts.reduce((sum, part) => sum + part.cents, 0);
       for (const part of parts) if (part.category) lineIn(part.category, credit.period.start).back += part.cents;
       shares.set(credit.row, { matched: matched / 100, excess: (credit.due - matched) / 100, late: parts.reduce((sum, part) => sum + (part.late ? part.cents : 0), 0) / 100,
-        parts: parts.map(part => ({ ...part, amount: part.cents / 100 })), purchases: used.map(({ buy, cents: part }) => ({ ref: buy.row.coverageRef, account: accountOf(buy.row), cents: part })), ...more });
+        parts: parts.map(part => ({ ...part, amount: part.cents / 100 })), purchases: used.map(({ buy, cents: part }) => ({ ref: buy.row.coverageRef, account: accountOf(buy.row), late: buy.row.date < credit.period.start, cents: part })), ...more });
     };
     const partsOf = (credit, used) => { const parts = []; for (const { buy, cents: part } of used) {
       const late = buy.row.date < credit.period.start, same = parts.find(one => one.category === buy.category && one.late === late);
@@ -1426,7 +1426,7 @@
     return shares;
   }
   // The answer for one posted credit in one window, or null when it is no return at all: { matched, excess, late (the part whose purchase an earlier period
-  // took off), parts (per line: category, null for Other spending; late; cents and amount), purchases (which ones gave it back: ref, account, cents) }, and
+  // took off), parts (per line: category, null for Other spending; late; cents and amount), purchases (which ones gave it back: ref, account, late, cents) }, and
   // for a credit in a ledger group its parent, also where nothing matched.
   function moneyBackShare(tx, packet, plan, opts, from, to) {
     if (!tx || !(Number(tx.amount) < 0) || transactionPendingState(tx) !== 'posted' || typeof tx.date !== 'string' || from && tx.date < from || to && tx.date > to) return null;

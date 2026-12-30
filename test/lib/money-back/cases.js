@@ -140,7 +140,8 @@ asks([6], { finished: 800 }, 'two shops in one line, the second one returns', [d
 asks([2, 3], { running: 670, finished: 670 }, 'bought at one shop in two lines, returned without category', [grocer(C, '19', 80), grocer(C, '20', 50, { cat: 'Hobby' }), grocer(C, '22', -50, none)], { running: 720, finished: 720 });
 asks([3, 6], { finished: 800 }, 'half of it from the period before, half from this one', [diner(C, '10', 50), diner(C, '19', 50), diner(C, '22', -100)], { before: 750, finished: 850 });
 c('the same day, the same amount, twice bought, once back', [diner(C, '19', 30), diner(C, '19', 30), diner(C, '22', -30)], { finished: 770 });
-c('another card, card paid in full after', [diner(C, '19', 100), diner(M, '22', -100), ...sent(B, 100, '28')], {});
+// As today the credit lowers its line, whatever it gives back. Once it is a proved return, the card it was bought on is still owed whole.
+asks([2], { running: 740, finished: 800 }, 'another card, card paid in full after', [diner(C, '19', 100), diner(M, '22', -100), ...sent(B, 100, '28')], { running: 700, finished: 700 });
 asks([2], { finished: 700 }, 'minimum paid, return without category', [diner(C, '19', 100), diner(C, '22', -100, none), ...sent(B, 40, '28')], { running: 700, finished: 760 });
 c('nothing returned', [diner(C, '19', 100)], { running: 700, finished: 700 });
 c('one purchase credited twice, beside another shop in the line', [diner(C, '19', 100), diner(M, '19', 100, { payee: 'Invented Bistro' }), diner(C, '21', -100), diner(C, '22', -100)], { running: 700, finished: 700 });
@@ -194,5 +195,30 @@ c('two in a group and part of it back, the card paid', [...pair({ group: 1 }), .
 c('the same, and 25 of old debt paid in January', [...pair({ group: 1 }), ...paid, ...older], { running: 725, finished: 725, next: 715, later: 775 });
 c('the same without a group', [...pair(), ...paid, ...older], { running: 725, finished: 725, next: 715, later: 775 });
 c('75 bought, nothing back, and 25 of old debt', [diner(C, '19', 75), ...paid, ...older], { running: 725, finished: 725, next: 715, later: 775 });
+
+// A return that lands on another card. The Budget counts the purchase less by it, but its own card is still owed whole: what leaves Bills lowers Surplus,
+// once, and less debt on another card is no money in Bills (the owner, December 21). 40 of 100 back: 1,000 - 260 = 740 and 1,000 - 200 - 60 = 740; with
+// the 100 paid whole 40 more is gone: 700. What the return covers of purchases on the card it landed on does cost Bills that much less.
+cases.otherCard = list = [];
+const g = { group: 1 }, hundred = (back, ...more) => [diner(C, '19', 100, g), diner(back, '21', -40, g), ...more], fifty = diner(D, '20', 50, { payee: 'Invented Bistro' });
+const toD = (amount, date) => [row(B, date, amount, 'TV123 TFR-TO C/C', 'Transfer', { notes: NOTE_D }), row(D, date, -amount, 'PAYMENT - THANK YOU', 'Transfer')];
+c('back to another card, its own card paid whole', hundred(D, ...sent(B, 100, '28')), { running: 700, finished: 700 });
+c('back to its own card, paid whole', hundred(C, ...sent(B, 100, '28')), { running: 700, finished: 700 });
+c('back to Bills, the card paid whole', hundred(B, ...sent(B, 100, '28')), { finished: 740 });
+c('back to another card, nothing paid', hundred(D), { finished: 740 });
+c('back to another card, 60 paid', hundred(D, ...sent(B, 60, '28')), { finished: 740 });
+c('back to another card, 80 paid', hundred(D, ...sent(B, 80, '28')), { running: 720, finished: 720 });
+c('back to another card, paid whole in January', hundred(D, ...sent(B, 100, J('08'))), { finished: 740, next: 700, later: 760 });
+c('paid whole first, then back to another card', [diner(C, '19', 100, g), ...sent(B, 100, '20'), diner(D, '23', -40, g)], { running: 700, finished: 700 });
+// 50 bought on the other card: 100 + 50 - 40 = 110, and 100 + 10 pays all of it.
+c('50 bought where it lands, both cards paid what they are owed', hundred(D, fifty, ...sent(B, 100, '28'), ...toD(10, '28')), { running: 690, finished: 690 });
+c('50 bought where it lands, both cards paid whole', hundred(D, fifty, ...sent(B, 100, '28'), ...toD(50, '28')), { running: 650, finished: 650 });
+c('50 bought where it lands, only that card paid', hundred(D, fifty, ...toD(50, '28')), { running: 650, finished: 650 });
+c('a period later to another card, its own card then paid whole', [diner(C, '10', 100, g), diner(D, '21', -40, g), ...sent(B, 100, '28')], { before: 700, running: 700, finished: 800 });
+c('repaid, and a period later back to another card', [diner(C, '10', 100, g), ...sent(B, 100, '12'), diner(D, '21', -40, g)], { before: 700, finished: 840 });
+// Bought before the household was opened on November 6: the read of January 1 no longer reaches back to it, the ledger's group still ties the two.
+for (const [name, options] of [['its return', {}], ['the purchase', { groupDay: 'first' }]]) for (const acct of [W, C]) {
+  c(`bought before the opening on ${acct === W ? 'Weekly' : 'a card'}, given back in a group dated by ${name}`, [diner(acct, '2026-11-02', 60, g), diner(acct, '22', -60, g)], { finished: 860 }, options);
+}
 
 module.exports = cases;

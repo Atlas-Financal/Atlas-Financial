@@ -1311,7 +1311,9 @@
     let total = beyond.cents;
     for (const { cents, ahead, ...card } of paid.values()) {
       const at = rows.findIndex(row => row.account === card.account), had = at < 0 ? 0 : savingsCents(rows[at].amount, true);
-      const taken = takenOf(card.account);
+      // What came back for this card's purchases on another card: the Budget counts them less by it, so repaying them whole is that much more (returnedAway).
+      const away = (coverage.returnedAway || []).reduce((sum, row) => sum + (row.account === card.account && row.start === cycle.start ? savingsCents(row.amount) : 0), 0);
+      const whole = takenOf(card.account), taken = Number.isSafeInteger(whole) ? Math.max(0, whole - away) : whole;
       if (!Number.isSafeInteger(taken)) continue;
       // A payment the card returned while the bank has not, or one that paid the next minimum: gone as well, beside the payments that stand.
       const gone = (coverage.payDownBeyondMinimum || []).filter(row => row.account === card.account && (row.spendingCardExcess === true || row.ahead === true)

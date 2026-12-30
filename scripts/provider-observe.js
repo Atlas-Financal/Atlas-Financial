@@ -7087,6 +7087,20 @@ function withEarlierBenefitDeposits(payload, plan, accountMap) {
   return early.length ? { ...payload, transactions: early.concat(payload.transactions) } : payload;
 }
 
+// A group in the ledger ties money back to its purchase, also to one from before the read's first day. Of a group with money back in the read, the
+// header and the posted members from before that day join the reading from the 200-day history of the same refresh, as above: the running and the
+// finished period then judge the same return by the same rows. An incomplete history adds nothing.
+function withEarlierGroupMembers(payload) {
+  const start = payload?.transactionWindow?.startDate, { transactions, transactionWindow: window } = payload?.amountHistory || {};
+  if (!start || !Array.isArray(payload.transactions) || !Array.isArray(transactions) || window?.complete !== true || window.truncated === true || window.hasMore === true) return payload;
+  const back = raw => Number(raw?.amount) < 0 && raw.is_pending !== true, read = new Set(payload.transactions.map(raw => String(raw?.id)));
+  const groups = new Set(payload.transactions.flatMap(raw => (raw?.group_parent_id != null && back(raw) ? [String(raw.group_parent_id)]
+    : raw?.is_group_parent === true && Array.isArray(raw.children) && raw.children.some(back) ? [String(raw.id)] : [])));
+  const early = groups.size ? transactions.filter(raw => raw?.date < start && raw.is_pending === false && !read.has(String(raw.id))
+    && (groups.has(String(raw.id)) || raw.group_parent_id != null && groups.has(String(raw.group_parent_id)))) : [];
+  return early.length ? { ...payload, transactions: early.concat(payload.transactions) } : payload;
+}
+
 function postedHistoryDaysForCarriedSettlement(opts) {
   const now = opts && opts.now;
   const ordinary = CURRENT_STATE_HISTORY_DAYS;
@@ -11779,6 +11793,7 @@ const api = {
   historyDaysFromArgs,
   postedHistoryDaysForCarriedSettlement,
   withEarlierBenefitDeposits,
+  withEarlierGroupMembers,
   resolveMapPath,
   lunchMoneyApiBase,
   loadLiveAccountMap,

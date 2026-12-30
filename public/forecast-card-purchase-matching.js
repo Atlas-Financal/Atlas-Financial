@@ -644,7 +644,7 @@
     // Payments the card returned while the bank's own credit has not been seen: that cash is still gone from Bills.
     const cashNotBack = [];
     // Amendment 3.11: every posted Bills payment to a pay-down card, and the part of one that paid a LATER period's minimum.
-    const olderMet = [], payDownPaid = [], payDownEarly = [], payDownBack = new Set();
+    const olderMet = [], payDownPaid = [], payDownEarly = [], payDownBack = new Set(), returnedAway = [];
     // The days of the payments whose card is known by the amount, not by name: what counts them is an estimate (OD-042, OD-044).
     const guessedDays = [];
     const closeDebits = new Map();
@@ -1609,7 +1609,14 @@
         }
         return closedPayers.get(start)(account) >= due;
       };
-      for (const [account, state] of Array.from(cards).sort((a, b) => a[0].localeCompare(b[0]))) {
+      // A return that lands on another card than its purchase stood on. The Budget counts that purchase less by it, but its own card is still owed whole: what
+      // Bills sends there beyond what the Budget counts is gone. Less debt on the other card is no money in Bills, except for what this return covers of
+      // purchases counted there, which then cost Bills that much less. So the card it landed on goes first, and keeps what it used (`landed`).
+      const crossed = purposeUnconfirmed.flatMap(leg => { const back = moneyBackIn(leg.tx), start = periodOf(leg.tx.date);
+        return (back?.purchases || []).filter(bought => bought.account !== leg.account && cards.has(bought.account))
+          .map(bought => ({ leg, start, date: leg.tx.date, on: bought.account, late: bought.late, cents: bought.cents })); });
+      const landed = new Map(), receives = account => (crossed.some(row => row.leg.account === account) ? 0 : 1);
+      for (const [account, state] of Array.from(cards).sort((a, b) => receives(a[0]) - receives(b[0]) || a[0].localeCompare(b[0]))) {
         const periodList = Array.from(state.periods).sort((a, b) => a[0].localeCompare(b[0]));
         // No activity is needed for a confirmed past-due amount to remain
         // open. Gaps in the list are quiet periods within the proved window.
@@ -1634,6 +1641,10 @@
         // makes neither this period's purchases nor what was repaid before it cost less. What is sent after it finds that much less to repay.
         const lateLegs = new Map(purposeUnconfirmed.filter(leg => leg.account === account).flatMap(leg => { const late = moneyBackIn(leg.tx)?.late;
           return late > 0 ? [[leg.tx, { start: periodOf(leg.tx.date), date: leg.tx.date, cents: savingsCents(late) }]] : []; }));
+        // What such returns took off this card's own purchases, less what they covered where they landed.
+        const awayFrom = crossed.filter(row => row.on === account).map(row => { const used = Math.min(row.cents, landed.get(row.leg) || 0);
+          landed.set(row.leg, (landed.get(row.leg) || 0) - used); return { ...row, cents: row.cents - used }; });
+        for (const row of awayFrom) if (row.late && row.cents > 0) lateLegs.set(row, row);
         for (const [start, period] of periodList) {
           const purchased = period.purchases.reduce((sum, row) => sum + savingsCents(row.amount), 0);
           const priorOutstanding = state.queue.length > 0;
@@ -1832,13 +1843,24 @@
             && inBudget(row) && !period.purchases.some(posted => mayBeCopy(posted, row))).reduce((sum, row) => sum + savingsCents(row.amount), 0);
           // A refund without a ledger group that the Budget takes off its category makes these purchases cost Bills that much less, here too.
           // Not a later return (#2624): its purchase is an earlier period's, which took it off, so this period's purchases cost Bills what they did.
-          const refundTaken = purposeUnconfirmed.filter(leg => leg.account === account).reduce((sum, leg) => sum + (savingsCents(moneyBackShare(
+          const ownTakenBack = purposeUnconfirmed.filter(leg => leg.account === account).reduce((sum, leg) => sum + (savingsCents(moneyBackShare(
             leg.tx, packet, plan, {}, start, running ? asOf : spendingCycle(plan, start).end)?.matched) || 0) - (lateLegs.get(leg.tx)?.start === start ? lateLegs.get(leg.tx).cents : 0), 0);
+          const awayNow = awayFrom.reduce((sum, row) => sum + (row.start === start && !row.late ? row.cents : 0), 0), refundTaken = ownTakenBack + awayNow;
+          if (awayNow > 0) returnedAway.push({ account, start, cents: awayNow });
           const isLate = row => !!row.original && !row.goal && !row.tx.annualFeeReversalOf && periodOf(row.original.date) < start;
           const lateBack = [...[...lateLegs.values()].filter(back => back.start === start), ...period.refunds.filter(isLate).map(row => ({ date: row.tx.date, cents: row.cents }))]
             .sort((a, b) => a.date.localeCompare(b.date));
           const settledLate = open => lateBack.reduce((settled, back) => settled + Math.min(back.cents, Math.max(0, open - settled - sortedPayments.reduce((sum, pair) =>
             sum + (!savingsLegOf(pair.cash.tx) && pair.cash.tx.date < back.date ? effective.get(pair) : 0), 0))), 0);
+          // What a return for another card's purchase covers here: this period's purchases, then older ones still open; one for an older purchase only the older ones.
+          const here = crossed.filter(row => row.leg.account === account && row.start === start), bought = purchased > 0 ? purchased + pendingBought : 0;
+          const taken = here.reduce((left, row) => left - (row.late ? 0 : row.cents), ownTakenBack);
+          let coverNow = Math.max(0, bought - taken), coverOld = Math.max(0, olderOpen - Math.max(0, taken - bought));
+          for (const row of here) {
+            const now = row.late ? 0 : Math.min(coverNow, row.cents), old = Math.min(coverOld, row.cents - now);
+            coverNow -= now; coverOld -= old;
+            landed.set(row.leg, (landed.get(row.leg) || 0) + now + old);
+          }
           const budgetRefund = purchased > 0 ? Math.min(refundTaken, purchased + pendingBought) : 0;
           // One with a group, or of a goal, takes its own cents off what it gave back, before a payment or after it (a pay-down card: downCleared below).
           const givenBack = goal => (everyday ? [...period.refunds.filter(row => !isLate(row)), ...goalReturns.filter(leg => leg.account === account && periodOf(leg.tx.date) === start)] : [])
@@ -1927,7 +1949,7 @@
           const ownTaken = minimums.reduce((sum, m) => sum + (m.held ? 0 : m.cents - m.covered) - ownOpen.get(m), 0), olderRepaid = new Map(), repaidBy = new Map(), repaidRest = new Map();
           const downOlder = everyday ? 0 : downOpen + downCounted(p => p > downThrough && p < start), downNow = everyday ? 0 : downCounted(p => p === start);
           // What a refund, another account or a payment nobody confirmed may have cleared is not left for these payments.
-          const downCleared = everyday ? 0 : period.refunds.reduce((sum, row) => sum + (isLate(row) ? 0 : row.cents), 0) + estimated.reduce((sum, leg) => sum + leg.cents, 0)
+          const downCleared = everyday ? 0 : awayNow + period.refunds.reduce((sum, row) => sum + (isLate(row) ? 0 : row.cents), 0) + estimated.reduce((sum, leg) => sum + leg.cents, 0)
             + sortedPayments.reduce((sum, pair) => sum + (billsPairs.includes(pair) ? 0 : effective.get(pair)), 0);
           const older = olderDue - weekly.older + Math.max(0, downOlder - downCleared - settledLate(downOlder));
           // A finished pay-down period compares its cash without the bills on the card; the running one holds them itself.
@@ -3274,6 +3296,7 @@
         payDownBeyondMinimum: [...payDownBeyond, ...cashNotBack].map(({ cents, ...row }) => ({ ...row, amount: cents / 100 })),
         ...(guessedDays.length ? { guessedDays } : {}),
         ...(payDownPaid.length ? { payDownPaid: payDownPaid.map(({ cents, ...row }) => ({ ...row, amount: cents / 100 })) } : {}),
+        ...(returnedAway.length ? { returnedAway: returnedAway.map(({ cents, ...row }) => ({ ...row, amount: cents / 100 })) } : {}),
         ...(olderMet.length ? { olderMetMinimum: olderMet.map(({ cents, ...row }) => ({ ...row, amount: cents / 100 })) } : {}),
         ...(payDownEarly.length ? { payDownEarlyMinimum: payDownEarly.map(({ cents, ...row }) => ({ ...row, amount: cents / 100,
           // Counted before the issuer read that minimum, or its statement day is unknown: it settles nothing of it (3.8).
