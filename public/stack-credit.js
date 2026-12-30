@@ -533,7 +533,10 @@
         ? window.StackBlocks.money(value, { fixedCents: true }) : progressMoney(value, true))}</dd></div>`;
     };
     const tx = Array.isArray(line.transactions) ? line.transactions : [];
-    const extra = (opening ? item('Earlier purchases to repay', opening) : '') + (over ? item('Over the limit by', over) : '');
+    // Forecast gives no amount over the limit where it does not know one, so its own line prints it although the card's total is withheld
+    // (#2742). Nothing else reads it from there.
+    const overShown = over && amountOf(over) == null ? { ...over, trust: 'estimated' } : over;
+    const extra = (opening ? item('Earlier purchases to repay', opening) : '') + (over ? item('Over the limit by', overShown) : '');
     const rows = onlyMinimum
       ? item('Minimum', loan ? (line.minimum && amountOf(line.minimum) != null ? line.minimum : helocProvedZeroMinimum(line) || line.minimum) : line.minimum) + item('Paid back', paidPrinted) + extra + item('Still owing', sheetLeft)
       : (!line.observedCharges ? item('Spent', spentShown(line)) + item('Paid back', payment)

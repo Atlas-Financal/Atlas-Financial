@@ -8,7 +8,7 @@
 })(typeof window !== 'undefined' ? window : globalThis, function createPagePublication(lookup) {
   const {
     addDays, aggregateCommitmentCost, BILLS_ACCOUNT_ID, CardPeriodMovement, DESIGNATED_RESERVE_ID, billScheduleDisplayTrust, billsAccountReadingByPublication,
-    businessDaysAfter, MISSING_DEPOSIT_BUSINESS_DAYS, incomeReceivedAmount,
+    businessDaysAfter, MISSING_DEPOSIT_BUSINESS_DAYS, incomeReceivedAmount, incomeClassOfStream,
     billsAccountTransactionsByPublication, calendarIncomeContribution, currentPeriodActualsPacket, historicalIncomeRowUnproven,
     expandEvents, financialDate, periodBillLoadPartsByPeriod, periodCardCredit, periodCardCreditByPeriod, periodWaterfallTotalTrust,
     householdInternalMovements, householdRowSpent, independentCardPlan, closeCardHold, roundCent, savingsCommitmentId, savingsDate, savingsLinkTarget, savingsOccurrenceCutoff, skipSplitParent,
@@ -828,12 +828,8 @@
       // Replayed views can retain today's scalars for fields an older
       // close omitted. Read the selected record directly and keep the
       // recorded aggregate apart from the unavailable live split.
-      if (view.capturedClose?.source === 'period-history' && opts?.periodHistoryStatus?.status !== 'unavailable'
-          && Array.isArray(opts?.periodHistory)) {
-        const matches = opts.periodHistory.filter(record => record?.capturedAt === view.capturedClose.capturedAt
-          && record.content?.kind === 'closing' && record.content.period?.start === view.start
-          && record.content.period?.end === view.end);
-        const saved = matches.length === 1 && matches[0].content.publication;
+      if (opts?.periodHistoryStatus?.status !== 'unavailable') {
+        const saved = savedCloseOf(view, opts);
         if (saved && ['calculated', 'estimated'].includes(saved.periodBillLoadTrust)) {
           bills.atClose = {
             assigned: isStackFigure(saved.periodBillLoad) ? saved.periodBillLoad : null,
@@ -905,7 +901,8 @@
       // and every other period keeps its Credit exactly as before.
       const creditShown = view.role === 'active' && !view.capturedClose && credit && Array.isArray(credit.lines)
         && typeof CardPeriodMovement.publishCreditRows === 'function' ? CardPeriodMovement.publishCreditRows(credit, unidentifiedPaymentCents(credit, true))
-        : view.capturedClose ? CardPeriodMovement.cardPaymentsOnly(closedCredit(view, credit, opts, plan)) : credit;
+        : view.capturedClose ? CardPeriodMovement.cardPaymentsOnly(closedCredit(view, credit, opts, plan))
+        : view.lookback ? finishedCredit(view, credit, opts) : credit;
       view.stackSummary = Object.assign(view.stackSummary || {},
         dated ? { savingsAtBalance: dated } : {},
         closedBudget ? { closedBudget } : {},
@@ -2467,8 +2464,22 @@
     const now = new Map(read.rows), change = [...rows].reduce((sum, [id, cents]) => sum + (now.get(id) || 0) - cents, 0);
     return new Map([...rows].map(([id, cents]) => [id, exact === true || change === 0 || now.get(id) > cents ? now.get(id) || 0 : cents]));
   }
+  // #2507. A period that ended and is not saved yet: its own reading has no purchases (current-period-not-observed). The server has followed
+  // them since it ended, pending ones included, and the saved close prints the same read (closedCredit). Nothing repaid is a real $0 only
+  // where that read has no payment to the card and none without a card. Display only; a figure Forecast withholds for anything else stays.
+  function finishedCredit(view, credit, opts) {
+    const read = finishedReads(view, opts).at(-1), rows = new Map((read?.credit?.rows || []).map(row => [row[0], row]));
+    if (!rows.size || !Array.isArray(credit?.lines)) return credit;
+    return { ...credit, lines: credit.lines.map(line => {
+      const [, paid, bought] = rows.get(line?.id) || [], reasons = line?.spent?.reasons;
+      if (!isStackFigure(bought) || line.id === 'heloc' || line.spent?.amount !== null || !reasons?.includes('current-period-not-observed')) return line;
+      return { ...line, spent: { amount: bought, trust: 'estimated', reasons: reasons.filter(reason => reason !== 'current-period-not-observed') },
+        ...(paid === 0 && read.unnamed === 0 && unprovedZeroOnly(line.paidBack) ? { paidBack: { amount: 0, trust: 'estimated', reasons: [] } } : {}) };
+    }) };
+  }
   // A saved close keeps no card figure. What each card bought is the latest read's, with the Budget it belongs to. What it was paid back is
   // as the close was saved: a payment named since changes nothing. Where no read is that old: $0 if nothing is paid today, else a dash.
+  // (The timer saves before anybody looks. closed-period-display.js then has the reading from before payday, where it proves this.)
   // Its minimums are what its own bill rows asked for, never today's plan, and a dash where they do not say.
   function closedCredit(view, live, opts, plan) {
     const own = new Map(), known = !!savedHouseholdBills(view, plan, own).listed && view.bills?.length > 0;
@@ -2784,6 +2795,30 @@
     }
     return out;
   }
+  // The record a saved close was printed from, or null when it is not exactly one.
+  function savedCloseOf(view, opts) {
+    const own = view.capturedClose?.source === 'period-history' && Array.isArray(opts?.periodHistory) ? opts.periodHistory.filter(record =>
+      record?.capturedAt === view.capturedClose.capturedAt && record.content?.kind === 'closing'
+      && record.content.period?.start === view.start && record.content.period?.end === view.end) : [];
+    return own.length === 1 ? own[0].content.publication || null : null;
+  }
+  // Whose income a saved close holds, as the record has it: each planned pay by its own saved id and name, everything else in its saved
+  // other income. Today's plan is not asked, so a pay renamed, re-classed or taken out of it since changes nothing here. Nothing where
+  // the three do not add up to the saved total to the cent.
+  function savedIncomeLines(saved) {
+    const trust = saved?.incomeTrust;
+    if (!Array.isArray(saved?.income) || !isStackFigure(saved.incomeTotal) || !isStackFigure(saved.otherIncome?.amount)
+        || !['calculated', 'estimated'].includes(trust)) return null;
+    const cents = { dale: 0, amanda: 0, other: stackCents(saved.otherIncome.amount) };
+    for (const row of saved.income) {
+      if (row?.otherIncome === true) continue; // in the saved other income already
+      if (!row?.id) return null;
+      cents[STACK_INCOME_LINE[incomeClassOfStream({ id: row.id, label: row.label })]] += stackCents(calendarIncomeContribution(row));
+    }
+    if (cents.dale + cents.amanda + cents.other !== stackCents(saved.incomeTotal)) return null;
+    const line = value => ({ amount: value / 100, trust });
+    return { dale: line(cents.dale), amanda: line(cents.amanda), other: line(cents.other), total: line(stackCents(saved.incomeTotal)) };
+  }
   function stackIncome(view, opts) {
     const total = view.incomeTotal;
     const withheld = reason => ({ dale: { amount: null, trust: 'unavailable', reason },
@@ -2793,12 +2828,12 @@
       return withheld(typeof view.incomeUnavailableReason === 'string' ? view.incomeUnavailableReason
         : 'Period income is not published for this pay period.');
     }
-    // A saved close keeps each income row's amount and trust, not who it came
-    // from: its income class is borrowed from today's plan row by id
-    // (CAPTURED_ROW_DISPLAY_KEYS), so a stream re-classed since would move the
-    // saved money between lines. Its total stands as saved; the lines are
-    // withheld with a reason, never allocated by today's classification.
+    // A saved close keeps each planned pay under its own id, and the other income in one amount. Its lines are read from that
+    // record alone (savedIncomeLines, #2742), never allocated by today's classification: the class on the view's rows is
+    // borrowed from today's plan. Where the record does not say, the lines are withheld with a reason beside its saved total.
     if (view.capturedClose) {
+      const own = savedIncomeLines(savedCloseOf(view, opts));
+      if (own) return own;
       const reason = 'A saved pay period keeps its income total, not whose income it was, so the split is not published.';
       const line = { amount: null, trust: 'unavailable', reason };
       return { dale: { ...line }, amanda: { ...line }, other: { ...line },
@@ -3053,7 +3088,7 @@
   // saved closes behind, the projected periods ahead); nothing beyond it is
   // invented.
   const BILL_HISTORY_TRUST = new Set(['calculated', 'estimated']);
-  function billHistoryEntry(row) {
+  function billHistoryEntry(row, closed) {
     const basis = row.displayAmountBasis;
     const actual = basis === 'posted-actual' || basis === 'unconfirmed-actual';
     const raw = actual ? row.actual : row.amount;
@@ -3066,9 +3101,13 @@
     // Or verified by Grok Bot's "bill verified" note on that posted payment (billPaymentVerified), at any amount.
     // Or a posted payment of another amount that the Bills figures count as it was paid (stackBillPostedOffPlanPaid), which
     // the Bills card checks, so the sheet checks it too. A pending payment that pays its bill (OD-089) reads as a posted one.
+    // Or a saved close that itself counted the bill paid at the payment it was linked to (#2742): its row keeps that amount and no other
+    // mark, and one below its plan does not say whether it was the whole bill, so that one keeps no check.
     const pendingPaid = row.stackBillPaid === true && row.stackBillPaymentEvidence === 'sorted-pending';
     const pieces = basis === 'unconfirmed-actual' && row.stackBillPaid === true && row.stackBillPaymentEvidence === 'posted-equal'; // paidFromTwoAccounts
-    const paidConfirmed = pendingPaid || pieces || row.paidState === 'paid' && basis === 'posted-actual' && amount !== null
+    const savedPaid = closed && row.status === 'PAID' && row.settlement === 'represented' && basis === 'unconfirmed-actual' && amount !== null
+      && Math.round(amount * 100) >= stackBillPlannedCents(row);
+    const paidConfirmed = pendingPaid || pieces || savedPaid || row.paidState === 'paid' && basis === 'posted-actual' && amount !== null
       && (Math.round(amount * 100) === stackBillPlannedCents(row) || row.billPaymentVerified === true
         || (row.stackBillPaid === true && row.stackBillPaymentEvidence === 'posted-differs'));
     return { date: row.date, amount, amountBasis: actual ? basis : 'schedule', trust, paidState: row.paidState,
@@ -3082,13 +3121,14 @@
     if (!result || typeof result !== 'object') return result;
     // Pay periods are in timeline order (oldest first), so a later period's
     // row for the same occurrence replaces an earlier one.
-    const latest = new Map();
+    const latest = new Map(), closed = new Set();
     for (const view of (Array.isArray(result.payPeriodViews) ? result.payPeriodViews : [])) {
       if (!view) continue;
       for (const row of (Array.isArray(view.bills) ? view.bills : [])) {
         if (!row || typeof row !== 'object' || typeof row.id !== 'string' || !row.id) continue;
         if (typeof row.date !== 'string' || row.paidState === 'carried') continue;
         latest.set(billOccurrenceIdentity(row), row);
+        if (view.capturedClose) closed.add(row);
       }
     }
     // A Map, then own data properties: a bill id such as 'constructor' or
@@ -3096,7 +3136,7 @@
     const byId = new Map();
     for (const row of latest.values()) {
       if (!byId.has(row.id)) byId.set(row.id, []);
-      byId.get(row.id).push(billHistoryEntry(row));
+      byId.get(row.id).push(billHistoryEntry(row, closed.has(row)));
     }
     for (const list of byId.values()) list.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
     result.billHistory = Object.fromEntries(byId);

@@ -16,7 +16,8 @@
  * represented-event candidates are not current-opening corrections.
  * A live current-state posted window stays 14 days unless that same GET
  * must reach either an unresolved once joint-cash posting date or the
- * previous Seaspan cycle start. The extension is capped at 120 days.
+ * previous Seaspan cycle start (at most 120 days back), a dated opening or
+ * a goal's tag start (as far back as that day, #2531).
  * It is settlement lookup plus the two-cycle Road Ahead window, not a
  * historical store. Pending coverage is unchanged.
  * Account timestamps stay distinct: balance_as_of, balance_last_update,
@@ -70,12 +71,11 @@ const SUPPORTED_LIVE_ROLES = {
 const REQUIRED_LIVE_CASH_IDS = Object.freeze(['chequing-a', 'chequing-b', 'savings']);
 const CURRENT_STATE_HISTORY_DAYS = 14;
 const RECONCILE_HISTORY_DAYS = 120;
-// The dated cash opening's gap proof (opening day + 1 through payday - 1)
-// needs the posted read to start on or before that first gap day. That is
-// a different requirement from the 120-day reconcile maximum above, so it
-// gets its own bound: one year. Past it the proof is withheld exactly as
-// before and the page says the opening is not recorded (#2206).
-const CASH_OPENING_HISTORY_DAYS = 366;
+// What a dated opening or a goal's tag start needs is not a number of days:
+// the read reaches back to that day, however long ago it is (#2206, #2531).
+// This is only the end for a date that cannot be meant, three years. Past it
+// the proof is withheld and the page says the opening is not recorded.
+const OPENING_HISTORY_DAYS = 1096;
 // The 200-day history read (owner decision #821, 2026-11-18): one separate,
 // bounded GET of posted history. It feeds the bill sheet's payment history;
 // the fixed-amount derivation names no bill from it (Rule 17, #1832: only a
@@ -1231,25 +1231,31 @@ async function fetchLunchMoneyLive(token, now, historyDays, options) {
 // Lunch Money budgets (owner decision, #821, 2026-11-18: budget amounts come
 // from Lunch Money; lead rulings Q1-Q5). Two GET reads per observation:
 // /budgets/settings (period granularity, quantity, anchor) and /summary with
-// occurrences, over a window from BUDGET_READ_LOOKBACK_DAYS before today to
+// occurrences, over a window from budgetReadStart(today) to
 // BUDGET_READ_LOOKAHEAD_DAYS after. A non-aligned range still returns every
 // budget period it fully contains, each with its own dates and `budgeted`.
 // FOUNDATION: Forecast does not read the block yet (PR B), so a failed read
 // is recorded as unavailable and never fails the observation. Cancellation
 // still cancels.
-// 400 days covers a budget set any time in the past ~13 months, so one set
-// months ago stays inside the window and carries forward; a shorter window
-// would drop it and leave the row with no ledger budget. Only the small
-// per-period budget fields grow.
+// A budget set once carries forward for as long as nobody changes it, so its
+// month must stay inside the window: one that falls out leaves the row with no
+// ledger budget (#2531). 400 days back, and from February 6, 2027 on always
+// from January 2026: a budget the read holds then is never lost, and one it
+// does not hold never comes back. Only the small per-period budget fields grow.
 const BUDGET_READ_LOOKBACK_DAYS = 400;
+const BUDGET_READ_FROM = '2026-01-01';
 const BUDGET_READ_LOOKAHEAD_DAYS = 200;
+function budgetReadStart(day) {
+  const start = Forecast.addDays(day, -BUDGET_READ_LOOKBACK_DAYS);
+  return start > BUDGET_READ_FROM ? BUDGET_READ_FROM : start;
+}
 async function fetchBudgetEvidence(token, base, now, options) {
   try {
     const day = dateOnly(now);
     if (!day) return { status: 'unavailable', reason: 'budget-read-failed' };
     const settings = await httpsGetJson(new URL(`${base}/budgets/settings`), token, options);
     const url = new URL(`${base}/summary`);
-    const startDate = Forecast.addDays(day, -BUDGET_READ_LOOKBACK_DAYS);
+    const startDate = budgetReadStart(day);
     const endDate = Forecast.addDays(day, BUDGET_READ_LOOKAHEAD_DAYS);
     url.searchParams.set('start_date', startDate);
     url.searchParams.set('end_date', endDate);
@@ -2943,6 +2949,16 @@ function scheduledDatesForPosting(postingDate, rule) {
     && postingDateRelation(date, posted, rule));
 }
 
+const BANK_REOPENING_RELATION = 'bank-holiday-next-business-day';
+
+function reopeningDueDates(posted) {
+  const closed = date => [0, 6].includes(new Date(`${date}T12:00:00Z`).getUTCDay()) || Forecast.bankHoliday(date);
+  const dates = [];
+  if (!parseIsoDate(posted) || closed(posted)) return dates;
+  for (let due = Forecast.addDays(posted, -1); closed(due); due = Forecast.addDays(due, -1)) dates.push(due);
+  return dates;
+}
+
 function schedulePlan(plan) {
   return {
     income: (plan && plan.income) || [],
@@ -4076,7 +4092,9 @@ function billAmountRuleExempt(rule) {
   return !rule || rule.direction !== 'debit' || !!rule.settlesWhen || rule.transactionKind === 'transfer';
 }
 function billDebitWithinRange(rule, amount, scheduledAmount, recentPaid) {
-  if (billAmountRuleExempt(rule)) return true;
+  return billAmountRuleExempt(rule) || billAmountWithinRange(rule, amount, scheduledAmount, recentPaid);
+}
+function billAmountWithinRange(rule, amount, scheduledAmount, recentPaid) {
   const need = Math.abs(Number(scheduledAmount));
   if (!(Number.isFinite(need) && need > 0)) return true;
   if (!Number.isFinite(amount) || Math.abs(amount) > need * BILL_IDENTITY_AMOUNT_SHARE + IDENTITY_AMOUNT_EPSILON) return false;
@@ -5035,6 +5053,75 @@ function offDueBankDescription(tx) {
   return name && !/^(?:PAYPAL(?:\s+MSP)?|STRIPE|SQUARE|SHOPIFY|AMAZON PAY)[\s*.-]*$/.test(name) ? name : null;
 }
 
+function addClearLinkedCashBillHits(input, rules, billIds, postedIdCount, eventHits) {
+  const { plan, transactions, accountMap, transactionWindow: window, preCollapseTransactions } = input;
+  // A pending debit, also as the stand-in of the pending pass, may still change or go: it settles nothing here.
+  if (input.pendingToo || !preCollapseTransactions || !postedWindowIsComplete(window)
+    || !realIsoDay(window.startDate) || !realIsoDay(window.endDate)) return;
+  const days = 25;
+  const claimed = new Set([...eventHits.values()].flatMap(hits => hits.flatMap(candidateTransactionIds)).map(String));
+  for (const rule of rules) {
+    if (!ordinaryBillRuleForOwnerWindow(rule, plan, billIds, accountMap)
+      || rule.postingDateRule || rules.filter(other => other.eventId === rule.eventId).length !== 1) continue;
+    const [link, secondLink] = ruleLunchMoneyRecurringIds(rule);
+    if (!link || secondLink || rule[RULE_SET_RECURRING_OWNERS]?.get(link)?.size !== 1) continue;
+    const linked = row => String(row.recurringId ?? '') === link || LM_FOUND_ITEM.get(row) === link;
+    const nearest = row => {
+      if (!realIsoDay(row.date)) return [];
+      const occurrences = scheduledEventsOnRange(plan, Forecast.addDays(row.date, -days), Forecast.addDays(row.date, days))
+        .filter(event => event.kind === 'bill' && event.id === rule.eventId);
+      const distance = event => Math.abs(Forecast.diffDays(row.date, event.date));
+      occurrences.sort((a, b) => distance(a) - distance(b));
+      return occurrences.length > 1 && distance(occurrences[0]) === distance(occurrences[1]) ? [] : occurrences;
+    };
+    for (const tx of transactions) {
+      if (String(tx.recurringId ?? '') !== link || !hasPostedReceipt(tx)
+        || tx.isGroup || tx.isLedgerGroup || tx.parentId != null || tx.splitIdentity) continue;
+      const id = String(tx.providerTransactionId);
+      const mapping = mappingFor(accountMap, tx.providerAccountId);
+      const amount = lunchMoneyDebitAmount(tx.amount);
+      if (postedIdCount.get(id) !== 1 || claimed.has(id) || mapping?.canonical?.id !== rule.atlasAccountId
+        || !ruleCurrencyQualified(tx, rule) || !offDueBillDebit(tx, mapping, amount, plan)
+        || identityEvidenceExcluded(tx, rule) || aboveRangeIdentityConflict(rule, tx)
+        || lastBillVerification(tx.notes) === false
+        || (rulePayeePatterns(rule).length && !payeeMatchesRule(tx, rule))) continue;
+      const [due] = nearest(tx);
+      if (!due || due.date === tx.date || tx.date > window.endDate
+        || window.startDate > Forecast.addDays(due.date, -days)
+        || !(due.amount < 0) || !billDebitWithinRange(rule, amount, due.amount)
+        // Paid after payday with more than the plan: the excess belongs to the period it left in, which the existing path keeps.
+        || (amount > -due.amount && tx.date > due.date && paydayFromPlan(plan, tx.date) !== paydayFromPlan(plan, due.date))
+        || (plan.opening?.representedEvents || []).some(row => row.id === rule.eventId && row.date === due.date)) continue;
+      const key = rule.eventId + '@' + due.date;
+      if (eventHits.has(key) || rules.some(other => other !== rule && billIds.has(other.eventId)
+        && other.direction === 'debit' && payeeMatchesRule(tx, other))) continue;
+      const priorLinked = preCollapseTransactions.some(row => linked(row) && row.date < due.date
+        && hasPostedReceipt(row) && row.amount > 0 && nearest(row)[0]?.date < due.date);
+      if (sourceFrequency(plan, rule.eventId) === 'monthly' && !priorLinked) continue;
+      // The retained transaction window covers every date the new admission considers.
+      const rival = preCollapseTransactions.some(row => {
+        if (String(row.providerTransactionId) === id) return false;
+        const byPayee = payeeMatchesRule(row, rule);
+        if (row.amount < 0 && row.date >= tx.date && row.providerAccountId === tx.providerAccountId) {
+          const returned = /^(?:RETURNED ITEM|NSF RETURN|PAD RETURN|PAYMENT RETURNED)(?:\s|$)/i.test(row.originalName || '');
+          if (linked(row) || byPayee || (returned && -row.amount === amount)) return true;
+        }
+        if (!(row.amount > 0) || !(linked(row) || byPayee)) return false; // Of any amount: two parts can have paid it already.
+        const [otherDue] = nearest(row);
+        return !otherDue || otherDue.date === due.date;
+      });
+      if (rival) continue;
+      eventHits.set(key, [{
+        id: rule.eventId, date: due.date, postingDate: tx.date, postingDateRelation: OFF_DUE_BILL_RELATION,
+        direction: 'debit', providerTransactionId: tx.providerTransactionId, providerAccountId: tx.providerAccountId,
+        payee: tx.payee, identity: ruleIdentityLabel(rule), identityEvidence: 'recurring', amountNotUsed: true,
+        observedAmount: amount, atlasAccountId: mapping.canonical.id, settlesWhen: null, sameAccountSplitLegs: false,
+      }]);
+      claimed.add(id);
+    }
+  }
+}
+
 // #1705, Rule 17 (Plan #6, ts 1795997037.271599). Add only bounded posted
 // claims to the incumbent occurrence graph. A prior receipt must already be
 // uniquely tied to this recurring bill. New claims cannot establish history.
@@ -5976,6 +6063,59 @@ function billHistoryTransactionsFor(payload, normalized) {
   return normalizeLunchMoneyPayload({ transactions: history.transactions, categories: payload.categories || [],
     tags: payload.tags || [] }, normalized.fetchedAt).transactions.filter(tx => hasPostedReceipt(tx));
 }
+
+function reopeningBudgetConflict(tx, rule, plan, accountMap) {
+  const bill = [...(plan.bills || []), ...(plan.obligations || [])].find(row => row?.id === rule.eventId);
+  const owned = bill?.budgetCategory;
+  const managed = accountMap?.categoryRows?.rows?.find(row => row.categoryIds.includes(Number(tx.categoryId)));
+  if (managed) return managed.rowId !== owned;
+  const group = tx.categoryGroupId == null ? null : groupRowIdsForPlan(plan).get(String(tx.categoryGroupId));
+  if (group) return group !== owned;
+  const label = normalizeCategoryName(tx.categoryLabel);
+  return !!label && (plan.budget?.categories || []).some(row => row?.id && row.id !== owned
+    && [row.id, row.label, ...(row.from || [])].some(alias => normalizeCategoryName(alias) === label));
+}
+
+// A visible credit can make a merchant-only debit doubtful. Leave both rows
+// for their ordinary classifications. Explicit bank returns keep their own proof.
+function reopeningHasPossibleReturn(tx, plan, transactions) {
+  const payee = normalizeItemName(tx.payee);
+  const periodStart = paydayFromPlan(plan, tx.date);
+  return !!payee && !!periodStart && transactions.some(credit => credit?.amount === -tx.amount
+    && credit.providerAccountId === tx.providerAccountId && credit.date > tx.date
+    && credit.currency === tx.currency && hasPostedReceipt(credit) && !credit.isIncome && !transactionIsTransfer(credit)
+    && normalizeItemName(credit.payee) === payee && paydayFromPlan(plan, credit.date) === periodStart);
+}
+
+// Make the fallback from the ordinary allocator's answer. A settled pair reserves all of its IDs at any amount;
+// candidates the classifier found insufficient do not reserve an ID merely by adding up to the plan.
+function reopeningSettlements(plan, candidates, ordinary, ambiguous, nameOnly, retained, opening) {
+  const reservedIds = new Set(ordinary.concat(ambiguous.flatMap(group => group.hits), nameOnly)
+    .flatMap(candidateTransactionIds).map(String));
+  for (const [id] of retained) reservedIds.add(id);
+  const keyOf = hit => hit.id + '@' + hit.date;
+  const reservedKeys = new Set([...opening, ...ordinary.concat(nameOnly).map(keyOf),
+    ...ambiguous.flatMap(group => group.hits.map(keyOf).concat(group.key))]);
+  const eligible = new Map(), claims = new Map();
+  for (const [key, hits] of candidates) {
+    if (reservedKeys.has(key)) continue;
+    const free = hits.filter(hit => !reservedIds.has(String(hit.providerTransactionId)));
+    eligible.set(key, free);
+    for (const hit of free) {
+      const id = String(hit.providerTransactionId);
+      claims.set(id, (claims.get(id) || 0) + 1);
+    }
+  }
+  const settlements = [];
+  for (const [key, hits] of eligible) {
+    if (!hits.length || hits.some(hit => claims.get(String(hit.providerTransactionId)) !== 1)) continue;
+    const [event] = scheduledOccurrence(plan, hits[0].id, hits[0].date);
+    const { unique } = classifyOccurrenceHits(key, hits, event?.amount);
+    if (unique) settlements.push(unique);
+  }
+  return settlements;
+}
+
 function representedEventHitGroups(input) {
   const diagnostic = input.salaryDiagnostic;
   const empty = { unique: [], ambiguous: [], postedBillReceipts: [], retainedBillOverlaps: [], nameOnlyBillPayments: [] };
@@ -6017,6 +6157,7 @@ function representedEventHitGroups(input) {
   function matchBillsAndIncome() {
   const receiptByHit = new WeakMap();
   const eventHits = new Map();
+  const reopeningHits = new Map();
   const nameOnlyByTx = new Map();
   const counterpartAmbiguous = new Map();
   const retainedBillHits = new Map();
@@ -6044,6 +6185,7 @@ function representedEventHitGroups(input) {
     if (!mapping || !mapping.canonical || !mapping.canonical.id) continue;
     const amount = lunchMoneyDebitAmount(tx.amount);
     const uniquePosted = postedIdCount.get(String(tx.providerTransactionId)) === 1;
+    let closedDates;
     const linkedTo = tx.recurringId == null ? '' : String(tx.recurringId).trim();
     const foundItem = LM_FOUND_ITEM.get(tx);
     const readRetainedRecurring = linkedTo && input.captureRetainedBillOverlaps === true && provedPayerReceiptClaims.has(tx)
@@ -6132,16 +6274,33 @@ function representedEventHitGroups(input) {
         if (near.length === 1) ownerCoverDate = near[0].date;
       }
       if (ownerCoverDate && !dates.includes(ownerCoverDate)) dates = [ownerCoverDate];
-      for (const scheduledDate of dates) {
+      let fallbackDates = [];
+      // Only a posted payment: a pending one, also as the stand-in of the pending pass, may still change or go.
+      if (!subscription && !input.pendingToo && hasPostedReceipt(tx) && !LM_MATCHED.has(tx) && uniquePosted && rule.direction === 'debit'
+        && rule.postingDateRule === WEEKEND_NEXT_BUSINESS_DAY && isBillOrObligationEvent(input.plan, rule.eventId)
+        && !overlap && !reuse && !rule.transactionKind && !tx.pendingReplacementHit && !tx.pendingPostedAmbiguous
+        && !tx.isGroup && !tx.isLedgerGroup && tx.parentId == null && !tx.splitIdentity && !billTieWithdrawn(tx)) {
+        closedDates ??= reopeningDueDates(tx.date);
+        fallbackDates = closedDates.filter(date => !dates.includes(date));
+      }
+      for (const scheduledDate of dates.concat(fallbackDates)) {
         if (reuse && scheduledDate !== carry.date) continue;
         const scheduled = scheduledOccurrence(input.plan, rule.eventId, scheduledDate);
         if (scheduled.length !== 1) continue;
         // A native Lunch Money group header is not itself a receipt: it cannot name an income occurrence as received.
         // Bills, card payments and transfers keep their own rules.
         if (tx.isLedgerGroup === true && rule.direction === 'credit' && scheduled[0].kind === 'income') continue;
-        const relation = subscription ? OFF_DUE_BILL_RELATION : markedPayday ? EARLY_PAYROLL_NOTE_RELATION
+        const ordinaryRelation = subscription ? OFF_DUE_BILL_RELATION : markedPayday ? EARLY_PAYROLL_NOTE_RELATION
           : (ownerCoverDate && scheduledDate === ownerCoverDate) ? OFF_DUE_BILL_RELATION
           : postingDateRelation(scheduledDate, tx.date, rule, tx);
+        const reopening = !ordinaryRelation && fallbackDates.includes(scheduledDate);
+        if (reopening) {
+          if (!offDueBillDebit(tx, mapping, amount, input.plan)) continue;
+          const tied = billSpecificLinkForRule(tx, rule) || billNoteNamesPlanBill(tx, rule, input.plan);
+          if (!tied && (reopeningBudgetConflict(tx, rule, input.plan, mapDoc)
+            || reopeningHasPossibleReturn(tx, input.plan, input.transactions))) continue;
+        }
+        const relation = reopening ? BANK_REOPENING_RELATION : ordinaryRelation;
         if (!relation || (rule.earlyPayrollNote === true && rule.eventId === 'payroll' && scheduledDate > tx.date
           && relation !== EARLY_PAYROLL_NOTE_RELATION && relation !== LM_MATCHED_RELATION)) continue;
         // The normal due-day matcher runs before the R46 fallback. Require the same affirmative identity
@@ -6170,6 +6329,7 @@ function representedEventHitGroups(input) {
         const admission = overlap ? undefined : { tx, plan: input.plan, mapping,
           native: uniquePosted && (rule.settlementFrom !== SETTLEMENT_FROM_LM_MATCHED || relation === LM_MATCHED_RELATION) };
         const recentPaid = billRecentPaidIfShort(input, rules, rule, tx, amount, scheduled[0].amount, scheduledDate);
+        if (reopening && !billPieceLinked(rule, tx) && !billAmountWithinRange(rule, amount, scheduled[0].amount, recentPaid)) continue;
         const tiedShort = admission && withKeptNo(input, NOT_TIED, rule.eventId, tx, scheduledDate, from => shortBillTie(rule, tx, amount, scheduled[0], recentPaid, from));
         if (!tiedShort && !billDebitAmountConsistent(rule, amount, scheduled[0].amount, admission, recentPaid)) continue;
         const onceOutsideWindow = onceNameOnly && Math.abs(Forecast.diffDays(tx.date, scheduledDate)) > OFF_DUE_BILL_DAYS;
@@ -6178,6 +6338,7 @@ function representedEventHitGroups(input) {
             !billCandidateConflicts(from, rules, billIds, rule, tx, amount, scheduledDate, scheduled[0].amount, recentPaid))) continue;
           if (labelNoteOnly || onceOutsideWindow
             || !(tiedShort || qualifyingBillPaymentHistory(input, rules, rule, tx, scheduled[0].amount, scheduledDate))) {
+            if (reopening) continue;
             // Owner rule 2 stands: this name-only debit does not settle the bill. It is remembered (below) as that
             // occurrence's name-only payment, so its dollars are counted once, not as the bill and again as spending.
             // Surplus may be low but never high: only a payment of at most the plan is remembered. Anything above the plan
@@ -6223,7 +6384,8 @@ function representedEventHitGroups(input) {
           retainedBillHits.set(id, candidates);
           continue;
         }
-        const list = eventHits.get(key) || [];
+        const byOccurrence = reopening ? reopeningHits : eventHits;
+        const list = byOccurrence.get(key) || [];
         // The stronger salary packet and its legacy same-day transfer are
         // one credit, not two compatible receipts for the same occurrence.
         const sameTx = list.find(hit => String(hit.providerTransactionId) === String(tx.providerTransactionId));
@@ -6266,7 +6428,7 @@ function representedEventHitGroups(input) {
           if (key) receiptByHit.set(hit, { receipt: key, id: hit.id, date: hit.date });
         }
         list.push(hit);
-        eventHits.set(key, list);
+        byOccurrence.set(key, list);
       }
     }
   }
@@ -6321,6 +6483,7 @@ function representedEventHitGroups(input) {
   addPostedBillChargeHits(input, rules, billIds, postedIdCount, eventHits);
   addFirstWordCardBillHits(input, rules, billIds, postedIdCount, eventHits);
   bindScheduleTrustSoleDebits(input, rules, postedIdCount, eventHits, nameOnlyByTx);
+  addClearLinkedCashBillHits(input, rules, billIds, postedIdCount, eventHits);
   const unique = [];
   const ambiguous = [];
   // Q2 (owner decision 6967081727): one near-amount-and-payday credit that qualifies for two or more
@@ -6532,6 +6695,29 @@ function representedEventHitGroups(input) {
   for (const [id, mate] of returnsIn(uniqueOnce)) billReturns.set(id, mate);
   const surviving = billReturns.size
     ? uniqueOnce.filter(hit => !billReturns.has(hit.providerTransactionId)) : uniqueOnce;
+  if (reopeningHits.size) {
+    const fallback = reopeningSettlements(input.plan, reopeningHits, uniqueOnce, ambiguous,
+      nameOnlyBillPayments, retainedBillOverlaps, settledByOpening).filter(hit =>
+      !unsupportedAnnualFee(hit, candidateTransactionIds(hit).map(String), txById, input, rules, reopeningHits));
+    const returned = returnsIn(fallback);
+    for (const hit of fallback) {
+      if (!returned.has(hit.providerTransactionId)) surviving.push(hit);
+    }
+    for (const [id, mate] of returned) if (!billReturns.has(id)) billReturns.set(id, mate);
+  }
+  // One order for every settled or doubtful bill, whichever path found it: after the salaries, which keep the order they have, by the place of its
+  // payment in the reading, then its due date and its name; one without a payment stands last. A replay from the server's own copy can find a bill by
+  // another path, and the strict comparison of both readings (live-plan.js) would refuse the reading for the order alone (#2741).
+  const placeOf = new Map((input.transactions || []).map((tx, index) => [String(tx && tx.providerTransactionId), index]));
+  const place = hits => Math.min(Infinity, ...hits.flatMap(candidateTransactionIds).map(id => placeOf.get(String(id)) ?? Infinity));
+  const inOneOrder = (list, hitsOf) => {
+    const isBill = row => isBillOrObligationEvent(input.plan, row.id), bills = list.filter(isBill)
+      .map(row => ({ row, at: place(hitsOf(row)), name: row.date + ' ' + row.id }));
+    bills.sort((a, b) => (a.at !== b.at ? (a.at < b.at ? -1 : 1) : a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    list.splice(0, list.length, ...list.filter(row => !isBill(row)), ...bills.map(({ row }) => row));
+  };
+  inOneOrder(surviving, hit => [hit]);
+  inOneOrder(ambiguous, group => group.hits || []);
   // The claims that settled nothing (neither their payment nor their due date is settled by another one), where the window alone would not make them.
   const keysOf = hit => [hit.id + '@' + hit.date, ...candidateTransactionIds(hit).map(String)], settledBy = new Set(surviving.flatMap(keysOf));
   const openAnswers = [...eventHits.values()].flat().flatMap(hit => {
@@ -7105,7 +7291,9 @@ function postedHistoryDaysForCarriedSettlement(opts) {
   // the read reaches back to each active link's start. Forecast counts a link
   // only when the read starts on or before it. A link is active until its
   // item leaves the card under Forecast's cutoff or its window ends,
-  // whichever is later. The cap below still bounds the read.
+  // whichever is later, so the read ends with it.
+  let needed = null;
+  const need = day => { if (day < ordinaryStart && (!needed || day < needed)) needed = day; };
   const savingsLinks = Array.isArray(opts && opts.savingsLinks) ? opts.savingsLinks : [];
   for (const link of savingsLinks) {
     if (!link || !parseIsoDate(link.effectiveFrom) || !parseIsoDate(link.effectiveThrough)
@@ -7114,35 +7302,18 @@ function postedHistoryDaysForCarriedSettlement(opts) {
     const cutoff = savingsOccurrenceCutoff(ref?.id + '@' + link.occurrenceDate, link.occurrenceDate,
       ref?.kind === 'commitment' && savingsCommitmentId(plan, ref.id));
     const shown = link.effectiveThrough >= asOf || asOf <= cutoff;
-    if (link.effectiveFrom > asOf || !shown || link.effectiveFrom >= ordinaryStart) continue;
-    if (!earliest || link.effectiveFrom < earliest) earliest = link.effectiveFrom;
+    if (link.effectiveFrom <= asOf && shown) need(link.effectiveFrom);
   }
+  // Card coverage needs the purchases from its confirmed opening day on.
   const coverageOpening = plan.cardPurchaseCoverage && plan.cardPurchaseCoverage.opening;
-  if (coverageOpening && coverageOpening.confirmed === true && parseIsoDate(coverageOpening.asOf)
-    && coverageOpening.asOf < ordinaryStart && (!earliest || coverageOpening.asOf < earliest)) {
-    earliest = coverageOpening.asOf;
-  }
+  if (coverageOpening && coverageOpening.confirmed === true && parseIsoDate(coverageOpening.asOf)) need(coverageOpening.asOf);
   // The dated cash opening: the payday-morning opening is rebuilt from the
   // day after that opening, so the read must start no later than that day
-  // (paydayGapCompleteFromEvidence). Sized separately, with its own bound.
+  // (paydayGapCompleteFromEvidence).
   const cashGapStart = cashOpeningFirstGapDay(plan, asOf);
-  let cashSpan = 0;
-  if (cashGapStart && cashGapStart < ordinaryStart) {
-    // When cash and card coverage share an opening, include that one day in
-    // the same bounded read. Cash only needs the day after it, but card
-    // coverage also needs purchases on the opening day.
-    const sharedOpening = coverageOpening?.confirmed === true && coverageOpening.asOf === plan.opening.asOf;
-    const start = sharedOpening ? coverageOpening.asOf : cashGapStart;
-    cashSpan = readSpanReaching(now, start, ordinary, CASH_OPENING_HISTORY_DAYS);
-  }
-  if (!earliest && !cashSpan) return ordinary;
-  let span = ordinary;
-  if (earliest) {
-    span = readSpanReaching(now, earliest, ordinary, RECONCILE_HISTORY_DAYS);
-  }
-  if (cashSpan > span) span = cashSpan;
-  if (span < ordinary) return ordinary;
-  return span;
+  if (cashGapStart) need(cashGapStart);
+  return Math.max(earliest ? readSpanReaching(now, earliest, ordinary, RECONCILE_HISTORY_DAYS) : ordinary,
+    needed ? readSpanReaching(now, needed, ordinary, OPENING_HISTORY_DAYS) : ordinary);
 }
 
 // First household-cash day the payday-opening proof needs: the day after the
@@ -11683,7 +11854,7 @@ const api = {
   DEFAULT_IDENTITY,
   CURRENT_STATE_HISTORY_DAYS,
   RECONCILE_HISTORY_DAYS,
-  CASH_OPENING_HISTORY_DAYS,
+  OPENING_HISTORY_DAYS,
   BILL_PAYMENT_PENDING_DAYS,
   PENDING_COVERAGE_BASIS,
   PENDING_COVERAGE_REQUIRED_EVIDENCE,
