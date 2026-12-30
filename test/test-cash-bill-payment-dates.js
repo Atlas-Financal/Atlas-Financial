@@ -41,7 +41,7 @@ const payment = (id, date) => ({
   from: clock(date, 8), raw: { recurring_id: 7001 }, nobal: date < OPENING,
 });
 
-function canonical(frequency) {
+function canonical(frequency, variant = {}) {
   const data = H.canonical();
   const { plan } = data;
   data.debts = [];
@@ -52,8 +52,8 @@ function canonical(frequency) {
   delete plan.savingsPoolObservation;
   delete plan.cardPurchaseCoverage;
   plan.income = [{ ...plan.income[0], anchor: OPENING, amount: 2000 }];
-  plan.bills = [{ id: 'waste', label: PAYEE, day: 24, month: 12, anchor: DUE,
-    frequency, amount: 120, confidence: 'confirmed', payingAccount: BANK }];
+  plan.bills = [{ id: 'waste', label: PAYEE, day: variant.day ?? 24, month: 12, anchor: variant.due ?? DUE,
+    frequency, amount: variant.amount ?? 120, confidence: 'confirmed', payingAccount: BANK }];
   plan.budget.categories = [{ ...plan.budget.categories[0], plannedPayday: 200 }];
   plan.commitments = [];
   plan.obligations = [];
@@ -74,9 +74,9 @@ function saved(session, start = PERIOD.start) {
     ?.publication.closeStackSurplus?.amount ?? null;
 }
 
-async function play(frequency, offset, later, edit, january) {
-  const paid = datePlus(DUE, offset);
-  const prior = { monthly: '2026-11-24', quarterly: '2026-09-24', yearly: '2025-12-24' };
+async function play(frequency, offset, later, edit, january, variant = {}) {
+  const paid = datePlus(variant.due ?? DUE, offset);
+  const prior = { monthly: '2026-11-24', quarterly: variant.prior ?? '2026-09-24', yearly: '2025-12-24' };
   const rows = [
     ...[OPENING, '2026-12-04', PERIOD.start, '2027-01-01', '2027-01-15'].map((date, i) => ({
       id: 970000 + i, date, acct: BANK, cents: -200000, cat: 'Payroll', payee: 'Invented Employer', from: clock(date, 8),
@@ -89,7 +89,11 @@ async function play(frequency, offset, later, edit, january) {
   if (edit) edit(rows);
   const refresh = driver.session();
   const timer = driver.session();
-  const args = (date, hour = 19) => [canonical(frequency), H.iso(clock(date, hour)), H.snapshot(rows, clock(date, hour))];
+  const args = (date, hour = 19) => {
+    const snapshot = H.snapshot(rows, clock(date, hour));
+    if (variant.tag) snapshot.tags = [...snapshot.tags, { id: 803, name: 'bill verified' }];
+    return [canonical(frequency, variant), H.iso(clock(date, hour)), snapshot];
+  };
   const running = await refresh.refresh(...args(PERIOD.end), 'ok', false);
   await timer.refresh(...args(PERIOD.end), 'ok', false);
   refresh.restart();
@@ -151,4 +155,26 @@ test('a linked payment above the bill, posted in the next period, keeps its exce
 test('a linked payment above the bill, posted before its period, belongs whole to the bill', async () => {
   // Paid 125 on December 12 for December 24: 2,000 - 200 - 125 = 1,675.
   assert.deepEqual(await play('quarterly', -12, undefined, rows => { rows.find(row => row.id === 970012).cents = 12500; }), [1675, 1675, 1675, 1675]);
+});
+
+
+// #2724 original: due Dec 18, paid Dec 30 with its exact native link from the other mapped chequing.
+// $2,000 - $200 - $60 = $1,740. The prior exact linked occurrence Sep 18 is outside the
+// compact replay window. Both writers must preserve its answer across restart, without saving the prior row.
+const ORIGINAL = { day: 18, due: '2026-12-18', prior: '2026-09-18', amount: 60, tag: true };
+function crossAccountRows(rows) {
+  rows.find(row => row.id === 970011).cents = 6000;
+  Object.assign(rows.find(row => row.id === 970012), { cents: 6000, acct: 'chequing-b' });
+}
+for (const [name, alter, expected] of [
+  ['original exact native link and prior occurrence', () => {}, [1740,1740,1740,1740]],
+  ['missing prior identity', rows => { delete rows.find(row => row.id === 970011).raw.recurring_id; }, [1680,1680,null,null]],
+  ['different prior identity', rows => { rows.find(row => row.id === 970011).raw.recurring_id = 7002; }, [1680,1680,null,null]],
+  ['different prior amount', rows => { rows.find(row => row.id === 970011).cents = 5000; }, [1680,1680,null,null]],
+  ['different current identity', rows => { rows.find(row => row.id === 970012).raw.recurring_id = 7002; }, [1680,1680,1680,1680]],
+  ['no native link', rows => { delete rows.find(row => row.id === 970012).raw.recurring_id; }, [1680,1680,1680,1680]],
+  ['note alone', rows => { const row = rows.find(row => row.id === 970012); delete row.raw.recurring_id; row.notes = 'bill paid: ' + PAYEE; }, [1680,1680,1680,1680]],
+  ['tag alone', rows => { const row = rows.find(row => row.id === 970012); delete row.raw.recurring_id; row.tag = 803; }, [1680,1680,null,null]],
+]) test('cross-account: ' + name, async () => {
+  assert.deepEqual(await play('quarterly',12,undefined,rows => { crossAccountRows(rows); alter(rows); },false,ORIGINAL), expected);
 });

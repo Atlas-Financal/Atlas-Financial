@@ -217,13 +217,38 @@
       cardLedgerCounts: tx => (reconciliation.publication?.payDownPaid || []).some(paid => paid.ref === tx.coverageRef),
     };
   }
+  // #2786: a plain card-payment category does not turn the receiving leg
+  // of a proved own-account movement into a card reversal. The outgoing
+  // debit is still counted by its incumbent payer path, once. Only the exact
+  // receiving leg is ignored here; no amount-only or category-only pairing.
+  function misfiledOwnReceipt(tx, rows) {
+    const generic = row => normalizeCategoryLabel(row?.categoryLabel) === 'credit card payment';
+    const booked = row => row?.id != null && row.id !== '' && typeof row.coverageRef === 'string' && !!row.coverageRef
+      && row.pending === false && row.savingsPostingEvidence === 'posted' && savingsDate(row.date)
+      && String(row.currency || '').toLowerCase() === 'cad' && !row.isGroup && !row.isLedgerGroup && row.parentId == null && !row.splitIdentity
+      && !row.pendingPostedDuplicate && !row.pendingPostedAmbiguous && !row.contradictoryEvidence && !row.coverageCurrencyConflict
+      && !row.representedBill && !row.cardPaymentReversal && !row.tdCardPaymentIdentity && !row.cardPaymentDestination
+      && !row.cardPaymentNoteDestination && !cardPaymentNoteEvidence(row) && !row.minimumCategoryDebt
+      && !row.cardMinimumOwned && !row.cardMinimumUnknown && !row.cardMinimumDisagreement && !row.provedPayerReceipt
+      && !row.outgoingETransferIdentity && generic(row) && row.internalTransferIdentity === true;
+    if (!generic(tx) || tx.accountRole !== 'household-reserve' || householdCashLocationId(tx) !== DESIGNATED_RESERVE_ID
+        || tx.tfrDirection !== 'FR' || tx.bankTfrReceipt !== true || !/^[A-Z]{2}\d{3}$/.test(tx.tfrReference || '')
+        || !booked(tx) || !(savingsCents(tx.amount, true) < 0)) return false;
+    const same = (rows || []).filter(row => row?.tfrReference === tx.tfrReference);
+    if (same.length !== 2 || !same.includes(tx) || same.some(row => row.date !== tx.date)) return false;
+    const debit = same.find(row => row !== tx);
+    if (!booked(debit) || debit.tfrDirection !== 'TO' || debit.accountRole !== 'household-cash'
+        || householdCashLocationId(debit) !== BILLS_ACCOUNT_ID || savingsCents(debit.amount, true) !== -savingsCents(tx.amount, true)) return false;
+    return [tx, debit].every(row => (rows || []).filter(other => other?.id === row.id || other?.coverageRef === row.coverageRef).length === 1);
+  }
+
   // The paying side and the closed-statement check share the same
   // destination evidence. Reading the payer alone never runs the ledger.
   function payerEvidence(plan, opts, debts, reconciliation) {
     return {
       ...(reconciliation ? partPaymentEvidence(plan, debts, reconciliation) : {}),
       // Incoming deposits count as card reversals only with card identity.
-      incomingCardReversal: incomingCardReversalIdentity,
+      incomingCardReversal: tx => incomingCardReversalIdentity(tx) && !misfiledOwnReceipt(tx, currentPeriodActualsPacket(opts)?.transactions),
       unassignedKind: tx => unassignedDebitKind(tx, currentPeriodActualsPacket(opts), plan),
       unnotedHouseholdMovement: tx => provenInternalMovementForTx(tx, opts) && !cardPaymentNoteEvidence(tx),
       // Inferred destination: whether a debit carries a `card payment:` note (a note always wins),
@@ -279,7 +304,8 @@
     const plan = opts.plan || {};
     const packet = opts.packet || opts.currentPeriodActuals || {};
     const asOf = opts.asOf || packet.observationAsOf;
-    const input = Array.isArray(transactions) ? transactions : [];
+    const sourceRows = Array.isArray(transactions) ? transactions : [];
+    const input = sourceRows.filter(tx => !misfiledOwnReceipt(tx, sourceRows));
     const policy = plan.cardPurchaseCoverage;
     // Owner rule (Dale 2026-11-04, #787 6641053911): coverage is aggregate per
     // card per pay period. Under that rule no purchase-level intent record is

@@ -4117,7 +4117,7 @@ function billPiecesSeal({ billId, date, usual, paid, ids }, transactions) {
     ...rows.map(([tx]) => [tx.providerTransactionId, tx.providerAccountId, tx.amount, tx.date, tx.currency, tx.originalName, ...(tx.pending ? ['pending'] : [])].map(String))]));
 }
 function billPiecesAnswer(hit, transactions, paid) {
-  if (!hit.tiedShort && !hit.paidEarly && paid == null) return [];
+  if (!hit.tiedShort && !hit.paidEarly && !hit.crossAccountLinked && paid == null) return [];
   const answer = { billId: hit.id, date: hit.date, usual: hit.tiedShort?.usual ?? null, paid, ids: candidateTransactionIds(hit).map(String).sort() };
   const seal = billPiecesSeal(answer, transactions);
   return seal ? [{ ...answer, seal }] : [];
@@ -4127,7 +4127,8 @@ function storedBillPieces(payload, transactions) {
   if (payload?.amountHistory !== undefined || payload?.billPieces === undefined) return null;
   const answers = ObservationMemory.billPieces(payload.billPieces);
   if (answers.some(answer => billPiecesSeal(answer, transactions) !== answer.seal)) throw new Error('observation-input-invalid');
-  return new Map(answers.flatMap(answer => answer.ids.map(id => [openAnswerKind(answer) ? openAnswerKey(id, answer.billId, answer.date) : id, answer])));
+  return new Map(answers.flatMap(answer => answer.ids.map(id => [openAnswerKind(answer) || answer.billId.startsWith(CROSS_ACCOUNT_LINKED)
+    ? openAnswerKey(id, answer.billId, answer.date) : id, answer])));
 }
 function storedBillPiece(input, rule, tx, date) {
   const id = String(tx.providerTransactionId), answer = input?.billPieces?.get(id);
@@ -4137,6 +4138,8 @@ function storedBillPiece(input, rule, tx, date) {
 // or that it is held on the bill it is near. Without it the copy, which has no history, would settle or spend what the reading left open.
 // Kept under a name no bill has and a key of its own, so nothing else reads it.
 const UNDECIDED = 'undecided:', NEAR = 'near:';
+// #2724: one sealed positive history answer; the observation-copy schema and old seals are unchanged.
+const CROSS_ACCOUNT_LINKED = 'cross-account-linked:';
 // The no of the history, kept the same way: not this bill's payment at its size (the shop sold other things too), too far from its day, as near to a sister bill,
 // not held on the bill.
 const NOT_TIED = 'not-tied:', OTHER_DAY = 'other-day:', SISTER = 'sister:', NOT_HELD = 'not-held:';
@@ -5148,7 +5151,14 @@ function addClearLinkedCashBillHits(input, rules, billIds, postedIdCount, eventH
       const id = String(tx.providerTransactionId);
       const mapping = mappingFor(accountMap, tx.providerAccountId);
       const amount = lunchMoneyDebitAmount(tx.amount);
-      if (postedIdCount.get(id) !== 1 || claimed.has(id) || mapping?.canonical?.id !== rule.atlasAccountId
+      const otherChequing = mapping?.canonical?.id !== rule.atlasAccountId;
+      const ownChequing = id => ['chequing-a', 'chequing-b'].includes(id) && (accountMap.mappings || []).some(m =>
+        m?.canonical?.id === id && atlasAccountRole(m) === 'household-cash');
+      // #2724: the explicit, exclusively owned native link can identify a
+      // bill paid from the other mapped household chequing account. A name
+      // or tag alone cannot establish that exception.
+      if (postedIdCount.get(id) !== 1 || claimed.has(id)
+        || (otherChequing && (!ownChequing(mapping?.canonical?.id) || !ownChequing(rule.atlasAccountId)))
         || !ruleCurrencyQualified(tx, rule) || !offDueBillDebit(tx, mapping, amount, plan)
         || identityEvidenceExcluded(tx, rule) || aboveRangeIdentityConflict(rule, tx)
         || lastBillVerification(tx.notes) === false
@@ -5166,6 +5176,32 @@ function addClearLinkedCashBillHits(input, rules, billIds, postedIdCount, eventH
       const priorLinked = preCollapseTransactions.some(row => linked(row) && row.date < due.date
         && hasPostedReceipt(row) && row.amount > 0 && nearest(row)[0]?.date < due.date);
       if (sourceFrequency(plan, rule.eventId) === 'monthly' && !priorLinked) continue;
+      const crossAccountAnswerId = otherChequing ? CROSS_ACCOUNT_LINKED + crypto.hash('sha256', JSON.stringify([
+        rule.eventId, link, rule.atlasAccountId, mapping?.canonical?.id, due.date, amount,
+      ])).slice(0, 40) : null;
+      if (otherChequing) {
+        // Only the original quarterly, exact-amount case, within its due
+        // period, with an earlier native linked payment on the rule's own
+        // account. The earlier payment can live in the complete amount
+        // history, outside the shorter transaction window. Keep its answer
+        // (not its row) in the existing sealed billPieces copy.
+        if (sourceFrequency(plan, rule.eventId) !== 'quarterly' || amount !== -due.amount
+          || paydayFromPlan(plan, tx.date) !== paydayFromPlan(plan, due.date)) continue;
+        const stored = input.billPieces?.get(openAnswerKey(id, crossAccountAnswerId, due.date));
+        const prior = new Map();
+        for (const row of [...preCollapseTransactions, ...(input.billHistoryTransactions || [])]) {
+          if (String(row.recurringId ?? '') !== link || row.date >= due.date || !hasPostedReceipt(row)
+            || row.providerTransactionId == null || lunchMoneyDebitAmount(row.amount) !== amount
+            || mappingFor(accountMap, row.providerAccountId)?.canonical?.id !== rule.atlasAccountId
+            || !offDueBillDebit(row, mappingFor(accountMap, row.providerAccountId), amount, plan)
+            || identityEvidenceExcluded(row, rule) || billTieWithdrawn(row)
+            || nearest(row)[0]?.date !== row.date) continue;
+          prior.set(String(row.providerTransactionId), row);
+        }
+        const latest = [...prior.values()].map(row => row.date).sort().at(-1);
+        if (!(stored?.ids.length === 1 && stored.ids[0] === id && stored.usual === null && stored.paid === null)
+          && (!latest || [...prior.values()].filter(row => row.date === latest).length !== 1)) continue;
+      }
       // The retained transaction window covers every date the new admission considers.
       const rival = preCollapseTransactions.some(row => {
         if (String(row.providerTransactionId) === id) return false;
@@ -5184,6 +5220,7 @@ function addClearLinkedCashBillHits(input, rules, billIds, postedIdCount, eventH
         direction: 'debit', providerTransactionId: tx.providerTransactionId, providerAccountId: tx.providerAccountId,
         payee: tx.payee, identity: ruleIdentityLabel(rule), identityEvidence: 'recurring', amountNotUsed: true,
         observedAmount: amount, atlasAccountId: mapping.canonical.id, settlesWhen: null, sameAccountSplitLegs: false,
+        ...(otherChequing ? { crossAccountLinked: crossAccountAnswerId } : {}),
       }]);
       claimed.add(id);
     }
@@ -6800,11 +6837,12 @@ function representedEventHitGroups(input) {
   return { unique: surviving.map(hit => {
     const original = Forecast.statementOccurrenceIdentity(input.plan, hit.id, hit.date);
     return original === hit.date ? hit : { ...hit, scheduledDate: original };
-  }), ambiguous, billPieces: surviving.filter(hit => hit.tiedShort || hit.paidEarly || billMerchantEvidenceTier(hit.identityEvidence)
+  }), ambiguous, billPieces: surviving.filter(hit => hit.tiedShort || hit.paidEarly || hit.crossAccountLinked || billMerchantEvidenceTier(hit.identityEvidence)
     // A debit bound to a bill the schedule settles (bindScheduleTrustSoleDebits): bound by its last amount paid.
     || (input.refusals && hit.settlesWhen === SETTLES_WHEN_SCHEDULE_TRUST_ON_DUE)).flatMap(hit => {
     const rule = rules.find(row => row.eventId === hit.id), [event] = scheduledOccurrence(input.plan, hit.id, hit.date);
     const tx = (input.transactions || []).find(row => row.providerTransactionId === hit.providerTransactionId);
+    if (hit.crossAccountLinked) return billPiecesAnswer({ ...hit, id: hit.crossAccountLinked }, input.transactions, null);
     return billPiecesAnswer(hit, input.transactions,
       event?.kind === 'bill' ? billRecentPaidAmount(input, rules, rule, tx, event.amount, hit.date) : null);
   }).concat(openAnswers),
