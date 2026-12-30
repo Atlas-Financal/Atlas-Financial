@@ -2,7 +2,7 @@
 /* Budget Spent breakdown shows a deliberately marked Lunch Money note.
  * `node test/test-displayed-item-note.js`
  *
- * One outcome: a note that starts with "item:" is published as the bounded,
+ * One outcome: a note that starts with "item:" or "PayPal:" (#2739) is published as the bounded,
  * display-only field `displayedNote` and rendered in place of the payee. Every other
  * note stays hidden, raw notes are still stripped and rejected by the
  * sanitization guards, and no Forecast figure or classification reads the
@@ -63,7 +63,7 @@ const hasNote = row => !!row && Object.prototype.hasOwnProperty.call(row, 'displ
 
 console.log('\n=== 1. named constants ===');
 {
-  ok(O.DISPLAYED_NOTE_PREFIX === 'item:', 'prefix is the named constant "item:"');
+  ok(JSON.stringify(O.DISPLAYED_NOTE_PREFIXES) === '["item:","paypal:"]', 'the prefixes are "item:" and "PayPal:", nothing else');
   ok(O.DISPLAYED_NOTE_MAX_CHARS === 60, 'cap is the named constant 60');
 }
 
@@ -88,6 +88,14 @@ console.log('\n=== 2. an item: note is shown, prefix stripped ===');
     mid: 'gift item: nope',
     spaced: 'item : nope',
     tagged: 'Dale item: nope',
+    paypal: 'PayPal: Corner Books (receipt 2031-03-05)',
+    paypalLower: 'paypal:Corner Books',
+    paypalEmpty: 'PayPal: (receipt 2031-03-05)',
+    paypalWord: 'PayPal nope',
+    paypalMid: 'via PayPal: nope',
+    paypals: 'PayPals: nope',
+    paid: 'bill paid: nope',
+    verified: 'bill verified - nope',
     none: undefined,
     numeric: 12345,
     object: { text: 'item: nope' },
@@ -106,8 +114,30 @@ console.log('\n=== 2. an item: note is shown, prefix stripped ===');
   ok(!hasNote(byKey.dale) && !hasNote(byKey.amanda), 'owner-tag notes (dale, amanda) stay hidden');
   ok(!hasNote(byKey.items) && !hasNote(byKey.mid) && !hasNote(byKey.spaced) && !hasNote(byKey.tagged),
     'near-miss prefixes (items:, mid-text, "item :", other text first) stay hidden');
+  ok(noteOf(byKey.paypal) === 'Corner Books' && noteOf(byKey.paypalLower) === 'Corner Books', "'PayPal: Corner Books' shows 'Corner Books'");
+  ok(!hasNote(byKey.paypalEmpty), 'a PayPal line that holds only its receipt gives no note');
+  ok(['paypalWord', 'paypalMid', 'paypals', 'paid', 'verified'].every(key => !hasNote(byKey[key])), 'every other line stays hidden');
   ok(!hasNote(byKey.none), 'a row with no note has no displayedNote key');
   ok(!hasNote(byKey.numeric) && !hasNote(byKey.object), 'non-string notes give no note');
+}
+
+console.log('\n=== 2a. a receipt reference that ends the item text is left out; the page cuts the same (#2739) ===');
+{
+  const { itemName } = require('../public/display-name.js');
+  for (const [raw, want] of [
+    ['Lamp 20 watt (PayPal receipt 2031-03-05)', 'Lamp 20 watt'],
+    ['Lamp 20 watt (receipt 2031-03-05)', 'Lamp 20 watt'],
+    ['Lamp 20 watt (PAYPAL  Receipt)', 'Lamp 20 watt'],
+    ['Lamp 20 watt (receipt 2031-03-05) (PayPal receipt 2031-03-06)', 'Lamp 20 watt'],
+    ['Lamp 20 watt (receipt 2031-03-05) (owner decision 2031-03-06)', 'Lamp 20 watt'],
+    ['Lamp 20 watt (receipt 2031-03-05', 'Lamp 20 watt'],
+    ['Lamp (20 watt)', 'Lamp (20 watt)'],
+    ['Lamp (receipt 2031-03-05) and bulb', 'Lamp (receipt 2031-03-05) and bulb'],
+    ['Lamp (receipts box)', 'Lamp (receipts box)'],
+    ['x'.repeat(50) + ' (PayPal receipt 2031-03-05)', 'x'.repeat(50)],
+  ]) {
+    ok(O.displayedItemNote('item: ' + raw) === want && itemName({ displayedNote: raw }) === want, JSON.stringify(raw) + ' reads ' + JSON.stringify(want));
+  }
 }
 
 console.log('\n=== 2b. only the first line of a marked note publishes ===');

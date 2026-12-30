@@ -33,6 +33,7 @@ function loadWith(sheetSource) {
   ctx.window = ctx;
   vm.createContext(ctx);
   vm.runInContext(read('public/stack-shell.js'), ctx);
+  vm.runInContext(read('public/display-name.js'), ctx); // public/index.html loads it before the sheet, which names each purchase by it
   vm.runInContext(sheetSource, ctx);
   return ctx;
 }

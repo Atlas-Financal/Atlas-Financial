@@ -72,6 +72,10 @@ body:has(> .app-release-notice) #money-perch { bottom: calc(170px + var(--m-sb))
 .money-quick { display: flex; flex-wrap: wrap; gap: 8px; }
 #money-stage .money-quick button { min-height: 44px; padding: 8px 16px; border-radius: 22px; box-shadow: inset 0 0 0 1.5px #6b7082; font-size: 15.5px; font-weight: 600; }
 #money-stage .money-quick button.money-yes { background: var(--m-green); color: var(--m-on); box-shadow: none; }
+/* Tapped too early: it looks pressed until it counts, and says so beside it. Nothing moves for it. */
+#money-stage button.money-early { opacity: .5; }
+#money-stage .money-quick button.money-early { box-shadow: inset 0 2px 8px rgba(0, 0, 0, .55), inset 0 0 0 1.5px #6b7082; }
+.money-quick:has(> .money-early)::after { content: "Just moved. Tap again."; flex: 1 1 0; align-self: center; font-size: 13.5px; color: var(--m-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #money-comp > .money-quick { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding: 8px 12px 2px; }
 #money-comp > .money-quick button { flex: none; white-space: nowrap; }
 #money-picks { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; padding: 8px 12px 0; }

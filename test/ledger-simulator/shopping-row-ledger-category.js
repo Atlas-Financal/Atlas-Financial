@@ -149,19 +149,20 @@ async function proveShoppingRowLedgerCategory() {
   // That is what the page shows and what test/browser-budget-detail-payee.js expects.
   assert.ok(!cards.includes('data-stack-sheet="budget:shopping"'), 'no second row for the same spending');
   assert.ok(cards.includes('data-stack-sheet="budget:other-spending"'), 'the Budget card has an Other spending row to open');
+  // The tagged and the noted purchase carry an item text, so the lists show that (#2739).
   const sheet = page.sandbox.StackSheet.html(ctx, 'budget:other-spending');
   assert.ok(sheet, 'the Other spending row opens');
   assert.ok(sheet.includes('Invented shop one'), 'the sheet lists the untagged Shopping purchase');
   const alsoAt = sheet.indexOf('Also counted in Dale guilt-free spending');
   assert.ok(alsoAt > sheet.indexOf('Invented shop one'), 'the sheet names the Dale allowance under the counted list');
-  assert.ok(sheet.indexOf('Invented shop two') > alsoAt, 'the Dale-tagged purchase is listed under that name');
-  assert.ok(sheet.includes('Also counted in Amanda guilt-free spending') && sheet.includes('Invented shop three'),
+  assert.ok(sheet.indexOf('Blue ribbon') > alsoAt, 'the Dale-tagged purchase is listed under that name');
+  assert.ok(sheet.includes('Also counted in Amanda guilt-free spending') && sheet.includes('Green ribbon'),
     'the Amanda-noted purchase is listed under the Amanda allowance');
   assert.ok(!sheet.includes('Invented grocer'), 'a Groceries purchase is never in the Shopping sheet');
   const daleSheet = page.sandbox.StackSheet.html(ctx, 'budget:dale-guilt-free');
-  assert.ok(daleSheet.includes('Invented shop two') && !daleSheet.includes('Invented shop one'),
+  assert.ok(daleSheet.includes('Blue ribbon') && !daleSheet.includes('Invented shop one'),
     'the Dale sheet lists its own counted purchase, not the untagged Shopping one');
-  assert.ok(daleSheet.indexOf('Also counted in Household') > daleSheet.indexOf('Invented shop two')
+  assert.ok(daleSheet.indexOf('Also counted in Household') > daleSheet.indexOf('Blue ribbon')
     && daleSheet.indexOf('Invented hardware') > daleSheet.indexOf('Also counted in Household'),
     'the Dale sheet lists the tagged Household purchase apart, under the row that counts it');
   assert.ok(!daleSheet.includes('Invented grocer') && !daleSheet.includes('Also counted in Groceries'),
