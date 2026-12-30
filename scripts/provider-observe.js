@@ -2398,6 +2398,7 @@ function duplicatedRuleCategoryIds(rules) {
 const RULE_SET_RECURRING_CLAIMS = Symbol('atlas.ruleSetRecurringClaims');
 const RULE_SET_RECURRING_OWNERS = Symbol('atlas.ruleSetRecurringOwners');
 const RULE_SET_ITEM_CLAIMS = Symbol('atlas.ruleSetItemClaims');
+const RULE_SET_ITEM_OWNERS = Symbol('atlas.ruleSetItemOwners'); // item name -> the events whose rules name it
 const RULE_SET_CATEGORY_CLAIMS = Symbol('atlas.ruleSetCategoryClaims');
 const CATEGORY_CLAIMS = Symbol('atlas.categoryClaims');
 // The rules the last call marked. Asking again for the same list, with nothing marked in between, would write the same marks back.
@@ -2413,6 +2414,7 @@ function stampRuleSetClaims(rules) {
   const claimed = new Set();
   const owners = new Map();
   const claimedItems = new Set();
+  const itemOwners = new Map();
   const claimedCategories = new Set();
   const duplicated = duplicatedRuleCategoryIds(rules.filter(rule => rule && typeof rule === 'object'));
   for (const rule of rules) {
@@ -2422,7 +2424,10 @@ function stampRuleSetClaims(rules) {
       if (!owners.has(id)) owners.set(id, new Set());
       if (rule.eventId) owners.get(id).add(String(rule.eventId));
     });
-    ruleLunchMoneyItemNames(rule).forEach(name => claimedItems.add(name));
+    ruleLunchMoneyItemNames(rule).forEach(name => {
+      claimedItems.add(name);
+      itemOwners.set(name, (itemOwners.get(name) || new Set()).add(String(rule.eventId)));
+    });
     ruleLunchMoneyCategoryIds(rule).forEach(id => { if (!duplicated.has(id)) claimedCategories.add(id); });
   }
   const set = (rule, key, value) => Object.defineProperty(rule, key,
@@ -2432,6 +2437,7 @@ function stampRuleSetClaims(rules) {
     set(rule, RULE_SET_RECURRING_CLAIMS, claimed);
     set(rule, RULE_SET_RECURRING_OWNERS, owners);
     set(rule, RULE_SET_ITEM_CLAIMS, claimedItems);
+    set(rule, RULE_SET_ITEM_OWNERS, itemOwners);
     set(rule, RULE_SET_CATEGORY_CLAIMS, claimedCategories);
     // Only ever narrows: a later read of a subset cannot un-refuse a duplicate.
     const prior = Array.isArray(rule[CATEGORY_CLAIMS]) ? new Set(rule[CATEGORY_CLAIMS]) : null;
@@ -4439,7 +4445,10 @@ function aboveRangeTiedBillDebit(rule, tx, plan, mapping, { native = false, note
 // item, a complete read listing it ambiguously (LM_FOUND_AMBIGUOUS: under two items, or twice under one), a deliberate item name other than this bill's (an "item:" part on any line or ";" part, or a second
 // "bill paid:" name), or a category another rule claims as its single-bill category. Above the range the note alone
 // identifies the bill, so any disagreement fails closed and the row stays on the incumbent path (the bound applies).
-function aboveRangeIdentityConflict(rule, tx) {
+// #2806: given the `plan` (a debit inside the range), a name beside this bill's own recurring link disagrees only when it is another
+// bill's (namesAnotherBill). The ledger's agents write the bill's name in their own words: the plan's label, or one no bill has. Such a
+// name says nothing against the link, and the link alone settles the same debit. Without that link any foreign name still disagrees.
+function aboveRangeIdentityConflict(rule, tx, plan) {
   const recurringIds = ruleLunchMoneyRecurringIds(rule);
   const linkedTo = tx.recurringId == null ? '' : String(tx.recurringId).trim();
   if (linkedTo && !recurringIds.includes(linkedTo)) return true;
@@ -4451,10 +4460,24 @@ function aboveRangeIdentityConflict(rule, tx) {
     .filter(part => part.slice(0, ITEM_NOTE_PREFIX.length).toLowerCase() === ITEM_NOTE_PREFIX)
     .map(part => normalizeItemName(part.slice(ITEM_NOTE_PREFIX.length)));
   const names = new Set(itemParts.concat(billPaidNoteNames(notes)).filter(Boolean));
-  const own = ruleLunchMoneyItemNames(rule);
+  const own = ruleLunchMoneyItemNames(rule).slice();
+  if (plan && names.size && ownRecurringLink(rule, linkedTo || foundUnder)) {
+    own.push(...[...names].filter(name => !namesAnotherBill(rule, plan, name)));
+  }
   if ([...names].some(name => !own.includes(name))) return true;
   const categoryId = tx.categoryId == null ? '' : String(tx.categoryId).trim();
   return categoryClaimedElsewhere(rule, categoryId);
+}
+// The row is linked to a recurring item that this bill, and no other, names.
+function ownRecurringLink(rule, link) {
+  const owners = link ? rule[RULE_SET_RECURRING_OWNERS]?.get(String(link)) : null;
+  return owners?.size === 1 && owners.has(String(rule.eventId));
+}
+// A name that is another bill's or minimum's: its id or label in the plan, or an item name of a rule for another event.
+function namesAnotherBill(rule, plan, name) {
+  return (plan.bills || []).concat(plan.obligations || []).some(row => row && row.id !== rule.eventId
+    && [row.id, row.label].some(value => normalizeItemName(value) === name))
+    || [...rule[RULE_SET_ITEM_OWNERS]?.get(name) || []].some(id => id !== String(rule.eventId));
 }
 // Whether every linked row of an occurrence is within the bound, so its bill-paid tie may stand (representedActuals).
 function occurrenceWithinBillRange(eventId, date, providerIds, collapsed, plan, identityRules) {
@@ -4997,7 +5020,7 @@ function paydayBillDebit(tx, date, rule, plan, accountMap, originals, window, da
       || tx.date === date || Math.abs(Forecast.diffDays(tx.date, date)) > days
       || mapping?.canonical?.id !== rule.atlasAccountId || !ruleCurrencyQualified(tx, rule)
       || !offDueBillDebit(tx, mapping, amount, plan) || identityEvidenceExcluded(tx, rule)
-      || aboveRangeIdentityConflict(rule, tx)) return false;
+      || aboveRangeIdentityConflict(rule, tx, plan)) return false;
   const categories = ruleLunchMoneyCategoryIds(rule);
   if (tx.categoryId != null && categories.length && !categories.includes(String(tx.categoryId))) return false;
   const originalsForRule = ruleOriginalNamePatterns(rule);
@@ -5097,7 +5120,7 @@ function addOffDueBillHits(input, rules, billIds, postedIdCount, eventHits) {
       const [hit] = hits;
       const id = String(hit.providerTransactionId);
       const tx = byId.get(id);
-      if (!tx || claimed.get(id) !== 1 || hit.aboveRangeTie || aboveRangeIdentityConflict(rule, tx)) continue;
+      if (!tx || claimed.get(id) !== 1 || hit.aboveRangeTie || aboveRangeIdentityConflict(rule, tx, plan)) continue;
       const item = LM_FOUND_ITEM.get(tx);
       if (!item || rule[RULE_SET_RECURRING_OWNERS]?.get(item)?.size !== 1
         || !recurringIds.includes(item)) continue;
@@ -5110,7 +5133,7 @@ function addOffDueBillHits(input, rules, billIds, postedIdCount, eventHits) {
 
     for (const [id, tx] of history.length ? byId : explicit) {
       if (claimed.has(id) || LM_FOUND_ITEM.has(tx) || LM_MATCHED.has(tx)
-        || identityEvidenceExcluded(tx, rule) || aboveRangeIdentityConflict(rule, tx)) continue;
+        || identityEvidenceExcluded(tx, rule) || aboveRangeIdentityConflict(rule, tx, plan)) continue;
       // A row link may stand on its own corroborating evidence only
       // when there is no inventory to contradict it. A missing, disputed
       // or failed provider match in an actual read keeps its hold.
@@ -5254,7 +5277,7 @@ function addOwnerWindowBillHits(input, rules, billIds, postedIdCount, eventHits)
       const mapping = mappingFor(accountMap, tx.providerAccountId);
       if (!mapping?.canonical || !ruleAccountAccepts(rule, mapping.canonical.id, tx, plan) || !(rule.atlasAccountId || billPieceLinked(rule, tx))) continue;
       if (!ruleCurrencyQualified(tx, rule) || identityEvidenceExcluded(tx, rule)) continue;
-      if (aboveRangeIdentityConflict(rule, tx) || billLinkShared(rule, tx, plan)) continue;
+      if (aboveRangeIdentityConflict(rule, tx, plan) || billLinkShared(rule, tx, plan)) continue;
       const amount = lunchMoneyDebitAmount(tx.amount);
       if (!offDueBillDebit(tx, mapping, amount, plan) && !ownerWindowCardBillCharge(tx, mapping, amount, rule, plan)) continue;
       const dates = scheduledEventsOnRange(plan,
@@ -5387,7 +5410,7 @@ function addCardPaidLateBillHits(input, rules, billIds, postedIdCount, eventHits
         || tx.currencySettlementUnconfirmed || tx.isIncome || tx.isGroup || tx.isLedgerGroup || tx.parentId != null
         || tx.splitIdentity || tx.pendingPostedAmbiguous || tx.pendingReplacementHit || transactionIsTransfer(tx)
         || /^refund$/i.test(String(tx.kind || ''))) continue;
-      if (!ruleCurrencyQualified(tx, rule) || identityEvidenceExcluded(tx, rule) || aboveRangeIdentityConflict(rule, tx)
+      if (!ruleCurrencyQualified(tx, rule) || identityEvidenceExcluded(tx, rule) || aboveRangeIdentityConflict(rule, tx, plan)
         || !payeeMatches(tx, rule)) continue;
       const earlier = scheduledEventsOnRange(plan, Forecast.addDays(tx.date, -CARD_PAID_LATE_BILL_DAYS), Forecast.addDays(tx.date, -1))
         .filter(row => row.id === rule.eventId && row.kind === 'bill');
@@ -5508,7 +5531,7 @@ function addRecurringVerifiedBillHits(input, rules, billIds, postedIdCount, even
       const verified = lastBillVerification(tx.notes || tx.note)
         ?? (tx.savingsPostingEvidence === 'posted' && exactBillVerifiedTag(tx.tags));
       if (verified !== true || !ruleCurrencyQualified(tx, rule) || identityEvidenceExcluded(tx, rule)
-        || aboveRangeIdentityConflict(rule, tx)) continue;
+        || aboveRangeIdentityConflict(rule, tx, plan)) continue;
       const key = rule.eventId + '@' + date;
       if (eventHits.has(key) || date < window.startDate || date > window.endDate) continue;
       const scheduled = scheduledOccurrence(plan, rule.eventId, date);
@@ -5658,7 +5681,7 @@ function addPostedBillChargeHits(input, rules, billIds, postedIdCount, eventHits
         && links.every(link => !namedByRules.has(link)
           && itemRead.some(item => item && item.status === 'reviewed' && String(item.providerId) === link));
       if (!ruleCurrencyQualified(tx, rule) || identityEvidenceExcluded(tx, rule)
-        || aboveRangeIdentityConflict(rule, unownedLink ? { ...tx, recurringId: null } : tx)) continue;
+        || aboveRangeIdentityConflict(rule, unownedLink ? { ...tx, recurringId: null } : tx, plan)) continue;
       const earlier = scheduledEventsOnRange(plan, Forecast.addDays(tx.date, -62), tx.date)
         .filter(row => row.id === rule.eventId && row.kind === 'bill').map(row => row.date).sort();
       if (!earlier.length) continue;
@@ -5970,7 +5993,7 @@ function unsupportedAnnualFee(hit, ids, txById, input, rules, eventHits) {
   const link = tx.recurringId || LM_FOUND_ITEM.get(tx);
   return !bank || !candidates.some(rule => {
     if (rule.direction !== 'debit' || !ruleAccountAccepts(rule, hit.atlasAccountId, tx, input.plan)
-        || !ruleCurrencyQualified(tx, rule) || identityEvidenceExcluded(tx, rule) || aboveRangeIdentityConflict(rule, tx)
+        || !ruleCurrencyQualified(tx, rule) || identityEvidenceExcluded(tx, rule) || aboveRangeIdentityConflict(rule, tx, input.plan)
         || (link && rule[RULE_SET_RECURRING_OWNERS]?.get(String(link))?.size !== 1)) return false;
     const originals = ruleOriginalNamePatterns(rule);
     return (originals.length ? originals : rulePayeePatterns(rule))
@@ -7830,8 +7853,8 @@ function returnedBillPairs(transactions, hits, plan, rules, window, asOf) {
     // Use the original debit's pay period on every refresh. A later
     // return affects that occurrence only, never a new-period bill.
     const start = paydayFromPlan(plan, debit.date);
-    if (!start || window.startDate > start || aboveRangeIdentityConflict(owner[0], debit)
-        || aboveRangeIdentityConflict(owner[0], credit)) continue;
+    if (!start || window.startDate > start || aboveRangeIdentityConflict(owner[0], debit, plan)
+        || aboveRangeIdentityConflict(owner[0], credit, plan)) continue;
     const accepted = hits.filter(hit => hit.id === owner[0].eventId && hit.date >= start
       && paydayFromPlan(plan, hit.date) === start
       && hit.providerAccountId === debit.providerAccountId && hit.observedAmount === debit.amount
