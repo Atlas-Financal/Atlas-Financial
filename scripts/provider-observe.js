@@ -3019,12 +3019,25 @@ function scheduledDatesForPosting(postingDate, rule) {
 
 const BANK_REOPENING_RELATION = 'bank-holiday-next-business-day';
 
-function reopeningDueDates(posted) {
-  const closed = date => [0, 6].includes(new Date(`${date}T12:00:00Z`).getUTCDay()) || Forecast.bankHoliday(date);
+function reopeningDueDates(posted, household = false) {
+  const closed = date => [0, 6].includes(new Date(`${date}T12:00:00Z`).getUTCDay()) || Forecast.bankHoliday(date)
+    || (household && Forecast.householdBankHoliday(date));
   const dates = [];
   if (!parseIsoDate(posted) || closed(posted)) return dates;
   for (let due = Forecast.addDays(posted, -1); closed(due); due = Forecast.addDays(due, -1)) dates.push(due);
   return dates;
+}
+
+// Only dates added by the household calendar; incumbent federal and ordinary dates stay as before.
+function householdOnlyReopeningDate(due, posted) {
+  return !reopeningDueDates(posted).includes(due) && reopeningDueDates(posted, true).includes(due);
+}
+
+function householdReopeningBillProof(tx, rule, plan) {
+  if (billPaidTie(tx, [rule])) return true;
+  const names = billPaidNoteNames(tx?.notes || tx?.note);
+  const bill = [...(plan?.bills || []), ...(plan?.obligations || [])].find(row => row?.id === rule.eventId);
+  return names.length === 1 && !!bill && [bill.id, bill.label].filter(Boolean).map(normalizeItemName).includes(names[0]);
 }
 
 function schedulePlan(plan) {
@@ -6253,7 +6266,7 @@ function representedEventHitGroups(input) {
     if (!mapping || !mapping.canonical || !mapping.canonical.id) continue;
     const amount = lunchMoneyDebitAmount(tx.amount);
     const uniquePosted = postedIdCount.get(String(tx.providerTransactionId)) === 1;
-    let closedDates;
+    let closedDates, legacyClosedDates;
     const linkedTo = tx.recurringId == null ? '' : String(tx.recurringId).trim();
     const foundItem = LM_FOUND_ITEM.get(tx);
     const readRetainedRecurring = linkedTo && input.captureRetainedBillOverlaps === true && provedPayerReceiptClaims.has(tx)
@@ -6347,7 +6360,10 @@ function representedEventHitGroups(input) {
         && rule.postingDateRule === WEEKEND_NEXT_BUSINESS_DAY && isBillOrObligationEvent(input.plan, rule.eventId)
         && !overlap && !reuse && !rule.transactionKind && !tx.pendingReplacementHit && !tx.pendingPostedAmbiguous
         && !tx.isGroup && !tx.isLedgerGroup && tx.parentId == null && !tx.splitIdentity && !billTieWithdrawn(tx)) {
-        closedDates ??= reopeningDueDates(tx.date);
+        legacyClosedDates ??= reopeningDueDates(tx.date);
+        closedDates ??= reopeningDueDates(tx.date, true);
+        // Preserve incumbent federal matches even when a provincial closure changes the new opening day.
+        closedDates = [...new Set(legacyClosedDates.concat(closedDates))];
         fallbackDates = closedDates.filter(date => !dates.includes(date));
       }
       for (const scheduledDate of dates.concat(fallbackDates)) {
@@ -6364,6 +6380,8 @@ function representedEventHitGroups(input) {
         if (reopening) {
           if (!offDueBillDebit(tx, mapping, amount, input.plan)) continue;
           const tied = billSpecificLinkForRule(tx, rule) || billNoteNamesPlanBill(tx, rule, input.plan);
+          // New household closure dates require affirmative bill identity. Merchant and amount alone do not settle.
+          if (!legacyClosedDates.includes(scheduledDate) && !householdReopeningBillProof(tx, rule, input.plan)) continue;
           if (!tied && (reopeningBudgetConflict(tx, rule, input.plan, mapDoc)
             || reopeningHasPossibleReturn(tx, input.plan, input.transactions))) continue;
         }
@@ -11102,6 +11120,16 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
   for (const answer of stored?.values() || []) if (openAnswerKind(answer) === NEAR) {
     const tx = collapsed.find(row => String(row.providerTransactionId) === answer.ids[0]);
     nearDueBills.set(existingLocalId(answer.ids[0]), { id: answer.billId.slice(NEAR.length), date: answer.date, offsetDays: Forecast.diffDays(answer.date, tx.date) });
+  }
+  // A newly admitted holiday date is not evidence to hold an unidentified debit
+  // against a due bill. Apply the same proof gate to the near-due display/hold.
+  const householdBillsPlan = opts.planForIdentity || opts.plan;
+  for (const [localId, held] of nearDueBills) {
+    const row = collapsed.find(tx => existingLocalId(tx.providerTransactionId) === localId);
+    if (!row || !householdOnlyReopeningDate(held.date, row.date)) continue;
+    const rules = (opts.identityRules || []).filter(rule => rule?.eventId === held.id
+      && rule.postingDateRule === WEEKEND_NEXT_BUSINESS_DAY);
+    if (rules.length && !rules.some(rule => householdReopeningBillProof(row, rule, householdBillsPlan))) nearDueBills.delete(localId);
   }
   const pendingBillCopies = pendingBillCopyIds(collapsed, {
     transactionWindow: window,
