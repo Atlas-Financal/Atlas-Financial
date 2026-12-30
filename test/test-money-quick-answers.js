@@ -61,6 +61,18 @@ const money = (v, { cents } = {}) => (v < 0 ? '\u2212' : '') + '$' + (cents && !
       assert.equal(Quick.answer('is hydro paid', { ctx: { ...ctx, recommendation: { payPeriodViews: [changed] } }, money }), null, name);
     }
   });
+  check('only a question about a bill is answered; that it was paid is news for Money', () => {
+    for (const text of ['we paid hydro', 'hydro paid', 'internet paid', 'paid hydro', 'paid the internet bill', 'Hydro has been paid', 'hydro is paid', 'the mortgage is paid.', 'I did pay hydro', 'have paid hydro', 'did pay the hydro bill', 'pay hydro', 'hydro already paid!']) assert.equal(ask(text), null, text);
+    for (const text of ['hydro paid?', 'We paid hydro? ', 'is hydro paid', 'was hydro paid', 'has hydro been paid', 'have we paid hydro', 'did we pay hydro yet', 'Please, is hydro paid']) assert.equal(ask(text), 'Not yet. Hydro, $120, is not marked paid.', text);
+    assert.equal(ask('are the internet bills paid'), null, 'bills: not understood'); assert.equal(ask('it is paid', { picks: [{ kind: 'bill', ref: 'bill:hydro@2026-08-18', name: 'Hydro' }] }), null, 'said of what is pointed at');
+  });
+  check('a word that more than one shop carries names none of them, not even the one it is the whole name of', () => {
+    const cafes = structuredClone(view), [a, b] = cafes.householdBudget.find(r => r.id === 'groceries').recon; a.displayedPayee = 'Cafe'; b.displayedPayee = 'Cafe Luna';
+    const say = text => Quick.answer(text, { ctx: { ...ctx, recommendation: { payPeriodViews: [cafes] } }, money });
+    for (const text of ['spent at cafe', 'What did we spend at the cafe?', 'spent on cafe']) assert.equal(say(text), null, text);
+    assert.match(say('spent at cafe luna'), /^One purchase at Cafe Luna in the budget: /); b.displayedPayee = 'Luna'; assert.match(say('spent at cafe'), /^One purchase at Cafe in the budget: /);
+    assert.equal(say('spent on groceries'), '$308.55 spent on Groceries, of $450.');
+  });
   check('the Surplus, as published', () => {
     assert.equal(view.stackSummary.surplus.amount, 1655);
     for (const text of ['What is the surplus?', 'surplus', 'How much is our surplus now?']) assert.equal(ask(text), 'The surplus for this pay period is $1,655.', text);

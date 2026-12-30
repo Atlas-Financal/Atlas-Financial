@@ -419,9 +419,9 @@ const stop = s => new Promise(resolve => { s.close(resolve); s.closeAllConnectio
       assert.equal(await field.evaluate(e => e.scrollHeight <= e.clientHeight + 1), true, 'all of it is in sight'); await s.half();
       await page.fill('#money-msg', 'word '.repeat(60)); const full = await high(); assert.ok(full > more && full <= 107, String(full)); assert.ok(await field.evaluate(e => e.scrollHeight > e.clientHeight), 'then it scrolls'); await s.half();
       await page.fill('#money-msg', 'x'.repeat(512)); assert.equal(await page.locator('#money-long').textContent(), '12 characters too long. Please shorten it.'); assert.equal((await field.inputValue()).length, 512, 'nothing is cut away');
-      await page.press('#money-msg', 'Enter'); await page.locator('#money-send').tap({ force: true }); await wait(300); assert.equal(inbox.length, 0); assert.equal((await field.inputValue()).length, 512, 'and nothing is lost');
+      const submits = await page.evaluateHandle(() => { const seen = []; document.addEventListener('submit', () => seen.push(1), true); return seen; });
+      await page.press('#money-msg', 'Enter'); await page.locator('#money-send').tap({ force: true }); await wait(300); assert.equal(inbox.length, 0); assert.equal((await submits.jsonValue()).length, 0, 'no submit, so no one forgets the text'); assert.equal((await field.inputValue()).length, 512, 'and nothing is lost');
       await page.fill('#money-msg', 'x'.repeat(500)); assert.ok(!(await page.locator('#money-long').isVisible()));
-      const submits = await page.evaluateHandle(() => { const seen = []; document.getElementById('money-bar').addEventListener('submit', () => seen.push(1)); return seen; });
       await page.fill('#money-msg', 'First line'); await page.press('#money-msg', 'Shift+Enter'); await field.pressSequentially('second line'); assert.equal(inbox.length, 0); await page.press('#money-msg', 'Enter');
       await until(() => inbox.length === 1, 'sent'); assert.equal(inbox[0].text, 'First line\nsecond line'); assert.equal((await submits.jsonValue()).length, 1, 'through the form, for whoever listens to it');
       assert.equal(await field.inputValue(), ''); assert.ok(Math.abs(await high() - one) < 2, 'one line again');

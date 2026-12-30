@@ -25,6 +25,8 @@ const Quick = (() => {
   const LEFT = set('how much is are there do does we i have has got still left remaining whats what the a in on for of our to spend can money budget');
   const SPENT = set('how much did do we i you have has what whats was is the a in on at for of our spent spend spending');
   const PAID = set('is are was has have did do we the been paid pay for our yet already bill');
+  // "We paid hydro" and "hydro paid" tell Money something; only a question is answered here.
+  const ASKS_PAID = /^(?:is|was|has|have|did|are) (?!paid\b|pay\b)/;
   const SURPLUS = set('what whats is the our how much surplus now');
   const HERE = set('here it this that these those them');
   const same = (a, b) => a === b || a + 's' === b || a === b + 's';
@@ -122,11 +124,14 @@ const Quick = (() => {
         return found.length ? say([spentAt(found)]) : null;
       }
       const row = has('at') ? null : named(over, rowThings), shop = named(over, buys);
-      return row && shop && !(within(words(row[0].name), over)) ? null
+      // One shop's whole name can be a word of another's ("Cafe", "Cafe Luna"): which one is meant is for Money to ask.
+      const many = new Set(buys.filter(buy => within(over, words(buy.name))).map(buy => buy.group)).size > 1;
+      return row && (shop || many) && !(within(words(row[0].name), over)) ? null : many && !row ? null
         : row ? say([spentOn(row[0].row)]) : shop ? say([spentAt(shop)]) : null;
     }
 
     if (has('paid', 'pay')) {
+      if (!/\?\s*$/.test(text) && !ASKS_PAID.test(asked.join(' '))) return null;
       const bills = (Array.isArray(view.bills) ? view.bills : []).filter(b => b && b.label && b.id != null
         && (b.stackBillPart === 'other' || b.stackBillPart === 'mortgage'));
       const state = bill => {
@@ -489,8 +494,11 @@ el.bot.addEventListener('click', () => (ui.set ? closeSet() : ui.comp ? closeCom
 el.who.addEventListener('click', () => { mine.who = mine.who === 'dale' ? 'amanda' : 'dale'; keep(); drawComp(); el.msg.placeholder = PEOPLE[mine.who] + ' is writing'; if (fine.matches) el.msg.focus(); });
 el.msg.addEventListener('input', ready);
 // Enter sends, as the key says; Shift and Enter begin a new line. A word still being composed is not sent by the Enter that ends it.
-el.msg.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); el.bar.requestSubmit(); } });
-el.bar.addEventListener('submit', e => { e.preventDefault(); const t = el.msg.value.trim(); if (!t || t.length > MAX_TEXT) return el.msg.focus(); el.msg.value = ''; say(t); });
+// A message that is too long is not submitted at all: whoever keeps the unsent text forgets it at the "submit" (public/stack-shell.js).
+const tooLong = () => el.msg.value.trim().length > MAX_TEXT;
+el.msg.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); if (!tooLong()) el.bar.requestSubmit(); } });
+el.send.addEventListener('click', e => { if (tooLong()) { e.preventDefault(); el.msg.focus(); } });
+el.bar.addEventListener('submit', e => { e.preventDefault(); const t = el.msg.value.trim(); if (!t || tooLong()) return el.msg.focus(); el.msg.value = ''; say(t); });
 {
   let y0 = null, moved = false; const k = el.handle;
   k.addEventListener('pointerdown', e => { y0 = e.clientY; moved = false; k.setPointerCapture(e.pointerId); });
