@@ -11407,10 +11407,10 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
   const taggedGroupLines = new Set(), plainName = text => typeof text === 'string' ? text.trim().replace(/\s+/g, ' ').toUpperCase() : '';
   const billNames = new Set([].concat(opts.plan?.bills || [], opts.plan?.obligations || []).flatMap(bill => [plainName(bill?.payee), plainName(bill?.label)]).filter(Boolean));
   const paidToBill = (...names) => names.some(name => billNames.has(plainName(name)));
-  // Nor does what the from-pay tag marks (#2755): that tag wins over every goal link, and so over the group's.
-  const childPaidFromPay = ids => !!fromPayLink && (ids || []).includes(String(fromPayLink.fromPayTagId));
+  // Nor does what the from-pay tag marks (#2755), or the one for every item (#2836): that tag wins over every goal link, and so over the group's.
+  const payTags = [fromPayLink?.fromPayTagId, linkBlock?.paidByUsTagId].filter(id => id != null).map(String), childPaidFromPay = ids => (ids || []).some(id => payTags.includes(String(id)));
   const goalMovement = row => {
-    if (paidFromPay.has(row.id) || paidToBill(row.displayedPayee, row.originalMerchant)) return false;
+    if (paidFromPay.has(row.id) || childPaidFromPay(providerRowOfEmitted.get(row)?.tagIds) || paidToBill(row.displayedPayee, row.originalMerchant)) return false;
     const cls = Forecast.classifyCurrentPeriodTransaction(row, opts.plan, { packet: classifyPacket, currentPeriodActuals: classifyPacket });
     return row.isIncome !== true && row.currency === 'cad' && !row.excludeFromTotals && !row.excludeFromBudget && !row.representedBill
       && cls.kind !== 'unmapped' && cls.kind !== 'external' && (row.amount > 0 ? cls.householdSpending || cls.kind === 'savings-paid'
