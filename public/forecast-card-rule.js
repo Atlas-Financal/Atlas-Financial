@@ -90,7 +90,7 @@
         // A credit nobody can explain may be a refund: the purchases it could take back do not stand against the minimum, nor does a bill the card has
         // not shown.
         const bought = period.charges.reduce((sum, row) => sum + (row.card === id ? row.cents : 0), 0);
-        line.held = period.ended ? 0 : Math.max(0, most - Math.max(0, card.old + card.now - card.expected - Math.min(period.unclear?.get(id) || 0, bought)));
+        line.held = period.ended ? 0 : Math.max(0, most - Math.max(0, card.old + card.now - card.expected - Math.min(period.unclear?.get(id) || 0, bought)) - (period.covers?.get(id) || 0));
       }
       // What a card is over its limit today has to be paid back as well (OD-033): the larger of that and the minimum, less what was paid already.
       if (!period.ended) for (const [id, cents] of period.over || []) { const line = of(id), card = book(id); line.held = Math.max(line.held, cents - card.old - card.now - line.paidBack); }
@@ -183,14 +183,16 @@
       const counted = new Map((budget?.items || []).flatMap(item => item.recon || []).filter(row => isCard(row.account)).map(row => [row.id, row]));
       const movement = cardPeriodMovements(plan, debts, asOf, { start: cycle.start, end: cycle.end }, { currentPeriodActuals: opts.currentPeriodActuals,
         cardPeriodBalanceEvidence: opts.cardPeriodBalanceEvidence || null, liveOverlay: opts.cardLiveOverlay || null });
-      const charges = (chargedAt.get(cycle.start) || []).filter(row => row.cents > 0), uncounted = [], goals = [], returns = [], unclear = new Map(), doubled = new Set();
+      const charges = (chargedAt.get(cycle.start) || []).filter(row => row.cents > 0), uncounted = [], goals = [], returns = [], unclear = new Map(), covers = new Map(), doubled = new Map();
       // A pending purchase that a posted one may be the settlement of is spending, but no sure debt: it stands on no list.
       const shop = tx => String(tx?.displayedPayee || tx?.originalMerchant || '').trim().toLowerCase();
       for (const card of movement?.cards || []) for (const row of ended ? [] : card.pending || []) {
         const tx = byId.get(row.id);
-        if (row.amount > 0 && counted.has(row.id) && (CardPeriodMovement.lookalikeRow(row) || txs.some(other => other.pending === false && other.amount > 0 && accountOf(other) === accountOf(tx)
-          && (other.amount === tx.amount ? other.date >= addDays(tx.date, -3) : shop(tx) && shop(other) === shop(tx) && other.amount > tx.amount && other.date > tx.date)
-          && other.date <= addDays(tx.date, 3)))) doubled.add(row.id);
+        if (!(row.amount > 0) || !counted.has(row.id)) continue;
+        const near = txs.filter(other => other.pending === false && other.amount > 0 && accountOf(other) === accountOf(tx) && other.date >= addDays(tx.date, -3) && other.date <= addDays(tx.date, 3));
+        // The larger amount of the same shop a day or more later is a tip; the same amount beside it may be a purchase of its own: enough for the minimum.
+        if (CardPeriodMovement.lookalikeRow(row) || near.some(other => other.amount > tx.amount && other.date > tx.date && shop(tx) && shop(other) === shop(tx))) doubled.set(row.id, false);
+        else if (near.some(other => other.amount === tx.amount)) doubled.set(row.id, true);
       }
       // What the ledger calls a transfer, a refund or income while the card shows a charge: nobody can say, so it comes off beside the Budget, also where
       // the Budget listed it.
@@ -198,7 +200,7 @@
         if (row.kind === 'movement-unconfirmed' && !row.chargeCategoryUnconfirmed && counted.has(row.id) && counted.get(row.id).amount > 0 && bought(row, byId.get(row.id))) counted.delete(row.id);
       }
       for (const row of counted.values()) {
-        if (doubled.has(row.id)) continue;
+        if (doubled.has(row.id)) { if (doubled.get(row.id)) covers.set(String(row.account), (covers.get(String(row.account)) || 0) + cents(row.amount)); continue; }
         if (row.amount > 0) charges.push({ card: String(row.account), cents: cents(row.amount) });
         else returns.push({ card: String(row.account), cents: -cents(row.amount) });
       }
@@ -269,7 +271,7 @@
         if (own) Object.assign(own, { card: record.card, recorded: true });
         else payments.push({ id: 'recorded ' + record.card + ' ' + record.date, card: record.card, date: record.date, cents: record.cents, savings: false, weekly: false, payDown: payDown.has(record.card), recorded: true });
       }
-      return { start: cycle.start, end: cycle.end, ended, charges, uncounted, goals, returns, payments, unclear, over };
+      return { start: cycle.start, end: cycle.end, ended, charges, uncounted, goals, returns, payments, unclear, covers, over };
     });
     const first = cycles[0].start, last = addDays(cycles.at(-1).end, 45);
     const family = row => { const older = row.continuesRow != null && (plan.obligations || []).find(one => one?.id === row.continuesRow); return older && older !== row ? family(older) : row.id; };
