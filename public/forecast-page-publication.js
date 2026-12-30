@@ -937,13 +937,9 @@
     const sum = rows => rows.filter(p => p?.amount > 0).reduce((total, p) => total + stackCents(p.amount), 0), rows = credit?.unconfirmedPayments || [];
     const gross = (Number.isFinite(credit?.postedSent?.unassigned) ? stackCents(credit.postedSent.unassigned) : sum(rows)) - (savingsToo ? 0 : sum(rows.filter(p => p?.fromSavings)));
     if (!(gross > 0) || !view?.lookback || view.capturedClose) return gross;
-    // #2586. Other spending may have deducted this debit already. Follow the
-    // payer's unique bank reference to the exact transaction Budget counted.
-    const other = view.householdBudget?.find(row => row.id === 'other-spending');
-    if (!other?.recon?.length || other.withheldReason || !Number.isFinite(other.hold) || other.hold < 0) return gross;
-    const transactions = currentPeriodActualsPacket(opts)?.transactions || [];
-    const used = new Set();
-    let included = 0;
+    // The debit may have come off already. Follow the payer's unique bank
+    // reference to the exact transaction.
+    const transactions = currentPeriodActualsPacket(opts)?.transactions || [], used = new Set(), debits = [];
     for (const payment of rows) {
       if (!(payment?.amount > 0) || payment.fromSavings) continue;
       const ref = CardPeriodMovement.payerCoverageRefOf(payment);
@@ -952,19 +948,32 @@
       const [tx] = matches;
       if (!tx.id || used.has(tx.id) || tx.pending !== false || tx.savingsPostingEvidence !== 'posted'
           || tx.atlasAccountId !== BILLS_ACCOUNT_ID || tx.date !== payment.date || tx.amount !== payment.amount) continue;
+      used.add(tx.id);
+      debits.push(tx);
+    }
+    // #2786. As held posted cash, beside the Budget: a move of own money that the ledger files as a card payment. In the running period
+    // the card's evidence keeps it out of there (budgetPayerEvidence); a finished one has no such evidence.
+    const heldCash = view.heldOutflowsToConfirm, held = new Set((isStackFigure(heldCash?.unexplainedPostedCash) && heldCash.unexplainedPostedRefs || [])
+      .filter(ref => ref?.id != null).map(ref => ref.id + ' ' + stackCents(ref.amount)));
+    const twice = debits.reduce((sum, tx) => sum + (held.has(tx.id + ' ' + stackCents(tx.amount)) ? stackCents(tx.amount) : 0), 0);
+    const left = twice > gross ? gross : gross - twice;
+    // #2586. Or in Other spending, as the Budget counted it.
+    const other = view.householdBudget?.find(row => row.id === 'other-spending');
+    if (!other?.recon?.length || other.withheldReason || !Number.isFinite(other.hold) || other.hold < 0) return left;
+    let included = 0;
+    for (const tx of debits) {
       if (!other.recon.some(row => row.reclassifiedCashDebit && row.id === tx.id && row.account === tx.atlasAccountId
           && row.date === tx.date && row.pending === false && row.amount === tx.amount)) continue;
-      used.add(tx.id);
       included += stackCents(tx.amount);
     }
     // A linked return can reduce the hold below the debit. In that case require
     // the entire signed list to account for the hold before allowing the overlap.
-    if (!included || included > gross) return gross;
+    if (!included || included > left) return left;
     if (included > stackCents(other.hold)) {
       const net = other.recon.reduce((n, row) => n + (Number.isFinite(row?.amount) ? stackCents(row.amount) : NaN), 0);
-      if (net !== stackCents(other.hold)) return gross;
+      if (net !== stackCents(other.hold)) return left;
     }
-    return gross - included;
+    return left - included;
   }
   // TL D104/D107 (F2): a completed period's formula Surplus takes them off too, as the current period's does, so the close
   // saves it lower and never higher. A saved close, a posted payday transfer and a recorded snapshot are read as they stand.
