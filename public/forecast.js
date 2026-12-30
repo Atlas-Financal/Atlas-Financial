@@ -19103,6 +19103,10 @@
   const { calendarHouseholdBudget, calendarPeriodWaterfalls, qualifyHistoricalScheduledIncome, payrollInPaydayOpening } = registry.useModule(typeof module !== 'undefined' && module.exports && typeof require === 'function'
     ? require('./forecast-period-waterfall') : root.ForecastPeriodWaterfall);
 
+  // What cards and the line of credit take off Surplus, one walk (the one card rule): public/forecast-card-rule.js.
+  registry.useModule(typeof module !== 'undefined' && module.exports && typeof require === 'function'
+    ? require('./forecast-card-rule') : root.ForecastCardRule);
+
   // The owner policy that sends the true surplus to the highest-interest debt (A3 step 6e: shared by projectDebts and the
   // recommend module, so it lives here and each reads it through the registry).
   const OWNER_HIGHEST_INTEREST_POLICY = 'true-surplus-highest-interest';
