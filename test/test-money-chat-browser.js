@@ -455,6 +455,24 @@ const stop = s => new Promise(resolve => { s.close(resolve); s.closeAllConnectio
       await s.context.close();
     });
 
+    await check('a lost reply is no lost message: the server\'s list decides, and a second try that got nowhere takes nothing back', async () => {
+      await anew(); const s = await open(phone), { page } = s; await page.locator('#money-bot').tap(); let trouble = null;
+      await s.context.route(u => u.pathname === '/money/messages', async route => { const sending = route.request().method() === 'POST';
+        if (trouble === 'offline' || sending && trouble === 'never sent') return route.abort('internetdisconnected');
+        if (sending && trouble === 'reply lost') { await route.fetch(); return route.abort('connectionreset'); }
+        return route.continue(); });
+      const chips = page.locator('.money-yes'), note = page.locator('.money-note'), saw = () => page.evaluate(() => { window.notes = new Set(); new MutationObserver(() => document.querySelectorAll('.money-note span').forEach(e => notes.add(e.textContent))).observe(document.getElementById('money-log'), { childList: true, subtree: true }); });
+      const ask = async (n, text) => { await s.write(text); await until(() => inbox.length === n, text); await post(inbox.at(-1).id, 'Move ' + text + '. OK?'); await page.locator('.money-it p', { hasText: 'Move ' + text }).waitFor(); await wait(1200); await saw(); };
+      await ask(1, 'one'); trouble = 'reply lost'; await chips.tap(); await sentAfter(2, 'Money has the Yes'); trouble = null; await wait(1500);
+      assert.deepEqual([await note.count(), await chips.count(), inbox.length], [0, 0, 2]); assert.ok(!(await page.evaluate(() => [...notes])).includes('Not delivered.'), 'it never said so');
+      await post(inbox[1].id, 'Done.'); await page.locator('.money-it p', { hasText: 'Done.' }).waitFor();
+      await ask(3, 'two'); trouble = 'never sent'; await chips.tap(); await note.locator('span', { hasText: /^Not delivered\.$/ }).waitFor(); assert.deepEqual([await chips.count(), inbox.length], [1, 3], 'the server never heard of it: the question is open again');
+      trouble = null; accept = 500; await wait(1200); await note.locator('button').tap(); await note.locator('span', { hasText: 'Maybe not delivered.' }).waitFor(); await sentAfter(4, 'Money can have it'); assert.equal(await chips.count(), 0); await wait(3500); await saw();
+      trouble = 'offline'; await note.locator('button').tap(); await wait(1000); const maybe = async () => assert.deepEqual([await note.locator('span').allTextContents(), await chips.count(), inbox.length], [['Maybe not delivered.'], 0, 4]);
+      await maybe(); trouble = null; await wait(4000); await maybe(); assert.ok(!(await page.evaluate(() => [...notes])).includes('Not delivered.'));
+      accept = 200; await s.context.close();
+    });
+
     await check('the figure never rests on an amount or an arrow, on the page and in a drawer, on a small phone too', async () => {
       for (const [side, viewport] of [['right', phone.viewport], ['right', { width: 375, height: 553 }], ['left', phone.viewport]]) {
         const s = await open({ ...phone, viewport }), { page } = s, bot = page.locator('#money-bot'); await bot.waitFor();

@@ -225,7 +225,8 @@ el.stage = h('div', { id: 'money-stage' }, el.perch, el.comp, el.bot);
 el.live = h('div', { id: 'money-live', role: 'status', 'aria-live': 'polite' });
 
 /* state: chat holds { who, text, picks, remote, state, nonce, id, since, node }, a message of ours also line (Money's line a
- * tapped Yes or No answers) and going (this page is delivering it), a line of Money's also to (the message it answers) and past (the server
+ * tapped Yes or No answers) going (this page is delivering it),
+ * known (the server's own last word on it) and unsure (from which question to the server on its list decides), a line of Money's also to (the message it answers) and past (the server
  * no longer has it) */
 const ui = { comp: false, box: false, used: false, answering: 0, set: false, unseen: false, signedOut: false };
 let chat = [], picks = [];
@@ -356,12 +357,14 @@ const asksYes = m => !!m && m.who === 'money' && /(?:^|\s)OK\?$/.test(m.text.tri
 // Money's questions that still wait for a yes or a no. A tapped answer closes the one it names. A typed yes or no
 // closes a question only when it is the only one: with two open, Money asks which one is meant. Any other message closes none.
 const SAYS = /^(?:y|yes|yep|yeah|yup|ok|okay|sure|no|nope|nah|do it|go ahead|please do|cancel|stop|leave it|wait|hold on|not that one|dont|don['\u2019]t)\b/i;
+// What Money has or may have. The server's word counts beside this page's: a second try that got nowhere takes nothing back.
+const CLOSES = new Set(['sending', 'sent', 'held', 'maybe', 'answered', 'gone']);
 function questions(upTo = chat, without = null) {
   let list = [];
   for (const m of upTo) {
     if (m === without) continue;
     if (m.who === 'money') { if (m.to) list = list.filter(q => q.to !== m.to); if (m.to && !m.past && asksYes(m)) list.push(m); }
-    else if (m.remote && ['sending', 'sent', 'held', 'maybe', 'answered', 'gone'].includes(m.state)) list = m.line ? list.filter(q => q.id !== m.line) : list.length === 1 && SAYS.test(m.text) ? [] : list;
+    else if (m.remote && (CLOSES.has(m.state) || CLOSES.has(m.known))) list = m.line ? list.filter(q => q.id !== m.line) : list.length === 1 && SAYS.test(m.text) ? [] : list;
   }
   return list;
 }
@@ -585,24 +588,25 @@ const talk = options => fetch('/money/messages' + (options.seen ? '?seen=' + opt
 let line = Promise.resolve(); // one after the other, in the order they were written
 function deliver(m) {
   line = line.then(async () => {
-    let state = 'failed';
+    let state = null; // this page does not know: the message or only its reply was lost on the way
     try {
       const r = await talk({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ who: m.who, text: m.text, picks: m.about || [], nonce: m.nonce, line: m.line || null }) });
       if (r.type === 'opaqueredirect' || r.status === 401) state = 'out';
       else if (r.status === 429) state = 'busy';
       else if (r.status === 409) state = 'changed';
       else if (r.status === 400 || r.status === 403 || r.status === 404) state = 'refused';
-      else if (r.ok) { const { message } = await r.json(); m.id = message.id; m.decides = message.decides; state = message.state; }
-    } catch { /* no connection: not delivered */ }
+      else if (r.ok) { const { message } = await r.json(); m.id = message.id; m.decides = message.decides; m.known = state = message.state; }
+    } catch { /* no connection, or it broke */ }
     // An answer that came while this was on its way has already closed it.
-    if (m.state !== 'answered' && !(state === 'failed' && m.state === 'sent')) m.state = state;
-    m.going = false;
+    if (m.state !== 'answered' && (state || m.state !== 'sent')) m.state = state || 'maybe';
+    m.going = false; m.unsure = state ? 0 : asks + 1;
     // The server knows better: this page's question is over. What it has, the newer question or the other answer, comes at once.
     if (m.state === 'changed') { const q = chat.find(x => x.id === m.line); if (q) q.past = true; await refresh(); }
+    else if (m.unsure) void refresh(); // not waited for: on a bad line it would hold up the next message
     drawComp(); plan();
   });
 }
-let clock = 0, seenMark = '', lastAsk = 0, asking = false;
+let clock = 0, seenMark = '', lastAsk = 0, asking = false, asks = 0;
 const pause = () => (waiting() ? 3000 : ui.comp ? 20000 : 120000);
 function plan() { clearTimeout(clock); if (!document.hidden && !ui.signedOut) clock = setTimeout(ask, pause()); }
 async function refresh() { while (asking) await new Promise(done => setTimeout(done, 50)); lastAsk = 0; await ask(true); }
@@ -610,13 +614,24 @@ async function ask(soon) {
   clearTimeout(clock);
   if (document.hidden || ui.signedOut || asking || (soon && Date.now() - lastAsk < 2000)) return plan();
   asking = true; lastAsk = Date.now();
+  const n = ++asks, run = seenMark.split('.')[0];
   try {
     const r = await talk({ seen: seenMark });
     if (r.type === 'opaqueredirect' || r.status === 401) ui.signedOut = true;
-    else if (r.status === 200) take(await r.json());
+    else if (r.status === 200) { take(await r.json()); decide(n, run); }
+    else if (r.status === 204) decide(n, run);
   } catch { /* the next time */ }
   asking = false; plan(); Bot.mood();
   if (el.comp.querySelector('.money-wait') && !busy() || chat.some(m => m.node && signOf(m) !== m.note) || (late() || null) !== lateShown) drawComp();
+}
+// A message whose reply was lost, once the list was read after it: the server's own word where it has one, and "not delivered" where
+// the server has never heard of it. A server that began anew cannot tell: it stays "maybe".
+function decide(n, run) {
+  for (const m of chat) {
+    if (!m.unsure || m.unsure > n || m.going) continue;
+    m.unsure = 0;
+    if (m.state === 'maybe' && (!run || run === seenMark.split('.')[0])) m.state = m.known || 'failed';
+  }
 }
 function take({ mark: now, messages }) {
   const first = !seenMark, another = !first && now.split('.')[0] !== seenMark.split('.')[0];
@@ -624,8 +639,8 @@ function take({ mark: now, messages }) {
   const fresh = [];
   for (const m of messages) {
     const have = chat.find(x => x.id === m.id || (m.nonce && x.nonce === m.nonce));
-    if (have) { have.id = m.id; if (m.who !== 'money') have.decides = m.decides; if (m.state && (!have.going && have.state !== 'changed' || m.state === 'answered')) have.state = m.state; continue; }
-    fresh.push({ id: m.id, who: m.who, text: m.text, picks: m.picks, ...(m.who === 'money' ? { to: m.to } : { line: m.line, decides: m.decides, remote: true, state: m.state, nonce: m.nonce, about: null, since: Date.now() - m.ago }) });
+    if (have) { have.id = m.id; if (m.who !== 'money') { have.decides = m.decides; have.known = m.state; } if (m.state && (!have.going && have.state !== 'changed' || m.state === 'answered')) have.state = m.state; continue; }
+    fresh.push({ id: m.id, who: m.who, text: m.text, picks: m.picks, ...(m.who === 'money' ? { to: m.to } : { line: m.line, decides: m.decides, remote: true, state: m.state, known: m.state, nonce: m.nonce, about: null, since: Date.now() - m.ago }) });
   }
   // The server began anew and no longer knows what was asked: no answer to it can come.
   if (another) for (const m of chat) if (open(m) && !m.going && !messages.some(x => x.id === m.id)) m.state = 'gone';
