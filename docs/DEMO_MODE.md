@@ -31,9 +31,9 @@ digest:
   records. A record of a retired name or asset is removed. Review the prepared
   demo asset before committing. CI never runs `--write`.
 - A branch that still carries one-hash records resolves them once: merge `main`,
-  take `main`'s copy of the conflicted records
-  (`git checkout --theirs -- scripts/demo-asset-digests`), run `--write` and
-  review the asset diff.
+  take `main`'s copy of the records
+  (`git checkout origin/main -- scripts/demo-asset-digests test/fixtures/savings-consumer-manifest`),
+  run `node scripts/catch-up-records.js` and review the printed diff.
 - A branch created before the directory layout that still carries the retired
   `scripts/demo-asset-digests.json` resolves the rename once after merging
   `main` with `git rm -f scripts/demo-asset-digests.json` and then running
