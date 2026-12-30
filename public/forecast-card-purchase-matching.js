@@ -1988,7 +1988,10 @@
           for (const m of minimums) { m.sentBefore = Math.min(m.cents, guessedLeft); guessedLeft -= m.sentBefore; }
           interestLeft += Math.max(0, charged(day => day === start) - savingsIn - unnamedIn);
           stillOpen = Math.max(0, olderDue + chargeBase - interest + charged(day => day === start) - estimated.reduce((sum, leg) => sum + leg.cents, 0)
-            - sortedPayments.reduce((sum, pair) => sum + (savingsLegOf(pair.cash.tx) ? 0 : sent(pair)), 0));
+            - sortedPayments.reduce((sum, pair) => sum + (savingsLegOf(pair.cash.tx)
+              // A proved, posted ordinary payment from Savings clears the issuer's liability even though it is not a Bills payment.
+              // Keep goal-matched allocations separate: their purchase is already excluded by goalRepaid.
+              ? (savingsPart(pair) && posted(pair) ? effective.get(pair) : 0) : sent(pair)), 0));
           // Its own statement line settled this minimum before the period opened, and nothing sent since names it: the bill holds nothing.
           const settledBefore = minimum => { const own = minimumPayments.filter(p => minimum && p.occurrenceKey === minimum.id + '@' + minimum.scheduledDate);
             return start === currentPeriodStart && own.length > 0 && satisfied.has(own[0].occurrenceKey) && own.every(p => p.cashSentOn < start)
