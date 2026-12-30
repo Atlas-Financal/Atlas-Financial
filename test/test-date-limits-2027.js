@@ -9,6 +9,7 @@ const H = require('./acceptance/harness');
 const F = require('../public/forecast');
 const O = require('../scripts/provider-observe');
 const Live = require('../scripts/live-plan');
+const { budgetsAnswer } = require('./lib/ledger-without-budgets');
 
 const CARD = '2026-11-06', CASH = '2026-12-04'; // both paydays
 const at = day => day + 'T18:00:00.000Z';
@@ -48,7 +49,7 @@ async function budgetRequest(day) {
     const url = new URL(req.url, 'http://127.0.0.1'), name = url.pathname.split('/').pop();
     if (name === 'summary') asked.push([url.searchParams.get('start_date'), url.searchParams.get('end_date')]);
     const body = { me: { account_id: 731001 }, plaid_accounts: { plaid_accounts: [] }, manual_accounts: { manual_accounts: [] }, categories: { categories: [] },
-      tags: { tags: [] }, transactions: { transactions: [], has_more: false }, recurring_items: { recurring_items: [] } }[name] || {};
+      tags: { tags: [] }, transactions: { transactions: [], has_more: false }, recurring_items: { recurring_items: [] } }[name] || budgetsAnswer(url.pathname) || {};
     res.setHeader('content-type', 'application/json'); res.end(JSON.stringify(body));
   });
   await new Promise(done => server.listen(0, '127.0.0.1', done));

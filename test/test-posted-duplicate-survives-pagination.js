@@ -6,6 +6,7 @@
 // same two rows are supplied directly. The transport is an in-process stub:
 // no sockets, no live calls.
 const assert = require('node:assert/strict');
+const { budgetsAnswer } = require('./lib/ledger-without-budgets');
 const path = require('node:path');
 const https = require('node:https');
 const http = require('node:http');
@@ -40,6 +41,7 @@ function stubTransport(windowPages, pendingRows) {
       if (u.pathname.endsWith('/categories')) body = { categories: [] };
       else if (u.pathname.endsWith('/tags')) body = { tags: [] };
       else if (u.pathname.endsWith('/recurring_items')) body = { recurring_items: [] };
+      else if (budgetsAnswer(u.pathname)) body = budgetsAnswer(u.pathname);
       else if (u.searchParams.get('is_pending') === 'true') {
         body = { has_more: false, transactions: pendingRows };
       } else if (u.pathname.endsWith('/transactions')) {

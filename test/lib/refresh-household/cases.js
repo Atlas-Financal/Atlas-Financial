@@ -26,6 +26,9 @@ module.exports = {
   // Finding 1: the phone bill is proved only by its earlier payments.
   provedByHistory: { drop: due('phone', '2026-10-15'), rows: at => [big(at), phone('2026-10-15', at)],
     reads: [['2026-10-02', 12], ['2026-10-15', 21], ['2026-10-16', 9], ['2026-10-19', 12], ['2026-10-31', 12]] },
+  // The same bill, and the read of the past payments fails (test-past-payments-must-be-read.js).
+  pastPayments: { drop: due('phone', '2026-10-15'), rows: at => [big(at), phone('2026-10-15', at)],
+    reads: [['2026-10-15', 12], ['2026-10-15', 21, 'nohistory'], ['2026-10-15', 22, 'nohistory'], ['2026-10-15', 23]] },
   provedByHistoryRestart: { drop: due('phone', '2026-10-15'), rows: at => [big(at), phone('2026-10-15', at)],
     reads: [['2026-10-15', 12], ['2026-10-20', 12], ['2026-11-28', 12]] },
   // Finding 9: the phone bill due Oct 15 is paid on Oct 1, in the period before, and the note names it.
@@ -100,6 +103,17 @@ module.exports = {
           missing_transaction_dates: paid ? due.slice(1) : due } }] };
     },
     reads: [['2026-10-20', 10], ['2026-10-20', 12, 'nolist'], ['2026-10-20', 13, 'nolist'], ['2026-10-20', 14, 'nolist'], ['2026-10-20', 16]] },
+  // #2793, the read beside it: groceries have 1,304.46 a month in the ledger, which is 600 for 14 days, and 500 in the plan. 450 is spent.
+  // `state` sets that budget (or `month`, null for none); `plan` names the ledger's group in the plan.
+  ledgerBudgets: { rows: at => [{ acct: 'chequing-b', date: '2026-10-18', cents: 45000, from: at('2026-10-18', 8) }],
+    plan(canonical) { Object.assign(canonical.plan.budget.categories.find(row => row.id === 'groceries'), { lunchMoneyCategoryGroupId: 9100, plannedPayday: 500 }); return canonical; },
+    state(state, t, month = 1304.46) {
+      const occurrences = [['2026-09-01', '2026-09-30'], ['2026-10-01', '2026-10-31'], ['2026-11-01', '2026-11-30']].map(([from, to]) => ({ in_range: true, start_date: from, end_date: to,
+        budgeted: month, budgeted_amount: String(month), budgeted_currency: 'cad' }));
+      return { ...state, categories: [{ id: 9100, name: 'Invented food', is_group: true, children: [{ id: 501, name: 'Groceries' }] },
+        ...state.categories.map(row => (row.id === 501 ? { ...row, group_id: 9100 } : row))], budgets: month === null ? [] : [{ category_id: 9100, totals: {}, occurrences }] };
+    },
+    reads: [['2026-10-20', 10], ['2026-10-20', 12, 'nobudgets'], ['2026-10-20', 13, 'nobudgets'], ['2026-10-20', 14, 'nobudgets'], ['2026-10-20', 16]] },
   // Finding 4: one check answers with an empty list. 200 of groceries is already spent.
   emptied: { rows: at => [groceries(20000, '2026-10-20', at)],
     reads: [['2026-10-20', 12], ['2026-10-21', 13, 'empty'], ['2026-10-21', 17]] },
