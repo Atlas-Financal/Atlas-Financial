@@ -5,10 +5,10 @@ HIST | A01_no_paid.json | S | 2:lookback:past:2026-08-28..2026-09-10:- | 141857f
 HIST | A01_no_paid.json | S | 3:lookback:past:2026-09-11..2026-09-24:- | 691987056775aa7c
 HIST | A01_no_paid.json | S | 4:lookback:past:2026-09-25..2026-10-08:- | 6fad71ab110ce68e
 HIST | A01_no_paid.json | S | 5:lookback:past:2026-10-09..2026-10-22:captured | 77327bb8333aff6e
-HIST | A01_no_paid.json | S | 7:future:next:2026-11-06..2026-11-19:- | beb9a52170c51df4
-HIST | A01_no_paid.json | S | 8:future:future:2026-11-20..2026-12-03:- | 4fc31cf29115873a
-HIST | A01_no_paid.json | S | 9:future:future:2026-12-04..2026-12-17:- | c41758e541b647aa
-HIST | A01_no_paid.json | S | 10:future:future:2026-12-18..2026-12-31:- | bd77711d12af2262
+HIST | A01_no_paid.json | S | 7:future:next:2026-11-06..2026-11-19:- | 7fc20c0d8b0ce05d
+HIST | A01_no_paid.json | S | 8:future:future:2026-11-20..2026-12-03:- | 78659c27566538a7
+HIST | A01_no_paid.json | S | 9:future:future:2026-12-04..2026-12-17:- | 1d97fe3c71bfc545
+HIST | A01_no_paid.json | S | 10:future:future:2026-12-18..2026-12-31:- | 44a66690b57f3a2f
 INPUT | A01_no_paid.json | U | periodHistory unmutated | 1df3182152ae03d8
 HIST | A01_no_paid.json | U | 0:lookback:past:2026-07-31..2026-08-13:- | 02b4cecba9ec5267
 HIST | A01_no_paid.json | U | 1:lookback:past:2026-08-14..2026-08-27:- | 50c266604d035dd9
@@ -16,10 +16,10 @@ HIST | A01_no_paid.json | U | 2:lookback:past:2026-08-28..2026-09-10:- | 607f58a
 HIST | A01_no_paid.json | U | 3:lookback:past:2026-09-11..2026-09-24:- | 51fe25792bb72558
 HIST | A01_no_paid.json | U | 4:lookback:past:2026-09-25..2026-10-08:- | 1c086bce53ddf386
 HIST | A01_no_paid.json | U | 5:lookback:past:2026-10-09..2026-10-22:captured | 8b26bbfdfd9c6a14
-HIST | A01_no_paid.json | U | 7:future:next:2026-11-06..2026-11-19:- | 2e7dd5bca162d42d
-HIST | A01_no_paid.json | U | 8:future:future:2026-11-20..2026-12-03:- | 128003fedc708243
-HIST | A01_no_paid.json | U | 9:future:future:2026-12-04..2026-12-17:- | 1ed228ae4d522ef7
-HIST | A01_no_paid.json | U | 10:future:future:2026-12-18..2026-12-31:- | c686105451814a9c
+HIST | A01_no_paid.json | U | 7:future:next:2026-11-06..2026-11-19:- | 71dff872c3f89067
+HIST | A01_no_paid.json | U | 8:future:future:2026-11-20..2026-12-03:- | 3fcdddf3b7739399
+HIST | A01_no_paid.json | U | 9:future:future:2026-12-04..2026-12-17:- | 8e6c24bdf5f7a96b
+HIST | A01_no_paid.json | U | 10:future:future:2026-12-18..2026-12-31:- | c66cb77453f7e0e8
 INPUT | A02_no_source_credit.json | S | periodHistory unmutated | 1df3182152ae03d8
 HIST | A02_no_source_credit.json | S | 0:lookback:past:2026-07-31..2026-08-13:- | 8a3b15b5694ae222
 HIST | A02_no_source_credit.json | S | 1:lookback:past:2026-08-14..2026-08-27:- | 12d1c10b606ae875
@@ -27,10 +27,10 @@ HIST | A02_no_source_credit.json | S | 2:lookback:past:2026-08-28..2026-09-10:- 
 HIST | A02_no_source_credit.json | S | 3:lookback:past:2026-09-11..2026-09-24:- | 691987056775aa7c
 HIST | A02_no_source_credit.json | S | 4:lookback:past:2026-09-25..2026-10-08:- | 6fad71ab110ce68e
 HIST | A02_no_source_credit.json | S | 5:lookback:past:2026-10-09..2026-10-22:captured | 77327bb8333aff6e
-HIST | A02_no_source_credit.json | S | 7:future:next:2026-11-06..2026-11-19:- | beb9a52170c51df4
-HIST | A02_no_source_credit.json | S | 8:future:future:2026-11-20..2026-12-03:- | 4fc31cf29115873a
-HIST | A02_no_source_credit.json | S | 9:future:future:2026-12-04..2026-12-17:- | c41758e541b647aa
-HIST | A02_no_source_credit.json | S | 10:future:future:2026-12-18..2026-12-31:- | bd77711d12af2262
+HIST | A02_no_source_credit.json | S | 7:future:next:2026-11-06..2026-11-19:- | 7fc20c0d8b0ce05d
+HIST | A02_no_source_credit.json | S | 8:future:future:2026-11-20..2026-12-03:- | 78659c27566538a7
+HIST | A02_no_source_credit.json | S | 9:future:future:2026-12-04..2026-12-17:- | 1d97fe3c71bfc545
+HIST | A02_no_source_credit.json | S | 10:future:future:2026-12-18..2026-12-31:- | 44a66690b57f3a2f
 INPUT | A02_no_source_credit.json | U | periodHistory unmutated | 1df3182152ae03d8
 HIST | A02_no_source_credit.json | U | 0:lookback:past:2026-07-31..2026-08-13:- | 02b4cecba9ec5267
 HIST | A02_no_source_credit.json | U | 1:lookback:past:2026-08-14..2026-08-27:- | 50c266604d035dd9
@@ -38,10 +38,10 @@ HIST | A02_no_source_credit.json | U | 2:lookback:past:2026-08-28..2026-09-10:- 
 HIST | A02_no_source_credit.json | U | 3:lookback:past:2026-09-11..2026-09-24:- | 51fe25792bb72558
 HIST | A02_no_source_credit.json | U | 4:lookback:past:2026-09-25..2026-10-08:- | 1c086bce53ddf386
 HIST | A02_no_source_credit.json | U | 5:lookback:past:2026-10-09..2026-10-22:captured | 8b26bbfdfd9c6a14
-HIST | A02_no_source_credit.json | U | 7:future:next:2026-11-06..2026-11-19:- | 2e7dd5bca162d42d
-HIST | A02_no_source_credit.json | U | 8:future:future:2026-11-20..2026-12-03:- | 128003fedc708243
-HIST | A02_no_source_credit.json | U | 9:future:future:2026-12-04..2026-12-17:- | 1ed228ae4d522ef7
-HIST | A02_no_source_credit.json | U | 10:future:future:2026-12-18..2026-12-31:- | c686105451814a9c
+HIST | A02_no_source_credit.json | U | 7:future:next:2026-11-06..2026-11-19:- | 71dff872c3f89067
+HIST | A02_no_source_credit.json | U | 8:future:future:2026-11-20..2026-12-03:- | 3fcdddf3b7739399
+HIST | A02_no_source_credit.json | U | 9:future:future:2026-12-04..2026-12-17:- | 8e6c24bdf5f7a96b
+HIST | A02_no_source_credit.json | U | 10:future:future:2026-12-18..2026-12-31:- | c66cb77453f7e0e8
 INPUT | A03_no_purpose_groceries.json | S | periodHistory unmutated | 1df3182152ae03d8
 HIST | A03_no_purpose_groceries.json | S | 0:lookback:past:2026-07-31..2026-08-13:- | 8a3b15b5694ae222
 HIST | A03_no_purpose_groceries.json | S | 1:lookback:past:2026-08-14..2026-08-27:- | 12d1c10b606ae875
@@ -49,10 +49,10 @@ HIST | A03_no_purpose_groceries.json | S | 2:lookback:past:2026-08-28..2026-09-1
 HIST | A03_no_purpose_groceries.json | S | 3:lookback:past:2026-09-11..2026-09-24:- | 691987056775aa7c
 HIST | A03_no_purpose_groceries.json | S | 4:lookback:past:2026-09-25..2026-10-08:- | 6fad71ab110ce68e
 HIST | A03_no_purpose_groceries.json | S | 5:lookback:past:2026-10-09..2026-10-22:captured | 77327bb8333aff6e
-HIST | A03_no_purpose_groceries.json | S | 7:future:next:2026-11-06..2026-11-19:- | beb9a52170c51df4
-HIST | A03_no_purpose_groceries.json | S | 8:future:future:2026-11-20..2026-12-03:- | 4fc31cf29115873a
-HIST | A03_no_purpose_groceries.json | S | 9:future:future:2026-12-04..2026-12-17:- | c41758e541b647aa
-HIST | A03_no_purpose_groceries.json | S | 10:future:future:2026-12-18..2026-12-31:- | bd77711d12af2262
+HIST | A03_no_purpose_groceries.json | S | 7:future:next:2026-11-06..2026-11-19:- | 7fc20c0d8b0ce05d
+HIST | A03_no_purpose_groceries.json | S | 8:future:future:2026-11-20..2026-12-03:- | 78659c27566538a7
+HIST | A03_no_purpose_groceries.json | S | 9:future:future:2026-12-04..2026-12-17:- | 1d97fe3c71bfc545
+HIST | A03_no_purpose_groceries.json | S | 10:future:future:2026-12-18..2026-12-31:- | 44a66690b57f3a2f
 INPUT | A03_no_purpose_groceries.json | U | periodHistory unmutated | 1df3182152ae03d8
 HIST | A03_no_purpose_groceries.json | U | 0:lookback:past:2026-07-31..2026-08-13:- | 02b4cecba9ec5267
 HIST | A03_no_purpose_groceries.json | U | 1:lookback:past:2026-08-14..2026-08-27:- | 50c266604d035dd9
@@ -60,10 +60,10 @@ HIST | A03_no_purpose_groceries.json | U | 2:lookback:past:2026-08-28..2026-09-1
 HIST | A03_no_purpose_groceries.json | U | 3:lookback:past:2026-09-11..2026-09-24:- | 51fe25792bb72558
 HIST | A03_no_purpose_groceries.json | U | 4:lookback:past:2026-09-25..2026-10-08:- | 1c086bce53ddf386
 HIST | A03_no_purpose_groceries.json | U | 5:lookback:past:2026-10-09..2026-10-22:captured | 8b26bbfdfd9c6a14
-HIST | A03_no_purpose_groceries.json | U | 7:future:next:2026-11-06..2026-11-19:- | 2e7dd5bca162d42d
-HIST | A03_no_purpose_groceries.json | U | 8:future:future:2026-11-20..2026-12-03:- | 128003fedc708243
-HIST | A03_no_purpose_groceries.json | U | 9:future:future:2026-12-04..2026-12-17:- | 1ed228ae4d522ef7
-HIST | A03_no_purpose_groceries.json | U | 10:future:future:2026-12-18..2026-12-31:- | c686105451814a9c
+HIST | A03_no_purpose_groceries.json | U | 7:future:next:2026-11-06..2026-11-19:- | 71dff872c3f89067
+HIST | A03_no_purpose_groceries.json | U | 8:future:future:2026-11-20..2026-12-03:- | 3fcdddf3b7739399
+HIST | A03_no_purpose_groceries.json | U | 9:future:future:2026-12-04..2026-12-17:- | 8e6c24bdf5f7a96b
+HIST | A03_no_purpose_groceries.json | U | 10:future:future:2026-12-18..2026-12-31:- | c66cb77453f7e0e8
 INPUT | A04_no_purpose_restaurants.json | S | periodHistory unmutated | 1df3182152ae03d8
 HIST | A04_no_purpose_restaurants.json | S | 0:lookback:past:2026-07-31..2026-08-13:- | 8a3b15b5694ae222
 HIST | A04_no_purpose_restaurants.json | S | 1:lookback:past:2026-08-14..2026-08-27:- | 12d1c10b606ae875
@@ -71,10 +71,10 @@ HIST | A04_no_purpose_restaurants.json | S | 2:lookback:past:2026-08-28..2026-09
 HIST | A04_no_purpose_restaurants.json | S | 3:lookback:past:2026-09-11..2026-09-24:- | 691987056775aa7c
 HIST | A04_no_purpose_restaurants.json | S | 4:lookback:past:2026-09-25..2026-10-08:- | 6fad71ab110ce68e
 HIST | A04_no_purpose_restaurants.json | S | 5:lookback:past:2026-10-09..2026-10-22:captured | 77327bb8333aff6e
-HIST | A04_no_purpose_restaurants.json | S | 7:future:next:2026-11-06..2026-11-19:- | beb9a52170c51df4
-HIST | A04_no_purpose_restaurants.json | S | 8:future:future:2026-11-20..2026-12-03:- | 4fc31cf29115873a
-HIST | A04_no_purpose_restaurants.json | S | 9:future:future:2026-12-04..2026-12-17:- | c41758e541b647aa
-HIST | A04_no_purpose_restaurants.json | S | 10:future:future:2026-12-18..2026-12-31:- | bd77711d12af2262
+HIST | A04_no_purpose_restaurants.json | S | 7:future:next:2026-11-06..2026-11-19:- | 7fc20c0d8b0ce05d
+HIST | A04_no_purpose_restaurants.json | S | 8:future:future:2026-11-20..2026-12-03:- | 78659c27566538a7
+HIST | A04_no_purpose_restaurants.json | S | 9:future:future:2026-12-04..2026-12-17:- | 1d97fe3c71bfc545
+HIST | A04_no_purpose_restaurants.json | S | 10:future:future:2026-12-18..2026-12-31:- | 44a66690b57f3a2f
 INPUT | A04_no_purpose_restaurants.json | U | periodHistory unmutated | 1df3182152ae03d8
 HIST | A04_no_purpose_restaurants.json | U | 0:lookback:past:2026-07-31..2026-08-13:- | 02b4cecba9ec5267
 HIST | A04_no_purpose_restaurants.json | U | 1:lookback:past:2026-08-14..2026-08-27:- | 50c266604d035dd9
@@ -82,10 +82,10 @@ HIST | A04_no_purpose_restaurants.json | U | 2:lookback:past:2026-08-28..2026-09
 HIST | A04_no_purpose_restaurants.json | U | 3:lookback:past:2026-09-11..2026-09-24:- | 51fe25792bb72558
 HIST | A04_no_purpose_restaurants.json | U | 4:lookback:past:2026-09-25..2026-10-08:- | 1c086bce53ddf386
 HIST | A04_no_purpose_restaurants.json | U | 5:lookback:past:2026-10-09..2026-10-22:captured | 8b26bbfdfd9c6a14
-HIST | A04_no_purpose_restaurants.json | U | 7:future:next:2026-11-06..2026-11-19:- | 2e7dd5bca162d42d
-HIST | A04_no_purpose_restaurants.json | U | 8:future:future:2026-11-20..2026-12-03:- | 128003fedc708243
-HIST | A04_no_purpose_restaurants.json | U | 9:future:future:2026-12-04..2026-12-17:- | 1ed228ae4d522ef7
-HIST | A04_no_purpose_restaurants.json | U | 10:future:future:2026-12-18..2026-12-31:- | c686105451814a9c
+HIST | A04_no_purpose_restaurants.json | U | 7:future:next:2026-11-06..2026-11-19:- | 71dff872c3f89067
+HIST | A04_no_purpose_restaurants.json | U | 8:future:future:2026-11-20..2026-12-03:- | 3fcdddf3b7739399
+HIST | A04_no_purpose_restaurants.json | U | 9:future:future:2026-12-04..2026-12-17:- | 8e6c24bdf5f7a96b
+HIST | A04_no_purpose_restaurants.json | U | 10:future:future:2026-12-18..2026-12-31:- | c66cb77453f7e0e8
 INPUT | A05_no_pair.json | S | periodHistory unmutated | 1df3182152ae03d8
 HIST | A05_no_pair.json | S | 0:lookback:past:2026-07-31..2026-08-13:- | 8a3b15b5694ae222
 HIST | A05_no_pair.json | S | 1:lookback:past:2026-08-14..2026-08-27:- | 12d1c10b606ae875
@@ -93,10 +93,10 @@ HIST | A05_no_pair.json | S | 2:lookback:past:2026-08-28..2026-09-10:- | 141857f
 HIST | A05_no_pair.json | S | 3:lookback:past:2026-09-11..2026-09-24:- | 691987056775aa7c
 HIST | A05_no_pair.json | S | 4:lookback:past:2026-09-25..2026-10-08:- | 6fad71ab110ce68e
 HIST | A05_no_pair.json | S | 5:lookback:past:2026-10-09..2026-10-22:captured | 77327bb8333aff6e
-HIST | A05_no_pair.json | S | 7:future:next:2026-11-06..2026-11-19:- | beb9a52170c51df4
-HIST | A05_no_pair.json | S | 8:future:future:2026-11-20..2026-12-03:- | 4fc31cf29115873a
-HIST | A05_no_pair.json | S | 9:future:future:2026-12-04..2026-12-17:- | c41758e541b647aa
-HIST | A05_no_pair.json | S | 10:future:future:2026-12-18..2026-12-31:- | bd77711d12af2262
+HIST | A05_no_pair.json | S | 7:future:next:2026-11-06..2026-11-19:- | 7fc20c0d8b0ce05d
+HIST | A05_no_pair.json | S | 8:future:future:2026-11-20..2026-12-03:- | 78659c27566538a7
+HIST | A05_no_pair.json | S | 9:future:future:2026-12-04..2026-12-17:- | 1d97fe3c71bfc545
+HIST | A05_no_pair.json | S | 10:future:future:2026-12-18..2026-12-31:- | 44a66690b57f3a2f
 INPUT | A05_no_pair.json | U | periodHistory unmutated | 1df3182152ae03d8
 HIST | A05_no_pair.json | U | 0:lookback:past:2026-07-31..2026-08-13:- | 02b4cecba9ec5267
 HIST | A05_no_pair.json | U | 1:lookback:past:2026-08-14..2026-08-27:- | 50c266604d035dd9
@@ -104,10 +104,10 @@ HIST | A05_no_pair.json | U | 2:lookback:past:2026-08-28..2026-09-10:- | 607f58a
 HIST | A05_no_pair.json | U | 3:lookback:past:2026-09-11..2026-09-24:- | 51fe25792bb72558
 HIST | A05_no_pair.json | U | 4:lookback:past:2026-09-25..2026-10-08:- | 1c086bce53ddf386
 HIST | A05_no_pair.json | U | 5:lookback:past:2026-10-09..2026-10-22:captured | 8b26bbfdfd9c6a14
-HIST | A05_no_pair.json | U | 7:future:next:2026-11-06..2026-11-19:- | 2e7dd5bca162d42d
-HIST | A05_no_pair.json | U | 8:future:future:2026-11-20..2026-12-03:- | 128003fedc708243
-HIST | A05_no_pair.json | U | 9:future:future:2026-12-04..2026-12-17:- | 1ed228ae4d522ef7
-HIST | A05_no_pair.json | U | 10:future:future:2026-12-18..2026-12-31:- | c686105451814a9c
+HIST | A05_no_pair.json | U | 7:future:next:2026-11-06..2026-11-19:- | 71dff872c3f89067
+HIST | A05_no_pair.json | U | 8:future:future:2026-11-20..2026-12-03:- | 3fcdddf3b7739399
+HIST | A05_no_pair.json | U | 9:future:future:2026-12-04..2026-12-17:- | 8e6c24bdf5f7a96b
+HIST | A05_no_pair.json | U | 10:future:future:2026-12-18..2026-12-31:- | c66cb77453f7e0e8
 INPUT | A06_no_tdcc_rest50.json | S | periodHistory unmutated | 1df3182152ae03d8
 HIST | A06_no_tdcc_rest50.json | S | 0:lookback:past:2026-07-31..2026-08-13:- | 8a3b15b5694ae222
 HIST | A06_no_tdcc_rest50.json | S | 1:lookback:past:2026-08-14..2026-08-27:- | 12d1c10b606ae875
@@ -115,10 +115,10 @@ HIST | A06_no_tdcc_rest50.json | S | 2:lookback:past:2026-08-28..2026-09-10:- | 
 HIST | A06_no_tdcc_rest50.json | S | 3:lookback:past:2026-09-11..2026-09-24:- | 691987056775aa7c
 HIST | A06_no_tdcc_rest50.json | S | 4:lookback:past:2026-09-25..2026-10-08:- | 6fad71ab110ce68e
 HIST | A06_no_tdcc_rest50.json | S | 5:lookback:past:2026-10-09..2026-10-22:captured | 77327bb8333aff6e
-HIST | A06_no_tdcc_rest50.json | S | 7:future:next:2026-11-06..2026-11-19:- | beb9a52170c51df4
-HIST | A06_no_tdcc_rest50.json | S | 8:future:future:2026-11-20..2026-12-03:- | 4fc31cf29115873a
-HIST | A06_no_tdcc_rest50.json | S | 9:future:future:2026-12-04..2026-12-17:- | c41758e541b647aa
-HIST | A06_no_tdcc_rest50.json | S | 10:future:future:2026-12-18..2026-12-31:- | bd77711d12af2262
+HIST | A06_no_tdcc_rest50.json | S | 7:future:next:2026-11-06..2026-11-19:- | 7fc20c0d8b0ce05d
+HIST | A06_no_tdcc_rest50.json | S | 8:future:future:2026-11-20..2026-12-03:- | 78659c27566538a7
+HIST | A06_no_tdcc_rest50.json | S | 9:future:future:2026-12-04..2026-12-17:- | 1d97fe3c71bfc545
+HIST | A06_no_tdcc_rest50.json | S | 10:future:future:2026-12-18..2026-12-31:- | 44a66690b57f3a2f
 INPUT | A06_no_tdcc_rest50.json | U | periodHistory unmutated | 1df3182152ae03d8
 HIST | A06_no_tdcc_rest50.json | U | 0:lookback:past:2026-07-31..2026-08-13:- | 02b4cecba9ec5267
 HIST | A06_no_tdcc_rest50.json | U | 1:lookback:past:2026-08-14..2026-08-27:- | 50c266604d035dd9
@@ -126,10 +126,10 @@ HIST | A06_no_tdcc_rest50.json | U | 2:lookback:past:2026-08-28..2026-09-10:- | 
 HIST | A06_no_tdcc_rest50.json | U | 3:lookback:past:2026-09-11..2026-09-24:- | 51fe25792bb72558
 HIST | A06_no_tdcc_rest50.json | U | 4:lookback:past:2026-09-25..2026-10-08:- | 1c086bce53ddf386
 HIST | A06_no_tdcc_rest50.json | U | 5:lookback:past:2026-10-09..2026-10-22:captured | 8b26bbfdfd9c6a14
-HIST | A06_no_tdcc_rest50.json | U | 7:future:next:2026-11-06..2026-11-19:- | 2e7dd5bca162d42d
-HIST | A06_no_tdcc_rest50.json | U | 8:future:future:2026-11-20..2026-12-03:- | 128003fedc708243
-HIST | A06_no_tdcc_rest50.json | U | 9:future:future:2026-12-04..2026-12-17:- | 1ed228ae4d522ef7
-HIST | A06_no_tdcc_rest50.json | U | 10:future:future:2026-12-18..2026-12-31:- | c686105451814a9c
+HIST | A06_no_tdcc_rest50.json | U | 7:future:next:2026-11-06..2026-11-19:- | 71dff872c3f89067
+HIST | A06_no_tdcc_rest50.json | U | 8:future:future:2026-11-20..2026-12-03:- | 3fcdddf3b7739399
+HIST | A06_no_tdcc_rest50.json | U | 9:future:future:2026-12-04..2026-12-17:- | 8e6c24bdf5f7a96b
+HIST | A06_no_tdcc_rest50.json | U | 10:future:future:2026-12-18..2026-12-31:- | c66cb77453f7e0e8
 INPUT | A07_no_tdcc_fuel12.json | S | periodHistory unmutated | 1df3182152ae03d8
 HIST | A07_no_tdcc_fuel12.json | S | 0:lookback:past:2026-07-31..2026-08-13:- | 8a3b15b5694ae222
 HIST | A07_no_tdcc_fuel12.json | S | 1:lookback:past:2026-08-14..2026-08-27:- | 12d1c10b606ae875
@@ -137,10 +137,10 @@ HIST | A07_no_tdcc_fuel12.json | S | 2:lookback:past:2026-08-28..2026-09-10:- | 
 HIST | A07_no_tdcc_fuel12.json | S | 3:lookback:past:2026-09-11..2026-09-24:- | 691987056775aa7c
 HIST | A07_no_tdcc_fuel12.json | S | 4:lookback:past:2026-09-25..2026-10-08:- | 6fad71ab110ce68e
 HIST | A07_no_tdcc_fuel12.json | S | 5:lookback:past:2026-10-09..2026-10-22:captured | 77327bb8333aff6e
-HIST | A07_no_tdcc_fuel12.json | S | 7:future:next:2026-11-06..2026-11-19:- | beb9a52170c51df4
-HIST | A07_no_tdcc_fuel12.json | S | 8:future:future:2026-11-20..2026-12-03:- | 4fc31cf29115873a
-HIST | A07_no_tdcc_fuel12.json | S | 9:future:future:2026-12-04..2026-12-17:- | c41758e541b647aa
-HIST | A07_no_tdcc_fuel12.json | S | 10:future:future:2026-12-18..2026-12-31:- | bd77711d12af2262
+HIST | A07_no_tdcc_fuel12.json | S | 7:future:next:2026-11-06..2026-11-19:- | 7fc20c0d8b0ce05d
+HIST | A07_no_tdcc_fuel12.json | S | 8:future:future:2026-11-20..2026-12-03:- | 78659c27566538a7
+HIST | A07_no_tdcc_fuel12.json | S | 9:future:future:2026-12-04..2026-12-17:- | 1d97fe3c71bfc545
+HIST | A07_no_tdcc_fuel12.json | S | 10:future:future:2026-12-18..2026-12-31:- | 44a66690b57f3a2f
 INPUT | A07_no_tdcc_fuel12.json | U | periodHistory unmutated | 1df3182152ae03d8
 HIST | A07_no_tdcc_fuel12.json | U | 0:lookback:past:2026-07-31..2026-08-13:- | 02b4cecba9ec5267
 HIST | A07_no_tdcc_fuel12.json | U | 1:lookback:past:2026-08-14..2026-08-27:- | 50c266604d035dd9
@@ -148,10 +148,10 @@ HIST | A07_no_tdcc_fuel12.json | U | 2:lookback:past:2026-08-28..2026-09-10:- | 
 HIST | A07_no_tdcc_fuel12.json | U | 3:lookback:past:2026-09-11..2026-09-24:- | 51fe25792bb72558
 HIST | A07_no_tdcc_fuel12.json | U | 4:lookback:past:2026-09-25..2026-10-08:- | 1c086bce53ddf386
 HIST | A07_no_tdcc_fuel12.json | U | 5:lookback:past:2026-10-09..2026-10-22:captured | 8b26bbfdfd9c6a14
-HIST | A07_no_tdcc_fuel12.json | U | 7:future:next:2026-11-06..2026-11-19:- | 2e7dd5bca162d42d
-HIST | A07_no_tdcc_fuel12.json | U | 8:future:future:2026-11-20..2026-12-03:- | 128003fedc708243
-HIST | A07_no_tdcc_fuel12.json | U | 9:future:future:2026-12-04..2026-12-17:- | 1ed228ae4d522ef7
-HIST | A07_no_tdcc_fuel12.json | U | 10:future:future:2026-12-18..2026-12-31:- | c686105451814a9c
+HIST | A07_no_tdcc_fuel12.json | U | 7:future:next:2026-11-06..2026-11-19:- | 71dff872c3f89067
+HIST | A07_no_tdcc_fuel12.json | U | 8:future:future:2026-11-20..2026-12-03:- | 3fcdddf3b7739399
+HIST | A07_no_tdcc_fuel12.json | U | 9:future:future:2026-12-04..2026-12-17:- | 8e6c24bdf5f7a96b
+HIST | A07_no_tdcc_fuel12.json | U | 10:future:future:2026-12-18..2026-12-31:- | c66cb77453f7e0e8
 INPUT | A08_no_pending_min.json | S | periodHistory unmutated | 1df3182152ae03d8
 HIST | A08_no_pending_min.json | S | 0:lookback:past:2026-07-31..2026-08-13:- | 8a3b15b5694ae222
 HIST | A08_no_pending_min.json | S | 1:lookback:past:2026-08-14..2026-08-27:- | 12d1c10b606ae875
@@ -159,10 +159,10 @@ HIST | A08_no_pending_min.json | S | 2:lookback:past:2026-08-28..2026-09-10:- | 
 HIST | A08_no_pending_min.json | S | 3:lookback:past:2026-09-11..2026-09-24:- | 691987056775aa7c
 HIST | A08_no_pending_min.json | S | 4:lookback:past:2026-09-25..2026-10-08:- | 6fad71ab110ce68e
 HIST | A08_no_pending_min.json | S | 5:lookback:past:2026-10-09..2026-10-22:captured | 77327bb8333aff6e
-HIST | A08_no_pending_min.json | S | 7:future:next:2026-11-06..2026-11-19:- | beb9a52170c51df4
-HIST | A08_no_pending_min.json | S | 8:future:future:2026-11-20..2026-12-03:- | 4fc31cf29115873a
-HIST | A08_no_pending_min.json | S | 9:future:future:2026-12-04..2026-12-17:- | c41758e541b647aa
-HIST | A08_no_pending_min.json | S | 10:future:future:2026-12-18..2026-12-31:- | bd77711d12af2262
+HIST | A08_no_pending_min.json | S | 7:future:next:2026-11-06..2026-11-19:- | 7fc20c0d8b0ce05d
+HIST | A08_no_pending_min.json | S | 8:future:future:2026-11-20..2026-12-03:- | 78659c27566538a7
+HIST | A08_no_pending_min.json | S | 9:future:future:2026-12-04..2026-12-17:- | 1d97fe3c71bfc545
+HIST | A08_no_pending_min.json | S | 10:future:future:2026-12-18..2026-12-31:- | 44a66690b57f3a2f
 INPUT | A08_no_pending_min.json | U | periodHistory unmutated | 1df3182152ae03d8
 HIST | A08_no_pending_min.json | U | 0:lookback:past:2026-07-31..2026-08-13:- | 02b4cecba9ec5267
 HIST | A08_no_pending_min.json | U | 1:lookback:past:2026-08-14..2026-08-27:- | 50c266604d035dd9
@@ -170,10 +170,10 @@ HIST | A08_no_pending_min.json | U | 2:lookback:past:2026-08-28..2026-09-10:- | 
 HIST | A08_no_pending_min.json | U | 3:lookback:past:2026-09-11..2026-09-24:- | 51fe25792bb72558
 HIST | A08_no_pending_min.json | U | 4:lookback:past:2026-09-25..2026-10-08:- | 1c086bce53ddf386
 HIST | A08_no_pending_min.json | U | 5:lookback:past:2026-10-09..2026-10-22:captured | 8b26bbfdfd9c6a14
-HIST | A08_no_pending_min.json | U | 7:future:next:2026-11-06..2026-11-19:- | 2e7dd5bca162d42d
-HIST | A08_no_pending_min.json | U | 8:future:future:2026-11-20..2026-12-03:- | 128003fedc708243
-HIST | A08_no_pending_min.json | U | 9:future:future:2026-12-04..2026-12-17:- | 1ed228ae4d522ef7
-HIST | A08_no_pending_min.json | U | 10:future:future:2026-12-18..2026-12-31:- | c686105451814a9c
+HIST | A08_no_pending_min.json | U | 7:future:next:2026-11-06..2026-11-19:- | 71dff872c3f89067
+HIST | A08_no_pending_min.json | U | 8:future:future:2026-11-20..2026-12-03:- | 3fcdddf3b7739399
+HIST | A08_no_pending_min.json | U | 9:future:future:2026-12-04..2026-12-17:- | 8e6c24bdf5f7a96b
+HIST | A08_no_pending_min.json | U | 10:future:future:2026-12-18..2026-12-31:- | c66cb77453f7e0e8
 INPUT | A09_no_pending_uncat.json | S | periodHistory unmutated | 1df3182152ae03d8
 HIST | A09_no_pending_uncat.json | S | 0:lookback:past:2026-07-31..2026-08-13:- | 8a3b15b5694ae222
 HIST | A09_no_pending_uncat.json | S | 1:lookback:past:2026-08-14..2026-08-27:- | 12d1c10b606ae875
@@ -181,10 +181,10 @@ HIST | A09_no_pending_uncat.json | S | 2:lookback:past:2026-08-28..2026-09-10:- 
 HIST | A09_no_pending_uncat.json | S | 3:lookback:past:2026-09-11..2026-09-24:- | 691987056775aa7c
 HIST | A09_no_pending_uncat.json | S | 4:lookback:past:2026-09-25..2026-10-08:- | 6fad71ab110ce68e
 HIST | A09_no_pending_uncat.json | S | 5:lookback:past:2026-10-09..2026-10-22:captured | 77327bb8333aff6e
-HIST | A09_no_pending_uncat.json | S | 7:future:next:2026-11-06..2026-11-19:- | beb9a52170c51df4
-HIST | A09_no_pending_uncat.json | S | 8:future:future:2026-11-20..2026-12-03:- | 4fc31cf29115873a
-HIST | A09_no_pending_uncat.json | S | 9:future:future:2026-12-04..2026-12-17:- | c41758e541b647aa
-HIST | A09_no_pending_uncat.json | S | 10:future:future:2026-12-18..2026-12-31:- | bd77711d12af2262
+HIST | A09_no_pending_uncat.json | S | 7:future:next:2026-11-06..2026-11-19:- | 7fc20c0d8b0ce05d
+HIST | A09_no_pending_uncat.json | S | 8:future:future:2026-11-20..2026-12-03:- | 78659c27566538a7
+HIST | A09_no_pending_uncat.json | S | 9:future:future:2026-12-04..2026-12-17:- | 1d97fe3c71bfc545
+HIST | A09_no_pending_uncat.json | S | 10:future:future:2026-12-18..2026-12-31:- | 44a66690b57f3a2f
 INPUT | A09_no_pending_uncat.json | U | periodHistory unmutated | 1df3182152ae03d8
 HIST | A09_no_pending_uncat.json | U | 0:lookback:past:2026-07-31..2026-08-13:- | 02b4cecba9ec5267
 HIST | A09_no_pending_uncat.json | U | 1:lookback:past:2026-08-14..2026-08-27:- | 50c266604d035dd9
@@ -192,10 +192,10 @@ HIST | A09_no_pending_uncat.json | U | 2:lookback:past:2026-08-28..2026-09-10:- 
 HIST | A09_no_pending_uncat.json | U | 3:lookback:past:2026-09-11..2026-09-24:- | 51fe25792bb72558
 HIST | A09_no_pending_uncat.json | U | 4:lookback:past:2026-09-25..2026-10-08:- | 1c086bce53ddf386
 HIST | A09_no_pending_uncat.json | U | 5:lookback:past:2026-10-09..2026-10-22:captured | 8b26bbfdfd9c6a14
-HIST | A09_no_pending_uncat.json | U | 7:future:next:2026-11-06..2026-11-19:- | 2e7dd5bca162d42d
-HIST | A09_no_pending_uncat.json | U | 8:future:future:2026-11-20..2026-12-03:- | 128003fedc708243
-HIST | A09_no_pending_uncat.json | U | 9:future:future:2026-12-04..2026-12-17:- | 1ed228ae4d522ef7
-HIST | A09_no_pending_uncat.json | U | 10:future:future:2026-12-18..2026-12-31:- | c686105451814a9c
+HIST | A09_no_pending_uncat.json | U | 7:future:next:2026-11-06..2026-11-19:- | 71dff872c3f89067
+HIST | A09_no_pending_uncat.json | U | 8:future:future:2026-11-20..2026-12-03:- | 3fcdddf3b7739399
+HIST | A09_no_pending_uncat.json | U | 9:future:future:2026-12-04..2026-12-17:- | 8e6c24bdf5f7a96b
+HIST | A09_no_pending_uncat.json | U | 10:future:future:2026-12-18..2026-12-31:- | c66cb77453f7e0e8
 INPUT | A10_no_goal.json | S | periodHistory unmutated | 1df3182152ae03d8
 HIST | A10_no_goal.json | S | 0:lookback:past:2026-07-31..2026-08-13:- | 6954d8a853d60837
 HIST | A10_no_goal.json | S | 1:lookback:past:2026-08-14..2026-08-27:- | ebbf36fcbfd378ca
@@ -203,10 +203,10 @@ HIST | A10_no_goal.json | S | 2:lookback:past:2026-08-28..2026-09-10:- | c3a8fa0
 HIST | A10_no_goal.json | S | 3:lookback:past:2026-09-11..2026-09-24:- | 528f902f996cf8a9
 HIST | A10_no_goal.json | S | 4:lookback:past:2026-09-25..2026-10-08:- | e594077a1bd91f3c
 HIST | A10_no_goal.json | S | 5:lookback:past:2026-10-09..2026-10-22:captured | 77327bb8333aff6e
-HIST | A10_no_goal.json | S | 7:future:next:2026-11-06..2026-11-19:- | 0c999ce397911c70
-HIST | A10_no_goal.json | S | 8:future:future:2026-11-20..2026-12-03:- | 17bf17e5746e8ed7
-HIST | A10_no_goal.json | S | 9:future:future:2026-12-04..2026-12-17:- | 859040266d5477c4
-HIST | A10_no_goal.json | S | 10:future:future:2026-12-18..2026-12-31:- | ad04592f4641c21e
+HIST | A10_no_goal.json | S | 7:future:next:2026-11-06..2026-11-19:- | 210fb88460033f94
+HIST | A10_no_goal.json | S | 8:future:future:2026-11-20..2026-12-03:- | d2196c4c5033533a
+HIST | A10_no_goal.json | S | 9:future:future:2026-12-04..2026-12-17:- | a315145e62634978
+HIST | A10_no_goal.json | S | 10:future:future:2026-12-18..2026-12-31:- | 2aaf1bfc700600cd
 INPUT | A10_no_goal.json | U | periodHistory unmutated | 1df3182152ae03d8
 HIST | A10_no_goal.json | U | 0:lookback:past:2026-07-31..2026-08-13:- | de23c3317a1a170a
 HIST | A10_no_goal.json | U | 1:lookback:past:2026-08-14..2026-08-27:- | 516adf611068199f
@@ -214,10 +214,10 @@ HIST | A10_no_goal.json | U | 2:lookback:past:2026-08-28..2026-09-10:- | 7785ad7
 HIST | A10_no_goal.json | U | 3:lookback:past:2026-09-11..2026-09-24:- | 8d324b3ee6d7a017
 HIST | A10_no_goal.json | U | 4:lookback:past:2026-09-25..2026-10-08:- | 0d04dfaa9a96d459
 HIST | A10_no_goal.json | U | 5:lookback:past:2026-10-09..2026-10-22:captured | a9d8847426992dd0
-HIST | A10_no_goal.json | U | 7:future:next:2026-11-06..2026-11-19:- | 34c177ac078c6133
-HIST | A10_no_goal.json | U | 8:future:future:2026-11-20..2026-12-03:- | 7ce95e0eea22513d
-HIST | A10_no_goal.json | U | 9:future:future:2026-12-04..2026-12-17:- | 59e79323c7e8c6db
-HIST | A10_no_goal.json | U | 10:future:future:2026-12-18..2026-12-31:- | 3310438109a5a38a
+HIST | A10_no_goal.json | U | 7:future:next:2026-11-06..2026-11-19:- | 1302e1e8b2d3b1fb
+HIST | A10_no_goal.json | U | 8:future:future:2026-11-20..2026-12-03:- | 3ffbf3e4f0cfd5a7
+HIST | A10_no_goal.json | U | 9:future:future:2026-12-04..2026-12-17:- | 6ae680d043ea783b
+HIST | A10_no_goal.json | U | 10:future:future:2026-12-18..2026-12-31:- | 711404a2303843b6
 INPUT | A11_no_saved_close.json | S | periodHistory unmutated | 74234e98afe7498f
 HIST | A11_no_saved_close.json | S | 0:lookback:past:2026-07-31..2026-08-13:- | 8a3b15b5694ae222
 HIST | A11_no_saved_close.json | S | 1:lookback:past:2026-08-14..2026-08-27:- | 12d1c10b606ae875
@@ -225,10 +225,10 @@ HIST | A11_no_saved_close.json | S | 2:lookback:past:2026-08-28..2026-09-10:- | 
 HIST | A11_no_saved_close.json | S | 3:lookback:past:2026-09-11..2026-09-24:- | 691987056775aa7c
 HIST | A11_no_saved_close.json | S | 4:lookback:past:2026-09-25..2026-10-08:- | 6fad71ab110ce68e
 HIST | A11_no_saved_close.json | S | 5:lookback:past:2026-10-09..2026-10-22:- | 74c6873f7831d231
-HIST | A11_no_saved_close.json | S | 7:future:next:2026-11-06..2026-11-19:- | beb9a52170c51df4
-HIST | A11_no_saved_close.json | S | 8:future:future:2026-11-20..2026-12-03:- | 4fc31cf29115873a
-HIST | A11_no_saved_close.json | S | 9:future:future:2026-12-04..2026-12-17:- | c41758e541b647aa
-HIST | A11_no_saved_close.json | S | 10:future:future:2026-12-18..2026-12-31:- | bd77711d12af2262
+HIST | A11_no_saved_close.json | S | 7:future:next:2026-11-06..2026-11-19:- | 7fc20c0d8b0ce05d
+HIST | A11_no_saved_close.json | S | 8:future:future:2026-11-20..2026-12-03:- | 78659c27566538a7
+HIST | A11_no_saved_close.json | S | 9:future:future:2026-12-04..2026-12-17:- | 1d97fe3c71bfc545
+HIST | A11_no_saved_close.json | S | 10:future:future:2026-12-18..2026-12-31:- | 44a66690b57f3a2f
 INPUT | A11_no_saved_close.json | U | periodHistory unmutated | 74234e98afe7498f
 HIST | A11_no_saved_close.json | U | 0:lookback:past:2026-07-31..2026-08-13:- | 02b4cecba9ec5267
 HIST | A11_no_saved_close.json | U | 1:lookback:past:2026-08-14..2026-08-27:- | 50c266604d035dd9
@@ -236,10 +236,10 @@ HIST | A11_no_saved_close.json | U | 2:lookback:past:2026-08-28..2026-09-10:- | 
 HIST | A11_no_saved_close.json | U | 3:lookback:past:2026-09-11..2026-09-24:- | 51fe25792bb72558
 HIST | A11_no_saved_close.json | U | 4:lookback:past:2026-09-25..2026-10-08:- | 1c086bce53ddf386
 HIST | A11_no_saved_close.json | U | 5:lookback:past:2026-10-09..2026-10-22:- | 1b87bd64016b531a
-HIST | A11_no_saved_close.json | U | 7:future:next:2026-11-06..2026-11-19:- | 2e7dd5bca162d42d
-HIST | A11_no_saved_close.json | U | 8:future:future:2026-11-20..2026-12-03:- | 128003fedc708243
-HIST | A11_no_saved_close.json | U | 9:future:future:2026-12-04..2026-12-17:- | 1ed228ae4d522ef7
-HIST | A11_no_saved_close.json | U | 10:future:future:2026-12-18..2026-12-31:- | c686105451814a9c
+HIST | A11_no_saved_close.json | U | 7:future:next:2026-11-06..2026-11-19:- | 71dff872c3f89067
+HIST | A11_no_saved_close.json | U | 8:future:future:2026-11-20..2026-12-03:- | 3fcdddf3b7739399
+HIST | A11_no_saved_close.json | U | 9:future:future:2026-12-04..2026-12-17:- | 8e6c24bdf5f7a96b
+HIST | A11_no_saved_close.json | U | 10:future:future:2026-12-18..2026-12-31:- | c66cb77453f7e0e8
 INPUT | A12_no_other_purchases.json | S | periodHistory unmutated | 1df3182152ae03d8
 HIST | A12_no_other_purchases.json | S | 0:lookback:past:2026-07-31..2026-08-13:- | 8a3b15b5694ae222
 HIST | A12_no_other_purchases.json | S | 1:lookback:past:2026-08-14..2026-08-27:- | 12d1c10b606ae875
@@ -247,10 +247,10 @@ HIST | A12_no_other_purchases.json | S | 2:lookback:past:2026-08-28..2026-09-10:
 HIST | A12_no_other_purchases.json | S | 3:lookback:past:2026-09-11..2026-09-24:- | 691987056775aa7c
 HIST | A12_no_other_purchases.json | S | 4:lookback:past:2026-09-25..2026-10-08:- | 6fad71ab110ce68e
 HIST | A12_no_other_purchases.json | S | 5:lookback:past:2026-10-09..2026-10-22:captured | 77327bb8333aff6e
-HIST | A12_no_other_purchases.json | S | 7:future:next:2026-11-06..2026-11-19:- | beb9a52170c51df4
-HIST | A12_no_other_purchases.json | S | 8:future:future:2026-11-20..2026-12-03:- | 4fc31cf29115873a
-HIST | A12_no_other_purchases.json | S | 9:future:future:2026-12-04..2026-12-17:- | c41758e541b647aa
-HIST | A12_no_other_purchases.json | S | 10:future:future:2026-12-18..2026-12-31:- | bd77711d12af2262
+HIST | A12_no_other_purchases.json | S | 7:future:next:2026-11-06..2026-11-19:- | 7fc20c0d8b0ce05d
+HIST | A12_no_other_purchases.json | S | 8:future:future:2026-11-20..2026-12-03:- | 78659c27566538a7
+HIST | A12_no_other_purchases.json | S | 9:future:future:2026-12-04..2026-12-17:- | 1d97fe3c71bfc545
+HIST | A12_no_other_purchases.json | S | 10:future:future:2026-12-18..2026-12-31:- | 44a66690b57f3a2f
 INPUT | A12_no_other_purchases.json | U | periodHistory unmutated | 1df3182152ae03d8
 HIST | A12_no_other_purchases.json | U | 0:lookback:past:2026-07-31..2026-08-13:- | 02b4cecba9ec5267
 HIST | A12_no_other_purchases.json | U | 1:lookback:past:2026-08-14..2026-08-27:- | 50c266604d035dd9
@@ -258,10 +258,10 @@ HIST | A12_no_other_purchases.json | U | 2:lookback:past:2026-08-28..2026-09-10:
 HIST | A12_no_other_purchases.json | U | 3:lookback:past:2026-09-11..2026-09-24:- | 51fe25792bb72558
 HIST | A12_no_other_purchases.json | U | 4:lookback:past:2026-09-25..2026-10-08:- | 1c086bce53ddf386
 HIST | A12_no_other_purchases.json | U | 5:lookback:past:2026-10-09..2026-10-22:captured | 8b26bbfdfd9c6a14
-HIST | A12_no_other_purchases.json | U | 7:future:next:2026-11-06..2026-11-19:- | 2e7dd5bca162d42d
-HIST | A12_no_other_purchases.json | U | 8:future:future:2026-11-20..2026-12-03:- | 128003fedc708243
-HIST | A12_no_other_purchases.json | U | 9:future:future:2026-12-04..2026-12-17:- | 1ed228ae4d522ef7
-HIST | A12_no_other_purchases.json | U | 10:future:future:2026-12-18..2026-12-31:- | c686105451814a9c
+HIST | A12_no_other_purchases.json | U | 7:future:next:2026-11-06..2026-11-19:- | 71dff872c3f89067
+HIST | A12_no_other_purchases.json | U | 8:future:future:2026-11-20..2026-12-03:- | 3fcdddf3b7739399
+HIST | A12_no_other_purchases.json | U | 9:future:future:2026-12-04..2026-12-17:- | 8e6c24bdf5f7a96b
+HIST | A12_no_other_purchases.json | U | 10:future:future:2026-12-18..2026-12-31:- | c66cb77453f7e0e8
 INPUT | G01_baseline.json | S | periodHistory unmutated | 1df3182152ae03d8
 HIST | G01_baseline.json | S | 0:lookback:past:2026-07-31..2026-08-13:- | 4f17057c6b483466
 HIST | G01_baseline.json | S | 1:lookback:past:2026-08-14..2026-08-27:- | 85ebca6f79627f52
@@ -291,10 +291,10 @@ HIST | G02_low_bills.json | S | 2:lookback:past:2026-08-28..2026-09-10:- | 14185
 HIST | G02_low_bills.json | S | 3:lookback:past:2026-09-11..2026-09-24:- | 691987056775aa7c
 HIST | G02_low_bills.json | S | 4:lookback:past:2026-09-25..2026-10-08:- | 6fad71ab110ce68e
 HIST | G02_low_bills.json | S | 5:lookback:past:2026-10-09..2026-10-22:captured | 77327bb8333aff6e
-HIST | G02_low_bills.json | S | 7:future:next:2026-11-06..2026-11-19:- | beb9a52170c51df4
-HIST | G02_low_bills.json | S | 8:future:future:2026-11-20..2026-12-03:- | 4fc31cf29115873a
-HIST | G02_low_bills.json | S | 9:future:future:2026-12-04..2026-12-17:- | c41758e541b647aa
-HIST | G02_low_bills.json | S | 10:future:future:2026-12-18..2026-12-31:- | bd77711d12af2262
+HIST | G02_low_bills.json | S | 7:future:next:2026-11-06..2026-11-19:- | 7fc20c0d8b0ce05d
+HIST | G02_low_bills.json | S | 8:future:future:2026-11-20..2026-12-03:- | 78659c27566538a7
+HIST | G02_low_bills.json | S | 9:future:future:2026-12-04..2026-12-17:- | 1d97fe3c71bfc545
+HIST | G02_low_bills.json | S | 10:future:future:2026-12-18..2026-12-31:- | 44a66690b57f3a2f
 INPUT | G02_low_bills.json | U | periodHistory unmutated | 1df3182152ae03d8
 HIST | G02_low_bills.json | U | 0:lookback:past:2026-07-31..2026-08-13:- | 02b4cecba9ec5267
 HIST | G02_low_bills.json | U | 1:lookback:past:2026-08-14..2026-08-27:- | 50c266604d035dd9
@@ -302,10 +302,10 @@ HIST | G02_low_bills.json | U | 2:lookback:past:2026-08-28..2026-09-10:- | 607f5
 HIST | G02_low_bills.json | U | 3:lookback:past:2026-09-11..2026-09-24:- | 51fe25792bb72558
 HIST | G02_low_bills.json | U | 4:lookback:past:2026-09-25..2026-10-08:- | 1c086bce53ddf386
 HIST | G02_low_bills.json | U | 5:lookback:past:2026-10-09..2026-10-22:captured | 8b26bbfdfd9c6a14
-HIST | G02_low_bills.json | U | 7:future:next:2026-11-06..2026-11-19:- | 2e7dd5bca162d42d
-HIST | G02_low_bills.json | U | 8:future:future:2026-11-20..2026-12-03:- | 128003fedc708243
-HIST | G02_low_bills.json | U | 9:future:future:2026-12-04..2026-12-17:- | 1ed228ae4d522ef7
-HIST | G02_low_bills.json | U | 10:future:future:2026-12-18..2026-12-31:- | c686105451814a9c
+HIST | G02_low_bills.json | U | 7:future:next:2026-11-06..2026-11-19:- | 71dff872c3f89067
+HIST | G02_low_bills.json | U | 8:future:future:2026-11-20..2026-12-03:- | 3fcdddf3b7739399
+HIST | G02_low_bills.json | U | 9:future:future:2026-12-04..2026-12-17:- | 8e6c24bdf5f7a96b
+HIST | G02_low_bills.json | U | 10:future:future:2026-12-18..2026-12-31:- | c66cb77453f7e0e8
 INPUT | L01_lookalike_separate.json | S | periodHistory unmutated | 74234e98afe7498f
 HIST | L01_lookalike_separate.json | S | 0:lookback:past:2026-07-31..2026-08-13:- | 3d938b786477c2bd
 HIST | L01_lookalike_separate.json | S | 1:lookback:past:2026-08-14..2026-08-27:- | 39fd72f92a727cd6
@@ -599,10 +599,10 @@ HIST | N02_unsorted_other_in_G02.json | S | 2:lookback:past:2026-08-28..2026-09-
 HIST | N02_unsorted_other_in_G02.json | S | 3:lookback:past:2026-09-11..2026-09-24:- | 691987056775aa7c
 HIST | N02_unsorted_other_in_G02.json | S | 4:lookback:past:2026-09-25..2026-10-08:- | 6fad71ab110ce68e
 HIST | N02_unsorted_other_in_G02.json | S | 5:lookback:past:2026-10-09..2026-10-22:captured | 77327bb8333aff6e
-HIST | N02_unsorted_other_in_G02.json | S | 7:future:next:2026-11-06..2026-11-19:- | beb9a52170c51df4
-HIST | N02_unsorted_other_in_G02.json | S | 8:future:future:2026-11-20..2026-12-03:- | 4fc31cf29115873a
-HIST | N02_unsorted_other_in_G02.json | S | 9:future:future:2026-12-04..2026-12-17:- | c41758e541b647aa
-HIST | N02_unsorted_other_in_G02.json | S | 10:future:future:2026-12-18..2026-12-31:- | bd77711d12af2262
+HIST | N02_unsorted_other_in_G02.json | S | 7:future:next:2026-11-06..2026-11-19:- | 7fc20c0d8b0ce05d
+HIST | N02_unsorted_other_in_G02.json | S | 8:future:future:2026-11-20..2026-12-03:- | 78659c27566538a7
+HIST | N02_unsorted_other_in_G02.json | S | 9:future:future:2026-12-04..2026-12-17:- | 1d97fe3c71bfc545
+HIST | N02_unsorted_other_in_G02.json | S | 10:future:future:2026-12-18..2026-12-31:- | 44a66690b57f3a2f
 INPUT | N02_unsorted_other_in_G02.json | U | periodHistory unmutated | 1df3182152ae03d8
 HIST | N02_unsorted_other_in_G02.json | U | 0:lookback:past:2026-07-31..2026-08-13:- | 02b4cecba9ec5267
 HIST | N02_unsorted_other_in_G02.json | U | 1:lookback:past:2026-08-14..2026-08-27:- | 50c266604d035dd9
@@ -610,10 +610,10 @@ HIST | N02_unsorted_other_in_G02.json | U | 2:lookback:past:2026-08-28..2026-09-
 HIST | N02_unsorted_other_in_G02.json | U | 3:lookback:past:2026-09-11..2026-09-24:- | 51fe25792bb72558
 HIST | N02_unsorted_other_in_G02.json | U | 4:lookback:past:2026-09-25..2026-10-08:- | 1c086bce53ddf386
 HIST | N02_unsorted_other_in_G02.json | U | 5:lookback:past:2026-10-09..2026-10-22:captured | 8b26bbfdfd9c6a14
-HIST | N02_unsorted_other_in_G02.json | U | 7:future:next:2026-11-06..2026-11-19:- | 2e7dd5bca162d42d
-HIST | N02_unsorted_other_in_G02.json | U | 8:future:future:2026-11-20..2026-12-03:- | 128003fedc708243
-HIST | N02_unsorted_other_in_G02.json | U | 9:future:future:2026-12-04..2026-12-17:- | 1ed228ae4d522ef7
-HIST | N02_unsorted_other_in_G02.json | U | 10:future:future:2026-12-18..2026-12-31:- | c686105451814a9c
+HIST | N02_unsorted_other_in_G02.json | U | 7:future:next:2026-11-06..2026-11-19:- | 71dff872c3f89067
+HIST | N02_unsorted_other_in_G02.json | U | 8:future:future:2026-11-20..2026-12-03:- | 3fcdddf3b7739399
+HIST | N02_unsorted_other_in_G02.json | U | 9:future:future:2026-12-04..2026-12-17:- | 8e6c24bdf5f7a96b
+HIST | N02_unsorted_other_in_G02.json | U | 10:future:future:2026-12-18..2026-12-31:- | c66cb77453f7e0e8
 HIST-COUNT | views 560 | captured 28
 PASS | D3H | S | 5:lookback:past:2026-10-09..2026-10-22:captured | saved fields db324385efe0f6bb vs db324385efe0f6bb | whole view differs (lookback re-reads the ledger: pre-existing, same on tree-r6)
 PASS | D3H | U | 5:lookback:past:2026-10-09..2026-10-22:captured | saved fields db324385efe0f6bb vs db324385efe0f6bb | whole view differs (lookback re-reads the ledger: pre-existing, same on tree-r6)
