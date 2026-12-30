@@ -497,7 +497,7 @@
         // descriptions of a qualified category credit.
         const unmatchedRow = share?.parent === tx ? {
           ...tx, categoryLabel: undefined, bankDescription: undefined, displayedPayee: undefined,
-          originalMerchant: undefined, displayedNote: undefined,
+          originalMerchant: undefined, displayedNote: undefined, refundName: undefined,
         } : tx;
         unlinkedRefundRows.push(reconTxFrom(unmatchedRow, { kind: 'refund', reason: 'refund-unlinked', includeReason: 'refund-unlinked' }));
       }

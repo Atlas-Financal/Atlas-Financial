@@ -62,7 +62,9 @@ async function render(data, start = date(0)) {
   const stack = {};
   for (const m of page.blockHtml('credit').matchAll(/data-stack-sheet="card:([^"]+)"[^>]*>[\s\S]*?<\/button>/g)) stack[m[1]] = strip(m[0]);
   const surplus = money((/(?:Surplus|Deficit) after deductions (\S+)/.exec(strip(page.blockHtml('waterfall'))) || [])[1]);
-  return { head, rows, stack, surplus, page };
+  // The line is what Surplus takes off; the pair over the cards is the heading of the Credit card.
+  const heading = strip((/data-stack-credit-total[^>]*>([\s\S]*?)<\/span><\/span>/.exec(page.blockHtml('credit')) || [])[1] || '');
+  return { head, heading, rows, stack, surplus, page };
 }
 const pair = row => { const m = /\$([\d,.]+) \/ \$([\d,.]+)$/.exec(row); return m && [Number(m[1].replace(/,/g, '')), Number(m[2].replace(/,/g, ''))]; };
 
@@ -85,7 +87,8 @@ async function proveCreditHeadIsSumOfRows() {
   const rows = Object.values(r.rows).map(pair).filter(Boolean);
   const sum = rows.reduce((t, [p, n]) => [t[0] + p, t[1] + n], [0, 0]);
   assert.deepEqual(sum, [32, 55], 'the rows add to 32 / 55');
-  assert.match(r.head, /Credit \$32 \/ \$55/, 'the head is the sum of the rows: paid 32 / total 55');
+  assert.match(r.head, /Credit \$55$/, 'the line takes off the two minimums, 25 + 30');
+  assert.equal(r.heading, '$32 / $55', 'the head is the sum of the rows: paid 32 / total 55');
 }
 async function proveCreditDropdownAgreesWithStack() {
   // The dropdown total for each card is that card's published minimum on the Credit block (25 and 30); the two lists name the same
@@ -103,11 +106,13 @@ async function proveCreditDropdownAgreesWithStack() {
 async function proveUnpaidMinimumReducesSurplusOnce() {
   // Nothing paid. Credit deduction = 25 + 30 = 55 once. Surplus 1400 - 0 - 400 - 0 - 55 = 945.
   const none = await render(await read(5, [A(0), B(0)]));
-  assert.match(none.head, /Credit \$0 /, 'nothing paid back');
+  assert.match(none.heading, /^\$0 /, 'nothing paid back');
+  assert.match(none.head, /Credit \$55$/);
   assert.equal(none.surplus, 945);
   // A pays 10 of its 25: the 10 is part of the 25, not on top of it. Credit still 55, Surplus still 945 (not 935).
   const part = await render(await read(5, [A(10), B(0)]));
-  assert.match(part.head, /Credit \$10 /, 'the 10 paid is shown as paid');
+  assert.match(part.heading, /^\$10 /, 'the 10 paid is shown as paid');
+  assert.match(part.head, /Credit \$55$/);
   assert.equal(part.surplus, 945, 'a part-payment does not deduct twice');
 }
 async function proveTwoCandidateCardsCountTowardNeither() {

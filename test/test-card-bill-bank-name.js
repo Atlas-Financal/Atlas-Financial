@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { loadStackPage } = require('./lib/budget-page-harness');
+const { whole } = require('./lib/whole-dollars');
 const { accountMap: fixtures, canonical: fixturePlan, day, dstr, D, snapshot } = require('./lib/refresh-household/house');
 
 const BANK = 'Invented Club Membership';
@@ -120,7 +121,7 @@ async function readPage(data, start, id) {
   const bill = view.bills.find(bill => bill.id === id);
   const match = page.blockHtml('waterfall').match(/data-source="stackSummary\.surplus\.amount"[^>]*>([^<]*)/);
   const amount = view.stackSummary?.surplus?.amount ?? null;
-  if (match && amount !== null) assert.equal(Number(match[1].replace(/[^\d.-]/g, '')), amount);
+  if (match && amount !== null) assert.equal(Number(match[1].replace(/[^\d.-]/g, '')), whole(amount));
   return [amount, bill?.actual ?? 0, bill?.displayAmountBasis,
     view.bills.find(bill => bill.id === 'split-club')?.actual ?? 0];
 }

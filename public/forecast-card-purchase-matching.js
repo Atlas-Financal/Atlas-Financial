@@ -11,7 +11,7 @@
     CARD_PURCHASE_TWIN_ESTIMATE_REASON, CARD_ROWS_ESTIMATE_BASIS, CARD_STRICT_ESTIMATE_REASONS, DESIGNATED_RESERVE_ID,
     HOUSEHOLD_CHEQUING_IDS, TRANSFER_CATEGORY_LABELS, WEEKLY_ACCOUNT_ID, actualsCoverageState,
     addDays, cardMinimumState, cardPaymentDestinationConflict, cardPaymentNoteEvidence,
-    CardPeriodMovement, cardMoneyCents, expectedCreditLineMinimumCents, incomingCardReversalIdentity, provenInternalMovementForTx,
+    CardPeriodMovement, cardMoneyCents, unassignedDebitKind, currentPeriodActualsPacket, expectedCreditLineMinimumCents, incomingCardReversalIdentity, provenInternalMovementForTx,
     classifyCurrentPeriodTransaction, coverageEvidenceComplete, coverageRowFor, definiteNotedCard,
     diffDays, financialDate, groupedRefundShare, householdBudgetSupportingRows, householdCashLocationId, moneyBackExpected, moneyBackShare,
     isRevolvingCardAccount, isRevolvingCardFinanceCharge, isTdCardPaymentCredit,
@@ -209,6 +209,7 @@
       ...(reconciliation ? partPaymentEvidence(plan, debts, reconciliation) : {}),
       // Incoming deposits count as card reversals only with card identity.
       incomingCardReversal: incomingCardReversalIdentity,
+      unassignedKind: tx => unassignedDebitKind(tx, currentPeriodActualsPacket(opts), plan),
       unnotedHouseholdMovement: tx => provenInternalMovementForTx(tx, opts) && !cardPaymentNoteEvidence(tx),
       // Inferred destination: whether a debit carries a `card payment:` note (a note always wins),
       // and the minimum Forecast expects per credit line over a window: the plan's own scheduled occurrences (a card's

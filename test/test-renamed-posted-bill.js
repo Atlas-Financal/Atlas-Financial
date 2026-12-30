@@ -109,7 +109,7 @@ async function paymentIdentityCases() {
 
 async function conflictingClassificationCases() {
   const cancelledPayee = 'Invented former service';
-  // charged: what the card rows of the Credit line add up to, 80 bought and with the card's own interest 96.
+  // charged: what the card rows add up to on the Credit card, 80 bought and with the card's own interest 96.
   for (const [account, providerId, payee, reason, budget, credit, category = 'Utilities', postedHold = 0, charged = 80] of [
     ['chequing-a', 3001, cancelledPayee, 'cancelled-service-charge', 216, 0],
     ['travelvisa', 3004, 'INTEREST CHARGE', 'revolving-finance-charge', 200, 16, 'Utilities', 0, 96],
@@ -149,12 +149,13 @@ async function conflictingClassificationCases() {
     const budgetWithDebit = budget + postedHold;
     const surplus = 1000 - 16 - budgetWithDebit - 95 - credit;
     const page = await rendered(after.data, [0, 16, budgetWithDebit, surplus]);
-    // The Credit deduction (${credit} here) is pinned by the surplus remainder rendered() asserts above and named on the
-    // line. The line itself prints the sum of its rows, paid back / charged (ruling of 2026-12-21): the 25 paid to the card
-    // and what was charged on it. It no longer prints the planned minimum.
+    // The Credit deduction (${credit} here) is pinned by the surplus remainder rendered() asserts above and is what the
+    // line prints. The sum of the rows, paid back / charged (ruling of 2026-12-21), is on the Credit card: the 25 paid to the card and
+    // what was charged on it.
     const creditLine = page.blockHtml('waterfall').match(/<button[^>]*data-wf-toggle="credit"[\s\S]*?<\/button>/)?.[0] || '';
-    assert.ok(creditLine.includes(`title="Credit deduction: $${credit}"`), `${reason}: the line names the ${credit} deduction`);
-    assert.ok(creditLine.includes(`<span class="n">$25</span> / <span class="n">$${charged}</span>`), `${reason}: 25 paid back of ${charged} charged`);
+    assert.ok(creditLine.endsWith(`>$${credit}</span></button>`), `${reason}: the line is the ${credit} deduction: ${creditLine}`);
+    const heading = page.blockHtml('credit').split('data-stack-credit-total')[1].split('stack-credit-go')[0].replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ');
+    assert.ok(heading.includes(`$25 / $${charged} `), `${reason}: 25 paid back of ${charged} charged: ${heading}`);
     console.log(`  PASS  ${reason} leaves the bill unpaid in Stack`);
   }
 }

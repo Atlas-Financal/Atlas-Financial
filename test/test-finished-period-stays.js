@@ -23,12 +23,13 @@ const HAND = { [FIRST]: ['$311 / $311', '$1,015', 48000], [SECOND]: ['$204 / $20
 // The Credit line as first shown, paid back of charged. A card without purchases counts its minimum.
 //   Nov 6 to 19: 100 + 150 + 45 + 60 = 355 of 391.74 + 342.90 + 45 + 60 = 839.64 (a purchase of 32.10 that came back unlinked still counts).
 //   Dec 4 to 17: 200 + 150 + 175 + 45 + 60 = 630 of 427.05 + 443.10 + 55 + 45 + 60 = 1,030.15.
-const CREDIT = { [FIRST]: '$355 / $839.64', [SECOND]: '$630 / $1,030.15' };
+// The heading prints whole dollars, the cards' own rows their cents (Dale, 2026-12-29).
+const CREDIT = { [FIRST]: '$355 / $840', [SECOND]: '$630 / $1,030' };
 // Nothing was paid to the line of credit in either period, and the bank's rows say so: its $0 paid back is known (amendment 3.6).
 const cards = (travelvisa, cashback, tdcc) => ({ travelvisa: '\u2014 / ' + travelvisa, cashback: '\u2014 / ' + cashback, tdcc,
   triangle: '\u2014 / $45', mbna: '\u2014 / $60', heloc: '$0 / $0' });
-const AGAIN = { [FIRST]: { credit: '\u2014 / $839.64', cards: cards('$391.74', '$342.90', '$0 / $0') },
-  [SECOND]: { credit: '\u2014 / $1,030.15', cards: cards('$427.05', '$443.10', '\u2014 / $55') } };
+const AGAIN = { [FIRST]: { credit: '\u2014 / $840', cards: cards('$391.74', '$342.90', '$0 / $0') },
+  [SECOND]: { credit: '\u2014 / $1,030', cards: cards('$427.05', '$443.10', '\u2014 / $55') } };
 // The two cards without a bank feed may show the period's own minimum in place of the dash. Only that one: 45 and 60, both paid.
 const OWN = { triangle: ['Minimum $45', '$45 / $45'], mbna: ['Minimum $60', '$60 / $60'] };
 const NEWER = { 'triangle-minimum': 52, 'amazon-minimum': 77 };

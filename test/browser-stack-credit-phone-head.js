@@ -37,7 +37,7 @@ const geometry = page => page.locator('[data-stack-credit-total]').evaluate(node
 });
 async function run(browser) {
   for (const width of [393, 360]) for (const [paid, total, text] of [
-    [1234.56, 2345.67, '$1,234.56 / $2,345.67'], [12345.67, 23456.78, '$12,345.67 / $23,456.78'], [105, 25, '$105 / $25'],
+    [1234.56, 2345.67, '$1,235 / $2,346'], [12345.67, 23456.78, '$12,346 / $23,457'], [12345.67, 12345.78, '$12,345.67 / $12,345.78'], [105, 25, '$105 / $25'],
   ]) for (const opened of [true, false]) {
     const page = await open(browser, width);
     // The same page with the invented head pair published in place of the fixture's.

@@ -1,6 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const { whole } = require('./lib/whole-dollars');
 const fs = require('node:fs');
 const path = require('node:path');
 const { test } = require('node:test');
@@ -83,7 +84,7 @@ async function render(data, dashAt) {
   }
 }
 
-const money = (n, cents = 0) => '+$' + n.toLocaleString('en-CA', { minimumFractionDigits: cents, maximumFractionDigits: cents });
+const money = n => '+$' + whole(n).toLocaleString('en-CA'); // whole dollars (Dale, 2026-12-29)
 function renderedChips(page) {
   const all = new Map();
   const buttons = /<button\b([^>]*? data-stack-period="([\d-]+)"[^>]*)>([\s\S]*?)<\/button>/g;
@@ -110,7 +111,7 @@ function assertKnownChips(page, current, expected) {
 
 function pastExpected(oldest) {
   return new Map(archive.filter(record => record.content.period.start >= oldest)
-    .map(record => [record.content.period.start, money(record.content.publication.balanceAfterDeductions, 2)]));
+    .map(record => [record.content.period.start, money(record.content.publication.balanceAfterDeductions)]));
 }
 
 function closeRecord() {
@@ -139,11 +140,11 @@ test('midnight recognizes posted payroll once; the archived close and all known 
 
   const midnight = await render(documentOf(reading(MIDNIGHT, { day: NEW, payOnTime: true, includeSweep: true })));
   assert.equal(midnight.selectedKey(), NEW, 'the new period is selected on the first midnight refresh');
-  assertKnownChips(midnight, NEW, pastExpected('2026-07-31').set(CLOSING, money(CLOSE, 2)).set(NEW, money(BEFORE_SURPLUS)));
+  assertKnownChips(midnight, NEW, pastExpected('2026-07-31').set(CLOSING, money(CLOSE)).set(NEW, money(BEFORE_SURPLUS)));
 
   const reloaded = await render(reloadWithClose());
   assert.equal(reloaded.selectedKey(), NEW, 'ordinary reload still selects the new pay period');
-  assertKnownChips(reloaded, NEW, pastExpected('2026-07-31').set(CLOSING, money(CLOSE, 2)).set(NEW, money(AFTER_SURPLUS)));
+  assertKnownChips(reloaded, NEW, pastExpected('2026-07-31').set(CLOSING, money(CLOSE)).set(NEW, money(AFTER_SURPLUS)));
   for (const page of [midnight, reloaded]) {
     const current = page.context().recommendation.payPeriodViews.find(period => period.start === NEW);
     const receipts = current.income.filter(row => row.id === 'payroll');
@@ -158,7 +159,7 @@ test('midnight recognizes posted payroll once; the archived close and all known 
   assert.equal(reloaded.selectPeriod(CLOSING), CLOSING);
   const past = reloaded.context().recommendation.payPeriodViews.find(period => period.start === CLOSING);
   assert.equal(past.capturedClose.source, 'period-history', 'selection reads the archived close, not the new forecast');
-  assert.match(reloaded.blockHtml('waterfall'), /data-source="stackSummary\.surplus\.amount">\+\$87\.65<\/span>/);
+  assert.match(reloaded.blockHtml('waterfall'), /data-source="stackSummary\.surplus\.amount">\+\$88<\/span>/);
   // Do not disconnect the dash for a genuinely unknown past period.
   const unknownData = reloadWithClose();
   unknownData.periodHistory = unknownData.periodHistory.filter(record => record.content.period.start !== '2026-08-14');
@@ -168,7 +169,7 @@ test('midnight recognizes posted payroll once; the archived close and all known 
 
 test('turning any past or current chip into a dash fails the same printed-amount assertion', async () => {
   const data = reloadWithClose();
-  const expected = pastExpected('2026-07-31').set(CLOSING, money(CLOSE, 2)).set(NEW, money(AFTER_SURPLUS));
+  const expected = pastExpected('2026-07-31').set(CLOSING, money(CLOSE)).set(NEW, money(AFTER_SURPLUS));
   for (const day of [CLOSING, NEW]) {
     const mutant = await render(data, day);
     assert.throws(() => assertKnownChips(mutant, NEW, expected),
