@@ -1,9 +1,10 @@
 'use strict';
 // The host has little memory: the start line carries two settings that hold the
-// peak down. It also has half a processor: two more keep the engine from spending
-// about a third of a refresh on compiling, because its second optimizing compiler and
-// its extra helper threads cost more there than their faster code gives back.
-// This pins where all four stand and that the server's own trust refusal
+// peak down. It also has half a processor: a third one leaves out the engine's
+// second optimizing compiler, which costs more there than its faster code gives
+// back. One helper thread less (--v8-pool-size=1) would be faster still, but it
+// makes a save's peak higher, and the host has killed the server for memory.
+// This pins where all three stand and that the server's own trust refusal
 // lets the process start with them. Text reads only; nothing is started.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -13,7 +14,7 @@ const ROOT = path.join(__dirname, '..');
 const read = file => fs.readFileSync(path.join(ROOT, file), 'utf8');
 const ARENA = 'MALLOC_ARENA_MAX=2';
 const SEMI = '--max-semi-space-size=8';
-const ENGINE = ['--no-turbofan', '--v8-pool-size=1'];
+const ENGINE = ['--no-turbofan'];
 
 // 1. All settings are in the line the host runs, each where it takes effect:
 //    the variable before `node`, the flags between `node` and `server.js`.
