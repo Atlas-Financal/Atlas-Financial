@@ -38,9 +38,9 @@ async function verify() {
   // MUTANT: the charge name printed without escaping must be caught by the checks above.
   const file = path.join(__dirname, '..', 'public', 'stack-credit.js');
   const original = fs.readFileSync(file, 'utf8');
-  const from = "${escape(payer ? 'Payment sent'";
+  const from = "amount: t.amount }, '', escape)";
   assert.equal(original.split(from).length, 2, 'the mutation has one target');
-  const mutant = original.replace(from, "${String(payer ? 'Payment sent'");
+  const mutant = original.replace(from, "amount: t.amount }, '', String)");
   const read = fs.readFileSync;
   fs.readFileSync = function (target, ...rest) {
     return path.resolve(String(target)) === file ? mutant : read.call(this, target, ...rest);

@@ -474,7 +474,7 @@ async function snap(p) {
     goals: await p.rows('[data-budget-savings-goal]'),
     bills: await p.rows('[data-budget-bill-open][data-budget-browse-origin="bills"]'),
     categories: await p.rows('[data-budget-category-open][data-budget-browse-origin="spending"]'),
-    hero: await one('[data-budget-today-evidence], .budget-today, [data-budget-cash-how]'),
+    hero: await one('[data-budget-today-evidence], .budget-today'),
   };
   // The Income step is found by its label, not by a question number.
   out.income = section(out, 'Income');

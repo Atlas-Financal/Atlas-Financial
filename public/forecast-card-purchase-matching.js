@@ -775,7 +775,7 @@
             if (!itemRefund && categoryRefund && tx.parentId == null && tx.isLedgerGroup === true
               && groupedRefundShare(tx, packet, plan, { packet })?.matched === 0) {
               purposeUnconfirmed.push({ tx, account, cents: -cents });
-            } else if (!itemRefund && categoryRefund && tx.parentId != null && nativeGroupIds.has(String(tx.parentId))) {
+            } else if (!itemRefund && categoryRefund && tx.refundPaidFromPay !== true && tx.parentId != null && nativeGroupIds.has(String(tx.parentId))) {
               // The existing ledger group proves the one original and its shared refund cap.
               // Excess stays on the category's existing To confirm path, never FIFO coverage.
               const share = groupedRefundShare(tx, packet, plan, { packet });

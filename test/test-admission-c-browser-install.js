@@ -21,7 +21,7 @@ const start = text.indexOf('    let follow = null;\n    function cancelFollow()'
 const end = text.indexOf('    refresh.addEventListener(\'click\', () => load(true));');
 assert(start > 0 && end > start, 'followRefresh block not found in public/app.js');
 const source = text.slice(start, end);
-assert(source.includes('function followRefresh(previous)'));
+assert(source.includes('function followRefresh(previous'));
 
 const picture = (coverage, amount, extra = {}, day = '2026-10-14') => ({
   meta: { asOf: day },

@@ -259,7 +259,7 @@ function assertSavingsLinks(mapDoc) {
       || !Number.isSafeInteger(block.anchorRevision) || block.anchorRevision < 1
       || !Array.isArray(block.links)) fail('savings-links-invalid');
   for (const link of block.links) {
-    if (!keys(link, ['categoryId', 'tagId', 'goalRef', 'occurrenceDate', 'effectiveFrom', 'effectiveThrough'])
+    if (!keys(link, ['categoryId', 'tagId', 'fromPayTagId', 'goalRef', 'occurrenceDate', 'effectiveFrom', 'effectiveThrough'])
         || Object.hasOwn(link, 'categoryId') === Object.hasOwn(link, 'tagId')
         || !identity(link.categoryId ?? link.tagId)
         || !keys(link.goalRef, ['kind', 'id'])
@@ -268,6 +268,10 @@ function assertSavingsLinks(mapDoc) {
         || !savingsLinkDate(link.occurrenceDate) || !savingsLinkDate(link.effectiveFrom) || !savingsLinkDate(link.effectiveThrough)
         || link.effectiveThrough < link.effectiveFrom) fail('savings-links-invalid');
   }
+  // #2755: one planned goal (Christmas) may name a second tag beside its own, for its purchases that were paid from pay.
+  const fromPay = block.links.filter(link => Object.hasOwn(link, 'fromPayTagId'));
+  if (fromPay.length > 1 || fromPay.some(link => !identity(link.fromPayTagId) || link.goalRef.kind !== 'commitment' || !Object.hasOwn(link, 'tagId')
+      || block.links.some(other => Object.hasOwn(other, 'tagId') && String(other.tagId) === String(link.fromPayTagId)))) fail('savings-links-invalid');
 }
 
 function parseAccountMapJson(raw) {
@@ -8276,8 +8280,9 @@ const RAW_TX_METADATA_KEY_RE = new RegExp(
 // Display-only Lunch Money note (owner-confirmed by Dale, 2026-10-31): a note
 // is published only when it is deliberately marked with this prefix. Payee
 // renames on recurring-linked rows revert, so the real purchase goes in the
-// note instead (for example "item: Disney+"). Any other note stays hidden.
-const DISPLAYED_NOTE_PREFIX = 'item:';
+// note instead (for example "item: Disney+"). A PayPal purchase names its shop
+// the same way ("PayPal: Corner Books", #2739). Any other note stays hidden.
+const DISPLAYED_NOTE_PREFIXES = Object.freeze(['item:', 'paypal:']);
 const DISPLAYED_NOTE_MAX_CHARS = 60;
 
 // Only the first line of a note can publish (owner direction, Dale,
@@ -8288,7 +8293,7 @@ const DISPLAYED_NOTE_LINE_BREAK_RE = /\r\n|[\n\r\u000b\u000c\u0085\u2028\u2029]/
 // Bounded value for the new `displayedNote` field, computed from the raw note
 // before stripRawTransactionMetadata removes it. Only the note's first line is
 // considered; nothing after the first line break is ever read. Returns null
-// when the note is not a string, its first line does not start with the
+// when the note is not a string, its first line does not start with a
 // prefix (case-insensitive, leading spaces and tabs allowed), or the first
 // line is empty after the prefix. The raw note itself is never published, and
 // nothing in Forecast classification or math reads this.
@@ -8296,16 +8301,17 @@ function displayedItemNote(rawNote) {
   if (typeof rawNote !== 'string') return null;
   const firstLine = rawNote.split(DISPLAYED_NOTE_LINE_BREAK_RE, 1)[0];
   const lead = firstLine.trimStart();
-  if (lead.slice(0, DISPLAYED_NOTE_PREFIX.length).toLowerCase() !== DISPLAYED_NOTE_PREFIX) {
-    return null;
-  }
-  const whole = lead.slice(DISPLAYED_NOTE_PREFIX.length)
+  const prefix = DISPLAYED_NOTE_PREFIXES.find(value => lead.slice(0, value.length).toLowerCase() === value);
+  if (!prefix) return null;
+  const whole = lead.slice(prefix.length)
     .replace(/[\u0000-\u001f\u007f]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
   // CORE1-r4 R11 (N1, display only): the item label alone, cut at the first " (" that begins an owner-decision note.
   const decision = whole.search(/ \((?=\s*owner[\s-]+decision\b)/i);
-  const text = decision >= 0 ? whole.slice(0, decision).trim() : whole;
+  // #2739: a receipt reference that ends it is left out as well, before the cap. The page's one naming rule cuts the same two.
+  const text = (decision >= 0 ? whole.slice(0, decision) : whole)
+    .replace(/(?:\s*\(\s*(?:paypal\s+)?receipt\b[^()]*\)?)+\s*$/i, '').trim();
   if (!text) return null;
   const chars = Array.from(text);
   if (chars.length <= DISPLAYED_NOTE_MAX_CHARS) return text;
@@ -10000,6 +10006,8 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
       ...(!link.target.goalRef && Object.hasOwn(link, 'tagId') ? { tagGoalRef: { ...link.goalRef } } : {}),
       effectiveThrough: link.effectiveThrough })), evidence: [] } : null;
   const linkHits = new Map();
+  // #2755: the from-pay tag wins over every goal link. The row stays ordinary spending of its pay period and never is Savings evidence.
+  const fromPayLink = privateLinks.find(link => Object.hasOwn(link, 'fromPayTagId')), paidFromPay = new Set();
   const localByProvider = new Map();
   let localSeq = 0;
   const localIdFor = providerId => {
@@ -10347,6 +10355,10 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
       && tx.date <= link.effectiveThrough && tx.date <= asOf
       && (Object.hasOwn(link, 'categoryId') ? tx.categoryId === String(link.categoryId)
         : (tx.tagIds || []).includes(String(link.tagId)))));
+    if (fromPayLink && (tx.tagIds || []).includes(String(fromPayLink.fromPayTagId))) {
+      paidFromPay.add(localId);
+      linkHits.set(localId, []);
+    }
     // Bounded display-only note, computed before the raw note is stripped.
     const displayedNote = displayedItemNote(tx.notes || tx.note);
     if ((tx.notes || tx.note) === 'ATM Cash Withdrawal') atmNoteIds.add(localId);
@@ -10510,6 +10522,8 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
     // CORE1-r4 R16 (C7): a note naming a card the fixed table does not know; its provenance, for the cautious pair rule below.
     if (emittedRow.cardPaymentNoteDestination === 'unknown') unknownCardNoteRows.set(emittedRow,
       /(s*bys+amounts*)/i.test(String(tx.notes ?? tx.note ?? '')));
+    // #2755: the ledger says that this money was paid from pay, so its posted refund is linked as a grouped one is (Forecast, linkedCategoryRefund).
+    if (paidFromPay.has(localId) && amount < 0 && savingsPostingEvidence === 'posted' && !emittedRow.isGroup) emittedRow.refundPaidFromPay = true;
     txs.push(emittedRow);
     providerRowOfEmitted.set(emittedRow, tx);
     if (nativeCardMember.has(tx)) emittedNativeCardRows.set(tx, emittedRow);
@@ -11058,8 +11072,10 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
   const taggedGroupLines = new Set(), plainName = text => typeof text === 'string' ? text.trim().replace(/\s+/g, ' ').toUpperCase() : '';
   const billNames = new Set([].concat(opts.plan?.bills || [], opts.plan?.obligations || []).flatMap(bill => [plainName(bill?.payee), plainName(bill?.label)]).filter(Boolean));
   const paidToBill = (...names) => names.some(name => billNames.has(plainName(name)));
+  // Nor does what the from-pay tag marks (#2755): that tag wins over every goal link, and so over the group's.
+  const childPaidFromPay = ids => !!fromPayLink && (ids || []).includes(String(fromPayLink.fromPayTagId));
   const goalMovement = row => {
-    if (paidToBill(row.displayedPayee, row.originalMerchant)) return false;
+    if (paidFromPay.has(row.id) || paidToBill(row.displayedPayee, row.originalMerchant)) return false;
     const cls = Forecast.classifyCurrentPeriodTransaction(row, opts.plan, { packet: classifyPacket, currentPeriodActuals: classifyPacket });
     return row.isIncome !== true && row.currency === 'cad' && !row.excludeFromTotals && !row.excludeFromBudget && !row.representedBill
       && cls.kind !== 'unmapped' && cls.kind !== 'external' && (row.amount > 0 ? cls.householdSpending || cls.kind === 'savings-paid'
@@ -11067,7 +11083,7 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
   };
   if (savingsLinks) for (const group of txs) {
     const source = group?.isLedgerGroup === true ? providerRowOfEmitted.get(group) : null;
-    if (!source) continue;
+    if (!source || paidFromPay.has(group.id) || (source.groupChildTagIds || []).some(childPaidFromPay)) continue;
     const tagLinks = ids => privateLinks.filter(link => Object.hasOwn(link, 'tagId') && ids.includes(String(link.tagId)));
     const goals = links => new Set(links.map(link => String(link.tagId)));
     const inWindow = (links, date) => links.filter(link => savingsLinkDate(date) && date >= link.effectiveFrom && date <= link.effectiveThrough && date <= asOf);
@@ -11132,7 +11148,7 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
   // A return often carries another bank text than its purchase, or comes back on another account. What a goal tag marks was paid by Savings
   // and never was in the Budget (Amendment 3.5), so its return must not lower a category there. A posted credit that nothing ties to an
   // ordinary purchase of the same shop, and that some shop's tagged purchases before it could cover, may be such a return: it stays out of
-  // the Budget (ownerCategoryCreditShare). The mark says nothing about the goal: neither its Spent nor its funding reads it.
+  // the Budget (moneyBackReading). The mark says nothing about the goal: neither its Spent nor its funding reads it.
   const boughtUntil = (key, day, tagged) => txs.reduce((sum, row) => sum + (row && row.amount > 0 && row.date <= day && !row.provedPayerReceipt
     && (linkHits.get(row.id) || []).some(link => Object.hasOwn(link, 'tagId')) === tagged && !isSplitParent(row) && !isReplacedPending(row)
     && linkedChargeKey(row) === key ? Math.round(row.amount * 100) : 0), 0);
@@ -11197,7 +11213,8 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
     const hits = row.provedPayerReceipt ? [] : (linkHits.get(row.id) || []);
     // Same date bound as the link hits above: Forecast refuses the whole
     // link publication for evidence dated after the observation.
-    const unlinkedRefundRefs = !hits.length && savingsLinkDate(row.date) && row.date <= asOf
+    const ownPay = paidFromPay.has(row.id);
+    const unlinkedRefundRefs = !hits.length && !ownPay && savingsLinkDate(row.date) && row.date <= asOf
       && !isSplitParent(row) && !isReplacedPending(row) && row.amount < 0 && !row.kindHint && row.isIncome !== true
       && row.excludeFromTotals !== true && !['transfer', 'internal-movement', 'card-payment', 'income'].includes(cls.kind)
       ? linkedChargeRefs.get(linkedChargeKey(row)) : null;
@@ -11217,7 +11234,7 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
     // household's own pendingPostedDuplicate pairing) is not evidence; the
     // successor counts once. Ambiguous pairs and childless groups stay
     // unresolved, so their item stays Unknown.
-    if (hits.length && !isSplitParent(row) && !isReplacedPending(row)) {
+    if ((hits.length || ownPay) && !isSplitParent(row) && !isReplacedPending(row)) {
       // One resolution authority; category and tag agreeing is one link.
       const resolution = Forecast.savingsLinkTarget.resolve(hits.map(link => ({
         type: Object.hasOwn(link, 'categoryId') ? 'category' : 'tag', ...link.target })));
@@ -11236,7 +11253,10 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
       const reason = resolution.status === 'linked' ? postingReason : 'conflicting-links';
       // No creation-date or anchor cutoff: a pre-item purchase in the
       // covered history is evidence (blueprint section 3).
-      savingsLinks.evidence.push({ transactionRef: row.id, date: row.date,
+      // A from-pay row stands beside that evidence, never in it: only the goal's displayed Spent and list read it (Forecast, displaySpend).
+      if (ownPay) (savingsLinks.fromPay ||= []).push({ transactionRef: row.id, date: row.date, linkRef: fromPayLink.ref,
+        state: postingReason ? 'unresolved' : row.savingsPostingEvidence });
+      else savingsLinks.evidence.push({ transactionRef: row.id, date: row.date,
         linkRefs: hits.map(link => link.ref), direction: row.amount < 0 ? 'refund' : 'charge',
         state: reason ? 'unresolved' : row.savingsPostingEvidence,
         reason, occurrenceKey: reason ? null : resolution.occurrenceKey,
@@ -11275,8 +11295,8 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
       const { displayedPayee, originalMerchant, displayedNote, ...redacted } = row;
       // CORE1-r4 R4, B3: a purchase in a named household category that has no Budget row of its own (Health, Sport, ...)
       // is listed under Other spending (Forecast's non-calendar-category-spend residual: kind spend, household spending,
-      // a debit). It keeps its displayed payee, exactly as a row in a mapped category does; nothing else is kept (no
-      // original merchant, no note, no bank description). Every other redacted row is unchanged.
+      // a debit). It keeps its displayed payee, exactly as a row in a mapped category does; apart from the bounded item
+      // text below nothing else is kept (no original merchant, no other note, no bank description). Every other redacted row is unchanged.
       // The kept payee never changes how the row is classified: the row as published (payee, no merchant) must classify
       // exactly as the full row did, or the payee is removed as before.
       if (!unassignedCashIds.has(row.id) && cls.kind === 'spend' && cls.householdSpending === true && Number(row.amount) > 0
@@ -11308,6 +11328,13 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
         const sheetPayee = Array.from(displayedPayee.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim())
           .slice(0, 60).join('').trim();
         if (sheetPayee) redacted.cardSheetPayee = sheetPayee;
+      }
+      // #2739 (owner, Dale, 2026-12-29): a purchase the Budget lists shows what was bought. The two redacted kinds it lists,
+      // the B3 purchase and the unassigned cash debit, keep the bounded item text (displayedItemNote), never another note.
+      // Display only: no classifier reads it.
+      if (displayedNote && Number(row.amount) > 0
+        && (unassignedCashIds.has(row.id) || (cls.kind === 'spend' && cls.householdSpending === true))) {
+        redacted.displayedNote = displayedNote;
       }
       // Only the exact authorized ledger note may supply this closed label.
       if (atmNoteIds.has(row.id) && unassignedCashIds.has(row.id)) redacted.unassignedCashAtm = true;
@@ -11794,7 +11821,7 @@ const api = {
   RECURRING_TIMING_FIELDS,
   RECURRING_CUTOVER_FIELDS,
   transactionLooksSanitized,
-  DISPLAYED_NOTE_PREFIX,
+  DISPLAYED_NOTE_PREFIXES,
   DISPLAYED_NOTE_MAX_CHARS,
   displayedItemNote,
   observe,

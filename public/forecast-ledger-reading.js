@@ -1217,6 +1217,7 @@
   // purchase, in date then id order. Returns null for a row that is not a grouped child refund; otherwise the part that matches and
   // the part that does not. Atlas pairs nothing itself: it reads the ledger's own group and applies the ruling to it.
   function groupedRefundShare(tx, packet, plan, opts) {
+    if (tx && tx.refundPaidFromPay === true) return null; // #2755: the from-pay tag proves the whole refund; no purchase of a group caps it
     if (!tx || !(Number(tx.amount) < 0) || transactionPendingState(tx) !== 'posted') return null;
     const txs = packet && Array.isArray(packet.transactions) ? packet.transactions : [];
     if (tx.parentId == null) {
@@ -1267,6 +1268,13 @@
       if (row === tx) return { matched: roundCent(take), excess: roundCent(-Number(tx.amount) - take), parent, originalRef: purchases[0].coverageRef };
     }
     return null;
+  }
+
+  // #2755: a refund that the ledger's from-pay tag proves goes back where its purchase stands, whatever that is: a category without a
+  // Budget row and a purchase without a category stand in Other spending. Null for every other refund, and for what is no household spending.
+  function paidFromPayCategory(tx, asCharge) {
+    return tx.refundPaidFromPay === true && asCharge?.householdSpending === true && ['spend', 'unclassified'].includes(asCharge.kind)
+      ? asCharge.categoryId || 'uncategorised' : null;
   }
 
   // Is this credit income, or may it still turn out to be? Asked of the income reader itself (calendarIncomeSections) over the credit's own
@@ -2149,6 +2157,6 @@
   return {
     otherIncomeReceiptEligible, heldOutflowCycleSpend, postedUnassignedCashIds, pendingPostedDuplicateIdSet, pendingHoldReleases, heldOutflowReader,
     budgetSupportingRowSink, classifyCurrentPeriodTransactionCore, sumCategoryActuals, groupedRefundShare, pairHouseholdInternalMovements, repeatBillPaymentIds, householdRowSpent, ownerAllowanceListing, provenPendingSavingsMoves,
-    moneyBackShare, moneyBackLate, moneyBackExpected, MONEY_BACK_QUESTIONS, lineOfCreditPayments,
+    moneyBackShare, moneyBackLate, moneyBackExpected, MONEY_BACK_QUESTIONS, lineOfCreditPayments, paidFromPayCategory,
   };
 });

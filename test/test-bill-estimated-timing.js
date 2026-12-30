@@ -34,7 +34,6 @@ for (const f of ['public/app.js', ...CORE_ENGINE_PATHS, 'public/stack-boot.js'])
   vm.runInContext(fs.readFileSync(path.join(ROOT, f), 'utf8'), sb, { filename: f });
   if (f === 'public/app.js') vm.runInContext('App.boot=()=>{};', sb);
 }
-const page = name => vm.runInContext(name, sb);
 const Detail = require('../public/bill-detail');
 const { loadHeldStackPage } = require('./lib/budget-page-harness');
 const { START, END, NEXT, input } = require('./fixtures/private-period-history-input');
@@ -89,11 +88,6 @@ console.log('3. Hidden rendered estimate tags are gone');
   check(html.includes('data-card-payment-to-confirm'), 'the To-confirm block still prints');
   check(/data-card-payment-to-confirm data-trust="estimated"/.test(html), 'the block retains its internal machine trust');
   noEstimated(html, 'the To-confirm block carries no "estimated"');
-  const tag = page('cardEstimateAsOfHtml')({ applied: true, operatingPlan: 'live', observedAsOf: '2026-09-20',
-    observedCash: { accounts: [{ evidenceDate: '2026-09-20', observedAsOf: '2026-09-20' }] } });
-  check(tag && tag.includes('as of September 20'), 'the dated observation still prints: ' + tag);
-  check(tag && /data-trust="estimated"/.test(tag), 'the as-of tag retains its internal machine trust');
-  noEstimated(tag, 'the as-of tag carries no "estimated"');
 }
 
 console.log(`\nAll bill estimated-timing checks passed (${checks}).`);

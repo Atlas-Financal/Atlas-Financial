@@ -380,7 +380,9 @@ try {
     const when = new Date(at), old = typeof oldTablesZone === 'function' ? oldTablesZone(when) : null;
     const say = parts => new Intl.DateTimeFormat('en-CA', { timeZone: AS_OF_ZONE, ...parts, ...old }).format(when);
     const onTheHour = Number(say({ minute: 'numeric' })) === 0;
-    return 'as of ' + say({ month: 'short', day: 'numeric' }) + ', ' + say(onTheHour ? { hour: 'numeric' } : { hour: 'numeric', minute: '2-digit' });
+    // Today is the page's own (app.js); without it the date is printed.
+    const isToday = typeof householdDayNow === 'function' && typeof householdDayOf === 'function' && householdDayNow() !== null && householdDayOf(when) === householdDayNow();
+    return (isToday ? 'Today' : say({ month: 'short', day: 'numeric' })) + ', ' + say(onTheHour ? { hour: 'numeric' } : { hour: 'numeric', minute: '2-digit' });
   }
 
   function timelineHtml(hideCash) {
@@ -410,8 +412,7 @@ try {
         + value
         + '</button>';
     }).join('');
-    return '<div class="stack-tl-head"><button class="stack-now" type="button" data-stack-now>Now</button></div>'
-      + `<div class="stack-chips" data-stack-chips>${chips}</div>`;
+    return `<div class="stack-chips" data-stack-chips>${chips}</div>`;
   }
 
   // The design's period chip (owner, Dale, 2026-11-20: "Follow the design"): "This pay period" on the current period,
@@ -431,58 +432,6 @@ try {
       + (chip ? `<span class="stack-period-chip" data-stack-period-now${chip === 'This pay period' ? ' data-stack-current-label' : ''}>${esc(chip)}</span>` : '');
   }
 
-  // In the info panel, only this forecast follows the selected period.
-  // The existing balance and bills below it still describe today.
-  function operatingCashHtml(view, stale) {
-    if (!view || view.lookback || view.timelineRole === 'past' || view.capturedClose) return '';
-    const expired = root?.getAttribute?.('data-page-day-passed');
-    if (expired) {
-      const date = dayLabel(state.data?.meta?.asOf) || dayLabel(expired);
-      return '<section class="stack-cash" data-cash-status="unknown">'
-        + '<h3 class="stack-cash-line"><span class="stack-cash-title">Cash forecast</span><strong>Unknown</strong></h3>'
-        + '<p>Reading from ' + esc(date) + '. Reload for today.</p></section>';
-    }
-    const a = stale ? null : view.stackSummary?.cashAssessment;
-    const words = { covered: 'Covered', shortfall: 'Shortfall', temporary: 'Temporary shortfall' };
-    const date = iso => esc(dayLabel(iso));
-    const moneyText = n => esc(StackBlocks.money(n, { cents: true }));
-    const current = view.role === 'active';
-    const negativeSpending = current && Number.isFinite(a?.spendingDeficit) && a.spendingDeficit < 0;
-    const showSpending = negativeSpending && a.status === 'covered';
-    const title = '<span class="stack-cash-title">' + (showSpending ? 'Spending account · ' + date(a.asOf)
-      : a?.scope === 'bills' ? 'Bills account'
-      : current ? 'Cash until payday' : 'Cash this period') + '</span>';
-    const heading = status => '<section class="stack-cash" data-cash-status="' + status + '">'
-      + '<div class="stack-cash-period">' + esc(rangeLabel(view)) + '</div>'
-      + '<h3 class="stack-cash-line">' + title + '<strong>' + (showSpending ? moneyText(a.spendingDeficit) : words[status] || '—') + '</strong></h3>';
-    // CORE1-r4 R2 (L2; amendment 3.3): a cash verdict Forecast does not publish is a dash, with no explanatory or
-    // confirmation sentence. Nothing is computed here and no figure is shown from unknown cash.
-    if (!a || !Object.hasOwn(words, a.status) || (a.status !== 'covered'
-        && (!a.firstShortDay || !Number.isFinite(a.required) || a.required <= 0))) {
-      return heading('unknown') + '</section>';
-    }
-    const shortage = a.firstShortDay
-      ? '<p>' + (a.bounded ? 'Short by ' + date(a.firstShortDay) + ' · ' : '')
-        + (a.causes?.length ? a.causes.map(esc).join(', ') + ' · ' : '')
-        + (a.recoveryDay ? (a.bounded ? 'Covered again by ' : 'Covered again on ') + date(a.recoveryDay) + '.' : 'Still short at the end of this period.') + '</p>'
-      : '';
-    const metric = (name, value) => '<div><dt>' + name + '</dt><dd>' + moneyText(value) + '</dd></div>';
-    const need = a.firstShortDay ? '<span class="stack-short-when">' + (a.bounded ? 'By ' + date(a.lowDay) : 'From ' + date(a.firstShortDay))
-      + (a.bounded ? ' · at least ' : ' · up to ') + moneyText(a.required) + ' short</span>' : '';
-    const spending = showSpending ? '<span class="stack-short-when">Combined cash until payday</span>'
-      : negativeSpending ? '<span class="stack-short-when">Spending account · ' + date(a.asOf) + ' · ' + moneyText(a.spendingDeficit) + '</span>' : '';
-    return heading(a.status) + spending + need
-      + '<dl>' + metric('Open · ' + date(a.start), a.opening) + metric((a.bounded ? 'By ' : 'Low · ') + date(a.lowDay), a.low)
-      + metric('Close · ' + date(a.end), a.closing) + '</dl>'
-      // SEAM1-r3 fix 6b (Amendment 3.1-1): an unknown combined close prints a dash, never a blank.
-      + (a.household ? '<p>Both accounts combined close at ' + (Number.isFinite(a.household.closing) ? moneyText(a.household.closing) : '\u2014') + '.</p>' : '')
-      + shortage
-      + (a.floorBreachDay ? '<p>Below the protected floor on ' + date(a.floorBreachDay) + '.</p>' : '')
-      + (a.backingGapDay ? '<p>Savings is short of its goal costs on ' + date(a.backingGapDay) + '.</p>' : '')
-      + '<p class="stack-cash-note">As of ' + date(a.asOf)
-      + '. Same-day pay is counted before bills.</p></section>';
-  }
-
   function context() {
     return { data: state.data, plan: state.data && state.data.plan, recommendation: state.recommendation,
       selectedPeriodKey: state.selectedPeriodKey, Forecast: typeof Forecast !== 'undefined' ? Forecast : null };
@@ -492,58 +441,24 @@ try {
   // fresh from the state it holds. It sets nothing and draws nothing.
   StackBlocks.context = context;
 
-  const CASH_EVIDENCE_ID = 'stack-budget-today-evidence';
-
-  function showCashEvidence(el, open) {
-    const panel = el.querySelector('#' + CASH_EVIDENCE_ID);
-    const trigger = el.querySelector('[data-budget-cash-how]');
-    panel.hidden = !open;
-    trigger.setAttribute('aria-expanded', String(open));
-    (open ? panel.querySelector('[data-budget-cash-back]') : trigger).focus();
-  }
-
-  // Expire an already-open forecast too. Leave the selected period,
-  // focus, balances and sheet in place. No fetch or timer of our own.
-  document.addEventListener?.('atlas-page-dated', () => {
-    const panel = document.getElementById(CASH_EVIDENCE_ID);
-    const operating = panel?.querySelector('[data-stack-operating-cash]');
-    if (!operating || !operating.firstElementChild) return;
-    operating.innerHTML = operatingCashHtml(views().find(v => keyOf(v) === state.selectedPeriodKey), true);
-  });
-
-  function drawCashEvidence(el) {
-    if (typeof budgetCashInfoButtonHtml !== 'function' || typeof paydayInstructionShellHtml !== 'function') return;
-    const liveOverlay = state.data?.liveOverlay;
-    const controls = el.querySelector('[data-stack-cash-info]');
-    const panel = el.querySelector('#' + CASH_EVIDENCE_ID);
-    const focused = document.activeElement;
-    const triggerFocused = focused?.closest('[data-stack-cash-info]') === controls;
-    const panelFocused = focused?.closest('#' + CASH_EVIDENCE_ID) === panel;
-    controls.innerHTML = budgetCashInfoButtonHtml(!!liveOverlay?.retainedRefresh, CASH_EVIDENCE_ID, !panel.hidden);
-    panel.innerHTML = '<button type="button" class="budget-cash-back" data-budget-cash-back>‹ Back to overview</button>'
-      + '<div data-stack-operating-cash></div>'
-      + '<div data-stack-balance-date class="stack-cash-period"></div>'
-      + paydayInstructionShellHtml(state.recommendation, null, null, liveOverlay, { onlyMoneyAndBills: true });
-    if (triggerFocused) controls.querySelector('button').focus();
-    if (panelFocused) panel.querySelector('[data-budget-cash-back]').focus();
-  }
-
   function mount() {
     let el = document.getElementById('stack-root');
     if (el) return el;
     el = document.createElement('main');
     el.id = 'stack-root';
     el.className = 'stack-root';
-    // The top (owner, Dale, 2026-11-20: "declutter the top"): the title, and on its row a small "as of" time with a
-    // refresh icon. The site's own header bar is hidden on the Stack page (stack.css).
-    el.innerHTML = '<header class="stack-top"><h1>Budget</h1><div class="stack-asof"><span class="stack-updated" data-stack-updated></span>'
+    // The top (owner, Dale, 2026-12-29: "streamline the top"): one line with the refresh icon and its time, and at the right "Now" while
+    // the current period is not the one shown. The title is there for a screen reader only. The site's own header bar is hidden
+    // on the Stack page (stack.css). The cash details behind a round "i" are gone (Dale, 2026-12-29: "i dont need whatever this
+    // thing does").
+    el.innerHTML = '<header class="stack-top"><h1>Budget</h1>'
       + '<button type="button" class="stack-refresh" data-stack-refresh aria-label="Refresh">'
       + '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M19 9a7 7 0 1 0 0 6M19 4v5h-5"'
       + ' fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>'
-      + '<span data-stack-cash-info></span></div></header>'
+      + '<span class="stack-updated" data-stack-updated></span>'
+      + '<button class="stack-now" type="button" data-stack-now hidden>Now</button></header>'
       + '<p class="stack-refresh-status" data-stack-refresh-status role="status"></p>'
       + '<p class="stack-payday-marker" data-stack-payday-marker role="status"></p>'
-      + '<section id="' + CASH_EVIDENCE_ID + '" class="stack-cash-evidence" aria-label="Cash forecast, balance and bills" hidden></section>'
       + '<div class="stack-pile" data-stack-pile><section class="stack-block stack-tl" data-stack-block="timeline"'
       + ' aria-label="Pay periods"></section>'
       // The waterfall sits under the shell's period header (range and when-label) in one white block; the block
@@ -563,14 +478,6 @@ try {
         if (manual && !manual.disabled) manual.click();
         return;
       }
-      if (event.target.closest('[data-budget-cash-how]')) {
-        showCashEvidence(el, el.querySelector('#' + CASH_EVIDENCE_ID).hidden);
-        return;
-      }
-      if (event.target.closest('[data-budget-cash-back]')) {
-        showCashEvidence(el, false);
-        return;
-      }
       const chip = event.target.closest('[data-stack-period]');
       const now = event.target.closest('[data-stack-now]');
       const key = chip ? chip.getAttribute('data-stack-period') : now ? currentKey() : null;
@@ -580,19 +487,36 @@ try {
       // A pressed period chip is the household's choice and survives the swap from the cold shell to live data; the
       // "now" control goes back to following today.
       state.chose = !!chip;
+      returnTo = null;
+      // Kept for a reload unless the page opens there by itself: the current period is a choice too while a saved close is shown.
+      visit({ period: key !== currentKey() || state.savedBudgetClose ? key : undefined });
       if (key !== state.selectedPeriodKey) state.selectedPeriodKey = key;
       renderAll();
       const pressed = el.querySelector(`[data-stack-period="${CSS.escape(key)}"]`);
       if (pressed) pressed.focus({ preventScroll: true });
       if (pressed && motion) motion();
     });
+    el.addEventListener('scroll', () => showNow(el), true); // the row of periods
+    // "Today" stays true on a page that is left open over midnight, or comes back from the background the next morning.
+    const readTime = () => { if (state.ready && !document.hidden) drawTime(el); };
+    document.addEventListener?.('visibilitychange', readTime);
+    if (typeof setInterval === 'function') setInterval(readTime, 60000);
     el.addEventListener('click', slideCard, true); // before the Credit card's own listener changes it
-    el.addEventListener('keydown', event => {
-      if (event.key !== 'Escape' || !event.target.closest('#' + CASH_EVIDENCE_ID)) return;
-      event.preventDefault();
-      showCashEvidence(el, false);
-    });
     return el;
+  }
+
+  const savedShown = () => (state.savedBudgetClose?.start === state.selectedPeriodKey ? state.savedBudgetClose : null);
+  function drawTime(el) {
+    const line = el.querySelector('[data-stack-updated]'), text = savedShown() ? '' : lastUpdated(state.data);
+    if (line && line.textContent !== text) line.textContent = text;
+  }
+  // "Now" is there only while it has something to do: another period is shown, or the current one is scrolled out of its row.
+  function showNow(el) {
+    const now = el.querySelector('[data-stack-now]'), key = currentKey();
+    if (!now) return;
+    const row = el.querySelector('[data-stack-chips]')?.getBoundingClientRect?.();
+    const chip = key && el.querySelector('[data-stack-period][aria-current]')?.getBoundingClientRect?.();
+    now.hidden = !key || (key === state.selectedPeriodKey && !(row?.width && chip && (chip.left < row.left || chip.right > row.right)));
   }
 
   // Where the chip row sits (owner, Dale, 2026-11-20: the current period was off-screen). Until the household scrolls
@@ -749,15 +673,15 @@ try {
     const period = payday ? all.find(view => view && view.start <= payday && view.end >= payday) : active;
     return period && keyOf(period) === state.selectedPeriodKey ? { text: 'Payday shortfall reported', kind: 'reported' } : null;
   }
-  function renderAll(refreshCashEvidence = false) {
+  function renderAll() {
     if (failed) return;
-    try { drawAll(refreshCashEvidence); } catch (error) { fallBack(error); }
+    try { drawAll(); } catch (error) { fallBack(error); }
   }
-  function drawAll(refreshCashEvidence) {
+  function drawAll() {
     const el = mount();
     for (const card of el.querySelectorAll('.is-sliding')) slides.get(card)?.stop();
-    const saved = state.savedBudgetClose?.start === state.selectedPeriodKey ? state.savedBudgetClose : null;
-    el.querySelector('[data-stack-updated]').textContent = saved ? '' : lastUpdated(state.data);
+    const saved = savedShown();
+    drawTime(el);
     const overlay = state.data?.liveOverlay;
     const affected = overlay?.scopedCardRefresh === true
       ? state.recommendation?.payPeriodViews?.find(view => view.role === 'active')?.stackSummary?.credit?.lines
@@ -767,36 +691,13 @@ try {
       ? 'Refresh withheld. The last refresh time is unavailable.'
       : affected?.length ? (overlay.retainedRefresh ? 'Showing the earlier reading.' : 'Refresh updated.') : '';
     const marker = saved ? null : paydayMarker(state.recommendation);
-    const cashControls = el.querySelector('[data-stack-cash-info]');
     const hideCash = state.undatedRefresh || !!state.settlementFacts || !!saved || (state.heldPaydayKey != null && state.heldPaydayKey === state.selectedPeriodKey);
-    const restoreCash = cashControls.hidden && !hideCash;
-    cashControls.hidden = hideCash;
-    if (hideCash) {
-      const panel = el.querySelector('#' + CASH_EVIDENCE_ID);
-      panel.hidden = true;
-      if (state.undatedRefresh || state.settlementFacts) {
-        cashControls.innerHTML = '';
-        panel.innerHTML = '';
-      }
-    }
-    else if (refreshCashEvidence || restoreCash) drawCashEvidence(el);
     const timeline = el.querySelector('[data-stack-block="timeline"]');
     const anchor = anchorOf(timeline.querySelector('[data-stack-chips]'));
     timeline.innerHTML = timelineHtml(hideCash || !!overlay?.retainedRefresh || state.heldPaydayKey != null);
     placeRow(timeline.querySelector('[data-stack-chips]'), anchor);
+    showNow(el);
     el.querySelector('[data-stack-period-head]').innerHTML = periodHeadHtml();
-    const operating = el.querySelector('#' + CASH_EVIDENCE_ID).querySelector('[data-stack-operating-cash]');
-    if (operating) {
-      const selected = views().find(v => keyOf(v) === state.selectedPeriodKey);
-      const balanceDate = operating.parentElement?.querySelector?.('[data-stack-balance-date]');
-      if (balanceDate) {
-        const reading = dayLabel(state.data?.meta?.asOf);
-        balanceDate.hidden = hideCash || selected?.role === 'active';
-        balanceDate.textContent = reading ? 'Balance and bills · ' + reading : 'Balance and bills · Date unknown';
-      }
-      const html = hideCash ? '' : operatingCashHtml(selected, !!overlay?.retainedRefresh || state.heldPaydayKey != null);
-      if (operating.innerHTML !== html) operating.innerHTML = html;
-    }
     const ctx = { ...context(), paydayMarker: marker };
     let markerPlaced = false;
     for (const name of ORDER) {
@@ -1149,11 +1050,102 @@ try {
     return answer;
   }
 
+  // What a reload must not lose, kept for this tab only and gone when it closes: the chosen pay period (its first day, for the
+  // day it was chosen on) and a message to Money that is not sent yet. No figure, and nothing of a message once it is sent.
+  const VISIT_KEY = 'atlas.stackVisit.v1';
+  const today = () => (typeof householdDayNow === 'function' ? householdDayNow() : null);
+  function visited() {
+    try {
+      const kept = JSON.parse(window.sessionStorage.getItem(VISIT_KEY)) || {}, out = {};
+      if (/^\d{4}-\d\d-\d\d$/.test(kept.period) && kept.day && kept.day === today()) { out.period = kept.period; out.day = kept.day; }
+      if (typeof kept.draft === 'string' && kept.draft) out.draft = kept.draft.slice(0, 2000);
+      return out;
+    } catch (error) { return {}; }
+  }
+  function visit(change) {
+    const { period, draft } = { ...visited(), ...change };
+    try {
+      if (!period && !draft) window.sessionStorage.removeItem(VISIT_KEY);
+      else window.sessionStorage.setItem(VISIT_KEY, JSON.stringify({ period, day: period && today(), draft }));
+    } catch (error) { /* this page only */ }
+  }
+  let returnTo = visited().period || null;
+
+  // Back closes what lies over the page, the uppermost first, and leaves the page only when nothing does. Each layer is one
+  // step in the browser's history, pushed as it opens and taken back when it is closed by hand. The chat (money-bot.js) is
+  // read by its marks on the page and closed the way Escape closes it: its settings, its bar, then the sheet.
+  function backCloses() {
+    if (typeof MutationObserver !== 'function' || !window.history?.pushState || typeof KeyboardEvent !== 'function') return;
+    const page = document.documentElement, steps = window.history;
+    const settings = () => document.getElementById('money-set');
+    const layers = () => page.classList.contains('stack-sheet-open') + page.classList.contains('money-picking') + (settings()?.hidden === false);
+    const depth = () => steps.state?.atlasLayers || 0;
+    let leaving = false, settingsSeen = false;
+    function follow() {
+      if (!settingsSeen && settings()) { settingsSeen = true; new MutationObserver(follow).observe(settings(), { attributes: true, attributeFilter: ['hidden'] }); }
+      if (leaving) return;
+      const open = layers();
+      if (open > depth()) {
+        // The page keeps its place itself: the browser must not put it back where it was when the layer opened.
+        steps.scrollRestoration = 'manual';
+        while (depth() < open) steps.pushState({ ...steps.state, atlasLayers: depth() + 1 }, '');
+      } else if (open < depth()) { leaving = true; steps.go(open - depth()); }
+      else if (!open) steps.scrollRestoration = 'auto';
+    }
+    window.addEventListener('popstate', () => {
+      if (leaving) leaving = false;
+      else for (let left = 3; left && layers() > depth(); left--) document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      follow();
+    });
+    new MutationObserver(follow).observe(page, { attributes: true, attributeFilter: ['class'] });
+    follow();
+  }
+
+  // The unsent message is put back once the chat has set its field on the page.
+  function keepDraft() {
+    if (typeof MutationObserver !== 'function') return;
+    const isField = event => event.target?.id === 'money-msg';
+    document.addEventListener('input', event => { if (isField(event)) visit({ draft: event.target.value.trim() ? event.target.value : undefined }); });
+    document.addEventListener('submit', event => { if (event.target?.id === 'money-bar') visit({ draft: undefined }); }, true);
+    const { draft } = visited();
+    if (!draft) return;
+    const wait = new MutationObserver(() => {
+      const field = document.getElementById('money-msg');
+      if (!field) return;
+      wait.disconnect();
+      if (field.value) return;
+      field.value = draft;
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    wait.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
+  }
+
   function render(d, periods, history, unchangedFrom) {
     if (failed) return;
+    const before = state.ready ? { ...state } : null;
     try { prepare(d, periods, unchangedFrom); } catch (error) { fallBack(error); return; }
-    renderAll(true);
+    // An open list belongs to the period it was opened in. If the page moves on to another one, it does so when the list is closed.
+    arrived = null;
+    if (before && listOpen() && before.selectedPeriodKey !== state.selectedPeriodKey) {
+      arrived = { now: { ...state }, d };
+      Object.assign(state, before);
+      return;
+    }
+    drawNew(d);
   }
+  let arrived = null;
+  const listOpen = () => !!root?.classList?.contains('stack-sheet-open');
+  function drawNew(d) {
+    if (typeof periodDrawn === 'function') periodDrawn(views().find(v => keyOf(v) === currentKey())?.end, d);
+    renderAll();
+  }
+  if (root && typeof MutationObserver === 'function') new MutationObserver(() => {
+    if (!arrived || listOpen()) return;
+    const { now, d } = arrived;
+    arrived = null;
+    Object.assign(state, now);
+    drawNew(d);
+  }).observe(root, { attributes: true, attributeFilter: ['class'] });
   function prepare(d, periods, unchangedFrom) {
     const wasFollowingNow = !!state.selectedPeriodKey && state.selectedPeriodKey === currentKey();
     // Never publish a retained picture that cannot be dated (#1439).
@@ -1225,6 +1217,12 @@ try {
     } else if ((held && wasFollowingNow) || !views().some(v => keyOf(v) === state.selectedPeriodKey)) {
       state.selectedPeriodKey = state.heldPaydayKey || state.savedBudgetClose?.start || currentKey(list) || list[0]?.start || null;
     }
+    // After a reload on the same day the page comes back to the period the household had chosen.
+    if (returnTo && views().some(v => keyOf(v) === returnTo)) {
+      state.selectedPeriodKey = returnTo;
+      state.chose = returnTo !== currentKey(); // back on the current period the page follows today again
+      returnTo = null;
+    }
     state.ready = true;
   }
 
@@ -1246,6 +1244,8 @@ try {
     }
   }
   try { applyChrome(); } catch (error) { fallBack(error); return; }
+  // Neither may cost the page: without them it is the page as it was.
+  for (const extra of [backCloses, keepDraft]) try { extra(); } catch (error) { console.error('stack: ' + extra.name, error); }
   // Web fonts widen the chips when they arrive (and a cold iOS Safari load lays out late): re-centre then too, while the
   // row is still the page's to place.
   if (document.fonts && document.fonts.ready && typeof document.fonts.ready.then === 'function') document.fonts.ready.then(autoCentre);
