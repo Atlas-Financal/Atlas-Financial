@@ -8,8 +8,8 @@
  *   A credit of 80 on Dec 10, bank text "payment":  filed "Payment, Transfer": 720.   Not filed: it may be a refund, 1,000 - 280 - 25 = 695.
  *   Filed as Groceries: it lowers the Budget to 200, and nothing there covers the 25: 1,000 - 200 - 25 = 775.
  *   Bought 10, credit of 5: filed as a payment 25 - 10 = 15 to come, 1,000 - 210 - 15 = 775.   Not filed: 25 - 5 = 20, 770.
- * A card the plan only pays down (payDownOnly: triangle and mbna) has the same hand figures. A purchase there holds the card To confirm, and a held
- * card counts none of its purchases: 80 bought and a credit nobody can place, 1,000 - 280 - 80 = 640, too low and left so. Every credit filed: 720.
+ * A card the plan only pays down (payDownOnly: triangle and mbna) has the same figures (question 3 of test/lib/cards-one-rule). A payment the card
+ * took back that nobody can tie moved no cash of the household: 1,000 - 280 = 720.
  * The real refresh in the real server and the scheduled save: open, kept copy and saved period show the same. `node test/test-filed-card-payment-minimum.js` */
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -53,12 +53,12 @@ for (const [name, cards, hand] of [
   ['paid down only: mbna, 80 bought, a credit of 80 filed as a card payment', down(on('mbna', 80, 80, FILED)), [720, 0, null, false]],
   ['paid down only: mbna, 10 bought, a shop\'s refund of 100 filed as a card payment', down(on('mbna', 10, 100, FILED)), [775, 15, null, false]],
   ['paid down only: triangle, 80 bought, no credit', down(on('triangle', 80)), [720, 0, 80, false]],
-  ['paid down only: triangle, 80 bought, a credit of 80 not filed: held, as before', down(on('triangle', 80, 80, null)), [640, 80, null, false]],
-  ['paid down only: triangle, 80 bought, a credit of 80 filed as groceries: held, as before', down(on('triangle', 80, 80, 'Groceries')), [720, 80, null, false]],
-  ['paid down only: triangle, 10 bought, a credit of 5 not filed: held, as before', down(on('triangle', 10, 5, null)), [765, 25, null, false]],
-  ['paid down only: triangle, 10 bought, one credit filed and one not: held, as before', down(both('triangle', 10, 5, 5)), [765, 25, null, false]],
-  ['paid down only: triangle, 80 bought, 80 filed, a payment of 30 taken back: held, as before', down(undone('triangle', 80, 80, 30)), [640, 80, null, false]],
-  ['triangle, 80 bought, 80 filed, a payment of 30 taken back: held, as before', undone('triangle', 80, 80, 30), [640, 80, null, false]],
+  ['paid down only: triangle, 80 bought, a credit of 80 not filed: held, as before', down(on('triangle', 80, 80, null)), [695, 25, null, false]],
+  ['paid down only: triangle, 80 bought, a credit of 80 filed as groceries: held, as before', down(on('triangle', 80, 80, 'Groceries')), [775, 25, null, false]],
+  ['paid down only: triangle, 10 bought, a credit of 5 not filed: held, as before', down(on('triangle', 10, 5, null)), [770, 20, null, false]],
+  ['paid down only: triangle, 10 bought, one credit filed and one not: held, as before', down(both('triangle', 10, 5, 5)), [770, 20, null, false]],
+  ['paid down only: triangle, 80 bought, 80 filed, a payment of 30 taken back: held, as before', down(undone('triangle', 80, 80, 30)), [720, 0, null, false]],
+  ['triangle, 80 bought, 80 filed, a payment of 30 taken back: held, as before', undone('triangle', 80, 80, 30), [720, 0, null, false]],
   ['triangle, 80 bought, no credit', on('triangle', 80), [720, 0, 80, false]],
   ['triangle, 80 bought, a credit of 80 filed as a card payment', on('triangle', 80, 80, FILED), [720, 0, null, false]],
   ['mbna, 80 bought, a credit of 80 filed as a card payment', on('mbna', 80, 80, FILED), [720, 0, null, false]],
