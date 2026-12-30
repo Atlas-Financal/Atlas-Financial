@@ -96,7 +96,7 @@ async function play(rows, o = {}) {
 async function playLight(rows, o = {}) {
   const all = [...PAYS, ...FOOD, ...rows], step = (day, hour) => [household(o), at(day, hour).toISOString(), snapshot(all, day, hour, o)], s = driver.session(), one = list => list.every(v => v === list[0]) ? list[0] : list;
   await s.refresh(...step('2026-12-17', 12), 'ok', false); await s.refresh(...step('2026-12-18', 1));
-  const eve = (await s.refresh(...step('2026-12-31', 12), 'ok', false)).data, running = surplus(eve, PERIOD.start), rowOf = o.card && viewOf(eve, PERIOD.start).stackSummary.credit.lines.find(l => l.id === o.card)?.creditRow, page = surplus((await s.refresh(...step('2027-01-01', 1))).data, PERIOD.start);
+  const eve = (await s.refresh(...step('2026-12-31', 12))).data, running = surplus(eve, PERIOD.start), rowOf = o.card && viewOf(eve, PERIOD.start).stackSummary.credit.lines.find(l => l.id === o.card)?.creditRow, page = surplus((await s.refresh(...step('2027-01-01', 1))).data, PERIOD.start);
   const last = (await s.refresh(...step('2027-01-14', 12))).data, end = (await s.refresh(...step('2027-01-15', 1))).data;
   return { ...(rowOf ? { row: rowOf.paid + ' / ' + rowOf.total } : {}), before: one([...closes(s, BEFORE)]), running, finished: one([page, ...closes(s, PERIOD), surplus(last, PERIOD.start)]), next: surplus(last, NEXT.start), later: one([surplus(end, NEXT.start), ...closes(s, NEXT)]) };
 }

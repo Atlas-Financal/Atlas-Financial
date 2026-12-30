@@ -10,6 +10,7 @@ const QUESTIONS = { weeklyBeyondComesOff: true, namedMinimumRepaysOlder: true, p
 const INTEREST_WHEN_PAID = { loan: true, payDown: false, everyday: false };
 const add = (d, n) => new Date(Date.parse(d) + n * 864e5).toISOString().slice(0, 10), full = d => d.length === 2 ? '2026-12-' + d : d;
 const per = d => d < P[0][0] ? -1 : P.findIndex(([, e]) => d <= e);
+const nextClose = close => { const d = new Date(close.slice(0, 8) + '01T00:00:00Z'); d.setUTCMonth(d.getUTCMonth() + 1); return d.toISOString().slice(0, 8) + close.slice(8); }; // the statement after it
 const closeOf = due => { const m = due.slice(0, 8) + '08'; return add(m, 7) <= due ? m : (() => { const d = new Date(due.slice(0, 7) + '-01T00:00:00Z'); d.setUTCMonth(d.getUTCMonth() - 1); return d.toISOString().slice(0, 8) + '08'; })(); };
 function figures(x, sw = {}, ask = QUESTIONS) {
   const [base, extraPlan] = x.options.plan;
@@ -50,7 +51,7 @@ function figures(x, sw = {}, ask = QUESTIONS) {
       if (!id) { if (!savings) off[p] += left; continue; }
       const c = card(id), stmt = /minimum: .*, (\d{4}-\d\d-\d\d) statement/.exec(r.notes)?.[1];
       const due = c.mins.filter(m => m.left > 0 && per(m.due) >= 0 && m.due <= P[p][1]), meets = stmt ? c.mins.filter(m => m.close === stmt) : due.length ? due : c.mins.filter(m => m.left > 0 && m.close <= r.date).slice(0, 1);
-      const alike = ask.payDownCardIsLikeAnyCard || !x.payDown?.(id), take = k => { if (!alike && (k === 'old' || k === 'now')) return 0; const t = Math.min(left, c[k]); c[k] -= t; left -= t; return t; }, older = stmt && !meets.length;
+      const alike = ask.payDownCardIsLikeAnyCard || !x.payDown?.(id), take = k => { if (!alike && (k === 'old' || k === 'now')) return 0; const t = Math.min(left, c[k]); c[k] -= t; left -= t; return t; }, older = stmt && !meets.length && r.date >= nextClose(stmt);
       if (savings) take('goal'); else if (!stmt || older || ask.namedMinimumRepaysOlder) take('old'); if (!older && !savings) { take('now'); off[p] += take('away'); }
       const rest = Math.min(left, Math.max(0, Math.max(0, ...meets.map(m => m.left)) - (r.amount - left))); left -= rest; if (!savings) off[p] += rest;
       if (!savings) goalByCash += take('goal'); if (!savings && (!weekly || ask.weeklyBeyondComesOff)) off[p] += left;

@@ -49,8 +49,9 @@
         const card = book(pay.card), line = of(pay.card);
         if (!pay.savings) line.paidBack += left;
         const due = open.filter(row => row.card === pay.card && row.left > 0 && row.due <= period.end);
-        const meets = pay.statement ? open.filter(row => row.card === pay.card && row.left > 0 && row.close === pay.statement) : due.length ? due : open.filter(row => row.card === pay.card && row.left > 0 && row.close && row.close <= pay.date).slice(0, 1);
-        const older = !!pay.statement && !meets.length; // a statement whose minimum is met, or that a newer one has followed
+        const named = pay.statement && open.filter(row => row.card === pay.card && row.close === pay.statement);
+        const meets = named && (named.length || pay.olderStatement) ? named.filter(row => row.left > 0) : due.length ? due : open.filter(row => row.card === pay.card && row.left > 0 && row.close && row.close <= pay.date).slice(0, 1);
+        const older = pay.olderStatement && !meets.length; // a newer statement has followed the one it names, and that one's minimum is met
         const take = key => { const part = Math.min(left, card[key]); card[key] -= part; left -= part; return part; };
         const repays = ask.payDownCardIsLikeAnyCard || !pay.payDown;
         if (pay.savings) take('goal');
@@ -166,7 +167,7 @@
         if (!found && at < 0) continue;
         if (at >= 0) nameless.splice(at, 1);
         payments.push({ id: tx.id, card: found, date: tx.date, cents: cents(tx.amount), savings, weekly: !savings && householdCashLocationId(tx) !== BILLS_ACCOUNT_ID, payDown: payDown.has(found),
-          statement: tx.cardMinimumStatement || null, namesMinimum: tx.cardMinimumNamed === true });
+          statement: tx.cardMinimumStatement || null, olderStatement: tx.cardMinimumOlderStatement === true, namesMinimum: tx.cardMinimumNamed === true });
       }
       return { start: cycle.start, end: cycle.end, ended, charges, uncounted, goals, returns, payments };
     });
