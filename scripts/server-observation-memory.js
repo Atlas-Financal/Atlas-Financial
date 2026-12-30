@@ -178,9 +178,9 @@ function billPieces(value) {
     && /^[a-f0-9]{64}$/.test(row.seal))) throw new Error('observation-input-invalid');
   return value.map(row => ({ billId: row.billId, date: row.date, usual: row.usual, paid: row.paid, ids: row.ids.slice(), seal: row.seal }));
 }
-// A group parent's children: only their ids, account ids and parent id
-// (provider-observe groupParentAccountId). No payee, note, amount or metadata.
-const CHILD_ACCOUNT = ['id', 'plaid_account_id', 'manual_account_id', 'group_parent_id'];
+// A group parent's children: only their ids, account ids, parent id (provider-observe groupParentAccountId),
+// category id and tag ids (groupChildTagIds, #2536). No payee, note, amount or metadata.
+const CHILD_ACCOUNT = ['id', 'plaid_account_id', 'manual_account_id', 'group_parent_id', 'category_id'];
 // `source` says who wrote the row: a credit entered by hand is never an issuer's fee reversal (normalizeLunchMoneyTransaction, #2741).
 const WRITTEN_ROW = [...TRANSACTION, 'source'];
 function transaction(row, fetchedAt) {
@@ -194,14 +194,14 @@ function transaction(row, fetchedAt) {
   if (row.split_parent_id != null) Object.assign(out, pick(row, ['split_parent_id']));
   if (Object.hasOwn(row, 'children')) {
     if (!Array.isArray(row.children)) throw new Error('observation-input-invalid');
-    out.children = row.children.map(child => pick(child, CHILD_ACCOUNT));
+    out.children = row.children.map(child => ({ ...pick(child, CHILD_ACCOUNT),
+      ...(Array.isArray(child.tag_ids) ? { tag_ids: child.tag_ids.map(tag) } : {}) }));
   }
   for (const field of ['tags', 'tag_ids', 'tagIds']) if (Object.hasOwn(row, field)) {
     out[field] = row[field] === null ? null : row[field].map(tag);
   }
-  // A posted incoming row's listing clock can prove late second pay across a restart. Keep only a valid timestamp.
-  if (out.is_pending === false && Number(out.amount) < 0 && typeof row.created_at === 'string'
-      && Number.isFinite(Date.parse(row.created_at))) out.created_at = new Date(row.created_at).toISOString();
+  // When Lunch Money first listed the row: a period saved before that cannot hold it (provider-observe firstListedAt, secondPayListing).
+  Object.assign(out, pick(row, ['created_at']));
   // Preserve only the settlement source IDs the incumbent observer consumes.
   // Never retain arbitrary provider metadata (including unexpected secrets).
   for (const field of ['plaid_metadata', 'plaidMetadata']) if (Object.hasOwn(row, field)) {

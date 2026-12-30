@@ -167,7 +167,7 @@ function readSecondPay(input, rules) {
   // One receipt for a payday's deposits at the source, dated by the last of them.
   const sourceReceipt = (list, event) => ({ ...secondPayHit(list.reduce((left, row) => (row.tx.date > left.tx.date ? row : left)), event),
     observedAmount: -Math.round(total(list) * 100) / 100,
-    sourceParts: list.map(row => ({ amount: Math.abs(row.amount), date: row.tx.date, listedAt: row.tx.secondPayCreatedAt })) });
+    sourceParts: list.map(row => ({ amount: Math.abs(row.amount), date: row.tx.date, listedAt: row.tx.createdAt })) });
   const payProvenAtSource = (row, payday) => wholeDeposit(row.tx, payday) && bankSaysPay(row.tx, row.rule) === true
     && idCount.get(String(row.tx.providerTransactionId)) === 1 && !reversed(row);
   // Taken back: the same amount out of the same account later, by the payer or named a refund or reversal. A move is neither.
@@ -503,7 +503,7 @@ function salarySourceReceipts(input, rules) {
     const rawRows = input.transactions.filter(tx => tx?.providerTransactionId != null && String(tx.providerTransactionId) === id);
     if (sameReceipt.length !== 1 || sameOccurrence.length !== 1 || rawRows.length !== 1) continue;
     // Use the payer's own qualified receipt pieces, never a later move assumed to carry a deposit before the read.
-    const parts = hit.sourceParts || (rawRows[0].date === hit.postingDate ? [{ amount: -hit.observedAmount, date: rawRows[0].date, listedAt: rawRows[0].secondPayCreatedAt }] : []);
+    const parts = hit.sourceParts || (rawRows[0].date === hit.postingDate ? [{ amount: -hit.observedAmount, date: rawRows[0].date, listedAt: rawRows[0].createdAt }] : []);
     const end = Forecast.spendingCycle(input.plan, hit.date)?.end;
     const lateListedParts = parts.filter(part => end && typeof part.listedAt === 'string' && Number.isFinite(Date.parse(part.listedAt))
       && Forecast.financialDate(part.listedAt) > end && Forecast.financialDate(part.listedAt) >= part.date

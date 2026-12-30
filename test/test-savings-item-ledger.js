@@ -556,8 +556,10 @@ const backing = a => a.savingsFunding.backing.items.map(i => [i.key, i.needed, i
 const unknownItems = a => a.savingsFunding.unresolved.map(i => [i.key, i.needed]);
 for (const [mutate, items, unknown, label] of [
   [x => { x.payload.transactions = [raw(), raw({ id: 'r1', amount: '-5.00', date: '2026-10-04' })]; },
-    [['near@2026-10-21', 47.66, 47.66], ['home-cost@2026-10-25', 24, 24], ['far@2026-10-28', 170, 47.34]], [],
-    'unlinked refund changes neither item allocation'],
+    // RE-POINT (OD-062 "minus tagged refunds", #2511): the 5 carries the goal's own tag, so 60 - 12.34 + 5 = 52.66 is left to fund and
+    // far receives 119 - 52.66 - 24 = 42.34. This pinned 47.66 and 47.34, as if the 5 had not come back.
+    [['near@2026-10-21', 52.66, 52.66], ['home-cost@2026-10-25', 24, 24], ['far@2026-10-28', 170, 42.34]], [],
+    'a return with the goal\'s tag and no group comes off its Spent'],
   [x => { x.map.savingsLinks.links[1].tagId = 501; x.payload.transactions = [raw({ tag_ids: undefined, tags: [501] })]; },
     [['near@2026-10-21', 47.66, 47.66], ['home-cost@2026-10-25', 24, 24], ['far@2026-10-28', 170, 47.34]], [],
     'bare tag ID: 12.34 once'],

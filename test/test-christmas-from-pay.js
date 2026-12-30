@@ -51,6 +51,9 @@ const CASES = [
   ['bought and brought back on the card', [fromPay(12, 120, { account: CARD }), fromPay(15, -50, { account: CARD })], 70, 600, 200, 1230, 1230, ['−$50*', '$120*']],
   ['bought on the card, back on Bills', [fromPay(12, 120, { account: CARD }), fromPay(15, -50)], 70, 600, 200, 1230, 1230, ['−$50*', '$120*']],
   ['bought and brought back, grouped by the ledger', [fromPay(12, 120), fromPay(15, -50)], 70, 600, 200, 1230, 1230, ['−$50*', '$120*'], { group: true }],
+  // The goal's tag on a group speaks for the rows in it (#2536), but not for one paid from pay: a later return without a tag is an ordinary one.
+  ['two in a group with the tag of the goal, and 50 back without a tag', [fromPay(12, 120, { category: 'Groceries' }), fromPay(13, 20, { category: 'Groceries' }),
+    plain(15, -50, { category: 'Groceries' })], 140, 600, 200, 1210, 1210, ['$20*', '$120*'], { groupTags: [GIFTS] }],
   // The goal's own category is linked as well: the from-pay tag still leaves the purchase in the Budget.
   ['filed under the category of the goal', [fromPay(12, 120, { category: 'Trip' })], 120, 600, 200, 1180, 1180, ['$120*'], { categoryLink: true }],
   ['an ordinary purchase beside it', [fromPay(12, 120), plain(13, 40)], 120, 600, 200, 1140, 1140, ['$120*']],
@@ -58,7 +61,7 @@ const CASES = [
   ['more back than bought', [plain(12, 120), fromPay(15, -50)], null, 600, 200, 1230, 1230, []],
 ];
 
-const edit = ({ setting = true, categoryLink = false, group = false, closed = false, finished = false, global = false, yearly = false, reserve = false, newItem = false, groupedGoals = false } = {}) => w => {
+const edit = ({ setting = true, categoryLink = false, group = false, groupTags = null, closed = false, finished = false, global = false, yearly = false, reserve = false, newItem = false, groupedGoals = false } = {}) => w => {
   w.accounts.find(a => a.id === 'savings').value -= 200; // the shared world starts at 1,000
   w.categories.push({ id: SHOPPING, name: 'Shopping' });
   w.commitments = [{ id: 'gifts', label: 'Invented gifts', date: finished ? '2026-10-19' : '2026-11-20', amount: 600, confidence: 'confirmed', sinkingFund: true },
@@ -90,6 +93,7 @@ const edit = ({ setting = true, categoryLink = false, group = false, closed = fa
   }
   if (closed) w.commitments[0].settledOn = '2026-10-14';
   if (group) w.transactions.push(nativeRefundGroup(w.transactions.filter(tx => tx.payee === 'Invented toys')));
+  if (groupTags) w.transactions.push({ ...nativeRefundGroup(w.transactions.filter(tx => tx.tag_ids?.some(id => id === FROM_PAY || id === PAID_BY_US))), tag_ids: groupTags });
 };
 const input = (today, rows, options) => {
   const out = observation(today, [buy(10, 200), ...rows], { minimum: 0, edit: edit(options) });
@@ -153,6 +157,9 @@ async function proveGlobal() {
     ['native reserve item',[bothTags(12,100,ANNUAL)],{reserve:true},'budget-reserve:tax-cost',[100,0,100,120,1200]],
     ['global and legacy marker same item',[row(12,120,[GIFTS,FROM_PAY,PAID_BY_US])],{},'commitment:gifts',[120,0,120,600,1180]],
 
+    // The item's tag on a group makes no purchase of ours one that Savings paid: 1,300 less 120 and 20.
+    ['paid by us, in a group with the tag of the item',[row(12,120,[PAID_BY_US]),row(13,20,[PAID_BY_US])],{groupTags:[GIFTS]},'commitment:gifts',[0,null,null,600,1160]],
+    ['one of two paid by us, in a group with the tag of the item',[row(12,120,[PAID_BY_US]),row(13,20,[FROM_PAY])],{groupTags:[GIFTS]},'commitment:gifts',[20,0,20,600,1160]],
     ['two members in one group',[bothTags(12,50,GIFTS),bothTags(13,70,TRIP)],{groupedGoals:true},'group:invented-project',[120,0,120,800,1180]],
 
   ];
