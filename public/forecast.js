@@ -10787,9 +10787,14 @@
     const found = new Set();
     let byAmount = false;
     // CORE1-r4 R25 (D2d): the plan's labels for the spend cards are aliases too.
-    const labels = new Map((plan && Array.isArray(plan.debts) ? plan.debts : [])
-      .filter(debt => debt && CARD_PAYMENT_NOTE_IDS.has(debt.id) && typeof debt.label === 'string').map(debt => [debt.id, [debt.label]]));
-    const mentioned = cardPaymentNoteMentions(tx, labels.size ? labels : null).filter(cardId => CARD_PAYMENT_NOTE_IDS.has(cardId));
+    // Read only for a segment that names one card: only there can another mentioned card matter.
+    let mentioned = null;
+    const mentions = () => {
+      if (mentioned) return mentioned;
+      const labels = new Map((plan && Array.isArray(plan.debts) ? plan.debts : [])
+        .filter(debt => debt && CARD_PAYMENT_NOTE_IDS.has(debt.id) && typeof debt.label === 'string').map(debt => [debt.id, [debt.label]]));
+      return mentioned = cardPaymentNoteMentions(tx, labels.size ? labels : null).filter(cardId => CARD_PAYMENT_NOTE_IDS.has(cardId));
+    };
     for (const segment of raw.split(/[;\n\r]/)) {
       const m = /^\s*card payment:\s*(.*)$/i.exec(segment);
       if (!m) continue;
@@ -10802,7 +10807,7 @@
       // payment's note may say where the money came from).
       if (id !== 'unknown' && Object.keys(CARD_PAYMENT_NOTE_CARDS)
         .some(other => CARD_PAYMENT_NOTE_CARDS[other] !== id && cardPaymentNoteNames(comment, other))) id = 'unknown';
-      if (id !== 'unknown' && mentioned.some(other => other !== id)) id = 'unknown'; // CORE1-r4 R25 (D2d)
+      if (id !== 'unknown' && mentions().some(other => other !== id)) id = 'unknown'; // CORE1-r4 R25 (D2d)
       found.add(id);
       if (/\(\s*by\s+amount\s*\)/i.test(comment)) byAmount = true;
     }
