@@ -509,7 +509,7 @@
     // A payment to a card from an own account Atlas does not count as household cash or savings, with the card named by its note: a page
     // figure alone (withOtherAccounts). Nothing here enters the payer walk. A noted return on such an account leaves that card's out.
     const otherAccounts = id => {
-      const rows = (packet?.transactions || []).filter(tx => tx?.accountRole === 'household-external' && tx.pending === false && tx.savingsPostingEvidence === 'posted'
+      const rows = (Array.isArray(packet?.transactions) ? packet.transactions : []).filter(tx => tx?.accountRole === 'household-external' && tx.pending === false && tx.savingsPostingEvidence === 'posted'
         && tx.internalTransferIdentity === true && primitives.date(tx.date) && tx.date >= start && tx.date <= through && primitives.cardPaymentNoteCard?.(tx) === id
         && (tx.amount < 0 || tx.cardPaymentNoteByAmount === false)
         && !primitives.skipParent(tx, packet) && tx.isGroup !== true && tx.contradictoryEvidence !== true && tx.pendingPostedAmbiguous !== true);

@@ -170,7 +170,7 @@
   }
   function billWhen(r, mark) {
     if (mark === 'paid') { var on = representedPostedOn(r); return on ? 'Paid ' + day(on) : ''; }
-    var due = typeof r.scheduledDue === 'string' && day(r.scheduledDue) ? r.scheduledDue : r.date;
+    var due = !r.savedClose && typeof r.scheduledDue === 'string' && day(r.scheduledDue) ? r.scheduledDue : r.date;
     return day(due) ? 'Due ' + day(due) : '';
   }
   function stateRow(label, r, target, view) {
@@ -204,7 +204,7 @@
   // saved payment itself): a bill settled by its schedule alone was seen by nobody and has no check.
   function savedBill(r) {
     var known = isNum(r.movement) && ['calculated', 'estimated'].includes(r.displayAmountTrust), paid = r.paidState === 'paid';
-    return Object.assign({}, r, { savedClose: true, scheduledDue: undefined, stackBillAmount: known ? Math.abs(r.movement) : null,
+    return Object.assign({}, r, { savedClose: true, stackBillAmount: known ? Math.abs(r.movement) : null,
       stackBillAmountTrust: r.displayAmountTrust, stackBillPaid: paid, stackBillPaymentEvidence: paid ? 'posted-equal' : 'none' });
   }
   function savedBillRows(view, listed) {

@@ -5,7 +5,7 @@
 const assert = require('node:assert/strict');
 const { creditDisplayView } = require('../../public/forecast-card-period');
 const plain = html => String(html || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
-const lineText = html => plain((/<li class="wf-line wf-credit[\s\S]*?<\/button>/.exec(html) || [])[0]);
+const lineText = html => plain((/<li class="wf-line wf-credit[^>]*data-row="credit"[\s\S]*?<\/button>/.exec(html) || [])[0]);
 function taken(view) {
   const summary = view?.stackSummary || {}, surplus = summary.surplus || {};
   if (view.role === 'active' && !view.capturedClose && surplus.planningEstimate) return surplus.planningEstimate.credit ?? null;
