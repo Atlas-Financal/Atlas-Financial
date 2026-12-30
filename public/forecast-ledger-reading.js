@@ -155,18 +155,11 @@
     return false;
   }
 
-  // Surface a 1:1 pending+posted twin as unresolved possible replacement.
-  // Date/account/amount/merchant is not financial identity: a legitimate
-  // second purchase can share those four fields. Do not drop a row. Only a
-  // directed pendingTransactionId or an owner-confirmed named pair may
-  // collapse to one transaction. Confirmed household spend counts the
-  // posted side once; the still-visible pending stays recon/pending
-  // exposure and is not a second confirmed spend.
-  // `pairs` (optional): filled with the 1:1 pending/posted pairs this function finds, both directions (id -> partner id),
-  // so a consumer can read which rows it paired without a second matcher.
-  function pendingPostedDuplicateIdSet(packet, pendingEstimateIds, pairs, forHoldRelease = false) {
+  // Group rows once for all pay periods in a single plain-data recommendation.
+  // Only the original packet qualifies. Pairing and hold release still run
+  // independently, and every caller owns its returned set and output maps.
+  function duplicateBuckets(txs) {
     const flagged = new Set();
-    const txs = packet && Array.isArray(packet.transactions) ? packet.transactions : [];
     const pendingByKey = new Map();
     const postedByKey = new Map();
     for (const tx of txs) {
@@ -184,6 +177,28 @@
       list.push(tx);
       bucket.set(key, list);
     }
+    return { txs, flagged, pendingByKey, postedByKey };
+  }
+
+  // Surface a 1:1 pending+posted twin as unresolved possible replacement.
+  // Date/account/amount/merchant is not financial identity: a legitimate
+  // second purchase can share those four fields. Do not drop a row. Only a
+  // directed pendingTransactionId or an owner-confirmed named pair may
+  // collapse to one transaction. Confirmed household spend counts the
+  // posted side once; the still-visible pending stays recon/pending
+  // exposure and is not a second confirmed spend.
+  // `pairs` (optional): filled with the 1:1 pending/posted pairs this function finds, both directions (id -> partner id),
+  // so a consumer can read which rows it paired without a second matcher.
+  function pendingPostedDuplicateIdSet(packet, pendingEstimateIds, pairs, forHoldRelease = false) {
+    const txs = packet && Array.isArray(packet.transactions) ? packet.transactions : [];
+    const reads = lookup.recommendationDuplicateReads?.(packet);
+    let index = reads?.index;
+    if (!index || index.txs !== txs) {
+      index = duplicateBuckets(txs);
+      if (reads) reads.index = index;
+    }
+    const { pendingByKey, postedByKey } = index;
+    const flagged = new Set(index.flagged);
     for (const [key, pendings] of pendingByKey) {
       const posted = postedByKey.get(key) || [];
       if (pendings.length !== 1 || posted.length !== 1) continue;

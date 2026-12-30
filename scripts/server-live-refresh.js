@@ -243,7 +243,7 @@ if (!isMainThread) {
         onCoverageDiagnostic: counts => CoverageDiagnostics.merge(check.coverageDiagnostics ||= {}, counts),
         onHouseholdIdentity: value => parentPort.postMessage({ type: 'household-identity', accountId: value }) });
       let cardActivity = null, savingsDisplay = null, transferPeriods = [], displayHoldDetail = null;
-      let peerDisplayOnly = false, admittedBillsHold = false;
+      let peerDisplayOnly = false, admittedBillsHold = false, displayReading = null;
       if (check.qualified) {
         const Memory = require('./server-observation-memory');
         const packet = data?.liveOverlay?.currentPeriodActuals;
@@ -272,8 +272,11 @@ if (!isMainThread) {
           const savingsOrHistory = data.liveOverlay.currentPeriodActuals?.savingsLinks
             || process.env.ATLAS_PERIOD_HISTORY_CAPTURE === 'on';
           const cardHold = Memory.displayHoldCodes(data).includes('card-purchase-coverage-unconfirmed');
-          const recommend = input => StageTiming.sync('forecastMs', () => forecast.recommend(input.plan,
-            forecast.budgetAsOf(input), forecast.budgetRecommendInputs(input)));
+          const recommend = input => StageTiming.sync('forecastMs', () => {
+            const { advice, reading } = Memory.recommendForDisplay(input);
+            displayReading = { input, reading };
+            return advice;
+          });
           if (savingsOrHistory || cardHold) {
             try {
               advice = refreshAnswer(data, forecast) || recommend(data);
@@ -311,7 +314,10 @@ if (!isMainThread) {
           } catch (_) { liveKey = null; /* Do not reuse a failed projection. */ }
         }
       }
-      return { data, cardActivity, savingsDisplay, transferPeriods, displayHoldDetail, peerDisplayOnly, admittedBillsHold };
+      // Transfer a single-use proof only for the chosen fresh display.
+      return { data, cardActivity, savingsDisplay, transferPeriods, displayHoldDetail, peerDisplayOnly, admittedBillsHold,
+        ...(!workerData.evidence && displayReading?.input === data && displayReading?.reading
+          ? { displayReading: displayReading.reading } : {}) };
     },
     stages => parentPort.postMessage({ type: StageTiming.MESSAGE, stages }))
       .then(result => {
@@ -1027,7 +1033,11 @@ if (!isMainThread) {
           worker.postMessage({ compute: true });
           return;
         }
-        publishResult(job, canonical, env, result);
+        // Never copy this temporary worker evidence into lastLive, replay
+        // memory, a saved record or a request. A clock-only hit bypasses it.
+        const prepared = result?.displayReading;
+        if (prepared) delete result.displayReading;
+        publishResult(job, canonical, env, result, prepared);
       });
       worker.on('error', () => {
         if (!job.settled && !job.evidence) replayHeld = true;
@@ -1059,7 +1069,7 @@ if (!isMainThread) {
   }
   // Every worker result, and every reused replay result, passes through the
   // same publication barriers. Reuse skips only the worker's compute.
-  function publishResult(job, canonical, env, result) {
+  function publishResult(job, canonical, env, result, prepared) {
         const publicationStarted = performance.now();
         try {
         if (job.generation !== generation || activeWrites) return finishJob(job, unavailable('live-refresh-invalidated'));
@@ -1138,7 +1148,7 @@ if (!isMainThread) {
                 ...(typeof result.check.cashEvidenceAt === 'string' ? { cashEvidenceAt: result.check.cashEvidenceAt } : {}),
               } : undefined, completeDisplay && accountId ? {
                 context: metadata.billContext, householdAccountId: accountId,
-              } : undefined, result.cardActivity, result.savingsDisplay);
+              } : undefined, result.cardActivity, result.savingsDisplay, prepared);
               published = true;
             } catch (_) { /* Live path only. */ }
           }
