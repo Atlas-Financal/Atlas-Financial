@@ -1828,9 +1828,8 @@ console.log('\n=== HTTP fail-closed without assistant token ===');
     ok(!/function recommendWeekly/.test(src) && !/binary search/.test(src),
       'packet builder does not contain a second weekly-cap solver');
     const serverSrc = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
-    const workerSrc = fs.readFileSync(path.join(ROOT, 'scripts', 'assistant-packet-worker.js'), 'utf8');
-    ok(/await PacketWorker\.build\(/.test(serverSrc) && /Assistant\.buildPacket\(/.test(workerSrc),
-      'server delegates packet construction to the worker and its incumbent builder');
+    ok(/Assistant\.buildPacket/.test(serverSrc),
+      'server serves the packet builder rather than inline maths');
     ok(/AssistantMcp\.handleHttp/.test(serverSrc) && /\/assistant\/mcp/.test(serverSrc),
       'server MCP route delegates to the SDK adapter rather than inventing figures');
     ok(/assistantAuthed/.test(serverSrc)

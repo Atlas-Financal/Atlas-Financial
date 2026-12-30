@@ -32,6 +32,7 @@ async function main() {
     const shell = await cold.json();
     assert.equal(shell.liveOverlay.applied, false);
     assert.equal(shell.liveOverlay.operatingPlan, 'unavailable');
+    assert.equal(shell.liveOverlay.pictureLoading, true);
     await until(() => meCalls() === 1, 'one server-owned cold refresh');
     const alsoCold = await request();
     await alsoCold.arrayBuffer();
@@ -112,7 +113,6 @@ async function main() {
     nextBuild.plan.startingCash.breakdown.find(x => x.id === 'chequing-a').value += 3;
     const boot = await loadStackPage({ data: shell, globals: {
       location: { pathname: '/', search: '', hash: '', href: 'http://stack-page.test/', reload() { bootReloads++; } },
-      console: { ...console, debug() {} },
       setTimeout(fn, ms) { return setTimeout(fn, ms >= 500 && ms <= 4000 ? 20 : ms); },
       fetch(url) {
         const route = String(url);
@@ -128,7 +128,10 @@ async function main() {
     const bootApp = require('node:vm').runInContext('App', boot.sandbox);
     const bootRoot = boot.document.__root;
     const sees = phrase => boot.document.created.some(node => node.textContent.includes(phrase));
-    await until(() => sees('Updating. Current data is not available yet.'), 'cold open explicitly says it is updating');
+    await until(() => boot.document.created.some(node => node.textContent === 'Loading'), 'cold open shows Loading');
+    assert.deepEqual(boot.errors, []);
+    assert.deepEqual(boot.periodKeys(), []);
+    assert.equal(bootRoot.querySelector('[data-stack-now]').hidden, true);
     archived = true;
     await until(() => bootApp.data?.liveOverlay?.retainedRefresh?.observedAt === saved.liveOverlay.retainedRefresh.observedAt,
       'the same tab installs the verified dated archive before the refresh finishes');

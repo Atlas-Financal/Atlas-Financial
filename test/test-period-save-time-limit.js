@@ -181,7 +181,7 @@ test('a reader is not stopped by a refresh', () => {
 test('the saved picture waits as long as a save may hold the session', async t => {
   const waits = [], real = globalThis.setTimeout;
   t.mock.method(globalThis, 'setTimeout', (fn, ms, ...rest) => { waits.push(ms); return real(fn, Math.min(ms, 5), ...rest); });
-  const observations = { holdsPicture: () => true, exportClear: () => ({ checkedAt: '2030-02-15T18:00:00.000Z' }) };
+  const observations = { holdsPicture: () => true, exportRetained: () => ({ checkedAt: '2030-02-15T18:00:00.000Z' }) };
   const gate = SessionGate.create(); gate.tryAcquire();
   const env = { [Pictures.FLAG]: 'on', [Pictures.URL_ENV]: URL_VALUE };
   const store = Pictures.create({ env, observations, gate, log: () => {},

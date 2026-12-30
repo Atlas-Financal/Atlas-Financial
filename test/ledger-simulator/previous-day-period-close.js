@@ -6,6 +6,7 @@ const path = require('node:path');
 const Auto = require('../../scripts/period-history-auto-capture');
 const Capture = require('../../scripts/period-history-refresh-capture');
 const History = require('../../scripts/private-period-history');
+const Pg = require('../../scripts/private-period-history-postgres');
 const Live = require('../../scripts/live-plan');
 const ObservationMemory = require('../../scripts/server-observation-memory');
 const Fixture = require('../fixtures/budget-surface-data');
@@ -81,6 +82,14 @@ async function servedReading(input) {
   }
 }
 
+// What the hosted store keeps of a row of this archive. Its append() projects the record as it was captured, and only that object vouches for
+// its own commit: in a copy the commit is searched for bank text like everything else, and an invented id can stand in it by chance.
+const captured = new WeakMap();
+function projected(row) {
+  assert.ok(captured.has(row), 'a row of memoryArchive');
+  return Pg.project(captured.get(row));
+}
+
 function memoryArchive() {
   const rows = [];
   return {
@@ -93,7 +102,9 @@ function memoryArchive() {
       const decision = History.contract.planAppend(rows, candidate);
       if (decision.status === 'append') {
         const body = { ...candidate, ...decision.chain };
-        rows.push({ ...body, revisionId: History.contract.digest(body) });
+        const row = { ...body, revisionId: History.contract.digest(body) };
+        captured.set(row, candidate);
+        rows.push(row);
         return { status: 'appended' };
       }
       return { status: decision.status };
@@ -211,7 +222,7 @@ async function provePreviousDayPeriodClose() {
     'same-day server reading beyond the limit stays refused');
 }
 
-module.exports = { provePreviousDayPeriodClose, inventedReading, servedReading, memoryArchive, scheduled };
+module.exports = { projected, provePreviousDayPeriodClose, inventedReading, servedReading, memoryArchive, scheduled };
 
 if (require.main === module) {
   provePreviousDayPeriodClose().then(

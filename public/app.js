@@ -642,9 +642,10 @@ function watchBudgetRelease() {
 
 // A page left open past the household day (America/Vancouver, the same day the
 // figures are dated in) must not keep saying "Now" for yesterday's evidence. It never
-// reloads or fetches by itself (no unattended read): when the day changes it marks
-// itself dated instead (the chip reads "As of <the day it loaded>") and shows a notice
-// with a Reload button, and only a person's click reloads. The check runs when the tab
+// reloads, and while nobody is there it never fetches (no unattended read): when the day
+// changes it marks itself dated instead (the chip reads "As of <the day it loaded>") and
+// shows a notice with a Reload button. Only when its pay period has ended and a person
+// comes back to it does it ask once more, in place (#2721). The check runs when the tab
 // becomes visible again and once a minute while it is open; the timer only reads the
 // clock. The day it compares is read from the clock, never from the served data.
 function householdDayNow() {
@@ -666,8 +667,8 @@ function oldTablesZone(value) {
 function householdDayOf(value) {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Vancouver', year: 'numeric', month: '2-digit', day: '2-digit', ...oldTablesZone(value) }).format(new Date(value));
 }
-// A page left open past the household day is OLD, not current. It must never reload or fetch by
-// itself (the period-close rule: no unattended read), so it marks itself dated instead: the
+// A page left open past the household day is OLD, not current. It must never reload, nor fetch while
+// nobody is there (the period-close rule: no unattended read), so it marks itself dated instead: the
 // current-period chip reads "As of <the day it loaded>", and a visible notice offers a Reload
 // button. Only a person's click reloads. The compared day is the clock's, never the served data's.
 function markPageDated(loadedDay) {
@@ -703,6 +704,10 @@ function markPageDated(loadedDay) {
     document.body.insertBefore(notice, document.body.firstChild);
   } catch { /* the notice is a courtesy; the page is already correct without it */ }
 }
+function clearPageDated() {
+  document.documentElement.removeAttribute('data-page-day-passed');
+  document.querySelector('[data-page-day-notice]')?.remove();
+}
 // #1718 item 1 (OD-068): Lunch Money gives one bank update a day, so a reading the page shows as current ("Now")
 // stays current through the household day after its balance day; a reload then brings the same reading back as Now.
 // The tab therefore marks itself dated only once the clock is past that day as well, so it never calls a page old
@@ -736,12 +741,31 @@ function currentThrough(loadedDay, evidenceDay) {
     ? dayAfter(evidenceDay) : null;
   return next && next > loadedDay ? next : loadedDay;
 }
-function watchHouseholdDay(currentEvidenceDay) {
-  const loadedDay = householdDayNow();
+// The page's own draw says which period it shows as the running one (its last day) and from which reading (stack-shell.js).
+let periodDrawn = () => {};
+function watchHouseholdDay(currentEvidenceDay, comeBack, pictureLoading) {
+  let loadedDay = householdDayNow();
   if (!loadedDay) return;
-  let marked = false;
+  let marked = false, lastDay = null, drawn = null;
+  // A newer reading in the open page is what a reload would have brought: it is a page of today again (#2721). Not while the
+  // period it shows as the running one is over.
+  periodDrawn = (end, data) => {
+    const day = householdDayNow(), first = !drawn;
+    if (end) lastDay = end;
+    if (!day || !end || data === drawn) return;
+    drawn = data;
+    if (first || day > end) {
+      if (marked && !document.documentElement.hasAttribute('data-page-day-passed')) markPageDated(loadedDay);
+      return;
+    }
+    loadedDay = day;
+    if (!marked) return;
+    marked = false;
+    clearPageDated();
+  };
   // Reads the clock only: it makes no request, so a hidden tab across midnight stays silent.
   const check = () => {
+    if (pictureLoading?.()) return;
     const day = householdDayNow();
     let evidenceDay = null;
     try { evidenceDay = typeof currentEvidenceDay === 'function' ? currentEvidenceDay() : null; } catch { evidenceDay = null; }
@@ -749,10 +773,19 @@ function watchHouseholdDay(currentEvidenceDay) {
     marked = true;
     markPageDated(loadedDay);
   };
+  // Somebody has come back to the page after its pay period ended: it asks once, as if it had been opened (#2721). The timer
+  // below never does; nobody may be there.
+  const back = () => {
+    check();
+    if (marked && lastDay && householdDayNow() > lastDay && typeof comeBack === 'function') comeBack();
+  };
   if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
-    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') check(); });
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') back(); });
   }
-  if (typeof addEventListener === 'function') addEventListener('pageshow', event => { if (event.persisted) check(); });
+  if (typeof addEventListener === 'function') {
+    addEventListener('pageshow', event => { if (event.persisted) back(); });
+    addEventListener('focus', () => back());
+  }
   const timer = typeof setInterval === 'function' ? setInterval(check, 60000) : null;
   // A background timer must never hold a process open (headless harnesses boot this file).
   if (timer && typeof timer.unref === 'function') timer.unref();
@@ -973,6 +1006,11 @@ const App = (() => {
       check.addEventListener('click', () => location.reload());
       notice.append(check);
     }
+    function showPictureLoading() {
+      if (wrap && !notice.isConnected) wrap.prepend(notice);
+      notice.className = 'note-box is-loading';
+      notice.textContent = 'Loading';
+    }
     let follow = null;
     function cancelFollow() {
       if (!follow) return;
@@ -980,7 +1018,50 @@ const App = (() => {
       follow.controller.abort();
       follow = null;
     }
-    function followRefresh(previous) {
+    const completeView = view => view?.liveOverlay?.applied === true
+      && view.liveOverlay.currentPeriodActuals?.transactionCoverage === 'complete';
+    const weaker = (shown, data) => completeView(shown) && !completeView(data)
+      && typeof shown.meta?.asOf === 'string' && shown.meta.asOf === data?.meta?.asOf;
+    // Somebody is back at a page whose pay period has ended (#2721). It asks for what a reload would show and puts it in place, so an
+    // open list and a half-typed message stay. A refresh this starts on the server is followed like any other; if that brings
+    // nothing, and somebody is still there, the page asks once more, for the server then dates the old reading by the attempt and the
+    // calendar rolls. If that fails too, the page says what the refresh said.
+    let comingBack = false;
+    async function comeBack(message = null) {
+      if (comingBack || loading || follow || !DATA || publicationFailed) return;
+      comingBack = true;
+      const previous = DATA, still = () => DATA === previous && !loading && !follow && !publicationFailed;
+      const controller = new AbortController(), timer = setTimeout(() => controller.abort(), 60000);
+      const nothing = () => { if (message && still()) showRefreshNotice(message); };
+      try {
+        const response = await fetch('/data.json', { credentials: 'same-origin', signal: controller.signal });
+        if (!response.ok) { nothing(); return; }
+        const running = response.headers?.get('X-Atlas-Refresh-State') === 'running', data = await response.json();
+        const overlay = data?.liveOverlay, kept = overlay?.retainedRefresh;
+        const cold = running && overlay?.pictureLoading === true;
+        if (still() && (cold || overlay?.applied === true && overlay.operatingPlan !== 'unavailable' && !weaker(previous, data)
+          && !(data.meta?.asOf < previous.meta?.asOf) && (!kept || kept.attempt?.attemptedAt))) {
+          await SettlementSave.publishBackground(() => {
+            if (!still()) return;
+            // Keep the picture under an open list until a new view can take its place.
+            if (cold && document.documentElement.classList?.contains('stack-sheet-open')) return;
+            DATA = data;
+            const asof = $('asof');
+            if (asof) asof.textContent = formatSiteAsOfChip(DATA, PERIODS);
+            if (cold) {
+              clearPageDated();
+              showPictureLoading();
+            } else notice.remove(); // what an earlier refresh said is over
+            rerender();
+          });
+        }
+        if (loading || follow) return;
+        if (running) followRefresh(DATA, message ? undefined : reason => (document.hidden ? showRefreshNotice(reason) : comeBack(reason)));
+        else nothing();
+      } catch { nothing(); /* No connection: the page stays marked, and asks when somebody comes back again. */ }
+      finally { clearTimeout(timer); comingBack = false; }
+    }
+    function followRefresh(previous, failed = showRefreshNotice) {
       cancelFollow();
       const controller = new AbortController();
       const active = { controller, timer: null };
@@ -988,9 +1069,30 @@ const App = (() => {
       const deadline = Date.now() + 245000; // does not extend the server worker's 240s budget
       let delay = 500;
       const current = () => active === follow && !controller.signal.aborted && DATA === previous;
-      const finish = (message) => {
-        if (message && current()) showRefreshNotice(message);
-        if (active === follow) cancelFollow();
+      const finish = async (message, settled) => {
+        if (active.finishing) return;
+        active.finishing = true;
+        const told = message && current();
+        if (told && previous?.liveOverlay?.pictureLoading === true) {
+          await SettlementSave.publishBackground(() => {
+            if (!current()) return;
+            // If the final answer could not be read, the authenticated opening
+            // already supplied the dated plan underneath the loading shell.
+            DATA = settled || { ...previous, liveOverlay: { ...previous.liveOverlay, pictureLoading: false } };
+            const asof = $('asof');
+            if (asof) asof.textContent = formatSiteAsOfChip(DATA, PERIODS);
+            rerender();
+          });
+        }
+        if (active !== follow) return;
+        cancelFollow();
+        if (told) failed(message);
+      };
+      const datedPicture = data => {
+        const overlay = data?.liveOverlay;
+        const observedAt = overlay?.retainedRefresh?.observedAt;
+        return overlay?.applied === true && overlay.operatingPlan !== 'unavailable'
+          && typeof observedAt === 'string' && Number.isFinite(Date.parse(observedAt));
       };
       const statusUnavailable = 'Refresh status could not be confirmed. This page has not been updated.';
       // What the last status read found: null when it gave no answer. Only the deadline speaks of it; a failure is a failure (#2517).
@@ -1064,9 +1166,7 @@ const App = (() => {
               // A body that cannot be read changes nothing: the page keeps following the refresh.
               const data = await response.json().catch(() => null);
               if (retryTimedOutRead()) return;
-              const retained = data?.liveOverlay?.retainedRefresh;
-              if (current() && data?.liveOverlay?.applied === true && data.liveOverlay.operatingPlan !== 'unavailable'
-                && typeof retained?.observedAt === 'string' && Number.isFinite(Date.parse(retained.observedAt))) {
+              if (current() && datedPicture(data)) {
                 publishing = true;
                 await SettlementSave.publishBackground(() => {
                   if (!current() || Date.now() >= deadline) return;
@@ -1085,6 +1185,16 @@ const App = (() => {
           // Only the authenticated status route can deliver its existing
           // display-only result. It did not become a qualified refresh.
           const displayOnly = qualified === 'false' && refreshState === 'display-only';
+          if (response.ok && qualified !== 'true' && !displayOnly && previous?.liveOverlay?.pictureLoading === true) {
+            const data = await response.json();
+            if (retryTimedOutRead()) return;
+            const overlay = data?.liveOverlay;
+            if (data?.plan && data.meta && overlay?.pictureLoading !== true
+                && (datedPicture(data) || overlay?.applied === false && overlay.operatingPlan === 'unavailable')) {
+              await finish('Provider refresh failed.', data);
+              return;
+            }
+          }
           if (response.ok && qualified === 'false' && !displayOnly) {
             finish('Refresh withheld. This page has not been updated.');
             return;
@@ -1096,10 +1206,7 @@ const App = (() => {
             if (admitted) installOutcome = current() ? 'response-rejected' : 'superseded';
             // A weaker reading never replaces a complete one already on screen (s22 ruling 5). The display-only peer is
             // shown only where the page lacks a complete reading of the same household day; a different day installs it.
-            const completeView = view => view?.liveOverlay?.applied === true
-              && view.liveOverlay.currentPeriodActuals?.transactionCoverage === 'complete';
-            if (current() && displayOnly && completeView(previous) && !completeView(data)
-              && typeof previous.meta?.asOf === 'string' && previous.meta.asOf === data?.meta?.asOf) {
+            if (current() && displayOnly && weaker(previous, data)) {
               finish('Refresh withheld. This page has not been updated.');
               return;
             }
@@ -1296,7 +1403,7 @@ const App = (() => {
         }
         refresh.disabled = false;
         restoreShell();
-        if (d?.liveOverlay?.pictureLoading === true) notice.textContent = 'Loading';
+        if (d?.liveOverlay?.pictureLoading === true) showPictureLoading();
         else if (backgroundRefresh) showRefreshNotice(d?.liveOverlay?.retainedRefresh
           ? 'Updating. Showing the last complete refresh.' : 'Updating. Current data is not available yet.');
         else notice.remove();
@@ -1352,7 +1459,8 @@ const App = (() => {
     }
     load();
     watchBudgetRelease();
-    watchHouseholdDay(() => extendableCurrentDay(DATA, typeof Forecast !== 'undefined' ? Forecast : null));
+    watchHouseholdDay(() => extendableCurrentDay(DATA, typeof Forecast !== 'undefined' ? Forecast : null),
+      () => { void comeBack(); }, () => DATA?.liveOverlay?.pictureLoading === true);
   }
 
   return {

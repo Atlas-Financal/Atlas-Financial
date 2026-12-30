@@ -9,7 +9,10 @@ const { loadStackPage } = require('./lib/budget-page-harness');
 const Pg = require('../scripts/private-period-history-postgres');
 const Pictures = require('../scripts/retained-picture-store');
 const Capture = require('../scripts/period-history-refresh-capture');
+const Auto = require('../scripts/period-history-auto-capture');
+const Memory = require('../scripts/server-observation-memory');
 const Live = require('../scripts/live-plan');
+const { START, END, NEXT, input } = require('./fixtures/private-period-history-input');
 
 async function until(predicate, label) {
   const deadline = performance.now() + 45000;
@@ -24,6 +27,7 @@ test('restart shows Loading until attestation, then the newest shown Budget with
   const canonical = Fixture.canonical();
   const preload = require.resolve('./ledger-simulator/early-employer-picture').replace(/\\/g, '/');
   const env = { ...environment(mock.base), ATLAS_INVENTED_EARLY_EMPLOYER: '1', NODE_OPTIONS: `--require "${preload}"`,
+    ATLAS_RESTORE_TIMING_DIAGNOSTIC: 'off',
     [Pictures.FLAG]: 'on', [Pictures.URL_ENV]: 'invented-archive-double' };
   const refreshPath = require.resolve('../scripts/server-live-refresh');
   let wholePlanHold = false;
@@ -44,6 +48,38 @@ test('restart shows Loading until attestation, then the newest shown Budget with
   const actor = { browserActor: 'invented-budget' };
   const poll = controller => controller.servePage(canonical, env, { ...actor, refreshStatusOnly: true });
   const clock = day => { env.ATLAS_LIVE_OVERLAY_NOW = `2026-08-${day}T18:00:00.000Z`; };
+
+  async function checkRecoveredPage(cold, settled) {
+    assert.equal(cold.liveOverlay.pictureLoading, true);
+    let finish, read = 0, reloads = 0;
+    const terminal = new Promise(resolve => { finish = resolve; });
+    const page = await loadStackPage({ data: cold, globals: {
+      location: { href: 'http://stack-page.test/', pathname: '/', search: '', hash: '', reload() { reloads++; } },
+      fetch(url) {
+        if (url === '/data.json?refresh=status') { read++; return terminal; }
+        return Promise.resolve(url === '/data.json'
+          ? Response.json(cold, { headers: { 'X-Atlas-Refresh-State': 'running' } })
+          : Response.json(null));
+      },
+    } });
+    const root = page.document.__root;
+    assert.deepEqual(page.errors, []);
+    assert.equal(root.querySelector('[data-stack-pile]').style.display, 'none');
+    assert.equal(root.querySelector('[data-stack-now]').hidden, true);
+    assert.equal(page.document.created.find(el => el.hasAttribute('data-boot-notice')).textContent, 'Loading');
+    finish(Response.json(settled));
+    await until(() => root.querySelector('[data-stack-pile]').style.display === ''
+      || page.document.created.some(el => el.textContent.includes('Refresh status could not be confirmed')),
+    'a terminal answer is handled');
+    assert.equal(page.status(), 'rendered', 'the same page leaves Loading');
+    assert.deepEqual(page.errors, []);
+    assert.ok(page.selectedKey(), 'the dated Budget is visible');
+    const shown = page.context().data;
+    assert.equal(shown.meta.asOf, settled.meta.asOf);
+    assert.deepEqual(JSON.parse(JSON.stringify(shown.liveOverlay)), JSON.parse(JSON.stringify(settled.liveOverlay)));
+    assert.equal(read, 1);
+    assert.equal(reloads, 0);
+  }
 
   async function read(day, amount, controller = first) {
     clock(day);
@@ -71,6 +107,24 @@ test('restart shows Loading until attestation, then the newest shown Budget with
   }
 
   try {
+    await t.test('a failed first refresh with no saved picture ends Loading with the dated plan', async () => {
+      clock(20);
+      const empty = freshController();
+      mock.mode('failure');
+      mock.hold();
+      try {
+        const cold = await empty.servePage(canonical, env, actor);
+        mock.release();
+        let settled;
+        await until(async () => {
+          settled = await poll(empty);
+          return settled.liveOverlay.pictureLoading !== true;
+        }, 'the provider failure settles');
+        assert.equal(settled.liveOverlay.applied, false);
+        assert.equal(settled.liveOverlay.reason, 'provider-unavailable');
+        await checkRecoveredPage(cold, settled);
+      } finally { mock.release(); mock.mode('ok'); }
+    });
     const clear = await read(20);
     await until(() => row !== null, 'the clear picture is written');
     const prior = row;
@@ -109,6 +163,12 @@ test('restart shows Loading until attestation, then the newest shown Budget with
       assert.equal(loading.document.created.find(el => el.hasAttribute('data-boot-notice')).textContent, 'Loading');
       const root = loading.document.__root;
       assert.equal(root.querySelector('[data-stack-pile]').style.display, 'none');
+      assert.equal(root.querySelector('[data-stack-now]').hidden, true);
+      const time = root.querySelector('[data-stack-updated]');
+      time.textContent = 'timer write probe';
+      loading.document.listeners.visibilitychange.forEach(fn => fn());
+      assert.equal(time.textContent, 'timer write probe', 'the periodic timestamp draw leaves the loading header alone');
+      time.textContent = '';
       for (const block of ['timeline', 'waterfall', 'cards', 'credit']) {
         assert.equal(root.querySelector(`[data-stack-block="${block}"]`).innerHTML, '');
       }
@@ -142,12 +202,17 @@ test('restart shows Loading until attestation, then the newest shown Budget with
 
     mock.mode('laterFailure');
     mock.release();
+    let settledFailure;
     await until(async () => {
       let running = false;
-      await restarted.servePage(canonical, env, { ...actor, refreshStatusOnly: true,
+      settledFailure = await restarted.servePage(canonical, env, { ...actor, refreshStatusOnly: true,
         onBackgroundRefresh() { running = true; } });
       return !running;
     }, 'the stalled boot refresh is over');
+    await t.test('a failed first refresh with a saved picture leaves its dated figures visible', async () => {
+      assert.equal(settledFailure.liveOverlay.retainedRefresh.observedAt, latestAt);
+      await checkRecoveredPage(cold, settledFailure);
+    });
     mock.mode('ok');
     const freshHeld = await read(24, 1460, restarted);
     const history = data => Object.fromEntries(['readings', 'reviews', 'reads']
@@ -181,6 +246,44 @@ test('restart shows Loading until attestation, then the newest shown Budget with
       const damaged = JSON.parse(savedHeld);
       damaged.fallback.digest = '0'.repeat(64);
       assert.equal(Pictures.decode(JSON.stringify(damaged)), null);
+    });
+    await t.test('a scoped writer keeps a previous clear picture it never had in memory', async () => {
+      const held = JSON.parse(savedHeld).picture;
+      let shared = prior;
+      const open = async () => ({ readPicture: async () => shared.record,
+        writePicture: async next => { shared = next; return 'written'; }, retire: async () => {} });
+      const store = Pictures.create({ env, open, log() {}, observations: {
+        holdsPicture: () => true, exportRetained: () => held,
+      } });
+      await store.offer(env);
+      assert.equal(shared.checkedAt, held.checkedAt, 'the newest held display was written');
+      const saved = Pictures.decode(shared.record);
+      assert.equal(saved.clearFallback?.checkedAt, prior.checkedAt);
+      assert.equal((await Pictures.readShared(env, open)).checkedAt, prior.checkedAt);
+    });
+    await t.test('both close writers distinguish an unreadable picture from an empty archive', async () => {
+      const { capturedAt, kind, periodStart, ...raw } = input({ day: NEXT, periodStart: START, income: true });
+      const data = Live.fromObservation(raw).data;
+      const period = { start: START, end: END };
+      const known = { end: END, refs: [], period };
+      const current = Memory.closeReading(data);
+      assert.equal(current.start, NEXT);
+      const now = () => new Date(capturedAt);
+      const open = async () => ({
+        read: async () => [], append: async () => ({ status: 'appended' }),
+        onLoss: () => () => {}, claimWindow: async () => true, retire: async () => {},
+      });
+      const { fallback, ...heldOnly } = JSON.parse(savedHeld);
+      for (const [record, expected] of [[null, 'appended'], [JSON.stringify(heldOnly), 'history-closing-incomplete'],
+        [JSON.stringify({ ...heldOnly, fallback: { ...fallback, digest: 'damaged' } }), 'history-closing-incomplete']]) {
+        const readShared = e => Pictures.readShared(e, async () => ({ readPicture: async () => record, retire: async () => {} }));
+        const buildInput = () => raw;
+        const afterRefresh = await Capture.runWorker({ env, closeWaits: { known, current }, open, readShared, buildInput, now });
+        const scheduled = await Auto.runOnce({ env, period, windowStart: capturedAt, known, openStore: open, readShared, buildInput,
+          observe: async () => ({ qualified: true, data, evidence: { payload: raw.payload } }), now });
+        assert.equal(afterRefresh.closing, expected, 'refresh saver');
+        assert.equal(scheduled.closing, expected, 'scheduled saver');
+      }
     });
   } finally {
     mock.release();

@@ -507,13 +507,15 @@ try {
 
   const savedShown = () => (state.savedBudgetClose?.start === state.selectedPeriodKey ? state.savedBudgetClose : null);
   function drawTime(el) {
-    const line = el.querySelector('[data-stack-updated]'), text = savedShown() || state.data?.liveOverlay?.pictureLoading === true ? '' : lastUpdated(state.data);
+    if (state.data?.liveOverlay?.pictureLoading === true) return;
+    const line = el.querySelector('[data-stack-updated]'), text = savedShown() ? '' : lastUpdated(state.data);
     if (line && line.textContent !== text) line.textContent = text;
   }
   // "Now" is there only while it has something to do: another period is shown, or the current one is scrolled out of its row.
   function showNow(el) {
     const now = el.querySelector('[data-stack-now]'), key = currentKey();
     if (!now) return;
+    if (state.data?.liveOverlay?.pictureLoading === true) { now.hidden = true; return; }
     const row = el.querySelector('[data-stack-chips]')?.getBoundingClientRect?.();
     const chip = key && el.querySelector('[data-stack-period][aria-current]')?.getBoundingClientRect?.();
     now.hidden = !key || (key === state.selectedPeriodKey && !(row?.width && chip && (chip.left < row.left || chip.right > row.right)));
@@ -682,10 +684,8 @@ try {
     const pictureLoading = state.data?.liveOverlay?.pictureLoading === true;
     el.querySelector('[data-stack-pile]').style.display = pictureLoading ? 'none' : '';
     if (pictureLoading) {
-      el.querySelector('[data-stack-cash-info]').hidden = true;
-      el.querySelector('#' + CASH_EVIDENCE_ID).hidden = true;
-      el.querySelector('[data-stack-now]').hidden = true;
-      drawTime(el);
+      showNow(el);
+      el.querySelector('[data-stack-updated]').textContent = '';
       el.querySelector('[data-stack-refresh-status]').textContent = '';
       el.querySelector('[data-stack-payday-marker]').textContent = '';
       return;
@@ -1133,9 +1133,32 @@ try {
 
   function render(d, periods, history, unchangedFrom) {
     if (failed) return;
+    const before = state.ready ? { ...state } : null;
     try { prepare(d, periods, unchangedFrom); } catch (error) { fallBack(error); return; }
+    // An open list belongs to the period it was opened in. If the page moves on to another one, it does so when the list is closed.
+    arrived = null;
+    if (before && listOpen() && before.selectedPeriodKey !== state.selectedPeriodKey) {
+      arrived = { now: { ...state }, d };
+      Object.assign(state, before);
+      return;
+    }
+    drawNew(d);
+  }
+  let arrived = null;
+  const listOpen = () => !!root?.classList?.contains('stack-sheet-open');
+  function drawNew(d) {
+    if (d?.liveOverlay?.pictureLoading !== true && typeof periodDrawn === 'function') {
+      periodDrawn(views().find(v => keyOf(v) === currentKey())?.end, d);
+    }
     renderAll();
   }
+  if (root && typeof MutationObserver === 'function') new MutationObserver(() => {
+    if (!arrived || listOpen()) return;
+    const { now, d } = arrived;
+    arrived = null;
+    Object.assign(state, now);
+    drawNew(d);
+  }).observe(root, { attributes: true, attributeFilter: ['class'] });
   function prepare(d, periods, unchangedFrom) {
     const wasFollowingNow = !!state.selectedPeriodKey && state.selectedPeriodKey === currentKey();
     if (d?.liveOverlay?.pictureLoading === true) {
@@ -1143,7 +1166,7 @@ try {
       state.data = d;
       state.periods = periods;
       state.recommendation = state.savedBudgetClose = state.heldPaydayKey = state.settlementFacts = null;
-      state.selectedPeriodKey = null;
+      if (!state.chose) state.selectedPeriodKey = null;
       state.ready = true;
       return;
     }

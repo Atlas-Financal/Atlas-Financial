@@ -66,15 +66,9 @@ function closedLine(line) {
     servers.push(server);
     const base = 'http://127.0.0.1:' + server.address().port;
     const realBuild = Assistant.buildPacket;
-    const PacketWorker = require('../scripts/assistant-packet-worker');
-    const build = PacketWorker.build;
 
     await check('/assistant/current: a slow packet build lands in assistant.packetBuild, phases unchanged', async () => {
-      PacketWorker.build = async input => {
-        const packet = await build({ ...input, periods: null, questionsMarkdown: '' });
-        await new Promise(resolve => setTimeout(resolve, SLOW));
-        return packet;
-      };
+      Assistant.buildPacket = (...args) => { const packet = realBuild(...args); busy(SLOW); return packet; };
       try {
         const before = timingLines().length;
         const r = await fetch(base + '/assistant/current', { headers: { authorization: 'Bearer ' + TOKEN } });
@@ -90,7 +84,7 @@ function closedLine(line) {
         assert.ok(line.assistant.packetBuild >= SLOW - 5, 'packetBuild names the slow build: ' + line.assistant.packetBuild);
         assert.equal(line.assistant.packetCheck, 0, 'no separate check on this route');
         assert.ok(line.phases.afterData >= SLOW - 5, 'the incumbent split still counts it after the data read');
-      } finally { PacketWorker.build = build; }
+      } finally { Assistant.buildPacket = realBuild; }
     });
 
     await check('a non-assistant route carries no assistant split', async () => {
@@ -109,7 +103,7 @@ function closedLine(line) {
     // 2. The MCP path, through the real handleHttp, the way server.js wires it:
     // the data read, the packet build mark, the sanitization mark, then the
     // JSON-RPC encoding and the write.
-    const packet = realBuild({ data: await require('./fixtures/budget-layout-data')(), env: {}, periods: null, questionsMarkdown: '',
+    const packet = realBuild({ data: await require('./fixtures/budget-layout-data')(), env: {},
       now: new Date().toISOString(), sourceCheck: { check: null, attemptedAt: new Date().toISOString() } });
     assert.equal(packet.schema, Assistant.SCHEMA);
     let slowBuild = 0, slowCheck = 0;

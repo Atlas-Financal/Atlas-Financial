@@ -103,17 +103,22 @@ async function evidenceDay() {
     provider.hold();
     site = await Helpers.atlas(provider, { canonical: coldPlan(), preload: __filename });
     const get = (q, cookie) => request(site, q, cookie);
-    const open = () => loadStackPage({ data: coldPlan(), periods: { monthly: [] }, globals: {
+    const open = (cookie = site.cookie) => loadStackPage({ data: coldPlan(), periods: { monthly: [] }, globals: {
       fetch: (url, opts) => String(url).startsWith('/data.json')
-        ? fetch(site.base + String(url), { headers: { cookie: site.cookie }, signal: opts?.signal })
+        ? fetch(site.base + String(url), { headers: { cookie }, signal: opts?.signal })
         : Promise.resolve(new Response(JSON.stringify({ monthly: [] }))),
     } });
     const [page, manual] = await Promise.all([open(), open()]);
-    await Helpers.until(() => provider.calls.includes('/v2/me') && page.status() === 'rendered'
-      && manual.status() === 'rendered', 'cold pages share their browser worker');
-    const chosen = '2026-08-28';
-    assert.equal(manual.selectPeriod(chosen), chosen, 'a second tab explicitly selects a different period');
-    assert.equal(page.selectedKey(), '2026-07-31', 'cold boot initially has only its dated canonical plan');
+    const loading = tab => tab.document.created.some(node => node.hasAttribute('data-boot-notice') && node.textContent === 'Loading');
+    await Helpers.until(() => provider.calls.includes('/v2/me') && loading(page) && loading(manual),
+      'cold pages share their browser worker');
+    for (const tab of [page, manual]) {
+      assert.deepEqual(tab.errors, []);
+      assert.equal(tab.selectedKey(), null, 'the cold canonical date has no visible period while loading');
+      assert.deepEqual(tab.periodKeys(), []);
+      assert.equal(tab.document.__root.querySelector('[data-stack-pile]').style.display, 'none');
+      assert.equal(tab.document.__root.querySelector('[data-stack-now]').hidden, true);
+    }
     const pending = await get('?refresh=status');
     assert.equal(pending.headers.get('X-Atlas-Refresh-State'), 'running');
     assert.equal((await pending.json()).liveOverlay.applied, false);
@@ -126,7 +131,7 @@ async function evidenceDay() {
     assert.equal(page.context().recommendation.payPeriodViews.find(row => row.role === 'active')?.start, PAYDAY);
     assert.equal(page.selectedKey(), PAYDAY, 'the viewer following Now moves to the first admitted active cycle');
     await Helpers.until(() => manual.context()?.data?.liveOverlay?.applied === true, 'the other tab also receives the result');
-    assert.equal(manual.selectedKey(), chosen, 'the viewer who chose a period stays there');
+    assert.equal(manual.selectedKey(), PAYDAY, 'the other cold tab also starts on the admitted period');
     assert.equal(page.context().data.liveOverlay.retainedRefresh.attempt.qualified, false);
     const view = page.context().recommendation.payPeriodViews.find(p => p.start === PAYDAY);
     assert.equal(view.householdBudget.find(row => row.id === 'groceries').spent, 212.40,
@@ -188,9 +193,16 @@ async function evidenceDay() {
 
     provider.mode('ok');
     provider.payload(currentPayload());
-    const cleanStart = await get('?refresh=force', other);
-    assert.equal(cleanStart.status, 202);
-    await cleanStart.arrayBuffer();
+    const choosing = await open(other);
+    await Helpers.until(() => choosing.context()?.data?.liveOverlay?.retainedRefresh, 'the signed-in tab has the kept view');
+    const chosen = '2026-08-28';
+    assert.equal(choosing.selectPeriod(chosen), chosen, 'the viewer selects a different visible period');
+    const refresh = choosing.document.created.find(node => node.hasAttribute('data-manual-refresh'));
+    assert.ok(refresh?.listeners.click?.length);
+    refresh.listeners.click.forEach(fn => fn());
+    await Helpers.until(() => choosing.context()?.data?.liveOverlay?.applied === true
+      && !choosing.context()?.data?.liveOverlay?.retainedRefresh, 'the fresh result is installed in the choosing tab');
+    assert.equal(choosing.selectedKey(), chosen, 'the viewer who chose a period stays there');
     const current = await settled(q => get(q, other));
     assert.equal(current.response.headers.get('X-Atlas-Observation-Qualified'), 'true');
     assert.notEqual(current.response.headers.get('X-Atlas-Refresh-State'), 'display-only');

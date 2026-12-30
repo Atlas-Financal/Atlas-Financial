@@ -186,11 +186,16 @@ function applyDifferences(base, patch) {
   throw new Error('invalid-fallback');
 }
 const fallbackDigest = clear => createHash('sha256').update(JSON.stringify(clear)).digest('hex');
+const samePictureScope = (picture, clear) => clear.householdAccountId === picture.householdAccountId
+  && isDeepStrictEqual(clear.context, picture.context);
 function compatibleFallback(picture, clear) {
   return ObservationMemory.scopedCardHold(picture.data) && pictureStructure(clear)
-    && !ObservationMemory.displayWithheld(clear.data) && clear.householdAccountId === picture.householdAccountId
-    && isDeepStrictEqual(clear.context, picture.context) && Date.parse(clear.checkedAt) < Date.parse(picture.checkedAt)
+    && !ObservationMemory.displayWithheld(clear.data) && samePictureScope(picture, clear)
+    && Date.parse(clear.checkedAt) < Date.parse(picture.checkedAt)
     && clear.data.meta?.asOf <= picture.data.meta?.asOf;
+}
+function encodeFallback(picture, clear) {
+  return { delta: differences(fallbackBasis(picture), clear), digest: fallbackDigest(clear) };
 }
 function readFallback(record) {
   if (!Object.hasOwn(record, 'fallback')) return null;
@@ -211,8 +216,7 @@ function encode(picture, onTiming) {
     if (clearFallback) {
       const clear = JSON.parse(JSON.stringify(withoutReceiptIdentity(clearFallback)));
       if (!compatibleFallback(picture, clear) || !projectable(clear)) return null;
-      const base = fallbackBasis(JSON.parse(JSON.stringify(picture)));
-      record.fallback = { delta: differences(base, clear), digest: fallbackDigest(clear) };
+      record.fallback = encodeFallback(JSON.parse(JSON.stringify(picture)), clear);
     }
     const text = JSON.stringify(record);
     return Buffer.byteLength(text, 'utf8') <= MAX_BYTES ? text : null;
@@ -245,6 +249,16 @@ function decode(text, onTiming) {
   }
 }
 
+function clearEvidence(saved) {
+  const picture = saved?.picture;
+  if (saved?.source !== SOURCE || !pictureStructure(picture)) return null;
+  if (saved.schema === SCOPED_SCHEMA && ObservationMemory.scopedCardHold(picture.data)) return readFallback(saved);
+  if (saved.schema === SCHEMA && !Object.hasOwn(saved, 'fallback') && !ObservationMemory.displayWithheld(picture.data)) {
+    return withoutReceiptIdentity(picture);
+  }
+  return null;
+}
+
 // The picture the servers share, read just before a first close is saved (server-observation-memory.js closeGap). Null:
 // none is saved, or this server has no picture store at all. Without `data`: it cannot be read. Never throws.
 async function readShared(env, open = () => require('./private-period-history-postgres').openRetainedPicturePostgres({ env })) {
@@ -254,9 +268,8 @@ async function readShared(env, open = () => require('./private-period-history-po
     store = await open();
     const text = await store.readPicture();
     if (text == null) return null;
-    const saved = JSON.parse(text);
-    if (![SCHEMA, SCOPED_SCHEMA].includes(saved.schema) || !isObject(saved.picture?.data)) return {};
-    return ObservationMemory.displayWithheld(saved.picture.data) ? readFallback(saved) : saved.picture;
+    if (typeof text !== 'string' || Buffer.byteLength(text, 'utf8') > MAX_BYTES) return {};
+    return clearEvidence(JSON.parse(text)) || {};
   } catch (_) { return {}; }
   finally { if (store) { try { await store.retire(); } catch (_) { /* The owner retires. */ } } }
 }
@@ -264,17 +277,29 @@ async function readShared(env, open = () => require('./private-period-history-po
 // server's, or one this process began without: what it knows of finished periods goes on, here and in memory (`observations`). A saved
 // text that cannot be read is replaced as it is.
 function joined(record, before, observations) {
+  let keep = record;
   try {
     const next = JSON.parse(record), saved = JSON.parse(before), earlier = saved?.picture;
     if (!earlier) return record;
-    ObservationMemory.joinClosedPeriods(next.picture, [earlier]);
-    if ([SCHEMA, SCOPED_SCHEMA].includes(saved.schema)) {
-      const clear = ObservationMemory.displayWithheld(earlier.data) ? readFallback(saved) : earlier;
-      if (clear) ClosedPeriods.keepKnown(next.picture, clear, observations.keepKnown?.(clear));
+    const clear = clearEvidence(saved);
+    if (clear && next.schema === SCOPED_SCHEMA && samePictureScope(next.picture, clear)) {
+      const local = readFallback(next);
+      if (!local || Date.parse(clear.checkedAt) > Date.parse(local.checkedAt)) {
+        // This writer may have missed the other server's clear reading. If it
+        // cannot carry that reading, keep the existing row for the close writers.
+        keep = null;
+        if (!compatibleFallback(next.picture, clear)) return null;
+        next.fallback = encodeFallback(next.picture, clear);
+        const withClear = JSON.stringify(next);
+        if (Buffer.byteLength(withClear, 'utf8') > MAX_BYTES) return null;
+        keep = withClear;
+      }
     }
+    ObservationMemory.joinClosedPeriods(next.picture, [earlier]);
+    if (clear) ClosedPeriods.keepKnown(next.picture, clear, observations.keepKnown?.(clear));
     const text = JSON.stringify(next);
-    return Buffer.byteLength(text, 'utf8') <= MAX_BYTES ? text : record;
-  } catch (_) { return record; }
+    return Buffer.byteLength(text, 'utf8') <= MAX_BYTES ? text : keep;
+  } catch (_) { return keep; }
 }
 
 // At most one save and one restore can reach this executor at a time per store.
@@ -607,10 +632,14 @@ function create({ env: baseEnv = process.env, observations, clock = Date.now, op
           current.householdAccountId !== picture.householdAccountId ||
           !isDeepStrictEqual(current.context, picture.context)) return false;
     }
-    const result = await withStore(async store => store.writePicture({ checkedAt: picture.checkedAt,
-      record: joined(record, await store.readPicture(), observations) }), wait);
-    if (result.status === 'ok') { savedAt = picture.checkedAt; note(result.value, { validationMs }, workerTiming); }
-    else note(result.status === 'busy' ? 'busy' : result.code);
+    const result = await withStore(async store => {
+      const merged = joined(record, await store.readPicture(), observations);
+      return merged === null ? 'kept-clear' : store.writePicture({ checkedAt: picture.checkedAt, record: merged });
+    }, wait);
+    if (result.status === 'ok') {
+      if (result.value !== 'kept-clear') savedAt = picture.checkedAt;
+      note(result.value, { validationMs }, workerTiming);
+    } else note(result.status === 'busy' ? 'busy' : result.code);
     return result.status === 'busy';
   }
   // A busy attempt retains only one intent. After the holder releases, read
