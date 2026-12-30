@@ -405,7 +405,7 @@ const stop = s => new Promise(resolve => { s.close(resolve); s.closeAllConnectio
       await chips('Move the bakery').locator('.money-yes').tap(); const yesA = (await sentAfter(2, 'Yes to A')).id;
       await s.write('Wait, first the garage'); const b = (await sentAfter(3, 'request B')).id;
       await post(yesA, 'The bakery is moved.'); await heard('is moved'); assert.deepEqual(await note('The bakery is moved.').allTextContents(), ['Yes to \u201cMove the bakery on Main Street to Gifts\u2026\u201d']);
-      await post(b, 'Move the garage to Fuel. OK?'); await heard('Move the garage'); assert.equal(await note('Move the garage to Fuel').count(), 0, 'this one follows its question'); assert.equal(await chips('Move the garage').count(), 1);
+      await post(b, 'Move the garage to Fuel. OK?'); await heard('Move the garage'); assert.deepEqual(await note('Move the garage to Fuel').allTextContents(), ['About \u201cWait, first the garage\u201d'], 'the late one stands between'); assert.equal(await chips('Move the garage').count(), 1);
       await post(yesA, 'I also noted it.'); await heard('also noted'); assert.equal(await note('I also noted it.').count(), 1); assert.equal(await chips('Move the garage').count(), 1, 'still open'); await wait(1200);
       await chips('Move the garage').locator('.money-yes').tap(); const sent = await sentAfter(4, 'Yes to B'); assert.deepEqual([sent.answering, sent.question], [b, 'Move the garage to Fuel. OK?']);
       await s.write('One more'); await post(sent.id, 'The garage is moved.'); await sentAfter(5, 'after it'); await page.reload(); await page.locator('#money-bot').tap(); await heard('also noted');
@@ -459,6 +459,16 @@ const stop = s => new Promise(resolve => { s.close(resolve); s.closeAllConnectio
     await check('signed out: the chat offers the way to the sign-in, not a button an app has not got', async () => {
       await anew(); const s = await open(phone), { page } = s; await page.locator('#money-bot').tap(); await s.context.clearCookies(); await s.write('Hello');
       await page.locator('.money-note', { hasText: 'You are signed out.' }).waitFor(); await page.locator('.money-note button', { hasText: 'Sign in' }).tap(); await page.waitForURL('**/login'); await s.context.close();
+    });
+
+    await check('an answer names its message as soon as anything stands between them, a line of Money\'s too', async () => {
+      await anew(); const s = await open(phone), { page } = s; await page.locator('#money-bot').tap(); const heard = text => page.locator('.money-it p', { hasText: text }).waitFor();
+      const quotes = () => page.locator('.money-it').evaluateAll(all => all.filter(e => e.querySelector('p')).map(e => e.querySelector('small:not(.money-sr)')?.textContent || ''));
+      await s.write('The bakery'); await s.write('The garage'); await until(() => inbox.length === 2, 'both'); const [a, b] = ['The bakery', 'The garage'].map(t => inbox.find(m => m.text === t).id);
+      await post(a, 'Move the bakery. OK?'); await heard('Move the bakery'); await wait(1200); await page.locator('.money-yes').tap(); const yes = (await sentAfter(3, 'Yes')).id;
+      await post(b, 'Move the garage. OK?'); await heard('Move the garage'); await post(yes, 'Done.'); await heard('Done.'); await post(yes, 'Noted too.'); await heard('Noted too.');
+      const expected = ['About \u201cThe bakery\u201d', 'About \u201cThe garage\u201d', 'Yes to \u201cMove the bakery. OK?\u201d', '']; assert.deepEqual(await quotes(), expected);
+      await page.reload(); await page.locator('#money-bot').tap(); await heard('Noted too.'); assert.deepEqual(await quotes(), expected, 'the same after a reload'); await s.context.close();
     });
 
     await check('another device sees a message on its way fail; and after five minutes without an answer there is one plain line', async () => {

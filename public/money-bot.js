@@ -350,7 +350,7 @@ function carefully(b, act) {
 const asksYes = m => !!m && m.who === 'money' && /(?:^|\s)OK\?$/.test(m.text.trim());
 // Money's questions that still wait for a yes or a no. A tapped answer closes the one it names. A typed yes or no
 // closes a question only when it is the only one: with two open, Money asks which one is meant. Any other message closes none.
-const SAYS = /^(?:y|yes|yep|yeah|yup|ok|okay|sure|no|nope|nah|do it|go ahead|please do|cancel|stop|leave it|wait|dont|don['\u2019]t)\b/i;
+const SAYS = /^(?:y|yes|yep|yeah|yup|ok|okay|sure|no|nope|nah|do it|go ahead|please do|cancel|stop|leave it|wait|hold on|not that one|dont|don['\u2019]t)\b/i;
 function questions(upTo = chat, without = null) {
   let list = [];
   for (const m of upTo) {
@@ -394,8 +394,8 @@ const firstWords = text => { const all = text.replace(/\s+/g, ' '); return all.l
 function draw(m, before) {
   const me = m.who !== 'money', last = me ? before.findLast(x => x.who !== 'money') : null;
   const about = m.picks && m.picks.length ? m.picks.join(', ') : '';
-  // An answer that does not follow its question says which one it is for: Money can be stopped for minutes and answer late.
-  const asked = m.to && before.find(x => x.id === m.to), apart = asked && before.findLast(x => x.who !== 'money') !== asked;
+  // An answer says which message it is for unless it stands right under it, or under another answer to it: Money can be late.
+  const asked = m.to && before.find(x => x.id === m.to), above = before.at(-1), apart = asked && above !== asked && above.to !== m.to;
   const question = asked && asked.line && before.find(x => x.id === asked.line);
   const quote = !apart ? '' : (question ? asked.text + ' to' : 'About') + ' \u201c' + firstWords(question ? question.text : asked.text) + '\u201d';
   const node = h('li', { class: 'money-line ' + (me ? 'money-me' : 'money-it'), 'data-who': m.who },
