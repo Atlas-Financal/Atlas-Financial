@@ -41,7 +41,7 @@ html.stack-view .stack-root .stack-sheet-close:focus-visible { outline-color: va
  * reader only. */
 html.stack-view .stack-top { margin: 0 0 -8px -8px; position: relative; display: flex; align-items: center; min-height: 44px; }
 html.stack-view .stack-top h1 { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-html.stack-view .stack-when { flex: 1; min-width: 0; margin-left: -4px; display: flex; flex-wrap: wrap; column-gap: .3em; font-size: 14px; font-weight: 600; line-height: 1.3; }
+html.stack-view .stack-when { flex: 1; min-width: 0; margin-left: -4px; display: flex; flex-wrap: wrap; column-gap: .25em; font-size: 14px; font-weight: 600; line-height: 1.3; }
 html.stack-view .stack-updated { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* A refresh says itself here and covers nothing (owner, Dale, 2026-12-29): the arrow turns; "Not updated" stands before the time of
  * the older figures when it brought nothing. The word "Updating" is for a screen reader, for a line without a time and for less motion. */
@@ -54,7 +54,7 @@ html.stack-view[data-refresh-says="failed"] .stack-when { color: var(--stack-t-n
 @keyframes stack-turn { to { transform: rotate(360deg); } }
 /* For whoever has scrolled past the top line: 3px at the edge of the screen, below the notch, over nothing that takes a tap. */
 html.stack-view .stack-edge { position: fixed; z-index: 40; top: env(safe-area-inset-top, 0px); left: 0; right: 0; height: 3px; overflow: hidden; pointer-events: none; visibility: hidden; }
-html.stack-view .stack-edge.is-updating { visibility: visible; background: rgba(223, 240, 110, .3); }
+html.stack-view .stack-edge.is-updating { visibility: visible; background: var(--stack-on); }
 html.stack-view .stack-edge.is-updating::before { content: ""; position: absolute; inset: 0; background: var(--stack-t-sel); }
 html.stack-view .stack-edge.is-failed { visibility: visible; background: var(--stack-t-neg); }
 @media (prefers-reduced-motion: no-preference) {

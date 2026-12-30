@@ -66,6 +66,29 @@ const ok = (label, fn) => { fn(); checks++; console.log('  PASS  ' + label); };
       for (const kind of ['bills', 'budget']) assert.ok(head(kind).replace(/\s+/g, ' ').includes(text), kind + ' ' + text + ': ' + head(kind));
     }
   });
+  const flat = html => stripMarkup(html).replace(/\s+/g, ' ');
+  ok('the same for one category, on its row and in its sheet', () => {
+    const category = view.householdBudget.find(c => c.id === 'groceries'), before = { ...category };
+    for (const [spent, planned, text] of [[41.7, 42, '$41.70 / $42'], [41.7, 41.7, '$42 / $42'], [41.7, 60.5, '$42 / $61']]) {
+      Object.assign(category, { spent, planned }); redraw();
+      const line = flat(new RegExp('data-stack-sheet="budget:groceries"[\\s\\S]*?</li>').exec(page.blockHtml('cards'))[0]);
+      const sheet = flat(/stack-sheet-big[\s\S]*?<\/div>/.exec(page.sandbox.StackSheet.html(page.context(), 'budget:groceries'))[0]);
+      for (const shown of [line, sheet]) assert.ok(shown.includes(text), text + ': ' + shown);
+    }
+    Object.assign(category, before); redraw();
+  });
+  ok('the same for one savings goal and for the head of Savings', () => {
+    const { savings } = view.stackSummary, before = structuredClone(savings);
+    for (const [saved, needed, pair, head] of [[41.7, 42, '$41.70 of $42', '$41.70 / $42'], [41.7, 41.7, '$42 of $42', '$42 / $42'], [41.7, 60.5, '$42 of $61', '$42 / $61']]) {
+      Object.assign(savings, { items: [{ id: 'invented', label: 'Invented goal', saved, needed, trust: 'calculated' }], details: [], rowDetails: [],
+        totals: { ...savings.totals, balance: saved, needed, saved, fundedGross: saved, goal: needed, balanceHeadTrust: undefined } });
+      redraw();
+      const card = /data-stack-card="savings"[\s\S]*?<\/details>/.exec(page.blockHtml('cards'))[0];
+      assert.ok(flat(card).includes('Invented goal ' + pair), pair + ': ' + flat(card));
+      assert.ok(flat(card.split('</summary>')[0]).includes(head), head + ': ' + flat(card.split('</summary>')[0]));
+    }
+    Object.assign(savings, before); redraw();
+  });
   const heads = [...page.blockHtml('cards').matchAll(/<summary[\s\S]*?<\/summary>/g)].map(m => m[0]).join('');
   ok('no cents in the periods, the top card, its labels, or a head', () => {
     for (const [name, html] of [['periods', page.blockHtml('timeline')], ['top card', page.blockHtml('waterfall')], ['heads', heads]]) assert.doesNotMatch(html, CENTS, name);
