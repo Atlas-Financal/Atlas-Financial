@@ -338,8 +338,7 @@ async function proveOd092CalendarRollAcrossNewYear({ jan1, jan15, priorPay }) {
     assert.equal(priorPay, 4173.43);
     assert.equal(priorOldChip.amount, '+$3,443.43');
     assert.deepEqual(chip(rolledPage, OLD_PAYDAY), { current: false, pressed: false, amount: '+$3,443.43' });
-    // The yardstick for the new period is the ordinary payday morning: the same reading of Dec 31 served normally on Jan 1. The cash button shows.
-    assert.equal(rolledPage.document.__root.querySelector('[data-stack-cash-info]').hidden, false);
+    // The yardstick for the new period is the ordinary payday morning: the same reading of Dec 31 served normally on Jan 1.
 
     const views = rolledPage.context().recommendation.payPeriodViews;
     const jan1View = views.find(v => v.start === JAN1_PAYDAY);

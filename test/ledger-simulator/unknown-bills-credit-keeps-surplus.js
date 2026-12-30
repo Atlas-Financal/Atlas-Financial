@@ -79,25 +79,20 @@ async function provePageSaysNothingNew() {
     withSimulatorCardEvidence(data, F);
     const page = await loadStackPage({ data });
     assert.equal(page.status(), 'rendered');
-    const root = page.document.__root, panel = root.querySelector('#stack-budget-today-evidence');
-    const parts = ['timeline', 'waterfall', 'cards', 'credit'].map(name => [name, root.querySelector('[data-stack-block="' + name + '"]')])
-      .concat([['cash panel', panel], ['cash panel', panel.querySelector('[data-stack-operating-cash]')]]);
+    const root = page.document.__root;
+    const parts = ['timeline', 'waterfall', 'cards', 'credit'].map(name => [name, root.querySelector('[data-stack-block="' + name + '"]')]);
     return parts.flatMap(([name, el]) => el.innerHTML.replace(/<(p|div|h\d|li|details|summary|section|button|span)\b/g, '\n<$1').split('\n')
       .map(stripMarkup).filter(Boolean).map(text => name + ': ' + text));
   };
   const purchase = ['card', 80, null, 'purchase'];
   const without = await lines([purchase]), beside = await lines([purchase, ['bills', -80, null, 'cash']]);
   const minus = (a, b) => { const left = b.slice(); return a.filter(line => { const i = left.indexOf(line); if (i !== -1) left.splice(i, 1); return i === -1; }); };
-  assert.deepEqual(minus(without, beside), ['cards: $500 now', 'cash panel: $500.00', 'cash panel: Cash until payday Covered', 'cash panel: Open · Sep 20 $500',
-    'cash panel: Low · Oct 1 $405', 'cash panel: Close · Oct 1 $405', 'cash panel: As of Sep 20. Same-day pay is counted before bills.'],
-  'gone beside the unknown 80: only the money-available figures, and the old balance');
+  assert.deepEqual(minus(without, beside), ['cards: $500 now'], 'gone beside the unknown 80: only the old balance');
   assert.deepEqual(minus(beside, without).sort(), [
     // The bank balance and the bank row itself, as for any posted row.
     'cards: $580 now', 'cards: Transaction', 'cards: Sep 20', 'cards: +$80',
     // The page's own existing rows for an unmatched reversal (stack-waterfall.js, stack-credit.js): shown before this change too.
-    'waterfall: Reversal Sep 20', 'waterfall: −$80', 'credit: Unassigned payments', 'credit: Sep 20 · Reversal −$80',
-    // The page's own existing notes for a withheld figure.
-    'cash panel: Unavailable', 'cash panel: Money available: unavailable.', 'cash panel: Cash until payday —'].sort(), 'new beside the unknown 80: nothing else, and no explanation');
+    'waterfall: Reversal Sep 20', 'waterfall: −$80', 'credit: Unassigned payments', 'credit: Sep 20 · Reversal −$80'].sort(), 'new beside the unknown 80: nothing else, and no explanation');
   assert(!beside.some(line => /identified yet/.test(line)), 'the assistant\'s reason never reaches the page');
 }
 

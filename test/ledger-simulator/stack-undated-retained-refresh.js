@@ -18,7 +18,6 @@ async function proveStackUndatedRetainedRefresh() {
   assert.equal(root.querySelector('[data-stack-refresh-status]').textContent,
     'Refresh withheld. The last refresh time is unavailable.');
   assert.doesNotMatch(root.innerHTML, /data-stack-retry-state/);
-  assert.equal(root.querySelector('[data-stack-cash-info]').innerHTML, '');
   vm.runInContext(`App.data.liveOverlay.retainedRefresh.observedAt = ${JSON.stringify(observedAt)}; App.rerender();`, page.sandbox);
   assert.equal(page.status(), 'rendered');
   assert.equal(page.errors.length, 0);

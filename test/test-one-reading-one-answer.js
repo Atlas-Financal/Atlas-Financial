@@ -33,7 +33,7 @@ const buttons = page => Object.fromEntries([...page.blockHtml('timeline').matchA
 // Everything the page says: its head, every block, every period pressed, every card opened.
 function everything(page) {
   const root = page.document.__root, said = {}, first = page.selectedKey();
-  for (const hook of ['[data-stack-updated]', '[data-stack-refresh-status]', '[data-stack-period-head]', '[data-stack-cash-info]', '[data-stack-payday-marker]', '#stack-budget-today-evidence', '[data-stack-operating-cash]']) {
+  for (const hook of ['[data-stack-updated]', '[data-stack-refresh-status]', '[data-stack-period-head]', '[data-stack-payday-marker]']) {
     const el = root.querySelector(hook);
     said[hook] = el ? (el.hidden ? 'hidden ' : '') + words(el.innerHTML || el.textContent) : 'none';
   }
@@ -44,8 +44,8 @@ function everything(page) {
     for (const [, item] of html.matchAll(/data-stack-sheet="([^"]+)"/g)) said[key + ' ' + item] = words(page.sandbox.StackSheet.html(page.context(), item));
   }
   page.selectPeriod(first);
-  // A dated picture says so in the two words it has today; nothing else may differ.
-  return Object.fromEntries(Object.entries(said).map(([key, text]) => [key, text.replace('dated balance', 'current balance').replace(/(Bank reading \w+ \d+ \$[\d,.]+) now/, '$1')]));
+  // A dated picture says so in the one word it has today; nothing else may differ.
+  return Object.fromEntries(Object.entries(said).map(([key, text]) => [key, text.replace(/(Bank reading \w+ \d+ \$[\d,.]+) now/, '$1')]));
 }
 // `bank`'s reading of 8 in the evening, opened on `day`.
 async function evening(session, bank, day) {
