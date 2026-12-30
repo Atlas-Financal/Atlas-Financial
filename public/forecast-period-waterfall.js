@@ -2367,12 +2367,13 @@
         });
         if (cardCredit?.credit) cardCredit = { ...cardCredit, credit: { ...cardCredit.credit, lines, totals: { ...cardCredit.credit.totals,
           ...(Number.isFinite(cardCredit.credit.totals?.deduction?.amount) ? { deduction: { ...cardCredit.credit.totals.deduction, amount: rule.cents / 100 } } : {}) } } };
-        beyondMinimum = { ...beyondMinimum, cents: lookback ? Math.max(0, rule.adjustment) : 0, rows: [], spendingCardExcess: 0 };
-        overlap = lookback ? Math.max(0, -rule.adjustment) : 0;
+        const beside = rule.adjustment - rule.beyond;
+        beyondMinimum = { ...beyondMinimum, cents: rule.beyond + (lookback ? Math.max(0, beside) : 0), rows: [], spendingCardExcess: 0 };
+        overlap = lookback ? Math.max(0, -beside) : 0;
         if (lookback) cardAdjustmentCents = overlap ? -overlap : 0;
         else {
-          cardAdjustmentCents = rule.adjustment;
-          cardCredit = { ...cardCredit, adjustmentCents: rule.adjustment, creditCents: rule.cents, ruled: true };
+          cardAdjustmentCents = beside;
+          cardCredit = { ...cardCredit, adjustmentCents: beside, creditCents: rule.cents, ruled: true };
         }
       }
       const remainderWith = adjustment => afterBills != null && itemSpend != null && heldSpend != null && beyondMinimum != null

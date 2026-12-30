@@ -29,7 +29,7 @@
     const cards = new Map(), book = id => { if (!cards.has(id)) cards.set(id, { old: 0, now: 0, away: 0, goal: 0 }); return cards.get(id); };
     const open = minimums.map(row => ({ ...row, left: row.cents }));
     return periods.map(period => {
-      const out = new Map(), of = id => { if (!out.has(id)) out.set(id, { off: 0, held: 0, paidBack: 0 }); return out.get(id); };
+      const out = new Map(), of = id => { if (!out.has(id)) out.set(id, { off: 0, held: 0, paidBack: 0, beyond: 0 }); return out.get(id); };
       let unnamed = 0;
       for (const card of cards.values()) { card.old += card.now; card.now = 0; }
       // A charge the Budget or Bills counts stands on the list; one that neither counts comes off here as well.
@@ -63,7 +63,7 @@
         }
         const most = Math.max(0, ...meets.map(row => row.left)), rest = Math.min(left, Math.max(0, most - (pay.cents - left)));
         left -= rest;
-        if (!pay.savings) { line.off += rest; take('goal'); if (!pay.weekly || ask.weeklyBeyondComesOff) line.off += left; }
+        if (!pay.savings) { line.off += rest; take('goal'); if (!pay.weekly || ask.weeklyBeyondComesOff) { line.off += left; line.beyond += left; } }
         // What the issuer had already counted when it read the minimum settles nothing of it.
         for (const row of meets) if (!(row.read && pay.date <= row.read)) row.left = Math.max(0, row.left - pay.cents);
       }
@@ -109,7 +109,9 @@
     const byCard = new Map([...period.cards].map(([id, line]) => [id, line.off + line.held]));
     for (const row of heldRows || []) if (period.paymentCards.has(row.id)) { const id = period.paymentCards.get(row.id); byCard.set(id, (byCard.get(id) || 0) - row.cents); }
     const cents = [...byCard.values()].reduce((sum, value) => sum + value, 0);
-    return { cents, adjustment: cents - minimumCents, byCard };
+    // `beyond`: what went past everything the card asked for, its own line in the Balance After Deductions.
+    const beyond = Math.max(0, Math.min(cents, [...period.cards.values()].reduce((sum, line) => sum + line.beyond, 0)));
+    return { cents, adjustment: cents - minimumCents, beyond, byCard };
   }
   function readBooks(plan, asOf, debts, opts, packet) {
     const txs = packet.transactions;
@@ -157,12 +159,12 @@
         if (row.amount > 0) charges.push({ card: String(row.account), cents: cents(row.amount) });
         else returns.push({ card: String(row.account), cents: -cents(row.amount) });
       }
-      for (const card of movement?.cards || []) for (const row of [...(card.posted || []), ...(ended ? [] : card.pending || [])]) {
+      for (const card of movement?.cards || []) for (const row of [...(card.posted || []), ...(card.pending || [])]) {
         if (counted.has(row.id) || billTx.has(row.id)) continue;
         if (CardPeriodMovement.unclearCredit(row)) unclear.set(card.id, (unclear.get(card.id) || 0) - cents(row.amount));
         const tx = byId.get(row.id), goal = tx && classifyCurrentPeriodTransaction(tx, plan, { ...opts, packet, currentPeriodActuals: packet })?.tagged === true;
         if (goal) (row.amount > 0 ? goals : returns).push({ card: card.id, cents: Math.abs(cents(row.amount)), goal: true });
-        else if (row.amount > 0 && (row.kind === 'interest' ? !INTEREST_WHEN_PAID[kind(card.id)] : kind(card.id) !== 'heloc' && bought(row, tx))) uncounted.push({ card: card.id, cents: cents(row.amount) });
+        else if (row.amount > 0 && !(ended && row.pending) && (row.kind === 'interest' ? !INTEREST_WHEN_PAID[kind(card.id)] : kind(card.id) !== 'heloc' && bought(row, tx))) uncounted.push({ card: card.id, cents: cents(row.amount) });
       }
       // Payments: who paid is the paying account's to say. One whose card only Forecast found (OD-044) stands in the card's own list of payments.
       const spare = (movement?.cards || []).flatMap(card => (card.payerActivity?.posted || []).map(row => ({ card: card.id, date: row.date, cents: cents(row.amount) })));
