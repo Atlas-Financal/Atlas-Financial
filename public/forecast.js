@@ -41,6 +41,7 @@
       const scope = recommendationReads;
       return scope && scope.packet === packet ? scope.plans.get(plan)?.payerReads || null : null;
     },
+    get withPacketReads() { return withPacketReads; },
     // With the owner's Savings policy recommend() works on its own copy of the plan. That copy keeps its own answers.
     recommendationPlan(plan, own) {
       if (recommendationReads?.plans.has(plan)) recommendationReads.plans.set(own, planReads());
@@ -11531,6 +11532,14 @@
     return { packet, rows: new Set(packet.transactions.filter(tx => tx && typeof tx === 'object')),
       plans: new Map([[plan, planReads()]]), cardAnswers: [], duplicateReads: { index: null } };
   }
+  // One question over a packet that nothing changes meanwhile shares its row answers as a recommend does, only while it is asked.
+  function withPacketReads(plan, packet, ask) {
+    const outer = recommendationReads;
+    try {
+      recommendationReads = openRecommendationReads(plan, null, { currentPeriodActuals: packet });
+      return ask();
+    } finally { recommendationReads = outer; }
+  }
   const planReads = () => ({ classifications: new Map(), payerReads: { last: null } });
   // The exported recommend(): opens the scope above around one recommend()
   // call and drops it when the outermost call returns or throws.
@@ -14011,7 +14020,7 @@
   // reads this once to qualify a noted debit as minimum-payment evidence; the
   // pairing itself stays card coverage's (one authority).
   function cardNotePaymentReceipts(transactions, opts) {
-    return reconcileCardPurchases(transactions, opts).notedCreditPairs || [];
+    return withPacketReads(opts?.plan, opts?.packet, () => reconcileCardPurchases(transactions, opts).notedCreditPairs || []);
   }
 
   // The private identity bridge never leaves Forecast. No merchant, amount,
