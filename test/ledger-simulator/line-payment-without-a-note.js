@@ -226,11 +226,11 @@ function ownPayerCases() {
     ['returned outside payment with a note', [outside(70, DAY, 'AB123', NOTED), landed(),
       row('2026-10-14', 70, LINE, 'PAYMENT REVERSED')], held],
     // The receipt belongs to the debit whose note names the line, whatever its category or reference. The other 70 left Bills for
-    // something unknown: 1400 - 400 - 70 = 930, and the line was paid 70, not 140.
+    // something unknown, off once: 1400 - 400 - 70 = 930, and the line was paid 70, not 140.
     ['the receipt of a noted debit filed as Groceries is offered to nobody else', [row(DAY, 70, 'outside', 'Invented payment out',
-      { providerAccountId: 9010, ...filedElsewhere }), plainReceipt, plainBills], settled(930), { open: true }],
+      { providerAccountId: 9010, ...filedElsewhere }), plainReceipt, plainBills], settled(930)],
     ['the same with a reference on the noted debit and another on the receipt', [outside(70, DAY, 'AB123', filedElsewhere),
-      landed(70, DAY, 'AB124'), plainBills], settled(930), { open: true }],
+      landed(70, DAY, 'AB124'), plainBills], settled(930)],
     // A note always wins (OD-044): money drawn from the line again is no return of a noted payment. Bills paid the 70 once.
     ['a noted payment from Bills beside a draw of the same amount', [sent(70, DAY, 'AB123', NOTED), landed(), ...drawn(DAY)], settled(930)],
     // Savings is not in this change: a debit without a note meets nothing, a noted one is read as cash that met the minimum.
@@ -283,7 +283,7 @@ async function checkFinishedOwnPayers() {
     const data = Live.fromObservation(input).data;
     const page = await L.loadStackPage({ data });
     const view = page.context().recommendation.payPeriodViews.find(row => row.start === PERIOD);
-    const settled = expected.minimumPaid === 70 && !when?.open; // open: a debit nobody can place keeps the period from being saved
+    const settled = expected.minimumPaid === 70;
     assert.equal(view.bills.find(row => row.id === 'invented-line-minimum')?.remaining, 70 - expected.minimumPaid, name);
     assert.equal(view.balanceAfterDeductions, expected.surplus, name + ' finished Balance After Deductions');
     if (settled) assert.equal(L.money(L.waterfallRows(page, PERIOD).surplus), expected.surplus, name + ' finished Surplus');
