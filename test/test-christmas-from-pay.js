@@ -21,7 +21,7 @@ const Auto = require('../scripts/period-history-auto-capture'), Capture = requir
 const { memoryArchive } = require('./ledger-simulator/previous-day-period-close');
 const History = require('../scripts/private-period-history'), Pg = require('../scripts/private-period-history-postgres');
 
-const START = '2026-10-09', GIFTS = 7001, FROM_PAY = 7099, TRIP = 7002, SHOPPING = 110, BILLS = 'chequing-a', CARD = 'travelvisa';
+const START = '2026-10-09', GIFTS = 7001, FROM_PAY = 7099, TRIP = 7002, PAID_BY_US = 7098, ANNUAL = 7003, NEW_ITEM = 7004, SHOPPING = 110, BILLS = 'chequing-a', CARD = 'travelvisa';
 const row = (day, amount, tagIds, more) => [{ day, account: BILLS, amount, category: SHOPPING, payee: 'Invented toys', ...(tagIds.length ? { tagIds } : {}), ...more }];
 const fromPay = (day, amount, more) => row(day, amount, [FROM_PAY], more), both = (day, amount, more) => row(day, amount, [GIFTS, FROM_PAY], more);
 const bySavings = (day, amount, more) => row(day, amount, [GIFTS], { account: 'savings', ...more }), plain = (day, amount, more) => row(day, amount, [], more);
@@ -58,7 +58,7 @@ const CASES = [
   ['more back than bought', [plain(12, 120), fromPay(15, -50)], null, 600, 200, 1230, 1230, []],
 ];
 
-const edit = ({ setting = true, categoryLink = false, group = false, closed = false, finished = false } = {}) => w => {
+const edit = ({ setting = true, categoryLink = false, group = false, closed = false, finished = false, global = false, yearly = false, reserve = false, newItem = false, groupedGoals = false } = {}) => w => {
   w.accounts.find(a => a.id === 'savings').value -= 200; // the shared world starts at 1,000
   w.categories.push({ id: SHOPPING, name: 'Shopping' });
   w.commitments = [{ id: 'gifts', label: 'Invented gifts', date: finished ? '2026-10-19' : '2026-11-20', amount: 600, confidence: 'confirmed', sinkingFund: true },
@@ -67,10 +67,35 @@ const edit = ({ setting = true, categoryLink = false, group = false, closed = fa
   const link = (id, occurrenceDate) => ({ goalRef: { kind: 'commitment', id }, occurrenceDate, effectiveFrom: '2026-09-01', effectiveThrough: '2026-12-31' });
   w.links = [{ tagId: GIFTS, ...(setting ? { fromPayTagId: FROM_PAY } : {}), ...link('gifts', finished ? '2026-10-19' : '2026-11-20') }, { tagId: TRIP, ...link('trip', '2026-12-10') },
     ...(categoryLink ? [{ categoryId: 106, ...link('gifts', finished ? '2026-10-19' : '2026-11-20') }] : [])];
+  if (global) w.tags.push({id:PAID_BY_US,name:'Invented paid by us'});
+  if (yearly) {
+    w.bills.push({id:'annual',label:'Invented annual premium',amount:120,frequency:'yearly',month:11,day:1,
+      firstDue:'2026-11-01',payingAccount:'chequing-a',jointCash:false,confidence:'confirmed'});
+    w.tags.push({id:ANNUAL,name:'Invented annual tag'});
+    w.links.push({tagId:ANNUAL,...link('annual','2026-11-01'),goalRef:{kind:'yearly-bill',id:'annual'}});
+  }
+  if (reserve) {
+    w.budget.push({id:'tax-cost',label:'Invented tax cost',class:'reserve',plannedAmount:120,planningDate:'2026-11-01',confidence:'confirmed'});
+    w.tags.push({id:ANNUAL,name:'Invented reserve tag'});
+    w.links.push({tagId:ANNUAL,...link('tax-cost','2026-11-01'),goalRef:{kind:'budget-reserve',id:'tax-cost'}});
+  }
+  if (newItem) {
+    w.commitments.push({id:'gear',label:'Invented gear',date:'2026-10-30',amount:100,confidence:'confirmed',sinkingFund:true});
+    w.tags.push({id:NEW_ITEM,name:'Invented gear tag'});
+    w.links.push({tagId:NEW_ITEM,...link('gear','2026-10-30')});
+  }
+  if (groupedGoals) {
+    w.groups = [{id:'invented-project',label:'Invented project'}];
+    for (const goal of w.commitments) goal.group='invented-project';
+  }
   if (closed) w.commitments[0].settledOn = '2026-10-14';
   if (group) w.transactions.push(nativeRefundGroup(w.transactions.filter(tx => tx.payee === 'Invented toys')));
 };
-const input = (today, rows, options) => observation(today, [buy(10, 200), ...rows], { minimum: 0, edit: edit(options) });
+const input = (today, rows, options) => {
+  const out = observation(today, [buy(10, 200), ...rows], { minimum: 0, edit: edit(options) });
+  if (options?.global) out.accountMap.savingsLinks.paidByUsTagId = PAID_BY_US;
+  return out;
+};
 const money = text => { const m = /([−-]?)\$([\d,]+(?:\.\d+)?)/.exec(text || ''); return m ? (m[1] ? -1 : 1) * Number(m[2].replaceAll(',', '')) : null; };
 
 async function read(today, rows, options, records = []) {
@@ -92,7 +117,81 @@ const saved = (rows, options) => {
   return Pg.project(History.captureClosing(close, { now: () => new Date(close.payload.fetchedAt) }));
 };
 
+// #2836 hand: pay 1,500 - ordinary Budget/spending 200 = 1,300.
+// Savings-paid 90 stays out of Budget. Paid-by-us 120, less return 50, lowers Surplus by 70.
+// An annual or new goal does not need a separate from-pay tag.
+async function proveGlobal() {
+  const bothTags = (day,amount,tag,extra={})=>row(day,amount,[tag,PAID_BY_US],extra);
+  const tagged = (day,amount,tag,extra={})=>row(day,amount,[tag],extra);
+  const sheetOf=async (today, rows, opts, id)=>{
+    const {data}=Live.fromObservation(input(today,rows,opts));
+    const page=await loadStackPage({data});
+    const html=page.sandbox.StackSheet.html(page.context(),'savings:'+id)||'';
+    const slot=name=>money(walk((new RegExp('<dt[^>]*>'+name+'</dt><dd[^>]*>([\\s\\S]*?)</dd>').exec(html)||[])[1]||'').text);
+    const view=page.context().recommendation.payPeriodViews.find(v=>v.start===START);
+    const packet=Packet.buildPacket({data,periods:null,env:{},questionsMarkdown:''}).forecast.savingsItems.items.find(r=>r.id===id);
+    return {data,figures:[slot('Spent'),slot('From savings'),slot('Paid by us'),slot('Remaining'),view.stackSummary.surplus.amount],packet};
+  };
+  const mixed=[tagged(12,90,GIFTS,{account:'savings'}),bothTags(13,120,GIFTS),bothTags(15,-50,GIFTS)];
+  const move=[row(12,100,[],{account:'savings',category:'Transfer',payee:'AB987 TFR-TO ACCT'}),row(12,-100,[],{category:'Transfer',payee:'AB987 TFR-FR ACCT'})];
+  const annual=[bothTags(13,100,ANNUAL),...move];
+  const together=[tagged(12,90,GIFTS,{account:'savings'}),bothTags(13,120,GIFTS),bothTags(13,60,TRIP)];
+  const cases=[
+    ['mixed goal and refund',mixed,{},'commitment:gifts',[160,90,70,510,1230]],
+    ['another goal, same global tag',[bothTags(12,120,TRIP)],{},'commitment:trip',[120,0,120,200,1180]],
+    ['yearly bill',[bothTags(12,100,ANNUAL)],{yearly:true},'yearly-bill:annual',[100,0,100,120,1200]],
+    ['only item tag',[tagged(12,90,GIFTS,{account:'savings'})],{},'commitment:gifts',[90,null,null,510,1300]],
+    ['global tag alone',[row(12,120,[PAID_BY_US])],{},'commitment:gifts',[0,null,null,600,1180]],
+    ['card purchase',[bothTags(12,120,GIFTS,{account:CARD})],{},'commitment:gifts',[120,0,120,600,1180]],
+    ['new item added later',[bothTags(12,60,NEW_ITEM)],{newItem:true},'commitment:gear',[60,0,60,100,1240]],
+    ['legacy and global tags still distinct',[fromPay(12,40),bothTags(13,30,GIFTS)],{},'commitment:gifts',[70,0,70,600,1230]],
+    ['two items one household: gift',together,{},'commitment:gifts',[210,90,120,510,1120]],
+    ['two items one household: trip',together,{},'commitment:trip',[60,0,60,200,1120]],
+    ['yearly bill with matching Savings move',annual,{yearly:true},'yearly-bill:annual',[100,0,100,120,1200]],
+    ['yearly bill refund',[bothTags(12,100,ANNUAL),bothTags(15,-30,ANNUAL)],{yearly:true},'yearly-bill:annual',[70,0,70,120,1230]],
+    ['yearly bill partly Savings and pay',[tagged(12,60,ANNUAL,{account:'savings'}),bothTags(13,100,ANNUAL)],{yearly:true},'yearly-bill:annual',[160,60,100,60,1200]],
+    ['native reserve item',[bothTags(12,100,ANNUAL)],{reserve:true},'budget-reserve:tax-cost',[100,0,100,120,1200]],
+    ['global and legacy marker same item',[row(12,120,[GIFTS,FROM_PAY,PAID_BY_US])],{},'commitment:gifts',[120,0,120,600,1180]],
+
+    ['two members in one group',[bothTags(12,50,GIFTS),bothTags(13,70,TRIP)],{groupedGoals:true},'group:invented-project',[120,0,120,800,1180]],
+
+  ];
+  for(const [name,rows,opts,id,want] of cases){
+    for(const day of [20,26]){
+      const got=await sheetOf(day,rows,{...opts,global:true},id);
+      assert.deepEqual(got.figures,want,name+' on '+day);
+      if(want[1]!==null&&/^(commitment|group):/.test(id)) assert.deepEqual(got.packet?.spent?.breakdown,{fromSavings:want[1],paidByUs:want[2]},name+' assistant');
+    }
+    const close=input(23,rows,{...opts,global:true}),now=()=>new Date(Date.parse(close.payload.fetchedAt)+60000);
+    const stores=[memoryArchive(),memoryArchive()];
+    await Capture.captureOnce({input:close,store:stores[0],now});
+    await Auto.runOnce({canonical:close.data,period:{start:START,end:'2026-10-22'},windowStart:close.payload.fetchedAt,now,openStore:async()=>stores[1],
+      buildInput:(data,payload)=>({...close,data,payload}),observe:async()=>({qualified:true,evidence:{payload:close.payload}})});
+    for(const store of stores){
+      const saved=store.rows.find(x=>x.content.kind==='closing'&&x.content.period.start===START)?.content;
+      assert.equal(saved?.publication.closeStackSurplus.amount,want[4],name+' saver');
+      assert.doesNotMatch(JSON.stringify(saved.publication),/fromPay|breakdown|paidByUsTagId/);
+    }
+  }
+  // The move is itself recognised as internal money; even so, it cannot release that annual purchase.
+  const moved=await sheetOf(20,annual,{yearly:true,global:true},'yearly-bill:annual');
+  const txs=moved.data.liveOverlay.currentPeriodActuals.transactions;
+  assert.ok(txs.filter(tx=>tx.amount===100||tx.amount===-100).some(tx=>tx.internalTransferIdentity===true),'a recognised own money move, not a generic refund');
+  assert.equal(moved.figures[4],1200,'no Savings transfer releases paid-by-us spending');
+  const two=await sheetOf(20,row(12,120,[GIFTS,TRIP,PAID_BY_US]),{global:true},'commitment:gifts');
+  assert.equal(two.figures[0],null,'two item tags withheld');
+  assert.equal(two.data.liveOverlay.currentPeriodActuals.savingsLinks.fromPay,undefined,'no guess');
+  const secondConflict=await sheetOf(20,row(12,120,[GIFTS,TRIP,PAID_BY_US]),{global:true},'commitment:trip');
+  assert.equal(secondConflict.figures[0],null,'neither of the two item tags is guessed');
+  for(const invalid of [null,'',GIFTS,FROM_PAY]){
+    const bad=input(20,[],{global:true}); bad.accountMap.savingsLinks.paidByUsTagId=invalid;
+    assert.throws(()=>Live.fromObservation(bad),/savings-links-invalid/);
+  }
+  console.log('Paid-by-us everywhere: '+cases.length+' hand households on both savers');
+}
+
 async function prove() {
+  await proveGlobal();
   for (const [name, rows, spent, left, trip, running, finished, list, options = {}] of CASES) {
     for (const [day, surplus] of [[20, running], [26, finished]]) {
       if (surplus === undefined) continue;
@@ -240,5 +339,10 @@ async function prove() {
   console.log(`Christmas from pay: ${CASES.length} cases by hand on the row, the sheet, the assistant, Savings, Surplus and the save`);
 }
 
-module.exports = { prove };
+// Compare exact old/new served and archived bytes for a fixed no-global-setting input, with no private files.
+const legacyByteProbe = () => [[],[fromPay(12,120),fromPay(15,-50)],[bySavings(12,90),plain(13,40)]].map(rows=>{
+  const {data}=Live.fromObservation(input(20,rows,{}));
+  return [JSON.stringify(data),JSON.stringify(saved(rows,{}))];
+});
+module.exports = { prove, legacyByteProbe };
 if (require.main === module) prove().catch(error => { console.error(error); process.exitCode = 1; });
