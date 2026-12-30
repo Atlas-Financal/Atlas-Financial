@@ -356,16 +356,31 @@ function recommendForDisplay(data) {
   } catch (_) { /* Unsupported inputs take the original path. */ }
   return { advice, reading };
 }
-function readingFigures(data, prepared) {
+// Do two questions have the same Surplus and Budget spending of the running period? Forecast reads `closedPeriods` only for periods
+// that have ended (forecast-page-publication.js lastDaySurplus, finishedReads, revisedBudget), so the lists the parent adds move neither.
+// `later`: the bank was asked again and nothing changed. That time is compared only with saved closes; here there must be none.
+function sameActiveQuestion(before, now, later = false) {
+  const { closedPeriods: was, paydayTransferReadAt: wasAt, ...then } = before.options;
+  const { closedPeriods: is, paydayTransferReadAt: isAt, ...asked } = now.options;
+  if (wasAt !== isAt && !(later && !now.options.periodHistory?.length)) return false;
+  const start = Forecast.spendingCycle(now.plan, now.asOf)?.start;
+  const ended = [was, is].filter(Boolean).flatMap(lists => [lists.missing, ...(lists.readings || []), ...(lists.reads || []), ...(lists.reviews || [])]);
+  return !!start && ended.every(period => !period || period.end < start) && before.asOf === now.asOf
+    && isDeepStrictEqual(then, asked) && isDeepStrictEqual(before.plan, now.plan);
+}
+// `known`: [{ question, figures, later }], figures Forecast has already published. The parent may have joined earlier rows:
+// any difference that counts requires the normal fresh recommendation.
+const NO_ANSWER = Object.freeze({ surplus: null, spent: null }); // Forecast failed; asked again next time.
+function readingFigures(data, known = []) {
   try {
     const input = readingQuestion(data);
-    // The parent may have joined earlier rows or closed periods. Even one
-    // difference requires the normal fresh recommendation.
     try {
-      if (prepared?.figures && isDeepStrictEqual(prepared.question, input)) return prepared.figures;
+      const same = known.find(one => one?.figures
+        && (isDeepStrictEqual(one.question, input) || sameActiveQuestion(one.question, input, one.later)));
+      if (same) return same.figures;
     } catch (_) { /* Fall through to the original calculation. */ }
     return activeFigures(Forecast.recommend(input.plan, input.asOf, input.options));
-  } catch (_) { return { surplus: null, spent: null }; }
+  } catch (_) { return NO_ANSWER; }
 }
 // TL D104/D107 (F1 b): a purchase missing from every complete reading for this long no longer refuses a reading.
 const LOST_PURCHASE_HOLD_MS = 24 * 60 * 60 * 1000;
@@ -829,8 +844,15 @@ function create() {
   // earlier; with no restored picture nothing is held, so nothing is refused (as before this clock).
   let missing = null;
   let lastKnown = null;
-  const rememberKnown = (entry, prepared) => {
-    const f = entry?.credentialSource === 'env' ? readingFigures(entry.data, prepared) : null, p = f && purchasesIn(entry);
+  // The two figures of a held picture. A refresh that found nothing new keeps them and asks Forecast nothing.
+  const figuresOf = new WeakMap();
+  const known = entry => {
+    try { return figuresOf.has(entry) ? { question: readingQuestion(entry.data), figures: figuresOf.get(entry), later: true } : null; }
+    catch (_) { return null; }
+  };
+  const rememberKnown = (entry, prepared, before) => {
+    const f = entry?.credentialSource === 'env' ? readingFigures(entry.data, [prepared, known(before)]) : null, p = f && purchasesIn(entry);
+    if (f && f !== NO_ANSWER) figuresOf.set(entry, f);
     if (p && [f.surplus, f.spent].every(Number.isFinite))
       lastKnown = { context: structuredClone(entry.context), householdAccountId: entry.householdAccountId,
         start: p.start, end: p.end, planFingerprint: entry.planFingerprint, ...f, count: new Set(p.refs).size };
@@ -1263,7 +1285,7 @@ function create() {
       if (!nextDisplay) lastKnown = null;
       else if (retained) {
         if (!lastKnown && eligible(slot?.display, retained.context, retained.householdAccountId)) rememberKnown(slot.display);
-        rememberKnown(retained, prepared);
+        rememberKnown(retained, prepared, slot?.display);
       }
       firstReadAt ??= evidence.payload?.fetchedAt || null;
       slot = { context, evidence: { schema: SCHEMA, payload: sourceInputs(evidence.payload),
@@ -1285,5 +1307,5 @@ function capturedPageInputs(payload) {
     ...(Object.hasOwn(payload, 'provedPayerReceipts')
       ? { provedPayerReceipts: provedPayerReceipts(payload.provedPayerReceipts) } : {}) };
 }
-module.exports = { SCHEMA, recommendForDisplay, sourceInputs, capturedPageInputs, amountFixedDerivation, billPaymentHistory, billPieces, completeTransactionCohort,
+module.exports = { SCHEMA, recommendForDisplay, sameActiveQuestion, sourceInputs, capturedPageInputs, amountFixedDerivation, billPaymentHistory, billPieces, completeTransactionCohort,
   heldRowCohort, planWithheld, displayHoldCodes, displayWithheld, olderEvidence, periodPurchases, closeReading, closeGap, olderCloseGap, joinClosedPeriods, create };
