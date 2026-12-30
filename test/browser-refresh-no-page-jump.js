@@ -89,6 +89,14 @@ async function refreshes(browser, viewport) {
   const { page, site } = await open(browser, viewport), at = viewport.width + ': ';
   const before = await places(page), free = await everywhere(page), quiet = await top(page);
   assert.ok(before.tops.length >= 6, 'the parts of the page are on it');
+  // Owner Dec 30: the gap above the build line is 18px on phone and wide, not 76px; the lower room stays.
+  const buildGap = await page.evaluate(() => {
+    const root = document.querySelector('#stack-root'), build = document.querySelector('.running-build');
+    const bottom = parseFloat(getComputedStyle(root).paddingBottom);
+    return { gap: build.getBoundingClientRect().top - (root.getBoundingClientRect().bottom - bottom), below: getComputedStyle(build).marginBottom };
+  });
+  assert.ok(Math.abs(buildGap.gap - 18) < 1, at + 'gap above build line: ' + JSON.stringify(buildGap));
+  assert.equal(buildGap.below, '12px', at + 'space below build line remains');
   assert.deepEqual([quiet.said, quiet.edge, quiet.notice, quiet.turns], ['', null, null, 'none'], 'control: without a refresh nothing is said');
   const measure = async (words, says) => {
     await page.waitForFunction(words => document.querySelector('[data-boot-notice]')?.textContent.startsWith(words), words);
@@ -163,13 +171,18 @@ async function motion(browser) {
 async function opening(browser) {
   const running = json => ({ json, headers: { 'X-Atlas-Refresh-State': 'running' } });
   const kept = { ...data, liveOverlay: { ...data.liveOverlay, retainedRefresh: { observedAt: '2026-08-20T22:30:00.000Z', asOf: data.meta.asOf, attempt: { source: null, qualified: false, checkedAt: null, reason: null } } } };
-  for (const [json, words, seen, buttons] of [[kept, 'Updating. Showing the last complete refresh.', false, 0], [cold, 'Updating. Current data is not available yet.', true, 1]]) {
+  // Both cold and retained refreshes have a screen-reader sentence only; the heading arrow is the single control.
+  for (const [json, words, dated] of [[kept, 'Updating. Showing the last complete refresh.', true], [cold, 'Updating. Current data is not available yet.', false]]) {
     const { page, site } = await open(browser, { width: 390, height: 844 }, { first: running(json) });
     site.status = running(json);
     await page.waitForFunction(words => document.querySelector('[data-boot-notice]')?.textContent.startsWith(words), words);
     const now = await top(page);
-    assert.deepEqual([now.notice.seen, now.notice.buttons], [seen, buttons], words + ' over figures it covers nothing; without figures it can be read');
-    assert.ok(now.saidSeen && /^Updating/.test(now.said) && (seen || /^Aug 20, 3:30/.test(now.time)), words + ' the top line says it, with the time of the older figures: ' + now.said + ' ' + now.time);
+    assert.deepEqual([now.notice.role, now.notice.seen, now.notice.buttons], ['status', false, 0], words + ' polite status, no visible box or second refresh control');
+    assert.ok(now.saidSeen && /^Updating/.test(now.said) && (!dated || /^Aug 20, 3:30/.test(now.time)), words + ' the top line says it; any older time stays: ' + now.said + ' ' + now.time);
+    site.status = Promise.resolve({ status: 500 });
+    await page.waitForFunction(() => document.documentElement.dataset.refreshSays === 'failed');
+    const failed = await top(page);
+    assert.deepEqual([failed.notice.role, failed.notice.seen, failed.notice.buttons, failed.turns, failed.time], ['status', false, 0, 'none', now.time], 'failure stops arrow, keeps time and does not make a box');
     assert.deepEqual(site.errors, []);
     await page.close();
   }

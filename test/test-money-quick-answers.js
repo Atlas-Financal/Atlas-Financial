@@ -122,7 +122,20 @@ const money = (v, { cents } = {}) => (v < 0 ? '\u2212' : '') + '$' + (cents && !
     const code = source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|\s)\/\/.*$/gm, '');
     assert.ok(!/innerHTML|outerHTML|insertAdjacentHTML|createContextualFragment|DOMParser|document\.write|srcdoc|\bhref\s*=|\.src\s*=/.test(code), 'no way from text to markup');
     assert.equal((code.match(/localStorage/g) || []).length, 2);
-    assert.ok(code.includes("const { name, side, anim, who, seen } = mine;") && code.includes('localStorage.setItem(KEY, JSON.stringify({ name, side, anim, who, seen }))'));
+    assert.ok(code.includes('const { name, side, anim, who, seen, refreshedYes } = mine;')
+      && code.includes('localStorage.setItem(KEY, JSON.stringify({ name, side, anim, who, seen, ...(refreshedYes.length ? { refreshedYes } : {}) }))'));
+    // The approved reload recovery adds only completed decision identifiers,
+    // never the Yes text, a selected item, or any figure to this settings key.
+    let stored;
+    const saved = require('node:vm').runInNewContext(
+      source.slice(source.indexOf('const KEY ='), source.indexOf('const moving =')) + '\nkeep();result();',
+      { PEOPLE: { dale: 'Dale' },
+        localStorage: { getItem: () => JSON.stringify({ name: 'Penny', seen: 'msg-' + 'a'.repeat(32),
+          refreshedYes: ['msg-' + 'b'.repeat(32), 'invented text'], text: 'not settings' }),
+          setItem: (key, value) => { assert.equal(key, 'atlas.money.v1'); stored = JSON.parse(value); } },
+        result: () => stored });
+    assert.deepEqual(saved, { name: 'Penny', side: 'right', anim: null, who: 'dale', seen: 'msg-' + 'a'.repeat(32),
+      refreshedYes: ['msg-' + 'b'.repeat(32)] });
     assert.ok(!/sessionStorage|indexedDB|document\.cookie|caches\./.test(code));
     assert.deepEqual([...code.matchAll(/fetch\(([^)]{0,18})/g)].map(m => m[1]), ["'/money/messages' "], 'one address, this server\'s own');
     assert.ok(!/Forecast\.|\/data\.json|refresh=/.test(code), 'it asks Forecast nothing and never loads or refreshes a reading');
