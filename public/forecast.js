@@ -15377,15 +15377,7 @@
       return;
     }
     const BASELINE_KINDS = ['original', 'first-observed', 'reconstructed', 'plan-amendment'], byCapture = (a, b) => String(a.capturedAt).localeCompare(String(b.capturedAt));
-    // Index once, retaining input order (including equal capture dates) and both exact period boundaries.
-    const byPeriod = new Map();
-    for (const record of records) {
-      const { start, end } = record.content.period;
-      if (!byPeriod.has(start)) byPeriod.set(start, new Map());
-      const ends = byPeriod.get(start);
-      if (!ends.has(end)) ends.set(end, []);
-      ends.get(end).push(record);
-    }
+    const byPeriod = indexSavedPeriods(records);
     for (const view of views) {
       if (!view || !(view.timelineRole === 'past' || view.lookback === true)) continue;
       const same = byPeriod.get(view.start)?.get(view.end) || [];
@@ -15494,14 +15486,7 @@
       if (!periods.has(start + '|' + end)) periods.set(start + '|' + end, { start, end });
     }
     const ordered = [...periods.values()].sort((a, b) => a.start.localeCompare(b.start) || a.end.localeCompare(b.end));
-    // In start order, an overlap with any earlier period is determined by the largest earlier end;
-    // an overlap with any later period is determined by the very next start. Reject both sides, including nesting.
-    let maxEarlierEnd = '';
-    const kept = ordered.filter((period, i) => {
-      const overlaps = maxEarlierEnd >= period.start || (i + 1 < ordered.length && ordered[i + 1].start <= period.end);
-      if (period.end > maxEarlierEnd) maxEarlierEnd = period.end;
-      return !overlaps;
-    });
+    const kept = nonOverlappingSavedPeriods(ordered);
     if (!kept.length) return;
     const extra = kept.map(period => {
       const rangeLabel = formatSpendingCycleRange(period.start, period.end);
@@ -19110,7 +19095,7 @@
 
   const {
     billPaidState, cardDisplaySnapshot, heldCardLineCoversPayerGap, publishBillHistory, publishBillPaidStates, publishUnconfirmedBillPayments, recordPeriodSnapshot,
-    publishReconMatchesSpent, publishStackSummary, stackCreditBreakdown,
+    publishReconMatchesSpent, publishStackSummary, stackCreditBreakdown, indexSavedPeriods, nonOverlappingSavedPeriods,
   } = registry.useModule(typeof module !== 'undefined' && module.exports && typeof require === 'function'
     ? require('./forecast-page-publication') : root.ForecastPagePublication);
 
