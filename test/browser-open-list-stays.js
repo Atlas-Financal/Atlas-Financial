@@ -139,8 +139,18 @@ async function dragTo(s, id, { lift = true } = {}) {
         near(await placeOf(s.page, name), place, name + ' is where it was');
         s.step = 5;
         if (lift) return;
-        for (let to = y; to > y - 96;) { to -= 16; await s.finger('touchMove', to); await s.settle(); }
+        // CDP's touch acknowledgment and two animation frames do not acknowledge the compositor's scroll.
+        // Dispatch the next move only once the page has scrolled to this move's cumulative target. A
+        // lost gesture still fails here (ordinary Playwright timeout); no timeout is extended and no
+        // extra gesture is sent. The final physical 96px and the line's own position are both checked.
+        const from = await s.page.evaluate(() => scrollY);
+        for (let to = y; to > y - 96;) {
+          to -= 16;
+          await s.finger('touchMove', to);
+          await s.page.waitForFunction(target => scrollY >= target - 1, from + y - to);
+        }
         await s.still();
+        near(await s.page.evaluate(() => scrollY), from + 96, 'the same held finger scrolls another 96px');
         near(await placeOf(s.page, name), place - 96, name + ' goes on with the finger');
         await s.finger('touchEnd');
       });
