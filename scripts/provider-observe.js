@@ -5789,7 +5789,26 @@ function planBillItemRules(identityRules, plan) {
     && [...bills, ...obligations].filter(row => row?.id === bill.id || itemOf(row) === itemOf(bill)).length === 1)
     .map(bill => ({ eventId: bill.id, ...(bill.payingAccount ? { atlasAccountId: bill.payingAccount } : {}), direction: 'debit',
       lunchMoneyRecurringIds: [itemOf(bill)], postingDateRule: COVER_EARLY_OR_DUE_ON_OR_BEFORE_POSTING, requiredCurrency: 'cad',
-      requiredPostingEvidence: 'posted' }));
+      requiredPostingEvidence: 'posted', fromPlanBill: true }));
+}
+
+const BANK_RETURN = /^(?:RETURNED ITEM|NSF RETURN|PAD RETURN|PAYMENT RETURNED)(?:\s|$)/i;
+// Such a tie never outlasts a bank return that returnedBillPairs could not give to one payment (the months before had the same amount).
+// Which payment came back is not known, so nothing is paired: the last one before the return only proves no bill any more, and all is as
+// without the tie (#2722). A return without a link counts too, for a payment from its own account.
+function unprovedByReturn(transactions, rules, paired) {
+  const items = new Set(rules.filter(rule => rule?.fromPlanBill === true).flatMap(ruleLunchMoneyRecurringIds)), out = new Set();
+  if (!items.size) return out;
+  const free = tx => !paired.has(tx.providerTransactionId) && !out.has(tx.providerTransactionId);
+  const credits = transactions.filter(tx => tx?.amount < 0 && typeof tx.originalName === 'string' && BANK_RETURN.test(tx.originalName.trim())
+    && !/\b(?:FEE|REFUND|REBATE)\b/i.test(tx.originalName) && free(tx)).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+  for (const credit of credits) {
+    const before = transactions.filter(tx => tx?.amount === -credit.amount && tx.date <= credit.date && items.has(tx.recurringId) && free(tx)
+      && (credit.recurringId ? tx.recurringId === credit.recurringId : tx.providerAccountId === credit.providerAccountId));
+    const last = before.reduce((date, tx) => (tx.date > date ? tx.date : date), '');
+    for (const tx of before) if (tx.date === last) out.add(tx.providerTransactionId);
+  }
+  return out;
 }
 
 // The generic issuer descriptor can repeat across cards. It can disqualify
@@ -6323,8 +6342,9 @@ function representedEventHitGroups(input) {
   // A payment the bank returned pays nothing, alone or beside the payment made again for that due date.
   const returnsIn = hits => returnedBillPairs(input.transactions || [], hits, input.plan, rules, input.transactionWindow, input.asOf);
   const billReturns = returnsIn([...eventHits.values()].flat());
+  const unproved = unprovedByReturn(input.transactions || [], rules, billReturns);
   for (const [key, found] of eventHits) {
-    const hits = found.filter(hit => !billReturns.has(hit?.providerTransactionId));
+    const hits = found.filter(hit => !billReturns.has(hit?.providerTransactionId) && !unproved.has(hit?.providerTransactionId));
     if (nearShared.has(key) || offDueShared?.has(key) || ownerShared?.has(key)) {
       ambiguous.push({ key, id: hits[0] && hits[0].id, date: hits[0] && hits[0].date, hits,
         reason: 'transaction-consumed-twice' });
@@ -7772,7 +7792,7 @@ function returnedBillPairs(transactions, hits, plan, rules, window, asOf) {
   const mates = new Map();
   if (!postedWindowIsComplete(window) || !realIsoDay(window.endDate) || !realIsoDay(asOf) || window.endDate < asOf) return mates;
   const returns = transactions.filter(tx => tx?.amount < 0 && typeof tx.originalName === 'string'
-    && /^(?:RETURNED ITEM|NSF RETURN|PAD RETURN|PAYMENT RETURNED)(?:\s|$)/i.test(tx.originalName.trim()));
+    && BANK_RETURN.test(tx.originalName.trim()));
   if (!returns.length) return mates;
   if (!plan || !Array.isArray(plan.bills)) return mates;
   if (!realIsoDay(window.startDate)) return mates;

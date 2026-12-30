@@ -18,26 +18,28 @@ driver.setMap(H.accountMap);
 const bill = (id, more = {}) => ({ id, label: 'Invented ' + id, amount: 20, day: 22, payee: 'Invented ' + id, frequency: 'monthly', confidence: 'confirmed',
   payingAccount: 'chequing-a', ...more });
 const SUB = bill('sub', { lunchMoneyRecurringId: String(ITEM) });
-function canonical(bills) {
+function canonical(bills, opening) {
   const data = H.canonical(), plan = data.plan;
   plan.income = [{ ...plan.income[0], amount: 2000 }];
   plan.budget.categories = [{ ...plan.budget.categories[0], plannedPayday: 200 }];
   Object.assign(plan, { bills, obligations: [] });
+  if (opening) plan.cardPurchaseCoverage.opening.asOf = opening; // the bank is read from that day on
   return data;
 }
 const row = (date, cents, more = {}) => ({ acct: 'chequing-a', date, cents, cat: 'Misc', payee: 'INVSUB 442', from: at(date, 8), ...more });
 const linked = (item = ITEM) => ({ raw: { recurring_id: item } });
 const charge = (more = {}) => row('2026-12-22', 2000, more);
-const FIXED = [row('2026-12-18', -200000, { cat: 'Payroll', payee: 'Invented Employer' }), row('2026-12-23', 20000, { cat: 'Groceries', acct: 'chequing-b' })];
+const FIXED = [row('2026-12-18', -200000, { cat: 'Payroll', payee: 'Invented Employer' })];
+const groceries = cents => row('2026-12-23', cents, { cat: 'Groceries', acct: 'chequing-b' });
 const past = more => ['2026-10-22', '2026-11-22'].map(date => row(date, 2000, { from: 0, ...more }));
 // What the page says on Dec 28, after payday on Jan 1 (saved), and on Jan 5 on a new server: Surplus, and the bill's own state.
-async function play(rows, { bills = [SUB], rules = [], history = past(linked()), recurring = () => [] } = {}) {
+async function play(rows, { bills = [SUB], rules = [], history = past(linked()), recurring = () => [], opening, spent = 20000 } = {}) {
   identity.rules = [PAY, ...rules];
-  const session = driver.session(), all = rowsFor({ rows: () => [...FIXED, ...history, ...rows], drop: () => true }), out = [];
+  const session = driver.session(), all = rowsFor({ rows: () => [...FIXED, groceries(spent), ...history, ...rows], drop: () => true }), out = [];
   for (const [date, hour, restart] of [['2026-12-21', 12], ['2026-12-28', 12], ['2027-01-01', 7.5], ['2027-01-05', 12, true]]) {
     if (restart) session.restart();
     const shot = H.snapshot(all, at(date, hour) - 600000);
-    const { data, check } = await session.refresh(canonical(bills), H.iso(at(date, hour)), { ...shot, recurring: recurring(shot.vis) }, 'ok', true);
+    const { data, check } = await session.refresh(canonical(bills, opening), H.iso(at(date, hour)), { ...shot, recurring: recurring(shot.vis) }, 'ok', true);
     if (date === '2026-12-21') continue; // the first reading after a start
     assert.equal(data.liveOverlay.applied === true && !data.liveOverlay.retainedRefresh && check?.qualified !== false, true, date + ': a whole reading of its own');
     const view = driver.advise(data).payPeriodViews.find(item => item.start === P), own = view.bills.find(item => item.id === 'sub');
@@ -112,4 +114,36 @@ test('early, late, another price, pending first, from the other chequing account
 test('a link to a charge that cannot be the bill pays nothing, and the period waits for the ledger, as with a rule', async () => {
   // 90 for a bill of 20: 2,000 - 290 - 20 = 1,690.
   assert.deepEqual(await play([charge({ ...linked(), cents: 9000 })]), reads(1690, 'not-paid', 1690, false));
+});
+
+// The bank gives the 20 of Dec 22 back on Dec 26. The bill is open again: 2,000 - groceries - 20. Filed under Groceries the pair is nothing
+// there. Filed under a category without a budget the charge is spending and the money back is not (#2668), unless the bank's return is
+// matched to its one charge: then 20 too low, as without the tie, never too high.
+const returned = (more = {}) => row('2026-12-26', -2000, { payee: 'RETURNED ITEM INVSUB', ...linked(), ...more });
+test('a payment the bank returned does not leave the bill paid, also when the months before had the same amount', async () => {
+  for (const [spent, open] of [[20000, 1780], [30000, 1680]]) {
+    for (const opening of [undefined, '2026-10-01']) {
+      for (const cat of ['Groceries', 'Misc']) {
+        const unclear = cat === 'Misc' && opening, name = [spent, opening, cat].join(' '), filed = { ...linked(), cat };
+        const more = { spent, opening, history: past(filed) };
+        assert.deepEqual(await play([charge(filed)], more), reads(open, 'paid'), name + ': not returned');
+        assert.deepEqual(await play([charge(filed), returned({ cat })], more), reads(unclear ? open - 20 : open, 'not-paid'), name);
+        // Paid again on Dec 27: that one is the bill.
+        assert.deepEqual(await play([charge(filed), returned({ cat }), row('2026-12-27', 2000, filed)], more), reads(unclear ? open - 20 : open, 'paid'), name + ': paid again');
+      }
+    }
+  }
+});
+
+test('other returns while the months before had the same amount', async () => {
+  const filed = { ...linked(), cat: 'Groceries' }, more = { spent: 30000, opening: '2026-10-01', history: past(filed) }, OPEN = reads(1680, 'not-paid'), PAID = reads(1680, 'paid');
+  const back = extra => returned({ cat: 'Groceries', ...extra });
+  assert.deepEqual(await play([charge(filed), back({ raw: {} })], more), OPEN, 'a return without a link');
+  assert.deepEqual(await play([charge(filed), back({ date: '2026-12-22', from: at('2026-12-22', 9) })], more), OPEN, 'on the same day');
+  const old = row('2026-11-25', -2000, { from: 0, payee: 'RETURNED ITEM INVSUB', ...filed }), again = row('2026-11-27', 2000, { from: 0, ...filed });
+  assert.deepEqual(await play([charge(filed)], { ...more, history: [...past(filed), old, again] }), PAID, 'last month\'s came back and was paid again');
+  assert.deepEqual(await play([charge(filed), back()], { ...more, history: [...past(filed), old, again] }), OPEN, 'last month\'s, and this one');
+  assert.deepEqual((await play([charge(filed), back({ date: '2027-01-02', from: at('2027-01-02', 8) })], more)).slice(0, 2), PAID.slice(0, 2), 'returned after payday: paid until then');
+  assert.deepEqual((await play([charge(filed), back({ payee: 'INVSUB 442 REFUND' })], more)).map(x => x[1]), ['paid', 'paid', 'paid'], 'money back from the shop is no bank return');
+  assert.deepEqual((await play([charge(filed), back({ raw: { recurring_id: OTHER } })], more)).map(x => x[1]), ['paid', 'paid', 'paid'], 'the return of another item');
 });
