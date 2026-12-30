@@ -85,7 +85,7 @@ body:has(> .app-release-notice) #money-perch { bottom: calc(170px + var(--m-sb))
 .money-pk svg { width: 10px; height: 10px; }
 /* A finger that slides on the bar moves nothing behind it. */
 #money-comp { touch-action: none; }
-#money-log, #money-msg { touch-action: pan-y; }
+#money-log, html #money-stage #money-bar #money-msg { touch-action: pan-y; }
 #money-picks, #money-comp > .money-quick { touch-action: pan-x; }
 #money-bar { display: flex; align-items: flex-end; gap: 2px; min-height: 54px; height: auto; margin: 0; padding: 5px 6px 5px 52px; }
 #money-stage #money-who { width: 40px; height: 44px; display: grid; place-items: center; flex: none; }
