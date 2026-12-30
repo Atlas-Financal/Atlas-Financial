@@ -2,7 +2,7 @@
 // Credit stack, partial combined line (owner, Dale, 2026-12-11, #821 7636553906; Dot's FINISH #2307 7636657465): when the head's repaid /
 // spent pair is withheld because some listed cards lack a figure, Forecast publishes a display-only subtotal over the cards that have a
 // fresh, complete pair (one roster, both sides) and the Credit head prints that pair with the visible note "Subtotal for: {the cards}".
-// A subtotal is never a total: no all-paid cue, no bar, the canonical head figures stay withheld, and a held, retained, incomplete,
+// A subtotal is never a total: no all-paid cue, the canonical head figures stay withheld, and a held, retained, incomplete,
 // disputed-destination or unresolved-return case prints the existing dash and no note. Invented data only (cards by letter in unit shapes).
 const assert = require('node:assert/strict');
 const Live = require('../../scripts/live-plan');
@@ -128,7 +128,7 @@ async function shapes() {
 
 async function provePartialCreditHeadSubtotal() {
   const s = await shapes();
-  // (1) Partial: the head figures stay withheld whole, and the head prints the subtotal pair with the visible note, plain ink, no bar, no all-paid cue.
+  // (1) Partial: the head figures stay withheld whole, and the head prints the subtotal pair with the visible note, plain ink, no all-paid cue.
   assert.deepEqual([s.partial.spent, s.partial.repaid], [null, null], 'the canonical head figures stay withheld');
   assert.deepEqual(JSON.parse(JSON.stringify(s.partial.sub)), { ids: ['travelvisa'], spent: { amount: 40, trust: 'calculated' }, repaid: { amount: 0, trust: 'estimated' } });
   // The "Subtotal for" note belongs to the older heading and is not printed when rowTotals exists (owner D46: the heading is the sum of the rows).
@@ -137,7 +137,8 @@ async function provePartialCreditHeadSubtotal() {
   assert.deepEqual(s.partial.headSum.head, s.partial.headSum.sum, 'the heading equals the sum of the printed rows');
   assert.equal(s.partial.text, '$0 / $40');
   assert.equal(s.partial.green, false, 'no all-paid cue on a subtotal');
-  assert.equal(s.partial.bar, '0', 'no bar fill on a subtotal');
+  // The bar is the ratio of the heading, the sum of the rows (OD-052, D46): 0 of 40 here, 20 of 40 in (3).
+  assert.deepEqual([s.partial.bar, s.disputed.bar], ['0.0', '50.0'], 'the bar follows the heading');
   // Two cards on the roster, in order.
   assert.equal(s.two.note, null);
   assert.equal(s.two.text, '$0 / $40');

@@ -64,6 +64,9 @@ function assertPair(page, pair) {
 }
 function assertHeadAndDropdown(page, pair) {
   assert.equal(headOf(page), pairInDollars(pair), 'the head');
+  // The bar is the ratio of that head (OD-052), full at most.
+  const [paid, total] = pair.split(' / ').map(side => Number(side.replace(/[$,]/g, '')));
+  assert.equal(Number(/stack-credit-bar"[^>]*><i style="width:([\d.]+)%">/.exec(page.credit)[1]), total ? Number((Math.min(1, paid / total) * 100).toFixed(1)) : 0, 'the bar follows the head');
   assert.equal(pairAt(page.waterfall, 'the dropdown row'), pairInDollars(pair), 'the dropdown row');
   assert.doesNotMatch(page.waterfall, /Left|Minimum|wf-check|✓|creditBreakdown[.]rows/, 'the dropdown prints a name and a pair, no other word');
   assert.doesNotMatch(page.tile, /stack-credit-tick|Minimum covered|stack-credit-x is-good/, 'the row prints no check mark');
@@ -101,7 +104,7 @@ function assertPublishedRemainder(page, amount, displayed, spent = '$80') {
   assert.doesNotMatch(page.waterfall + page.sheet, /Not yet known|At least|As of/i);
 }
 
-function assertPaidMinimum({ summary, line, credit, tile }, paid, target = 25) {
+function assertPaidMinimum({ summary, line, tile }, paid, target = 25) {
   assert.match(plain(tile), /^Invented travelvisa \$517 /, 'the card\'s balance sits under its name (owner, 2026-12-10): 400 + 80 + 37');
   assert.equal(line.minimumCovered.value, true);
   assert.equal(summary.credit.totals.minimumsDueCount, 1);
@@ -111,10 +114,9 @@ function assertPaidMinimum({ summary, line, credit, tile }, paid, target = 25) {
   assert.equal(paidBack.amount, paid);
   assert.equal(total.amount, target);
   assert.equal(total.amount, line.target.amount, 'the published target total is this card\'s target');
-  // The proved repayment of current spending is withheld, so the bar has no ratio to draw and stays empty.
+  // The proved repayment of current spending is withheld; the head and its bar read the sum of the rows (assertPair).
   assert.equal(summary.credit.totals.currentRepaid.amount, null);
   assert.equal(summary.credit.totals.currentSpent.amount, null);
-  assert.match(credit, /stack-credit-bar"[^>]*><i style="width:0%">/);
 }
 
 // One published stillToPayBack feeds the stack's sheet and the dropdown: an unknown amount is a dash or absent, never $0.
@@ -292,7 +294,6 @@ function withOldChargeWithhold(swap = ['if (row.chargeCategoryUnconfirmed) {', '
   assertSheet(belowMinimum, { 'Paid back': '$12' });
   assert.equal(belowMinimum.summary.credit.totals.paidBack.amount, 12);
   assert.equal(belowMinimum.summary.credit.totals.target.amount, 25);
-  assert.match(belowMinimum.credit, /stack-credit-bar"[^>]*><i style="width:0%">/);
 
   const roundsToZero = await render([candidate('Transfer')], { paymentAmount: 24.51 });
   assert.equal(roundsToZero.line.paidBack.amount, 24.51);
