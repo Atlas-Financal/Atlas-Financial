@@ -11,8 +11,8 @@ const server = http.createServer((q, r) => {
   const fixed = { me: { id: 1, account_id: 424242 }, plaid_accounts: { plaid_accounts: state.accounts }, manual_accounts: { manual_accounts: [] },
     categories: { categories: state.categories }, tags: { tags: state.tags }, recurring_items: { recurring_items: state.recurring },
     'budgets/settings': { budget_period_granularity: 'month', budget_period_quantity: 1, budget_period_anchor_date: '2026-01-01' },
-    summary: { aligned: false, categories: [] } }[end];
-  if (mode === 'nolist' && end === 'recurring_items') return send({}, 503);
+    summary: { aligned: false, categories: state.budgets || [] } }[end];
+  if (mode === 'nolist' && end === 'recurring_items' || mode === 'nobudgets' && end === 'summary') return send({}, 503);
   if (fixed) return send(fixed);
   if (end !== 'transactions') return send({}, 404);
   const off = +p.get('offset') || 0, limit = +p.get('limit') || 100;
@@ -29,7 +29,7 @@ server.listen(0, '127.0.0.1', async () => {
     if (sc.state) state = sc.state(state, t);
     const env = { ...process.env, SIM_NOW: now, ATLAS_LIVE_OVERLAY: 'live', ATLAS_LIVE_OVERLAY_NOW: now,
       ATLAS_LUNCHMONEY_API_BASE: 'http://127.0.0.1:' + server.address().port + '/v2', ATLAS_PROVIDER_ACCOUNT_MAP_JSON: JSON.stringify(H.accountMap) };
-    const canonical = H.canonical();
+    const canonical = sc.plan ? sc.plan(H.canonical()) : H.canonical();
     Refresh.servePage(canonical, env, { forceRefresh: true, browserActor: 'one', onBackgroundRefresh() {} });
     let data, running;
     do {

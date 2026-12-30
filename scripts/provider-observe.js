@@ -1234,8 +1234,11 @@ async function fetchLunchMoneyLive(token, now, historyDays, options) {
 // occurrences, over a window from BUDGET_READ_LOOKBACK_DAYS before today to
 // BUDGET_READ_LOOKAHEAD_DAYS after. A non-aligned range still returns every
 // budget period it fully contains, each with its own dates and `budgeted`.
-// FOUNDATION: Forecast does not read the block yet (PR B), so a failed read
-// is recorded as unavailable and never fails the observation. Cancellation
+// Forecast takes a line's target from it (withLunchMoneyBudgets), so it is a
+// needed source like the rows: without the whole answer the fetch fails, and the
+// last complete picture stays. Before, the plan's own target stood in, and
+// Surplus was too high wherever the ledger's budget is the larger one. A ledger
+// with no budget set answers with none; that is a good answer. Cancellation
 // still cancels.
 // 400 days covers a budget set any time in the past ~13 months, so one set
 // months ago stays inside the window and carries forward; a shorter window
@@ -1244,23 +1247,28 @@ async function fetchLunchMoneyLive(token, now, historyDays, options) {
 const BUDGET_READ_LOOKBACK_DAYS = 400;
 const BUDGET_READ_LOOKAHEAD_DAYS = 200;
 async function fetchBudgetEvidence(token, base, now, options) {
+  let settings, summary, request;
   try {
     const day = dateOnly(now);
-    if (!day) return { status: 'unavailable', reason: 'budget-read-failed' };
-    const settings = await httpsGetJson(new URL(`${base}/budgets/settings`), token, options);
+    if (!day) fail('No day to ask for.');
+    settings = await httpsGetJson(new URL(`${base}/budgets/settings`), token, options);
     const url = new URL(`${base}/summary`);
     const startDate = Forecast.addDays(day, -BUDGET_READ_LOOKBACK_DAYS);
     const endDate = Forecast.addDays(day, BUDGET_READ_LOOKAHEAD_DAYS);
     url.searchParams.set('start_date', startDate);
     url.searchParams.set('end_date', endDate);
     url.searchParams.set('include_occurrences', 'true');
-    const summary = await httpsGetJson(url, token, options);
+    summary = await httpsGetJson(url, token, options);
     // The exact query bounds, so a month no occurrence row names can be told from a month outside the read.
-    return { status: 'read', settings, summary, request: { start_date: startDate, end_date: endDate } };
+    request = { start_date: startDate, end_date: endDate };
   } catch (err) {
     if (options && options.signal && options.signal.aborted) throw err;
-    return { status: 'unavailable', reason: 'budget-read-failed' };
+    throw new Error(`Lunch Money budgets request failed. ${err.message}`);
   }
+  if (typeof (settings && settings.budget_period_granularity) !== 'string' || !Array.isArray(summary && summary.categories)) {
+    fail('Lunch Money budgets request failed. The answer is not whole.');
+  }
+  return { status: 'read', settings, summary, request };
 }
 
 // The fixed-amount history read: GET /v2/transactions over AMOUNT_HISTORY_DAYS,

@@ -39,8 +39,11 @@ module.exports=function createDriver(root,{identity}){
     if(e==='recurring_items'&&mode==='nolist')return send(503,{});
     if(e==='recurring_items'&&mode==='badlist')return send(200,{});
     if(e==='recurring_items')return send(200,{recurring_items:state.recurring||[],...(mode==='halflist'?{has_more:true}:{})});
+    // Only the ledger's budgets: neither read answered, the summary alone not, or answered with something else.
+    if(mode==='nobudgets'&&(e==='budgets/settings'||e==='summary')||mode==='nosummary'&&e==='summary')return send(503,{});
+    if(mode==='badbudgets'&&(e==='budgets/settings'||e==='summary'))return send(200,{});
     if(e==='budgets/settings')return send(200,{budget_period_granularity:'month',budget_period_quantity:1,budget_period_anchor_date:'2026-01-01'});
-    if(e==='summary')return send(200,{aligned:false,categories:[]});
+    if(e==='summary')return send(200,{aligned:false,categories:state.budgets||[]});
     if(e==='transactions'){ if(mode==='empty')return send(200,{transactions:[],has_more:false});
       const p=u.searchParams,off=+p.get('offset')||0,lim=+p.get('limit')||100; let rows=state.transactions;
       if(p.get('is_pending')==='true')rows=rows.filter(t=>t.is_pending);

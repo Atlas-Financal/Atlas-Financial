@@ -23,6 +23,7 @@
  * `node test/test-lunchmoney-recurring-read.js`
  */
 const http = require('node:http');
+const { settings, summary } = require('./lib/ledger-without-budgets');
 const O = require('../scripts/provider-observe.js');
 const H = require('./acceptance/harness.js');
 const Live = require('../scripts/live-plan');
@@ -73,6 +74,7 @@ const baseRoutes = recurring => ({
   '/tags': { body: { tags: [] } },
   '/transactions': { body: { transactions: [], has_more: false } },
   '/recurring_items': recurring,
+  '/budgets/settings': { body: settings }, '/summary': { body: summary },
 });
 const live = (base, now) => O.fetchLunchMoneyLive('invented-token', now, 14,
   { env: { ATLAS_LUNCHMONEY_API_BASE: base } });

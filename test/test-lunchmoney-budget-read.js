@@ -300,17 +300,20 @@ function serve(budgets, ids = IDS, categories = CATEGORIES) {
     ok(!/lunchMoneyBudgets|byRow|350\.75/.test(JSON.stringify(snap || {})), 'the figures snapshot carries no budget block');
   }
 
-  console.log('6. A failed read is unavailable and the observation still serves; nothing else moves');
-  await withStub(baseRoutes({ '/summary': { status: 500, body: {} } }), async base => {
-    const failed = await live(base, '2026-10-14T18:00:00.000Z');
-    ok(failed.lunchMoneyBudgets && failed.lunchMoneyBudgets.status === 'unavailable'
-      && failed.lunchMoneyBudgets.reason === 'budget-read-failed', 'a 500 on /summary is recorded as unavailable',
-      JSON.stringify(failed.lunchMoneyBudgets));
-    const f = serve(failed.lunchMoneyBudgets);
+  console.log('6. Without the whole answer the fetch fails (test-budgets-must-be-read.js); a packet of an older reading without it still says unavailable');
+  for (const [name, routes] of [['a 500 on /summary', { '/summary': { status: 500, body: {} } }], ['a 404 on /budgets/settings', { '/budgets/settings': { status: 404, body: {} } }],
+    ['a summary without its rows', { '/summary': { body: {} } }], ['settings without a period', { '/budgets/settings': { body: {} } }]]) {
+    await withStub(baseRoutes(routes), async base => {
+      const failed = await live(base, '2026-10-14T18:00:00.000Z').then(() => null, error => error);
+      ok(failed && require('../scripts/live-plan').sanitizeLiveFailureReason(failed.message) === 'provider-unavailable', name + ' fails the fetch', failed && failed.message);
+    });
+  }
+  {
+    const f = serve({ status: 'unavailable', reason: 'budget-read-failed' });
     ok(f.packet.lunchMoneyBudgets && f.packet.lunchMoneyBudgets.status === 'unavailable', 'the packet records it as unavailable');
     ok(Array.isArray(f.packet.transactions) && f.packet.transactions.length === s.packet.transactions.length,
-      'the observation still serves its transactions');
-  });
+      'and serves its transactions');
+  }
   const bad = serve({ status: 'read', settings: { ...SETTINGS, budget_period_granularity: 'fortnight' }, summary: SUMMARY });
   ok(bad.packet.lunchMoneyBudgets && bad.packet.lunchMoneyBudgets.reason === 'budget-settings-invalid',
     'invalid period settings are recorded as unavailable', JSON.stringify(bad.packet.lunchMoneyBudgets));

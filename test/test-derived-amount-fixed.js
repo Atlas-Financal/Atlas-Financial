@@ -159,7 +159,7 @@ console.log('6. The fetch: one bounded GET, only when asked, and a failure fixes
     seen.push({ method: req.method, path: url.pathname, query: Object.fromEntries(url.searchParams) });
     const p = url.pathname.replace(/^\/v2/, '');
     const body = { '/me': { account_id: 1 }, '/plaid_accounts': { plaid_accounts: [] }, '/manual_accounts': { manual_accounts: [] },
-      '/categories': { categories: [] }, '/tags': { tags: [] }, '/recurring_items': { recurring_items: [] } }[p];
+      '/categories': { categories: [] }, '/tags': { tags: [] }, '/recurring_items': { recurring_items: [] } }[p] || require('./lib/ledger-without-budgets').budgetsAnswer(p);
     if (p === '/transactions') {
       const long = url.searchParams.get('start_date') === '2026-03-28';
       if (long && txStatus !== 200) { res.writeHead(txStatus); res.end('{}'); return; }

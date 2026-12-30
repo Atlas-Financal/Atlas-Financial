@@ -11,6 +11,7 @@
  * Whether a period can be saved while an older payment is undecided is judged apart, by the save itself; here it is never refused for the reading.
  * The real refresh in the real server (worker, memory, archive in memory) and the scheduled save. `node test/test-undecided-bill-saved-reading.js` */
 const fs = require('node:fs');
+const { budgetsAnswer } = require('./lib/ledger-without-budgets');
 const path = require('node:path');
 const threads = require('node:worker_threads');
 // The refresh worker loads this file too: the invented bill rules stand in for the household's there as well.
@@ -72,7 +73,7 @@ async function feed(world) {
     asked.push(req.method + ' ' + at);
     const rows = now.rows.filter(row => q.get('is_pending') === 'true' ? row.is_pending : row.date >= (q.get('start_date') || '') && row.date <= (q.get('end_date') || '9'));
     const body = { '/me': { id: 1, account_id: 424242 }, '/plaid_accounts': { plaid_accounts: now.accounts }, '/manual_accounts': { manual_accounts: [] }, '/categories': { categories: now.categories },
-      '/tags': { tags: [] }, '/recurring_items': { recurring_items: [] }, '/transactions': { transactions: rows, has_more: false } }[at];
+      '/tags': { tags: [] }, '/recurring_items': { recurring_items: [] }, '/transactions': { transactions: rows, has_more: false } }[at] || budgetsAnswer(at);
     res.writeHead(failing ? 503 : body ? 200 : 404, { 'content-type': 'application/json' }); res.end(JSON.stringify(failing || !body ? {} : body));
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));

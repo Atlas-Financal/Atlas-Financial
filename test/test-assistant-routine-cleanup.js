@@ -2,6 +2,7 @@
 // Synthetic full household evidence + real parser/overlay/Forecast + actual
 // private authority on POSIX. No provider credential or household data is read.
 const assert = require('node:assert/strict');
+const { budgetsAnswer } = require('./lib/ledger-without-budgets');
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
@@ -168,6 +169,7 @@ async function runtimeFixture(real = false, recipe = instruction) {
     else if (endpoint === '/categories') data = { categories: state.inputs.payload.categories };
     else if (endpoint === '/tags') data = { tags: state.inputs.payload.tags };
     else if (endpoint === '/recurring_items') data = { recurring_items: [] };
+    else if (budgetsAnswer(endpoint)) data = budgetsAnswer(endpoint);
     else if (endpoint === '/transactions') data = { transactions: state.incompletePending && url.searchParams.get('is_pending') === 'true' ? []
       : state.inputs.payload.transactions.filter(tx =>
       url.searchParams.get('is_pending') === 'true' ? tx.is_pending === true
