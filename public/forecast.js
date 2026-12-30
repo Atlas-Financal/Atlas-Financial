@@ -10887,7 +10887,9 @@
   function carriedPayerReceipt(tx, proofs) {
     if (!tx || !Array.isArray(proofs)) return null;
     let matched = null;
+    const account = String(tx.atlasAccountId || tx.account || tx.accountId || '').trim();
     for (const candidate of proofs) {
+      if (candidate?.account !== account) continue; // a receipt of another account never matches
       matched = provedPayerReceiptMatches(Object.assign({}, tx, { provedPayerReceipt: candidate }));
       if (matched) break;
     }
