@@ -5,7 +5,8 @@
  * Pay 2,000, a bill of 120 paid, 540 groceries: 1,340. 60 on a card and 60 paid to it on the last day: 1,280. On December 28, 100 leaves the Weekly account:
  * it counts as spent until its Savings side is there. The ended period is read on January 1 at noon and not saved, saved on January 2 at 01:00, read on
  * the 3rd and again on the 6th, when 30 bought on December 29 has come in. By hand: the record 1,180 with the 100 in it, else 1,280; the page 30 less.
- * Not here: the timer saves what no read of the server ever saw, or before its first read after a change of version; the pull request #2787 names both.
+ * What the save had more than the first read after it stays too, so a later purchase never hides behind it. Not here: the timer saves before this
+ * version's first read after a change of version, and the page is too low; the pull request #2787 names it.
  * `node test/test-saved-period-gives-nothing-back.js [part of a name]` */
 const assert = require('node:assert/strict'), path = require('node:path');
 const { H, at, rowsFor, identity } = require('./lib/refresh-household/scenario');
@@ -50,6 +51,8 @@ function bank(rows, time) {
 const FIRST = ['2027-01-01', 12], SAVE = ['2027-01-02', 1], EARLY = ['2026-12-28', 9], EVENING = ['2027-01-01', 18], NEXT = ['2027-01-02', 12], CASES = [
   ['it stopped being spending after the save', { seen: EARLY, off: NEXT, record: 1180 }],
   ['it came after the first read, and stopped after the save', { seen: EVENING, off: NEXT, read: ['2027-01-01', 19], record: 1180 }],
+  ['it came after the first read and stopped after the save, and no read of the server ever saw it', { seen: EVENING, off: NEXT, record: 1180 }],
+  ['money back filed otherwise before the save, and no read between', { back: ['2027-01-01', 20], seen: EARLY, record: 1280 }],
   ['it came after the save and stopped later: nothing of it was in the record', { seen: ['2027-01-03', 18], off: ['2027-01-05', 9], record: 1280 }],
   ['the older version read the period, this one reads and saves it', { seen: EARLY, off: EARLY, known: ['2027-01-01', 18], read: ['2027-01-01', 19], record: 1280 }],
   // 100 come back for the groceries instead, first seen on the evening of January 1, and are filed as a transfer on January 4: 1,280 + 100 = 1,380.
@@ -59,9 +62,9 @@ const FIRST = ['2027-01-01', 12], SAVE = ['2027-01-02', 1], EARLY = ['2026-12-28
   ['money back filed otherwise before the first read after the save', { back: NEXT, record: 1380, lessByTimer: 100 }],
   ['the older version saved it', { seen: EARLY, off: EARLY, known: ['2027-01-03', 0], record: 1180 }],
 ];
-function moneyBack(filed) {
+function moneyBack(filed, from) {
   const own = { id: 8300, acct: 'chequing-b', date: '2026-12-29', cents: -10000, payee: 'Invented Grocer' };
-  return [{ ...own, cat: 'Groceries', from: at(...EVENING), until: filed }, { ...own, cat: 'Transfer', from: filed }];
+  return [{ ...own, cat: 'Groceries', from, until: filed }, { ...own, cat: 'Transfer', from: filed }];
 }
 (async () => {
   await driver.ready;
@@ -77,7 +80,7 @@ function moneyBack(filed) {
         ...['2026-11-24', '2026-12-24'].map(date => row('chequing-a', date, 12000, { cat: 'Utilities', payee: 'Invented Waste Collection', raw: { recurring_id: 7001 } })),
         row('chequing-b', '2026-12-20', 54000), row('travelvisa', '2026-12-22', 6000), ...toCard(6000, '2026-12-31'),
         row('chequing-b', '2026-12-29', 3000, { cat: null, payee: 'Invented late shop', from: at('2027-01-05', 8) })].map((item, i) => ({ id: 7000 + i, cat: 'Groceries', payee: 'Invented Grocer', ...item }))
-        .concat(play.back ? moneyBack(at(...play.back)) : [side(8100, 'chequing-b', 10000, 'PTS TO: 0045612' + MASK.savings, at(...play.seen)), side(8101, 'savings', -10000, 'PTS FRM: 0045612' + MASK['chequing-b'], at(...play.off))]);
+        .concat(play.back ? moneyBack(at(...play.back), at(...(play.seen || EVENING))) : [side(8100, 'chequing-b', 10000, 'PTS TO: 0045612' + MASK.savings, at(...play.seen)), side(8101, 'savings', -10000, 'PTS FRM: 0045612' + MASK['chequing-b'], at(...play.off))]);
       const read = time => { const own = bank(rows, time - 60000); if (play.known && time < at(...play.known)) for (const account of own.accounts) delete account.mask; return own; };
       const look = async (when, save) => { const time = at(...when), { data } = await session.refresh(december(), H.iso(time), read(time), 'ok', save); return data; };
       await look(FIRST, false);
