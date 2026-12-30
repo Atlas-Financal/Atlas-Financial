@@ -80,6 +80,10 @@ async function provider({ accountId = null } = {}) {
       if (mode === 'optionalFailure' && url.pathname === '/v2/tags') return send(503, { error: 'SYNTHETIC-OPTIONAL-ERROR' });
       if (url.pathname === '/v2/me') return send(200, { id: 1, ...(accountId == null ? {} : { account_id: accountId }) });
       if (mode === 'noList' && url.pathname === '/v2/recurring_items') return send(503, { error: 'SYNTHETIC-LIST-ERROR' });
+      if (mode === 'noBudgets' && /^\/v2\/(budgets\/settings|summary)$/.test(url.pathname)) return send(503, { error: 'SYNTHETIC-BUDGETS-ERROR' });
+      const pastPayments = url.pathname === '/v2/transactions'
+        && Date.parse(url.searchParams.get('end_date')) - Date.parse(url.searchParams.get('start_date')) === 200 * 86400000;
+      if (mode === 'noHistory' && pastPayments) return send(503, { error: 'SYNTHETIC-HISTORY-ERROR' });
       if (mode === 'laterFailure') return send(503, { error: 'SYNTHETIC-LATER-LEG-ERROR' });
       if (url.pathname === '/v2/plaid_accounts') return send(200, { plaid_accounts: payload.accounts });
       if (url.pathname === '/v2/manual_accounts') return send(200, { manual_accounts: [] });
@@ -92,7 +96,7 @@ async function provider({ accountId = null } = {}) {
       if (url.pathname === '/v2/transactions') {
         const isPending = url.searchParams.get('is_pending') === 'true';
         const rows = payload.transactions.filter(tx => !isPending || tx.is_pending);
-        return send(200, { transactions: rows, ...((mode === 'incomplete' && isPending) || (mode === 'postedIncomplete' && !isPending) ? {} : { has_more: false }) });
+        return send(200, { transactions: rows, ...((mode === 'incomplete' && isPending) || (mode === 'postedIncomplete' && !isPending && !pastPayments) ? {} : { has_more: false }) });
       }
       send(404, {});
     };

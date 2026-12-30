@@ -2465,7 +2465,17 @@
   // The whole reads of a finished period kept since it ended, oldest first (scripts/closed-period-display.js).
   function finishedReads(view, opts) {
     const kept = (opts?.closedPeriods?.reads || []).find(item => item?.start === view.start && item.end === view.end);
-    return (Array.isArray(kept?.list) ? kept.list : []).filter(read => Array.isArray(read?.rows) && read.asOf > view.end);
+    // A purchase that stopped being spending counts where the close may have had it: it came before the close was read, and no read had
+    // missed it by then. Without a close it never does. In doubt it counts, so the period reads too low by it, not too high.
+    const close = view.capturedClose ? Date.parse(view.budgetCloseReadAt ?? view.paydayTransferReadAt) : Infinity;
+    const asClosed = read => { const rows = new Map(read.rows.map(row => [row[0], row]));
+      for (const [id, cents, stopped, after] of read.stopped) {
+        const counts = !(Date.parse(stopped) <= close) && (after === undefined || cents > 0 && !(Date.parse(after) >= close));
+        if (counts !== (after === undefined)) rows.set(id, [id, (rows.get(id)?.[1] || 0) + (counts ? cents : -cents), rows.get(id)?.[2] || id]);
+      }
+      return { ...read, rows: [...rows.values()] }; };
+    return (Array.isArray(kept?.list) ? kept.list : []).filter(read => Array.isArray(read?.rows) && read.asOf > view.end)
+      .map(read => (read.stopped ? asClosed(read) : read));
   }
   // Spending by category after a whole read. A read that began with the close itself followed every purchase since ("exact"). Any other has
   // totals only: a purchase that changed category takes its money along, and otherwise no category falls, because a purchase missing from
