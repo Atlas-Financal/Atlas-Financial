@@ -357,9 +357,10 @@ function serve(budgets, ids = IDS, categories = CATEGORIES) {
       ok(a.byRow.groceries.status === 'read' && JSON.stringify(b) === JSON.stringify(a),
         'a rename: live still reads the group by id, and the replay is byte-identical', JSON.stringify(b && b.byRow.groceries));
     });
-    // A malformed summary: live and replay give the same reason (carry (b)).
-    await withStub(baseRoutes({ '/summary': { body: { categories: 'not a list' } } }), async base => {
+    // A malformed summary no longer leaves the fetch (6). In a reading taken before that, live and replay give the same reason (carry (b)).
+    await withStub(baseRoutes(), async base => {
       const liveRead = await live(base, '2026-10-14T18:00:00.000Z');
+      liveRead.lunchMoneyBudgets = { ...liveRead.lunchMoneyBudgets, summary: { categories: 'not a list' } };
       const replayed = Memory.sourceInputs(liveRead);
       const a = serve(liveRead.lunchMoneyBudgets, undefined, liveRead.categories).packet.lunchMoneyBudgets;
       const b = serve(replayed.lunchMoneyBudgets, undefined, replayed.categories).packet.lunchMoneyBudgets;
