@@ -47,6 +47,8 @@ async function proveHeldBalanceAfterDeductions() {
   const page = await loadHeldStackPage(raw.data, history);
   assert.equal(page.selectedKey(), START);
   const html = page.blockHtml('waterfall');
+  assert.equal(page.context().recommendation.payPeriodViews.find(view => view.start === START).balanceAfterDeductions, 73.21,
+    'the drawn period holds the corrected balance to the cent; the page prints it in whole dollars');
   assert.match(html, /data-budget-result-amount>\$73<\/span>/,
     'the restored header prints the proof for Balance After Deductions, not its old prediction');
   assert.match(html, /Balance After Deductions<\/span><span class="n">\$73<\/span>/,

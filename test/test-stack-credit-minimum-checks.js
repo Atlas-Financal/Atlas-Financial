@@ -140,6 +140,7 @@ console.log('3. Covered, projected and future periods print the same rows');
     const trust = left === null ? 'unavailable' : 'calculated';
     const card = publishedRow({ ...bareLine('cardA', covered(coveredState), minimum, paid, spent), paidBack: fig(paid, trust),
       target: fig(minimum), stillToPayBack: fig(left, trust) });
+    assert.deepEqual([card.creditRow.paid, card.creditRow.total], expected.split(' / ').map(side => Number(side.slice(1))), 'published to the cent: ' + expected);
     const v = view();
     v.stackSummary.creditBreakdown = { rows: [{ debtId: card.id, amount: left, trust }] };
     const row = render(v, { lines: [card] }).rows.cardA;

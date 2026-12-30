@@ -37,6 +37,7 @@ async function proveOverduePayroll() {
   assert.equal(grace.payroll.actual, null);
   assert.equal(grace.payroll.depositStatus, undefined);
   assert.equal(grace.period.stackSummary.income.total.amount, terms(73).pay / 100);
+  assert.equal(grace.period.stackSummary.income.dale.amount, 2314.42);
   assert.match(grace.html, /data-source="stackSummary\.income\.dale\.amount">\$2,314</);
 
   const late = await readStack(5);

@@ -30,7 +30,7 @@ async function period(day, rows) {
   const view = page.context().recommendation.payPeriodViews.find(p => p.start === page.selectedKey());
   const matches = view.income.filter(row => row.id === salaryId);
   assert.equal(matches.length, 1);
-  return { row: matches[0], income: view.incomeTotal, close: view.billsAccountPeriodBalance,
+  return { row: matches[0], income: view.incomeTotal, person: view.stackSummary.income.amanda.amount, close: view.billsAccountPeriodBalance,
     waterfall: page.blockHtml('waterfall') };
 }
 
@@ -64,6 +64,7 @@ async function proveSalaryAtSource() {
     assert.match(unpaid.waterfall, /data-source="stackSummary\.income\.\w+\.amount">\$880<\/span>/);
   }
   const printedActual = /data-source="stackSummary\.income\.\w+\.amount">\$876<\/span>/;
+  assert.equal(received.person, 876.23, 'her own income line, to the cent');
   assert.match(received.waterfall, printedActual);
   const waiting = await period(PAYDAY + 1, [source]);
   assert.equal(waiting.row.status, 'received');
@@ -71,6 +72,7 @@ async function proveSalaryAtSource() {
   assert.equal(waiting.row.alreadyInCash, false);
   assert.equal(waiting.row.remaining, actual);
   assert.equal(waiting.income, payroll + actual);
+  assert.equal(waiting.person, 876.23);
   assert.match(waiting.waterfall, printedActual);
   const nextDay = await period(PAYDAY + 1, []);
   assert.equal(waiting.close.observedCash, nextDay.close.observedCash);

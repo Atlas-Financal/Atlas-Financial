@@ -53,7 +53,7 @@ async function render(data, start) {
   const selected = page.context().recommendation.payPeriodViews.find(view => view.start === start);
   return { card: text(card), sheet: text(page.sandbox.StackSheet.html(page.context(), 'card:travelvisa')),
     billsAccount: text(page.blockHtml('cards')).split('Bills account').pop(), head: text(head), row: text(row), paidGreen: card.includes('stack-credit-x is-good'),
-    coverage: selected.stackSummary.credit.totals.targetCovered.value };
+    now: selected.stackSummary.billsAccount?.now?.amount, coverage: selected.stackSummary.credit.totals.targetCovered.value };
 }
 
 // Owner, Dale, 2026-12-02: a dropdown row is the card's name and "paid / total" only. No Minimum, Left, check mark or date.
@@ -75,6 +75,7 @@ async function proveCreditDropdownPaymentDetails() {
   // the difference, 40.00 - 39.76 = 0.24.
   assert.match(near.card, /Invented card \$360 \$39\.76 \/ \$40$/, 'the Credit card row reads as the dropdown row');
   assert.match(near.sheet, / Minimum \$40\.00 Paid back \$39\.76 Still owing \$0\.24 /, 'the sheet, to the cent');
+  assert.equal(near.now, -0.36, 'the small overdraft is published to the cent');
   assert.match(near.billsAccount, /\$0 now/, 'a small overdraft prints $0 in the head, whole dollars (Dale, 2026-12-29)');
   // The closed period deducted its scheduled minimum. The journal paid part of that minimum.
   const complete = await render(await read(14, 20), date(0));

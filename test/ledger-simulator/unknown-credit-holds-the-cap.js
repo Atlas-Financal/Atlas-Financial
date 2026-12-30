@@ -99,8 +99,8 @@ async function proveUnknownCreditHoldsTheCap() {
   for (const text of ['income\\.total\\.amount">\\$2,314<', 'bills\\.other">\\$79<', 'surplus\\.terms\\.household">\\$481<', 'surplus\\.amount">\\+\\$1,632<']) {
     assert.match(never.html, new RegExp('data-source="stackSummary\\.' + text), 'the page shows ' + text);
   }
-  const { stackSummary: { income, bills, surplus }, balanceAfterDeductions } = never.recommendation.payPeriodViews.find(view => view.start === PERIOD);
-  assert.deepEqual([income.total.amount, bills.other, surplus.terms.household, surplus.amount, balanceAfterDeductions], [2314.42, 78.9, 481.39, 1632.06, 1632.06], 'and to the cent');
+  const { stackSummary: shown, balanceAfterDeductions } = never.recommendation.payPeriodViews.find(view => view.start === PERIOD);
+  assert.deepEqual([shown.income.total.amount, shown.bills.other, shown.surplus.terms.household, shown.surplus.amount, balanceAfterDeductions], [2314.42, 78.9, 481.39, 1632.06, 1632.06], 'and to the cent');
 }
 
 module.exports = { proveUnknownCreditHoldsTheCap };

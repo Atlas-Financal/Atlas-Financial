@@ -70,6 +70,9 @@ const dated = (data, day, amount, what) => {
 const on = today => (today ? { globals: { Date: class extends Date { constructor(...args) { super(...(args.length ? args : [today + 'T19:00:00.000Z'])); } } } } : {});
 const buttons = async (data, today) => [...(await loadStackPage({ data, ...on(today) })).blockHtml('timeline')
   .matchAll(/data-stack-period="([\d-]+)"[\s\S]*?data-stack-chip-amount[^>]*>([^<]*)</g)].map(m => m[1] + ' ' + m[2]);
+// The Surplus Forecast publishes for one period on that page, to the cent; the button prints it in whole dollars.
+const surplusOf = async (data, start, today) => (await loadStackPage({ data, ...on(today) })).context().recommendation.payPeriodViews
+  .find(view => view.start === start).stackSummary.surplus.amount;
 const figures = list => list.length > 2 && list.some(text => /\d$/.test(text)), dashes = list => list.length > 2 && list.every(text => text.endsWith(' \u2014'));
 
 const CASES = {
@@ -202,7 +205,9 @@ const CASES = {
       assert.equal(await of(data), ran, what);
       assert.equal(await of({ ...data, periodHistory: [first] }), ran, what + ', with the opening row');
       assert.equal(await of({ ...data, periodHistory: [first, sameDay] }), ran, what + ', with a row of the reading\'s own day');
-      assert.equal(await of({ ...data, periodHistory: [first, saved('closing', '2026-08-28', 777.77)] }), '2026-08-14 ' + inDollars(777.77, true), what + ', with its close');
+      const closed = { ...data, periodHistory: [first, saved('closing', '2026-08-28', 777.77)] };
+      assert.equal(await surplusOf(closed, '2026-08-14'), 777.77, what + ', its close to the cent');
+      assert.equal(await of(closed), '2026-08-14 ' + inDollars(777.77, true), what + ', with its close');
     }
   },
   // Friday's balances stand until Monday. Sunday is the first day they are two days old.
@@ -408,11 +413,13 @@ const CASES = {
     const close = { ...saved.content, revisionId: 'close' }, correction = { ...kept[0], revisionId: 'correction' };
     const empty = Live.withoutCompleteRefresh(Live.failedOverlay(later.data, 'provider-unavailable', { quiet: true })), full = Live.fromObservation(later).data;
     const text = (page, start) => { page.selectPeriod(start); return page.blockHtml('waterfall').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' '); };
-    for (const [rows, printed] of [[[close], inDollars(87.65, true)], [[close, correction], inDollars(55.5, true)]]) {
+    for (const [rows, amount] of [[[close], 87.65], [[close, correction], 55.5]]) {
+      const printed = inDollars(amount, true);
       const periodHistory = await Read.earlierCloses(store, rows), ordinary = { ...full, periodHistory }, without = { ...empty, periodHistory };
       delete ordinary.liveOverlay.currentPeriodActuals; // only the saved rows speak, not a reading that is newer than they are
       const own = list => list.find(row => row.startsWith(START));
       const today = PAYDAY; // the period has just ended
+      assert.deepEqual([await surplusOf(ordinary, START), await surplusOf(without, START, today)], [amount, amount], 'both pages, to the cent');
       assert.equal(own(await buttons(ordinary)), START + ' ' + printed, 'the ordinary page');
       const list = await buttons(without, today);
       assert.equal(own(list), START + ' ' + printed, 'without a picture: ' + list.join(', '));

@@ -24,7 +24,8 @@ function amountsBehind(html, view) {
   for (const [, source, text] of html.matchAll(/<span class="n(?: [^"]*)?" data-source="([^"]+)">([^<]*)<\/span>/g)) {
     const amount = source.split('.').reduce((node, key) => node?.[key], view);
     assert.equal(typeof amount, 'number', source + ' is published');
-    assert.ok([printed(amount), printed(amount, true)].includes(text), `${source}: ${amount} prints ${text}`);
+    // Only the Surplus carries a plus.
+    assert.equal(text, printed(amount, source === 'stackSummary.surplus.amount'), `${source}: ${amount}`);
     amounts[source] = amount;
   }
   return amounts;
