@@ -70,9 +70,13 @@ async function open(browser, second) {
   const touch = await context.newCDPSession(page);
   const finger = (type, y) => touch.send('Input.dispatchTouchEvent', { type, touchPoints: y == null ? [] : [{ x: 120, y }] });
   const settle = () => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+  // The page has stood still for ten pictures: a finger's scroll can go on after it.
+  const still = () => page.evaluate(async () => {
+    for (let same = 0, at = scrollY; same < 10; at = scrollY) { await new Promise(requestAnimationFrame); same = scrollY === at ? same + 1 : 0; }
+  });
   // The figures of the new reading stand on the page once the new line does (or the taken one is gone).
-  const arrive = async () => { land(); await page.waitForFunction(at => App.data.liveOverlay.fetchedAt === at && !document.querySelector('[data-boot-notice]'), second.liveOverlay.fetchedAt); await settle(); };
-  return { page, errors, finger, settle, arrive, close: () => context.close() };
+  const arrive = async () => { land(); await page.waitForFunction(at => App.data.liveOverlay.fetchedAt === at && !document.querySelector('[data-boot-notice]'), second.liveOverlay.fetchedAt); await still(); };
+  return { page, errors, finger, settle, still, arrive, close: () => context.close() };
 }
 const lineAt = (page, y) => page.evaluate(y => { const line = document.elementFromPoint(120, y)?.closest('li'); return line && line.querySelector('.sc-n').textContent; }, y);
 const placeOf = (page, name) => page.evaluate(name => {
@@ -80,7 +84,8 @@ const placeOf = (page, name) => page.evaluate(name => {
   return line ? line.getBoundingClientRect().top : null;
 }, name);
 const isOpen = (page, id) => page.locator(`[data-stack-card="${id}"]`).evaluate(card => card.open && card.querySelector('summary').getAttribute('aria-expanded') === 'true');
-const near = (a, b, label) => assert.ok(a != null && b != null && Math.abs(a - b) < 1, `${label}: ${a} and ${b}`);
+// The browser scrolls by whole pixels, lines stand on parts of one.
+const near = (a, b, label) => assert.ok(a != null && b != null && Math.abs(a - b) < 2, `${label}: ${a} and ${b}`);
 
 // A finger drags the page until line 5 of the list is in the middle of the screen, in steps a phone takes for a scroll.
 async function dragTo(s, id, { lift = true } = {}) {
@@ -92,19 +97,21 @@ async function dragTo(s, id, { lift = true } = {}) {
   const from = await s.page.evaluate(() => scrollY);
   while (y > 400) { y -= 16; await s.finger('touchMove', y); await s.settle(); }
   assert.ok(await s.page.evaluate(() => scrollY) > from, id + ': control: the finger scrolls the page');
-  if (lift) { await s.finger('touchEnd'); await s.settle(); }
+  if (lift) await s.finger('touchEnd');
+  await s.still();
   return y;
 }
 
 (async () => {
   const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH || undefined, args: ['--no-sandbox'] });
-  let checks = 0, done = 0;
+  let checks = 0, number = 0, code = 0;
   const failed = [];
   const check = async (name, second, body) => {
     if (process.argv[2] && !name.includes(process.argv[2])) return;
     const s = await open(browser, second);
-    try { await body(s); assert.deepEqual(s.errors, []); checks++; done++; console.log('  PASS  ' + name); }
-    catch (error) { failed.push(++done + '. ' + name); console.log('  FAIL  ' + name + '\n        ' + String(error.message).split('\n')[0]); }
+    number++; s.step = 1;
+    try { await body(s); assert.deepEqual(s.errors, []); checks++; console.log('  PASS  ' + name); }
+    catch (error) { failed.push(name); code ||= number * 10 + s.step; console.log('  FAIL  ' + name + '\n        ' + String(error.message).split('\n')[0]); }
     finally { await s.close(); }
   };
   // The browser makes a click of a tap, and tells of the opened list, after the tap itself has returned: the list is waited for.
@@ -122,13 +129,18 @@ async function dragTo(s, id, { lift = true } = {}) {
         const before = await s.page.locator('.sc-card[open] li').count(), y = await dragTo(s, ids.at(-1), { lift });
         const name = await lineAt(s.page, y), place = await placeOf(s.page, name);
         assert.ok(name, 'control: the finger is on a line');
+        s.step = 2;
         await s.arrive();
+        s.step = 3;
         for (const id of ids) assert.equal(await isOpen(s.page, id), true, id + ' is still open');
         if (ids.includes('savings')) assert.equal(await completed.evaluate(node => node.open), true, 'the completed goals too');
         assert.equal(await s.page.locator('.sc-card[open] li').count(), before + ids.length, 'with the new line');
+        s.step = 4;
         near(await placeOf(s.page, name), place, name + ' is where it was');
+        s.step = 5;
         if (lift) return;
         for (let to = y; to > y - 96;) { to -= 16; await s.finger('touchMove', to); await s.settle(); }
+        await s.still();
         near(await placeOf(s.page, name), place - 96, name + ' goes on with the finger');
         await s.finger('touchEnd');
       });
@@ -151,8 +163,13 @@ async function dragTo(s, id, { lift = true } = {}) {
       assert.equal(await s.page.locator('.sc-card[open]').count(), 0);
     });
   } finally { await browser.close(); }
-  // The public log hides the words of a failure but not the exit code: 10 and the number of the first check that failed.
-  if (failed.length) { console.error('failed: ' + failed.join('; ')); process.exit(10 + Number(failed[0].split('.')[0])); }
+  if (failed.length) {
+    // The public log hides the words of a failure but not the exit code: the first check that failed, and the step in it (24: check 2,
+    // step 4). Said last, or scripts/run-browser-suite.js makes a 1 of it.
+    process.on('exit', () => { process.exitCode = code; });
+    console.error('failed (' + code + '): ' + failed.join('; '));
+    process.exit();
+  }
   console.log('PASS an open list stays open and under the finger (' + checks + ' checks)');
   process.exit(0);
 })().catch(error => { console.error(error.stack); process.exit(1); });
