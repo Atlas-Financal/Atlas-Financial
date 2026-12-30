@@ -1100,12 +1100,13 @@ const App = (() => {
         const abortRead = () => read.abort();
         controller.signal.addEventListener('abort', abortRead, { once: true });
         let readTimedOut = false, publishing = false;
-        const timeout = setTimeout(() => {
+        const stalled = () => {
           // Retry a stalled read, but don't retry through a publication guard.
           if (publishing) { finish(statusUnavailable); return; }
           readTimedOut = true;
           abortRead();
-        }, Math.min(8000, remaining));
+        };
+        let timeout = setTimeout(stalled, Math.min(8000, remaining));
         const retryTimedOutRead = () => {
           if (!readTimedOut && Date.now() < deadline) return false;
           lastRead = null;
@@ -1179,7 +1180,7 @@ const App = (() => {
           }
           if (response.ok && (qualified === 'true' || displayOnly)) {
             if (admitted) installOutcome = 'response-unreadable';
-            const data = await response.json();
+            let data = await response.json();
             if (retryTimedOutRead()) return;
             if (admitted) installOutcome = current() ? 'response-rejected' : 'superseded';
             // A weaker reading never replaces a complete one already on screen (s22 ruling 5). The display-only peer is
@@ -1190,6 +1191,16 @@ const App = (() => {
             }
             if (current() && data?.liveOverlay?.applied === true && (displayOnly || !data.liveOverlay.retainedRefresh
               && data.liveOverlay.currentPeriodActuals?.transactionCoverage === 'complete')) {
+              const unchangedFrom = admitted ? response.headers.get('X-Atlas-Unchanged-From') : null;
+              // A changed reading: Forecast is asked beside the page, which goes on scrolling and typing (answer-aside.js). The read itself
+              // is over, so its limit does not count that time.
+              const aside = typeof window !== 'undefined' ? window.AtlasAnswerAside : null;
+              if (!unchangedFrom && aside) {
+                clearTimeout(timeout);
+                data = await aside(data, PERIODS, controller.signal);
+                if (retryTimedOutRead()) return;
+                timeout = setTimeout(stalled, Math.min(8000, deadline - Date.now()));
+              }
               let installed = false, callbackEntered = false;
               publishing = true;
               await SettlementSave.publishBackground(() => {
@@ -1200,7 +1211,7 @@ const App = (() => {
                 const asof = $('asof');
                 if (asof) asof.textContent = formatSiteAsOfChip(DATA, PERIODS);
                 notice.remove();
-                rerender(admitted ? response.headers.get('X-Atlas-Unchanged-From') : null);
+                rerender(unchangedFrom);
                 installed = true;
               });
               if (admitted) installOutcome = installed ? 'installed'

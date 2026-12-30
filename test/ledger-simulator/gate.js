@@ -283,8 +283,9 @@ function explain(v, ledgerFile) {
   return lines.join('\n') + '\n';
 }
 
-// CI keeps the same phase barriers. Each worker validates both full ledgers,
-// then executes only its share in discovery order. Local runs stay serial.
+// In CI the parts run side by side on machines of their own. Each worker
+// validates both full ledgers, then executes only its share in discovery order.
+// Local runs stay serial and keep the order of the phases.
 function casePart(cases, part) {
   const match = /^(early[1-5]|late[12])$/.exec(part);
   if (!match) fail('unknown simulator part');

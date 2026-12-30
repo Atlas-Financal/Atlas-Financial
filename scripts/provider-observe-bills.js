@@ -358,11 +358,19 @@ function identifiedHistoryPayments(history, opts) {
   return { plan, window, end, bills, identified, payments, ambiguous, unsupported, duplicated, unconfirmedGroups };
 }
 
+// The two published views ask the exact same identification question.
+function historyProjections(history, opts) {
+  const found = identifiedHistoryPayments(history, opts);
+  return { derivedAmountFixed: fixedFromPayments(history, found),
+    billPaymentHistory: historyFromPayments(history, opts, found) };
+}
 function derivedAmountFixedBills(history, opts) {
+  return fixedFromPayments(history, identifiedHistoryPayments(history, opts));
+}
+function fixedFromPayments(history, found) {
   const window = history && history.transactionWindow;
   const out = { source: 'lunchmoney-payment-history', status: 'unavailable',
     window: window ? { startDate: window.startDate || null, endDate: window.endDate || null } : null, billIds: [], obligationIds: [] };
-  const found = identifiedHistoryPayments(history, opts);
   if (!found) return out;
   out.status = 'complete';
   // Rule 17 (#1832): the history identification above still runs, so this
@@ -392,10 +400,12 @@ function billPaymentHistoryMonths(endDate) {
   return out;
 }
 function billPaymentHistory(history, opts) {
+  return historyFromPayments(history, opts, identifiedHistoryPayments(history, opts));
+}
+function historyFromPayments(history, opts, found) {
   const window = history && history.transactionWindow;
   const out = { source: 'lunchmoney-payment-history', status: 'unavailable', reason: 'history-unavailable',
     asOf: null, months: [], bills: [] };
-  const found = identifiedHistoryPayments(history, opts);
   if (!found) {
     if (window && (window.truncated === true || window.hasMore === true || window.complete === false)) out.reason = 'history-incomplete';
     return out;
@@ -1614,6 +1624,7 @@ return {
   applyRecurringObligationSchedule,
   applyRecurringSchedule,
   billPaymentHistory,
+  historyProjections,
   derivedAmountFixedBills,
   linkedBillMisfitIds,
   nearDueBillCandidateIds,
