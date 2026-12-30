@@ -58,7 +58,8 @@ const environment = options.env || process.env;
 const baseSource = options.baseSource;
 // #818: captured period history for the browser's /data.json only. Read whenever the archive is configured, also
 // while ATLAS_PERIOD_HISTORY_CAPTURE holds every write; attach() never throws or waits on the store.
-const periodHistoryRead = require('./scripts/period-history-read.js').create({ env: environment });
+const periodHistoryRead = require('./scripts/period-history-read.js').create({ env: environment,
+  onFirstRead() { pageAnswer.prepare(); } }); // an answer made without the saved periods is none to this page's question
 const preactivationOnly = options[PREACTIVATION_BOOT] === true;
 if (preactivationOnly && Object.hasOwn(options, 'settlement')) throw new TypeError('sealed preactivation rejects settlement dependencies');
 
