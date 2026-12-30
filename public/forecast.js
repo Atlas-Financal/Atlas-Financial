@@ -14190,7 +14190,7 @@
     const matching = retained.rows.filter(entry => entry.key === row.key && entry.members.length === members.length
       && entry.members.every((key, i) => key === members[i]) && savingsDate(entry.asOf)
       && entry.asOf <= asOf && entry.spend?.status === 'known');
-    return matching.length === 1 ? { ...savingsLinkTarget.withFromPay(matching[0].spend), retainedAsOf: matching[0].asOf } : current;
+    return matching.length === 1 ? { ...savingsLinkTarget.withFromPay(matching[0].spend), retainedAsOf: matching[0].asOf } : savingsLinkTarget.withFromPay(current);
   };
 
   // Give the card purchase matcher the incumbent Forecast helpers and policy constants.
