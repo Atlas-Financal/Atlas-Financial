@@ -42,7 +42,9 @@ function figures(x, sw = {}, ask = QUESTIONS) {
     for (const r of mine) if (r.amount < 0 && r.group && isCard(r.acct)) { const n = -r.amount, b = ev.find(o => o.group === r.group && o.amount > 0), c = card(b.acct); let left = n;
       if (b.tag) { c.goal = Math.max(0, c.goal - n); continue; } // a present that comes back lowers its goal, never the Budget (#2785)
       spent[p] -= n;
-      for (const k of ['now', 'old']) { const t = Math.min(left, c[k]); c[k] -= t; left -= t; } if (b.acct !== r.acct) c.away += n - left; givenBack += left; }
+      const lower = one => { let took = 0; for (const k of ['now', 'old']) { const t = Math.min(left, one[k]); one[k] -= t; left -= t; took += t; } return took; };
+      // On another card the credit first repays what that card is owed; the purchase's own card stays owed whole.
+      if (b.acct !== r.acct) { lower(card(r.acct)); c.away += lower(c); } else lower(c); givenBack += left; }
     const pays = mine.filter(r => !isCard(r.acct) && r.amount > 0 && (known(r.notes) || /TFR-TO C|card payment/.test(r.payee))).sort((a, b) => a.date.localeCompare(b.date) || a.i - b.i);
     for (const r of pays) { let left = r.amount; const id = (known(r.notes) ? x.cardOf(r.notes) : null) || whose(r, p), savings = r.acct === 'savings', weekly = r.acct === 'chequing-b'; if (!savings) cash += r.amount;
       if (!id) { if (!savings) off[p] += left; continue; }

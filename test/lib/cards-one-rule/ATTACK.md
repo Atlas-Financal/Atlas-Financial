@@ -50,3 +50,23 @@ All 50 rows were then played with both savers, 21 right (23 with questions 1 and
 Settled: no fault of the household's own plan, and not question 1. It needs two things together. The money leaves the day **before** the purchase (100 on the 19th, 80 bought on the 20th), and the plan lacks `cardPurchaseCoverage.rule: 'aggregate-per-card-per-pay-period'`, as in `test/test-fix-c4-delayed-feed-as-base.js`. The live plan has that rule. Without it the card ledger's walk never runs: no 20 beyond, so Surplus is the same whether 50, 80 or 120 is paid, and the row prints the part matched to purchases. With it the walk reads 100 paid, 80 owed.
 
 Played on main and on #2785 with the rule: rows `row a` to `d` of the table, the same in two payments, and with a minimum of 30 due. Row 100 / 80 and Surplus by hand each time. The old way without the rule is one of the things the build can remove.
+
+## 4. The second blind set
+
+52 households by another run of claude-sonnet-5-6 that saw neither the rule, the table, the first 53 nor a recommended answer (checked beforehand what such an agent has in its context). **First hit rate, before any correction: 41 of 52**; 27 of the 30 its author called decided.
+
+| Household | By hand | Rule | Settled | Why |
+|---|---|---|---|---|
+| S22 a return lands on another card that has a purchase of its own | 800 740 740 775 775 | 800 700 700 800 800 | hand | the credit repays that card's purchase. **Arithmetic corrected** |
+| S08 the rest of a partly paid planned minimum | 775 785 795 750 770 | 775 795 795 765 770 | rule | question 4 |
+| S16, S42 a payment some days before a purchase of the same period | 760 700 700 715 715; 770 720 720 800 800 | 760 730 730 685 685; 770 750 750 770 770 | rule | the plan's own rule counts a card per pay period, not per day. The totals agree |
+| S27 the same with interest | 746 800 800 774 774 | 760 800 800 760 760 | rule | as S16 |
+| S29 interest on the line of credit | 750 790.25 790.25 609.75 609.75 | 750 800 800 600 600 | rule | counts when it is paid |
+| S20 last period's paid purchase comes back | 700 800 800 770 770 | 700 800 840 770 770 | rule | #2785 |
+| S25 a purchase for a goal, paid from Bills | 800 700 700 800 800 | 800 throughout | rule | Amendment 3.5 |
+| S36, S37 a payment that names no card | 800 740 770 770 770; 800 770 770 794.75 794.75 | 800 710 770 740 770; 800 740 770 764.75 794.75 | rule | OD-044: two candidates, or not from Bills, count toward nothing |
+| S45 Savings repaid 60 of groceries, then Bills pays 60 | 800 680 680 755 755 | 800 740 740 755 755 | **open** | see below |
+
+**S45 is a real doubt about sentence 5.** The design first had this figure low too (`payer e`: 640) and changed it to 700 after Atlas showed 700. For the rule: only 60 left the accounts Surplus is judged on, and by hand 120 comes off. For the hand: Savings paid for the groceries, so what Bills sends is old debt. The first errs high if wrong, the second low.
+
+Interest on cards: the sentence that settles the line of credit (a charge has not left the account) makes no difference between cards. Atlas and the ruling D125 count it when charged. `INTEREST_WHEN_PAID` in `rule.js` holds both; four households of all would move: `2525 f`, `2525 g` (786 774 774 to 800 760 760), S28, S52. The totals stay.

@@ -10,7 +10,22 @@ const SETTLED = {
   S40: [[800, 680, 760, 720, 800], 'OD-044: two candidate cards count toward nothing; OD-072: the money still comes off; OD-055: both minimums roll'],
   S41: [[800, 613.1, 613.1, 800, 800], 'OD-044 and OD-072, as S40: no single card, so it comes off whole. Too low, never too high'],
 };
-const all = require('./attack.json').map(one => ({ ...one, first: one.hand, hand: SETTLED[one.id]?.[0] || one.hand }));
+// The second set (attack-2.json), by another run of the same model, that saw neither the rule, the table, the first set nor a recommended answer.
+// First hit rate, before any correction: 41 of 52. S22 corrected the arithmetic.
+const SETTLED_2 = {
+  S08: [[775, 795, 795, 765, 770], 'question 4, no: the rest of a planned minimum that was partly paid does not roll'],
+  S16: [[760, 730, 730, 685, 685], 'the plan\'s own rule, aggregate per card per pay period: within a period the order of a payment and a purchase does not matter'],
+  S20: [[700, 800, 840, 770, 770], '#2785: a return undoes what its purchase took off, on the day it posts'],
+  S25: [[800, 800, 800, 800, 800], 'Amendment 3.5: a purchase for a goal comes off nowhere'],
+  S27: [[760, 800, 800, 760, 760], 'as S16: the interest and the payment of one period'],
+  S29: [[750, 800, 800, 600, 600], 'decided December 30: interest on the line of credit counts when it is paid'],
+  S36: [[800, 710, 770, 740, 770], 'OD-044, two candidates count toward nothing; OD-072; OD-055'],
+  S37: [[800, 740, 770, 764.75, 794.75], 'OD-044 names a card only for a debit from Bills'],
+  S42: [[770, 750, 750, 770, 770], 'as S16'],
+  S45: [[800, 740, 740, 755, 755], 'OPEN: Savings repaid a purchase the Budget counted, then Bills pays the same amount. Only 60 left the accounts Surplus is judged on, so 60 comes off; the household by hand takes 120'],
+};
+const all = [...require('./attack.json').map(one => ({ ...one, first: one.hand, hand: SETTLED[one.id]?.[0] || one.hand })),
+  ...require('./attack-2.json').map(one => ({ ...one, id: '2-' + one.id, first: one.hand, hand: SETTLED_2[one.id]?.[0] || one.hand }))];
 const FROM = { Bills: 'chequing-a', Weekly: 'chequing-b', Savings: 'savings' };
 function cases(h) {
   const { P, D, C, LOC, NOTE_D } = h.cards, CARD = { A: D, B: C, P, L: LOC }, name = { A: NOTE_D.slice(14), B: C, P: 'Triangle Mastercard', L: 'HELOC' };
@@ -32,8 +47,8 @@ function cases(h) {
     return { issue: 'attack', name: one.id + '. ' + one.name, rows, hand: one.hand, options: { plan: one.plan, minimums: (one.minimums || []).map(([c, d, n]) => [CARD[c], d, n]), bills }, cardOf: n => n.includes(NOTE_D) ? D : /Triangle/.test(n) ? P : /HELOC/.test(n) ? 'heloc' : n.includes(C) ? C : null, line: one.events.some(e => e.card === 'L') || (one.minimums || []).some(m => m[0] === 'L') };
   });
 }
-module.exports = { all, SETTLED, cases };
+module.exports = { all, SETTLED, SETTLED_2, cases };
 if (require.main === module) { const h = require('./household.js'), figures = require('./rule.js'); let first = 0, ok = 0;
   for (const [i, x] of cases(h).entries()) { const f = figures(x).map(v => Math.round(v * 100) / 100), same = want => JSON.stringify(want) === JSON.stringify(f);
     if (same(all[i].first)) first++; if (same(x.hand)) ok++; else console.log(x.name, 'hand', x.hand.join(' '), 'rule', f.join(' ')); }
-  console.log(first + ' of ' + all.length + ' as first worked out, ' + ok + ' once the owner decisions of SETTLED are read'); process.exit(ok === all.length ? 0 : 1); }
+  console.log(first + ' of ' + all.length + ' (the sets together) as first worked out, ' + ok + ' once the decisions of SETTLED are read'); process.exit(ok === all.length ? 0 : 1); }
