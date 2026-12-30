@@ -161,7 +161,9 @@ function createConversation(clock) {
       // The same message sent again (a phone that lost the reply): the one that is here, never a second one.
       const known = list.find(m => m.nonce === nonce);
       if (known) return { message: known, known: true };
-      const last = list.findLast(m => m.who === 'money'), decides = line !== null || (WORD.test(text) && !!last && ASKS.test(last.text));
+      // A typed "yes" decides something when a question of Money's is open: the newest line on its message, and no answer to it yet.
+      const asks = m => m.who === 'money' && ASKS.test(m.text) && list.findLast(x => x.to === m.to) === m && !list.some(x => x.line === m.id && x.state !== 'failed');
+      const decides = line !== null || (WORD.test(text) && list.some(asks));
       return { message: add({ id: id(), who, text, picks, nonce, line, decides, sentAt: clock(), asked: line && { to: lineOf(line).to, text: lineOf(line).text }, state: 'sending', at: clock() }), known: false };
     },
     again,

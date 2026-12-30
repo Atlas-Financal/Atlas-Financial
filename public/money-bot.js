@@ -389,11 +389,16 @@ setInterval(() => { if (!ui.comp || document.hidden || el.msg.value) return; hin
 
 const NOTE = { held: 'Sent after the answer.', failed: 'Not delivered.', maybe: 'Maybe not delivered.', busy: 'Too many at once. Try again in a few minutes.', out: 'You are signed out. Reload the page and sign in.', refused: 'This could not be sent.', gone: 'No answer came. Please ask again.', changed: 'This question has changed. Please look again.' };
 const noteOf = m => (!m.remote || m.who === 'money' ? '' : NOTE[open(m) && !m.decides && m.state !== 'held' && Date.now() - m.since >= WAIT_MS ? 'gone' : m.state] || '');
+const firstWords = text => { const all = text.replace(/\s+/g, ' '); return all.length <= 40 ? all : all.slice(0, 40).replace(/\s\S*$/, '') + '\u2026'; };
 function draw(m, before) {
   const me = m.who !== 'money', last = me ? before.findLast(x => x.who !== 'money') : null;
   const about = m.picks && m.picks.length ? m.picks.join(', ') : '';
+  // An answer that does not follow its question says which one it is for: Money can be stopped for minutes and answer late.
+  const asked = m.to && before.find(x => x.id === m.to), apart = asked && before.findLast(x => x.who !== 'money') !== asked;
+  const question = asked && asked.line && before.find(x => x.id === asked.line);
+  const quote = !apart ? '' : (question ? asked.text + ' to' : 'About') + ' \u201c' + firstWords(question ? question.text : asked.text) + '\u201d';
   const node = h('li', { class: 'money-line ' + (me ? 'money-me' : 'money-it'), 'data-who': m.who },
-    h('small', { class: me && (about || !last || last.who !== m.who) ? '' : 'money-sr' }, me ? PEOPLE[m.who] + (about ? ' about ' + about : '') : mine.name),
+    h('small', { class: (me ? about || !last || last.who !== m.who : quote) ? '' : 'money-sr' }, me ? PEOPLE[m.who] + (about ? ' about ' + about : '') : quote || mine.name),
     h('p', {}, m.text));
   m.node = node; m.note = null;
   return node;
@@ -428,7 +433,7 @@ function drawComp(jump) {
   if (busy()) log.append(h('li', { class: 'money-line money-it money-wait', 'aria-hidden': 'true' }, h('span', { class: 'money-dots' }, h('i'), h('i'), h('i'))));
   // At the bottom, where it is seen, and not at the old message. The same yes goes out again, under the same number.
   const slow = late(); lateShown = slow || null;
-  if (slow) log.append(h('li', { class: 'money-line money-it money-late' }, h('span', {}, 'No answer to your ' + (/^n/i.test(slow.text) ? 'No' : 'Yes') + ' yet.'),
+  if (slow) log.append(h('li', { class: 'money-line money-it money-late' }, h('span', {}, 'No answer to your ' + (/^n/i.test(slow.text) ? 'No' : 'Yes') + ' yet. Money may be waiting for an OK in Grok Bot.'),
     carefully(h('button', { type: 'button' }, 'Ask again'), () => { if (late() !== slow) return; slow.going = true; slow.since = Date.now(); deliver(slow); drawComp(); })));
   const quick = suggestions().map(t => h('button', { type: 'button', on: () => say(t) }, t));
   if (box && quick.length) log.append(h('li', { class: 'money-quick', role: 'group', 'aria-label': 'Suggestions' }, quick));
@@ -520,7 +525,8 @@ function pressRefresh() {
 function afterYes(m) {
   const yes = m.to && chat.find(x => x.id === m.to);
   if (!yes || !yes.decides || /^n/i.test(yes.text)) return;
-  picks = []; mark(); clearTimeout(refreshing); refreshing = setTimeout(pressRefresh, 1500); // the answer can be read first
+  if (chat.findLast(x => x.who !== 'money') === yes) { picks = []; mark(); } // not what is picked for a newer message meanwhile
+  clearTimeout(refreshing); refreshing = setTimeout(pressRefresh, 1500); // the answer can be read first
 }
 function arrive(m) {
   chat.push(m); trim(); afterYes(m);

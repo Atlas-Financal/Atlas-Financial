@@ -57,12 +57,13 @@ body:has(> .app-release-notice) #money-perch { bottom: calc(170px + var(--m-sb))
 .money-me { align-self: flex-end; display: flex; flex-direction: column; align-items: flex-end; }
 .money-me p { background: var(--m-c); color: var(--m-on); border-bottom-right-radius: 6px; font-weight: 500; }
 .money-me small:not(.money-sr) { margin: 0 8px 3px; font-size: 13px; color: var(--m-muted); text-align: right; }
+.money-it small:not(.money-sr) { display: block; margin: 0 8px 3px; font-size: 13px; color: var(--m-muted); }
 .money-it p { background: var(--m-comp2); border-bottom-left-radius: 6px; }
 .money-note { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 0 10px; margin: 2px 8px 0; font-size: 13.5px; color: var(--m-bad); }
 #money-stage .money-note button { min-height: 44px; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
 /* The one thing in the chat that asks to be noticed while waiting. */
-.money-late { display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; max-width: 100%; margin-left: 8px; font-size: 14.5px; color: var(--m-muted); }
-#money-stage .money-late button { min-height: 44px; font-weight: 700; color: var(--m-ink); text-decoration: underline; text-underline-offset: 3px; }
+.money-late { display: flex; align-items: center; gap: 0 12px; max-width: 100%; margin-left: 8px; font-size: 14.5px; color: var(--m-muted); }
+#money-stage .money-late button { flex: none; min-height: 44px; font-weight: 700; color: var(--m-ink); text-decoration: underline; text-underline-offset: 3px; }
 .money-dots { display: flex; gap: 5px; padding: 15px; width: fit-content; border-radius: 19px; border-bottom-left-radius: 6px; background: var(--m-comp2); }
 .money-dots i { width: 7px; height: 7px; border-radius: 50%; background: var(--m-green); animation: money-dots 1s infinite; }
 .money-dots i:nth-child(2) { animation-delay: .15s; }

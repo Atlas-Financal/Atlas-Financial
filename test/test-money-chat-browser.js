@@ -59,6 +59,12 @@ const stop = s => new Promise(resolve => { s.close(resolve); s.closeAllConnectio
     page.on('dialog', d => { errors.push('dialog'); d.dismiss(); });
     context.on('request', r => { const u = new URL(r.url()); if (u.origin !== at) external.push(u.href); if (u.pathname === '/money/messages' && r.method() === 'GET') asks.push(Date.now()); if (u.pathname.startsWith('/money-bot')) files.push(u.pathname); });
     await context.request.post(at + '/login', { form: { password: PASS } });
+    // A refresh as the live server answers it: accepted, and running in the background (this test's server has no provider behind it).
+    const presses = [];
+    await context.route(u => u.pathname === '/data.json' && u.searchParams.has('refresh'), async route => {
+      const force = route.request().url().endsWith('force'); if (force) presses.push(Date.now());
+      const now = await route.fetch({ url: at + '/data.json' }); await route.fulfill({ response: now, status: force ? 202 : 200, headers: { ...now.headers(), 'x-atlas-refresh-state': 'running' } });
+    });
     await before(context, page);
     await page.goto(at + '/');
     await page.locator('#stack-root [data-stack-card="budget"]').waitFor();
@@ -67,7 +73,7 @@ const stop = s => new Promise(resolve => { s.close(resolve); s.closeAllConnectio
     const figures = () => page.$$eval('#stack-root [data-stack-pile]', els => els.map(e => e.textContent).join('\n'));
     const write = async text => { await page.fill('#money-msg', text); await page.press('#money-msg', 'Enter'); };
     const half = async () => { const box = await page.locator('#money-comp').boundingBox(); assert.ok(box.height <= options.viewport.height / 2 + 1, 'at most half of the height: ' + box.height); assert.ok(box.x >= 0 && box.x + box.width <= options.viewport.width); };
-    return { context, page, errors, asks, external, files, press, lines, figures, write, half };
+    return { context, page, errors, asks, external, files, press, presses, lines, figures, write, half };
   }
   const phone = { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, reducedMotion: 'reduce' }, desk = { viewport: { width: 1280, height: 860 }, reducedMotion: 'reduce' };
   try {
@@ -366,7 +372,7 @@ const stop = s => new Promise(resolve => { s.close(resolve); s.closeAllConnectio
       await page.locator('.money-yes').tap(); await sentAfter(2, 'the Yes'); await s.write('And the garage?');
       await page.locator('.money-note', { hasText: 'Sent after the answer.' }).waitFor(); assert.equal(inbox.length, 2, 'it waits'); assert.equal(await page.locator('.money-late').count(), 0);
       const later = ms => page.evaluate(ms => { const now = Date.now; Date.now = () => now() + ms; }, ms);
-      await later(91000); await page.locator('.money-late', { hasText: 'No answer to your Yes yet.' }).waitFor();
+      await later(91000); await page.locator('.money-late', { hasText: 'No answer to your Yes yet. Money may be waiting for an OK in Grok Bot.' }).waitFor();
       const last = await page.locator('#money-log > li').last().evaluate(e => e.className); assert.ok(last.includes('money-late'), 'at the bottom: ' + last);
       const box = await page.locator('.money-late').boundingBox(), field = await page.locator('#money-bar').boundingBox(); assert.ok(box.y + box.height <= field.y + 1, 'and in sight');
       // The server allows the same Yes after a minute of its own clock.
@@ -379,8 +385,7 @@ const stop = s => new Promise(resolve => { s.close(resolve); s.closeAllConnectio
 
     await check('after the answer to a Yes the page refreshes once by its own button and lets go of what was picked; nothing else refreshes it', async () => {
       await anew(); const s = await open(phone), { page } = s; await page.locator('#money-bot').tap();
-      await page.evaluate(() => { window.pressed = 0; addEventListener('click', e => { if (e.target.closest?.('[data-manual-refresh]')) { window.pressed++; e.stopImmediatePropagation(); e.preventDefault(); } }, true); });
-      const pressed = () => page.evaluate(() => window.pressed), told = async (text, answer) => { await until(() => inbox.at(-1).text === text, text); await post(inbox.at(-1).id, answer); await page.locator('.money-it p', { hasText: answer }).last().waitFor(); };
+      const pressed = async () => s.presses.length, told = async (text, answer) => { await until(() => inbox.at(-1).text === text, text); await post(inbox.at(-1).id, answer); await page.locator('.money-it p', { hasText: answer }).last().waitFor(); };
       const ask = async (n, word) => { await s.write('Change ' + n); await told('Change ' + n, 'Move number ' + n + '. OK?'); await wait(1200); await page.locator('.money-quick button', { hasText: word }).last().tap(); await until(() => inbox.at(-1).text === word, word); };
       await page.locator('[data-stack-card="budget"] .sc-go').tap(); await page.locator('[data-stack-sheet="budget:fuel"]').tap();
       await s.write('Just a question'); await told('Just a question', 'Just an answer.'); await ask(1, 'No'); await told('No', 'Nothing was changed.'); await wait(2500);
@@ -389,6 +394,21 @@ const stop = s => new Promise(resolve => { s.close(resolve); s.closeAllConnectio
       assert.deepEqual([await page.locator('.money-picked').count(), await page.locator('.money-pk').count()], [0, 0]); assert.ok(await page.locator('#money-comp').isVisible(), 'the chat stays open');
       await ask(3, 'Yes'); await told('Yes', 'Done as well.'); await wait(2500); assert.equal(await pressed(), 1, 'not twice within two minutes');
       await page.evaluate(() => { const now = Date.now; Date.now = () => now() + 121000; }); await ask(4, 'Yes'); await told('Yes', 'Done again.'); await until(async () => (await pressed()) === 2, 'and again after them', 5000);
+      await s.context.close();
+    });
+
+    await check('a late answer says what it is about and leaves the newer question alone: Yes to A, request B, late answer to A, question to B, Yes to B', async () => {
+      await anew(); const s = await open(phone), { page } = s; await page.locator('#money-bot').tap();
+      const note = text => page.locator('.money-it', { hasText: text }).locator('small:not(.money-sr)'), chips = text => page.locator('.money-it:has-text("' + text + '") + .money-quick'), heard = text => page.locator('.money-it p', { hasText: text }).waitFor();
+      await s.write('The bakery was a present'); await until(() => inbox.length === 1, 'A'); await post(inbox[0].id, 'Move the bakery on Main Street to Gifts now. OK?'); await heard('Move the bakery'); await wait(1200);
+      await chips('Move the bakery').locator('.money-yes').tap(); const yesA = (await sentAfter(2, 'Yes to A')).id;
+      await s.write('Wait, first the garage'); const b = (await sentAfter(3, 'request B')).id;
+      await post(yesA, 'The bakery is moved.'); await heard('is moved'); assert.deepEqual(await note('The bakery is moved.').allTextContents(), ['Yes to \u201cMove the bakery on Main Street to Gifts\u2026\u201d']);
+      await post(b, 'Move the garage to Fuel. OK?'); await heard('Move the garage'); assert.equal(await note('Move the garage to Fuel').count(), 0, 'this one follows its question'); assert.equal(await chips('Move the garage').count(), 1);
+      await post(yesA, 'I also noted it.'); await heard('also noted'); assert.equal(await note('I also noted it.').count(), 1); assert.equal(await chips('Move the garage').count(), 1, 'still open'); await wait(1200);
+      await chips('Move the garage').locator('.money-yes').tap(); const sent = await sentAfter(4, 'Yes to B'); assert.deepEqual([sent.answering, sent.question], [b, 'Move the garage to Fuel. OK?']);
+      await s.write('One more'); await post(sent.id, 'The garage is moved.'); await sentAfter(5, 'after it'); await page.reload(); await page.locator('#money-bot').tap(); await heard('also noted');
+      assert.equal(await note('I also noted it.').count(), 1, 'after a reload too');
       await s.context.close();
     });
 

@@ -217,6 +217,16 @@ const face = async r => ({ status: r.status, headers: Object.fromEntries([...r.h
     await answer(other, { id: plain.id, text: 'Move it? OK?' }); assert.equal((await (await post(other, null, message({ text: 'ok.' }))).json()).message.decides, true); assert.equal((await (await post(other, null, message({ text: 'next' }))).json()).message.state, 'held');
   });
 
+  await check('a late answer to an old yes changes nothing about the newer question', async () => {
+    const own = await serve(ENV, () => 1e12), say = async body => (await post(own, null, message(body))).json(), list = async () => (await (await read(own, null)).json()).messages;
+    const a = (await say({ text: 'The bakery' })).message; await answer(own, { id: a.id, text: 'Move the bakery. OK?' }); const yesA = (await say({ text: 'Yes', line: (await list()).at(-1).id })).message;
+    const b = (await say({ text: 'Wait, first the garage' })).message; assert.equal(b.state, 'sent'); await answer(own, { id: b.id, text: 'Move the garage. OK?' }); const askedB = (await list()).at(-1).id;
+    await answer(own, { id: yesA.id, text: 'The bakery is moved.' }); // twenty minutes late
+    assert.equal((await say({ text: 'yes' })).message.decides, true, 'the question to B is still open'); await answer(own, { id: (await list()).at(-1).id, text: 'Which one?' });
+    const yesB = (await say({ text: 'Yes', line: askedB })).message; assert.equal(yesB.state, 'sent'); assert.deepEqual((({ answering, question }) => [answering, question])(JSON.parse(inbox.at(-1).body)), [b.id, 'Move the garage. OK?']);
+    await answer(own, { id: yesA.id, text: 'And its note too.' }); assert.equal((await list()).find(m => m.id === yesB.id).state, 'sent', 'only its own answer settles it');
+  });
+
   await check('a delivered yes without an answer can be asked again after a minute: the same message, the same id, once', async () => {
     let now = 1e12; const own = await serve(ENV, () => now), say = body => post(own, null, message(body));
     const { id } = (await (await say({ text: 'A' })).json()).message; await answer(own, { id, text: 'Move it. OK?' });
