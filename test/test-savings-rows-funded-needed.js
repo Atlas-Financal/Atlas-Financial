@@ -85,7 +85,7 @@ for (const [name, rows] of [['one purchase', [['2026-10-12', 35]]], ['a purchase
   check(`${name}: the row shows the same current share the pour publishes`, () => {
     assert.ok(s.row, 'the item has a row that opens');
     // The share is the whole claim ($100 less Spent), so the published flag badges the row with Spent of the Goal beneath.
-    assert.equal(walk(s.row).text, `Invented savings goal | ✓ | Funded | ${cents(spend.amount)} spent of $100`);
+    assert.equal(walk(s.row).text, `Invented savings goal | Due Nov 12, 2026 | ✓ | Funded | ${cents(spend.amount)} spent of $100`);
     assert.ok(item.saved > 0);
   });
   check(`${name}: the opened item shows its tally and purchases and the current share, with no stored opening`, () => {
@@ -93,6 +93,8 @@ for (const [name, rows] of [['one purchase', [['2026-10-12', 35]]], ['a purchase
     // claim 100 - 35 = 65, Funded min(100, 65 + 35) = 100; purchase and refund, Spent 25, share 75, Funded min(100, 75 + 25) = 100. Remaining = Funded - Spent.
     assert.equal(item.saved, 100 - spend.amount, 'the net share is the whole claim');
     assert.deepEqual(terms(s.sheet), [['Goal', '$100'], ['Funded', cents(Math.min(100, item.saved + spend.amount))], ['Spent', cents(spend.amount)], ['Remaining', cents(100 - spend.amount)]]);
+    assert.equal(s.sheet.match(/<small class="stack-sheet-kicker">([^<]+)<\/small>/)?.[1], 'Savings');
+    assert.equal(s.sheet.match(/<small class="stack-sheet-due">([^<]+)<\/small>/)?.[1], 'Due Nov 12, 2026');
     assert.ok(s.sheet.indexOf('>Remaining<') < s.sheet.indexOf('<li'));
     assert.equal((s.sheet.match(/<li/g) || []).length, rows.length, 'one row per tagged transaction');
     assert.ok(!/Saved/.test(walk(s.sheet).text), 'no Saved label');

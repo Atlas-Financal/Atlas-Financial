@@ -687,6 +687,14 @@ function putPayPeriods(put, putField, advice) {
       const g = uniqueKey(goalKeys, p + '.stackSavingsGoal.' + segment(item && item.id));
       for (const field of ['saved', 'needed', 'trust']) putField(g + '.' + field, item, field);
     }
+    // The open Savings row and sheet copy the same due-date field; next period exposes rowDetails only.
+    const dueKeys = new Set();
+    for (const detail of [...(Array.isArray(savings?.details) ? savings.details : []),
+      ...(Array.isArray(savings?.rowDetails) ? savings.rowDetails : [])]) {
+      if (!detail || !Object.hasOwn(detail, 'dueOn')) continue;
+      const g = uniqueKey(dueKeys, p + '.stackSavingsGoal.' + segment(detail.key));
+      putField(g + '.dueOn', detail, 'dueOn');
+    }
     const billKeys = new Set();
     for (const bill of Array.isArray(view.bills) ? view.bills : []) {
       const b = uniqueKey(billKeys, p + '.bill.' + segment(bill && bill.id) + '@' + segment(bill && bill.date));
