@@ -45,7 +45,7 @@ const sheets = page => [...new Set([...['cards', 'credit', 'waterfall'].map(name
       if (day !== '2026-09-25' || period !== '2026-09-18') continue;
       const names = [...page.blockHtml('cards').matchAll(/<li class="sc-row sc-acct[^>]*>.*?<b class="sc-n">(.*?)<\/b>.*?<span class="sc-a[^>]*>([^<]*)</g)].map(m => [text(m[1]).replace('\u00a0', ' '), m[2]]);
       const called = amount => names.filter(([, shown]) => shown === amount).map(([name]) => name);
-      const credit = driver.advise(data).payPeriodViews.find(view => view.start === period).stackSummary.credit.lines.find(line => line.id === 'travelvisa').label;
+      const credit = page.blockHtml('credit').match(/data-stack-sheet="card:travelvisa"[^]*?<b[^>]*>([^<]*)</)[1];
       assert.deepEqual([called('$43'), called('$63'), called('$54')], [['Payment to ' + credit], ['Card payment *'], ['Transfer *']]);
       assert.match(text(page.blockHtml('credit')), /Unknown card Sep 24 · Card payment\s\* \$63/);
       assert.match(text(page.sandbox.StackSheet.html(page.context(), 'card:mbna')), /Nothing yet|Payment sent/);

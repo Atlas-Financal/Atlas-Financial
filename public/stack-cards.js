@@ -568,7 +568,7 @@
     if (tx.length !== 1) return '';
     var id = [tx[0].cardPaymentNoteDestination, tx[0].cardPaymentDestination, tx[0].minimumCategoryDebt].filter(function (v) { return v && v !== 'unknown'; })[0];
     var card = (get(estView, ['stackSummary', 'credit', 'lines']) || []).concat(get(buildCtx, ['data', 'debts']) || []).filter(function (row) { return row && row.id === id; })[0];
-    return card && typeof card.label === 'string' ? card.label.trim() : '';
+    return card ? root.StackBlocks.cardName(buildCtx.data, id, card.label) || '' : '';
   }
   function accountRow(item) {
     var incoming = item.direction === 'in';
