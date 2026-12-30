@@ -5,7 +5,8 @@
  * period; otherwise nothing at all.
  *
  *   1. hand-built invented rows: exact text, order, refund sign, the pending/posted pair, name fallback, escaping;
- *   1b. a Budget purchase uses the ledger payee or bank text even when an item note is present (#1853);
+ *   1b. a Budget purchase shows what was bought when its row carries an item text, else the ledger payee, else the bank
+ *      text; a refund keeps its published payee (owner, Dale, 2026-12-29, #2739; replaces the rule of #1853);
  *   2. each of the four no-list cases shows no list and no words: a saved close, an unpublished Spent, a withheld
  *      category, a projected period;
  *   3. independent reconciliation on every invented figures input: for each row that passes the four conditions,
@@ -74,23 +75,28 @@ console.log('1. The list');
   ok(JSON.stringify([...overHtml.matchAll(/<dt>([^<]*)<\/dt>/g)].map(m => m[1])) === JSON.stringify(['Over']), 'an overspent category shows one row, Over');
 }
 
-console.log('1b. A Budget purchase uses its ledger payee or original bank text');
+console.log('1b. A Budget purchase shows what was bought, else its ledger payee, else the bank text');
 {
   const one = recon => view({ householdBudget: [{ id: 'other-spending', label: 'Other spending', otherSpending: true,
     spent: 18.75, reconMatchesSpent: true, planned: 0, withheldReason: null, recon }] });
   const noted = one([{ date: '2031-03-05', amount: 18.75, displayedPayee: 'PAYPAL *INVENTED MERCHANT',
     originalMerchant: 'PAYPAL *INVENTED MERCHANT 0001', displayedNote: 'Invented Item', pending: false }]);
   const rows = rowsOf(sheet(noted, 'other-spending'));
-  ok(rows.length === 1 && rows[0].name === 'PAYPAL *INVENTED MERCHANT', 'the processor payee wins over the item note in Budget', JSON.stringify(rows));
+  ok(rows.length === 1 && rows[0].name === 'Invented Item' && rows[0].amount === '$18.75', 'the item text wins over the processor payee; the amount stays', JSON.stringify(rows));
   const plain = one([{ date: '2031-03-05', amount: 18.75, displayedPayee: 'PAYPAL *INVENTED MERCHANT',
     originalMerchant: 'PAYPAL *INVENTED MERCHANT 0001', pending: false }]);
   ok(rowsOf(sheet(plain, 'other-spending'))[0].name === 'PAYPAL *INVENTED MERCHANT', 'no note: the payee as today');
-  const fallback = (fields) => rowsOf(sheet(one([{ date: '2031-03-05', amount: 18.75,
-    displayedNote: 'Invented Item', ...fields }]), 'other-spending'))[0].name;
+  const fallback = (fields) => rowsOf(sheet(one([{ date: '2031-03-05', amount: 18.75, ...fields }]), 'other-spending'))[0].name;
+  const NOTED = { displayedNote: 'Invented Item' };
+  ok(fallback({ ...NOTED, displayedPayee: '  ', originalMerchant: 'ORIGINAL SHOP' }) === 'Invented Item', 'an item text also names a purchase without a payee');
+  ok(fallback(NOTED) === 'Invented Item', 'only an item text: that is the name');
+  ok(fallback({ displayedNote: 'Lamp 20 watt (PayPal receipt 2031-03-05)' }) === 'Lamp 20 watt', 'a receipt reference is left out');
+  ok(fallback({ displayedNote: '<i>Lamp</i>' }) === '&lt;i&gt;Lamp&lt;/i&gt;', 'an item text is never markup');
+  ok(fallback({ displayedNote: '  ', displayedPayee: 'Corner Grocer' }) === 'Corner Grocer', 'a blank item text falls back to the payee');
   ok(fallback({ displayedPayee: '  ', originalMerchant: '  ORIGINAL SHOP  ' }) === 'ORIGINAL SHOP', 'blank payee falls back to trimmed bank text');
-  ok(fallback({ amount: -18.75, originalMerchant: 'BANK RAW', bankDescription: 'BANK REFUND' }) === '', 'a refund with no payee leaves the name empty');
-  ok(fallback({ amount: -18.75, displayedPayee: 'Invented Market', bankDescription: 'BANK REFUND' }) === 'Invented Market', 'a refund can show its published payee');
-  ok(fallback({}) === '—', 'only a note: the purchase name is unknown');
+  ok(fallback({ ...NOTED, amount: -18.75, originalMerchant: 'BANK RAW', bankDescription: 'BANK REFUND' }) === '', 'a refund with no payee leaves the name empty');
+  ok(fallback({ ...NOTED, amount: -18.75, displayedPayee: 'Invented Market', bankDescription: 'BANK REFUND' }) === 'Invented Market', 'a refund keeps its published payee, item text or not');
+  ok(fallback({}) === '—', 'nothing known: the purchase name is a dash');
 }
 
 console.log('2. No list');

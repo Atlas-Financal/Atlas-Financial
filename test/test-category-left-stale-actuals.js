@@ -66,6 +66,7 @@ function sheet(rec, x, key) {
   ctx.window = ctx; ctx.globalThis = ctx;
   vm.createContext(ctx);
   vm.runInContext(read('public/stack-shell.js'), ctx);
+  vm.runInContext(read('public/display-name.js'), ctx); // public/index.html loads it before the sheet, which names each purchase by it
   for (const f of ['waterfall', 'cards', 'credit', 'sheet']) vm.runInContext(read(`public/stack-${f}.js`), ctx);
   const v = active(rec);
   const html = ctx.StackSheet.html({ recommendation: rec, selectedPeriodKey: v.start, data: x.data, plan: x.plan, Forecast: F }, key);

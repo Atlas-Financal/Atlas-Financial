@@ -3138,6 +3138,7 @@
         spentTrust: row.spentTrust ?? row.trust,
         transactions: spent == null ? [] : included.map(tx => ({
           date: tx.date, payee: tx.displayedPayee || tx.originalMerchant || '', amount: tx.amount,
+          ...(tx.amount > 0 && tx.displayedNote ? { displayedNote: tx.displayedNote } : {}),
         })),
       });
     }

@@ -441,7 +441,6 @@
       row.reclassifiedCashDebit = true;
       row.amount = cents / 100;
       row.displayedPayee = tx.unassignedCashAtm === true ? 'ATM Cash Withdrawal' : 'Unassigned cash debit';
-      delete row.displayedNote;
       confirmationRecon.push(row);
       confirmationSpent = roundCent(confirmationSpent + row.amount);
     }
