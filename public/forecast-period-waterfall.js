@@ -11,7 +11,7 @@
 })(typeof window !== 'undefined' ? window : globalThis, function createForecastPeriodWaterfall(lookup) {
   const {
   BILLS_ACCOUNT_ID, openingMayHoldSameDayCash, paydayPairs, CALENDAR_PERIOD_BUDGET_IDS, CARD_CLOSE_REASONS, CARD_MATCH_UNKNOWN_TEXT, CardMinimumContract, CardPeriodMovement, DALE_PAYROLL_REGIME_FROM,
-  DEFAULT_VIEW_BUDGET_LABELS, FUTURE_OTHER_SPEND_LABEL, HOUSEHOLD_CHEQUING_IDS, paydayTransferSurplus, LUNCH_MONEY_BUDGET_CARRIED,
+  DEFAULT_VIEW_BUDGET_LABELS, FUTURE_OTHER_SPEND_LABEL, HOUSEHOLD_CHEQUING_IDS, paydayTransferSurplus, unidentifiedPaymentCents, payDownUnidentifiedCents, LUNCH_MONEY_BUDGET_CARRIED,
   OTHER_SPENDING_ID, OTHER_SPEND_ID, SHOPPING_ROW_ID, actualsCoverageState, addDays, applyFutureTimelineDaleIncome,
   applyHistoricalObservedAmount, attachCardMatchingChain, attachPaydayCarryover, bigPurchasesGlance,
   billAssignedAmount, billBelongsOnPaydayWaterfall, billInPeriodAssignedLoad, billNeedsDate,
@@ -1326,6 +1326,57 @@
     }
     return { ...beyond, cents: total, rows: rows.sort((a, b) => a.account.localeCompare(b.account)) };
   }
+  // Card money that left in a saved period, but that the ledger listed only after the last close before this window was read. No close can hold it
+  // and each stays as it was saved, so this period takes it off, once: the next close is read after it. Two readings must agree, and the smaller
+  // one counts: what those payments add to their period today (`ended` reads it with them and without them), and what that period takes for cards
+  // today beyond what its close took; never more than the payments themselves.
+  function lateListedCents(coverage, window, plan, asOf, opts, ended) {
+    const packet = currentPeriodActualsPacket(opts), history = opts.periodHistory || opts.earlierCloses;
+    const listed = (packet?.transactions || []).filter(tx => tx.firstListedAt && tx.amount > 0 && tx.date < window.start);
+    if (!listed.length || !Array.isArray(history)) return null;
+    const closes = history.map(record => record?.content).filter(content => content?.kind === 'closing' && content.publication && content.period?.end < window.start);
+    const last = closes.find(content => addDays(content.period.end, 1) === window.start)?.publication;
+    const readAt = Date.parse(last?.budgetCloseReadAt ?? last?.paydayTransferReadAt);
+    const sum = (view, ...keys) => keys.reduce((total, key) => total + (savingsCents(view?.predictedEndingBalanceTerms?.[key] || 0, true) || 0), 0);
+    // What a period takes for cards beyond their minimums; for the line of credit that is held cash.
+    const term = view => sum(view, 'manualCardPaymentBeyondMinimum', 'heldOutflowSpending');
+    // With the payments no card is known for: a close keeps them as card money.
+    const taken = view => {
+      const credit = view && periodCardCreditByPeriod.get(view)?.credit, extra = sum(view, 'manualCardPaymentBeyondMinimum');
+      return term(view) + (credit ? Math.max(0, unidentifiedPaymentCents(credit, false, view, opts) - payDownUnidentifiedCents(extra, credit, coverage, view)) : 0);
+    };
+    // Where a purchase or a bill of that period has gone since, the close took its money off already.
+    const counted = view => sum(view, 'householdBudgetHold', 'assignedBills');
+    const returns = packet.transactions.filter(tx => tx.amount < 0 && tx.pending === false && tx.date <= window.end && householdCashLocationId(tx)
+      && (tx.cardPaymentIdentity === true || payingSidePayment(tx)?.cardId));
+    // Payments whose card the ledger does not name but Forecast has found (OD-044).
+    const known = new Set((coverage?.payDownPaid || []).concat(coverage?.payDownEarlyMinimum || [], coverage?.payDownBeyondMinimum || []).map(row => row.ref).filter(Boolean));
+    return closes.reduce((total, { period, publication: pub }) => {
+      let late = listed.filter(tx => tx.date >= period.start && tx.date <= period.end && Date.parse(tx.firstListedAt) > readAt);
+      if (!late.length) return total;
+      // A payday transfer is that period's Surplus, also before a record of it is saved.
+      const moved = pub.paydayTransferDate ? pub.balanceAfterDeductions : paydayTransferSurplus({ start: period.start, end: period.end, lookback: true }, plan, asOf, opts)?.amount;
+      const surplus = moved ?? (pub.closeStackSurplus?.basis === 'period-formula' ? pub.closeStackSurplus.amount : null);
+      if ( !Number.isFinite(surplus) || !Number.isFinite(pub.balanceAfterDeductions)) return total;
+      const now = ended(period, opts), all = taken(now);
+      // Of a transfer only that is open which it moved beyond what the period leaves today, whatever its terms were.
+      const open = moved != null ? Math.round((surplus - now.balanceAfterDeductions) * 100) + all - term(now)
+        : all - term(pub) - Math.round((pub.balanceAfterDeductions - surplus) * 100) - Math.max(0, counted(pub) - counted(now));
+      const nameless = new Set((periodCardCreditByPeriod.get(now)?.credit?.unconfirmedPayments || []).map(row => CardPeriodMovement.payerCoverageRefOf(row)));
+      late = late.filter(tx => payingSidePayment(tx)?.cardId || nameless.has(tx.coverageRef) || known.has(tx.coverageRef));
+      // One that came back since never left for good: each such credit takes the last of them with it.
+      for (const back of returns.filter(tx => tx.date > period.end || Date.parse(tx.firstListedAt) > readAt)) {
+        const at = late.findLastIndex(tx => tx.amount === -back.amount && tx.date <= back.date && householdCashLocationId(tx) === householdCashLocationId(back));
+        if (at >= 0) late.splice(at, 1);
+      }
+      const amount = late.reduce((cents, tx) => cents + savingsCents(tx.amount, true), 0);
+      if (!(open > 0) || !(amount > 0)) return total;
+      const without = ended(period, { ...opts, cardCoverageReuse: undefined, currentPeriodActuals: { ...packet, transactions: packet.transactions.filter(tx => !late.includes(tx)) } });
+      const cents = Math.max(0, Math.min(open, amount, all - taken(without)));
+      const loan = late.filter(tx => payingSidePayment(tx)?.cardId === 'heloc');
+      return { cents: total.cents + cents, loan: total.loan.concat(cents > 0 ? loan : []) };
+    }, { cents: 0, loan: [] });
+  }
   // The minimums due in this window that a pay-down card's earlier Bills payments met: `cents`, and `counted`, the part the period
   // the money left really took off. A period with a saved close took what that close says (its card term, plus what its Surplus
   // lost to payments no card was known for), never what today's evidence would say; without one, today's view of it takes it all.
@@ -2311,6 +2362,19 @@
         beyondMinimum = payDownCash(beyondMinimum, cardCoverage, budget.spendingCycle, asOf, id => cardPurchaseCents(budget, id)
           + billLoadParts.cardMinimums.filter(row => row.debtId === id).reduce((sum, row) => sum + savingsCents(row.amount, true), 0)
           - (paidOverlap ? offsetByCard.get(id) || 0 : 0) - (earlyByCard.get(id) || 0) + (interestByCard.get(id) || 0));
+      }
+      if (beyondMinimum && role !== 'future') {
+        const late = lateListedCents(cardCoverage, window, plan, asOf, opts, (period, reading) => calendarPeriodWaterfalls(plan, asOf, alloc, plans, debts,
+          { ...reading, periodWindows: completedPayPeriodWindows(plan, asOf, 6).filter(past => past.start === period.start) }).calendarPeriods[0]);
+        if (late?.cents > 0) {
+          // What of it met a minimum due here is off already, in that minimum: withEarlyPaid did not count it as taken, and the line of credit's
+          // stands here whole until it is paid here.
+          const early = [...(beyondTerms?.earlyPaid?.values() || [])].flat().reduce((sum, row) => sum + Math.max(0, row.cents - row.counted), 0);
+          const paidHere = savingsCents(cardCredit?.credit?.lines?.find(line => line.id === 'heloc')?.paidBack?.amount || 0, true) || 0;
+          const loan = (billLoadParts?.cardMinimums || []).filter(row => row.debtId === 'heloc').reduce((met, row) => met + Math.min(Math.max(0, savingsCents(row.amount, true) - paidHere),
+            late.loan.reduce((sum, tx) => sum + savingsCents(tx.amount, true), 0)), 0);
+          beyondMinimum = { ...beyondMinimum, cents: beyondMinimum.cents + Math.max(0, late.cents - early - loan) };
+        }
       }
       // SEAM1 (Amendment 3.1-1): under a scoped refresh whose affected cards are named, the Credit
       // deduction stays supported unless a held card's own deduction is unknown. Cash claims built on it
