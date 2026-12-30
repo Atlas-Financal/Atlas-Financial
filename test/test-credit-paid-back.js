@@ -195,8 +195,10 @@ const sameAsMain = (rec, old) => rec.payPeriodViews.length === old.payPeriodView
     if (JSON.stringify(deductions) !== JSON.stringify({ bills: 1605, household: 730, mortgage: 0, credit: 6.25 })) return false;
   }
   // #1980: a card coverage hold publishes no surplus amount (its terms stay), whatever main published. The reason names the hold itself:
-  // the pay is overdue, so Bills cannot yet cover the cards.
-  if (rec.cardCoverageUnavailable === true && prior && v.role !== 'lookback') {
+  // the pay is overdue, so Bills cannot yet cover the cards. Not for a later period while Bills' cash is the only doubt (#2743): it reads no
+  // balance, so its figure is main's own.
+  const cashOnly = rec.cardPurchaseCoverage.issues?.every(issue => issue.code === 'coverage-bills-backing-unconfirmed');
+  if (rec.cardCoverageUnavailable === true && prior && v.role !== 'lookback' && !(v.role === 'future' && cashOnly)) {
     if (!unreceivedOverdueStackPayroll(v)) expected = { ...prior, amount: null, trust: 'unavailable',
       reason: 'The Bills balance cannot confirm card coverage.' };
   }

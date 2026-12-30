@@ -153,13 +153,13 @@ async function shellHolds(d, why) {
     check(shown.status() === 'rendered' && shown.errors.length === 0, 'the retained picture renders the full page: ' + shown.status());
     check(!NO_BANNER.test(everything(shown)) && !NO_BANNER.test(updatedLine(shown)), 'no banner and no reason line on the retained picture (OD-025)');
     // The quiet "as of" line dates the view: the picture's own complete-observation instant.
-    check(updatedLine(shown) === 'as of Sep 20, 10 a.m.', 'with no last sync, the quiet line dates the picture (got ' + JSON.stringify(updatedLine(shown)) + ')');
+    check(updatedLine(shown) === 'Sep 20, 10 a.m.', 'with no last sync, the quiet line dates the picture (got ' + JSON.stringify(updatedLine(shown)) + ')');
     check(updatedLine(plain) === '', 'a current page carries no such line');
     // With the bank's own last sync known, that instant dates the view instead.
     const synced = structuredClone(picture);
     synced.liveOverlay.currentPeriodActuals.lastSuccessfulSyncAt = '2026-09-19T18:30:00Z';
     const syncedPage = await loadStackPage({ data: synced });
-    check(syncedPage.status() === 'rendered' && updatedLine(syncedPage) === 'as of Sep 19, 11:30 a.m.' && !NO_BANNER.test(everything(syncedPage)),
+    check(syncedPage.status() === 'rendered' && updatedLine(syncedPage) === 'Sep 19, 11:30 a.m.' && !NO_BANNER.test(everything(syncedPage)),
       'with a known last sync, that instant alone dates the retained picture (got ' + JSON.stringify(updatedLine(syncedPage)) + ')');
     for (const name of BLOCKS) {
       const want = amounts(plain.blockHtml(name)).sort().join(' ');
@@ -198,7 +198,7 @@ async function shellHolds(d, why) {
     held(shown);
     for (const page of [bad, shown]) {
       rerender(page, picture);
-      check(page.status() === 'rendered' && updatedLine(page) === 'as of Sep 20, 10 a.m.',
+      check(page.status() === 'rendered' && updatedLine(page) === 'Sep 20, 10 a.m.',
         'the next dated picture renders in the same tab, dated by its own observation');
     }
     // No retained picture (a cold restart with the provider down): the dashes of section 1 are the fallback.

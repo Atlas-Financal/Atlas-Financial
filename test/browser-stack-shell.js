@@ -59,13 +59,14 @@ async function open(browser, { query = '', blockStack = false, width = 390, them
   if (js) await page.waitForFunction(() => !document.querySelector('[data-boot-notice]'), null, { timeout: 30000 });
   return { page, errors };
 }
-// "as of" in the household's zone, written out here independently of the shell (owner, Dale, 2026-11-20: "as of Nov 20
-// 3am"): the short month and day, then the hour, with minutes only when they are not on the hour.
+// The time of the reading in the household's zone, written out here independently of the shell: "Today" or the short month and
+// day (owner, Dale, 2026-12-29), then the hour, with minutes only when they are not on the hour.
 const asOf = iso => {
   const parts = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: 'America/Vancouver', month: 'short', day: 'numeric',
     hour: 'numeric', minute: '2-digit', hour12: true }).formatToParts(new Date(iso)).map(p => [p.type, p.value]));
   const period = parts.dayPeriod.toLowerCase() === 'am' ? 'a.m.' : 'p.m.';
-  return `as of ${parts.month} ${parts.day}, ${parts.hour}${parts.minute === '00' ? '' : ':' + parts.minute} ${period}`;
+  const day = at => new Intl.DateTimeFormat('en-US', { timeZone: 'America/Vancouver', dateStyle: 'short' }).format(at);
+  return `${day(new Date(iso)) === day(new Date()) ? 'Today' : parts.month + ' ' + parts.day}, ${parts.hour}${parts.minute === '00' ? '' : ':' + parts.minute} ${period}`;
 };
 const settle = page => page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
 

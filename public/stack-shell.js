@@ -380,7 +380,9 @@ try {
     const when = new Date(at), old = typeof oldTablesZone === 'function' ? oldTablesZone(when) : null;
     const say = parts => new Intl.DateTimeFormat('en-CA', { timeZone: AS_OF_ZONE, ...parts, ...old }).format(when);
     const onTheHour = Number(say({ minute: 'numeric' })) === 0;
-    return 'as of ' + say({ month: 'short', day: 'numeric' }) + ', ' + say(onTheHour ? { hour: 'numeric' } : { hour: 'numeric', minute: '2-digit' });
+    // Today is the page's own (app.js); without it the date is printed.
+    const isToday = typeof householdDayNow === 'function' && typeof householdDayOf === 'function' && householdDayNow() !== null && householdDayOf(when) === householdDayNow();
+    return (isToday ? 'Today' : say({ month: 'short', day: 'numeric' })) + ', ' + say(onTheHour ? { hour: 'numeric' } : { hour: 'numeric', minute: '2-digit' });
   }
 
   function timelineHtml(hideCash) {
@@ -410,8 +412,7 @@ try {
         + value
         + '</button>';
     }).join('');
-    return '<div class="stack-tl-head"><button class="stack-now" type="button" data-stack-now>Now</button></div>'
-      + `<div class="stack-chips" data-stack-chips>${chips}</div>`;
+    return `<div class="stack-chips" data-stack-chips>${chips}</div>`;
   }
 
   // The design's period chip (owner, Dale, 2026-11-20: "Follow the design"): "This pay period" on the current period,
@@ -534,13 +535,15 @@ try {
     el = document.createElement('main');
     el.id = 'stack-root';
     el.className = 'stack-root';
-    // The top (owner, Dale, 2026-11-20: "declutter the top"): the title, and on its row a small "as of" time with a
-    // refresh icon. The site's own header bar is hidden on the Stack page (stack.css).
-    el.innerHTML = '<header class="stack-top"><h1>Budget</h1><div class="stack-asof"><span class="stack-updated" data-stack-updated></span>'
+    // The top (owner, Dale, 2026-12-29: "streamline the top"): one line with the refresh icon and its time, "Now" while the
+    // current period is not the one shown, and the cash details. The title is there for a screen reader only. The site's own
+    // header bar is hidden on the Stack page (stack.css).
+    el.innerHTML = '<header class="stack-top"><h1>Budget</h1>'
       + '<button type="button" class="stack-refresh" data-stack-refresh aria-label="Refresh">'
       + '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M19 9a7 7 0 1 0 0 6M19 4v5h-5"'
       + ' fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>'
-      + '<span data-stack-cash-info></span></div></header>'
+      + '<span class="stack-updated" data-stack-updated></span>'
+      + '<button class="stack-now" type="button" data-stack-now hidden>Now</button><span data-stack-cash-info></span></header>'
       + '<p class="stack-refresh-status" data-stack-refresh-status role="status"></p>'
       + '<p class="stack-payday-marker" data-stack-payday-marker role="status"></p>'
       + '<section id="' + CASH_EVIDENCE_ID + '" class="stack-cash-evidence" aria-label="Cash forecast, balance and bills" hidden></section>'
@@ -589,6 +592,11 @@ try {
       if (pressed) pressed.focus({ preventScroll: true });
       if (pressed && motion) motion();
     });
+    el.addEventListener('scroll', () => showNow(el), true); // the row of periods
+    // "Today" stays true on a page that is left open over midnight, or comes back from the background the next morning.
+    const readTime = () => { if (state.ready && !document.hidden) drawTime(el); };
+    document.addEventListener?.('visibilitychange', readTime);
+    if (typeof setInterval === 'function') setInterval(readTime, 60000);
     el.addEventListener('click', slideCard, true); // before the Credit card's own listener changes it
     el.addEventListener('keydown', event => {
       if (event.key !== 'Escape' || !event.target.closest('#' + CASH_EVIDENCE_ID)) return;
@@ -596,6 +604,20 @@ try {
       showCashEvidence(el, false);
     });
     return el;
+  }
+
+  const savedShown = () => (state.savedBudgetClose?.start === state.selectedPeriodKey ? state.savedBudgetClose : null);
+  function drawTime(el) {
+    const line = el.querySelector('[data-stack-updated]'), text = savedShown() ? '' : lastUpdated(state.data);
+    if (line && line.textContent !== text) line.textContent = text;
+  }
+  // "Now" is there only while it has something to do: another period is shown, or the current one is scrolled out of its row.
+  function showNow(el) {
+    const now = el.querySelector('[data-stack-now]'), key = currentKey();
+    if (!now) return;
+    const row = el.querySelector('[data-stack-chips]')?.getBoundingClientRect?.();
+    const chip = key && el.querySelector('[data-stack-period][aria-current]')?.getBoundingClientRect?.();
+    now.hidden = !key || (key === state.selectedPeriodKey && !(row?.width && chip && (chip.left < row.left || chip.right > row.right)));
   }
 
   // Where the chip row sits (owner, Dale, 2026-11-20: the current period was off-screen). Until the household scrolls
@@ -759,8 +781,8 @@ try {
   function drawAll(refreshCashEvidence) {
     const el = mount();
     for (const card of el.querySelectorAll('.is-sliding')) slides.get(card)?.stop();
-    const saved = state.savedBudgetClose?.start === state.selectedPeriodKey ? state.savedBudgetClose : null;
-    el.querySelector('[data-stack-updated]').textContent = saved ? '' : lastUpdated(state.data);
+    const saved = savedShown();
+    drawTime(el);
     const overlay = state.data?.liveOverlay;
     const affected = overlay?.scopedCardRefresh === true
       ? state.recommendation?.payPeriodViews?.find(view => view.role === 'active')?.stackSummary?.credit?.lines
@@ -787,6 +809,7 @@ try {
     const anchor = anchorOf(timeline.querySelector('[data-stack-chips]'));
     timeline.innerHTML = timelineHtml(hideCash || !!overlay?.retainedRefresh || state.heldPaydayKey != null);
     placeRow(timeline.querySelector('[data-stack-chips]'), anchor);
+    showNow(el);
     el.querySelector('[data-stack-period-head]').innerHTML = periodHeadHtml();
     const operating = el.querySelector('#' + CASH_EVIDENCE_ID).querySelector('[data-stack-operating-cash]');
     if (operating) {

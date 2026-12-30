@@ -31,6 +31,9 @@ const MAIN_MONEY = require('./fixtures/benchmark-money-fields-38dc949bb.json');
 //     beside the purchases of the same cards (3.8), so if anything it reads low.
 //  7. History case only: the settled-bills figure in the past and pay-period budget progress is 0 where main had none, with
 //     each unpaid bill listed (reads low or equal, never high).
+//  8. #2743 (2026-12-29, over main 45a261e29), cards and history: the five later periods publish their Surplus, where Bills' cash is
+//     the only doubt. Diffed field by field: only that amount, its trust (estimated) and its reason moved, and each amount is the
+//     sum of the income and deduction terms main already published for it.
 // Non-money additions (no figure): displayedPayee on each ledger row (cards and history data: stripping it reproduces
 // main's data digest exactly), the payroll payee as the Bills transaction label, income item names, Savings totals
 // fields (null), cashAssessment, creditRow, creditDisplay and the other Credit reasons, holdAffectedCards, eventsToPay.
@@ -42,12 +45,12 @@ const snapshots = {
   cards: {
     data: '73ec9b7e6e4123154c79167ac7899446f958b063c4f922543b543061b9f5ae6c',
     priorData: '84d4da00e29679bfcd4779c5a9357d323871052787d73febb211cbc838bfc5ab',
-    forecast: 'c76ae3ccb66d5863df97a1929ece23457f3bc990c4f03bc5cce510ef25fcdf58',
+    forecast: '0873a3dec33134816966e5c99e097e6d64d4c3a8aa88f59fe73cf764dbe2d5f3',
   },
   history: {
     data: '7b1d62a6afd961506226b565dfb533403dfc79133c496d70f2748281b951424e',
     priorData: '00a5099f6c978e17ac0cf91b399f0d730b555cfee0f81674fe166d6d23792e67',
-    forecast: 'f2d770e38cf88483ce3abb435eec238a4121fa9eb02808f53d6dc593a73e72dd',
+    forecast: '2b87e4c949a519fe30543f4f89792a5946bc4fbd1989140b63c1c1dc6603a25f',
   },
 };
 const digest = value => crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
