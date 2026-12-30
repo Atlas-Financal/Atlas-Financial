@@ -39,11 +39,11 @@ async function poll(previous, status) {
   const api = async () => ({ status: 200, ok: true, headers: { get: n => headers[n] }, json: async () => JSON.parse(JSON.stringify(status.data)) });
   let fn, renders = 0, noticeText = null;
   const setTimer = f => { if (f.name === 'check') fn = f; return 1; };
-  const build = new Function('DATA', 'fetch', 'setTimeout', 'clearTimeout', 'console', 'rerender', 'notice', '$', 'SettlementSave', 'showRefreshNotice',
+  const build = new Function('DATA', 'fetch', 'setTimeout', 'clearTimeout', 'console', 'rerender', 'notice', '$', 'SettlementSave', 'showRefreshNotice', 'sayRefresh',
     'formatSiteAsOfChip', 'PERIODS', 'isolateShell', 'location',
     source + '\nfollowRefresh(DATA);return ()=>DATA;');
   const read = build(previous, api, setTimer, () => {}, { debug() {} }, () => renders++, { remove() {} }, () => null,
-    { publishBackground: async f => f() }, m => { noticeText = m; }, () => '', null, () => {}, {});
+    { publishBackground: async f => f() }, m => { noticeText = m; }, () => {}, () => '', null, () => {}, {});
   assert(fn, 'status follower scheduled no check');
   await fn();
   return { installed: read() !== previous, renders, data: read(), notice: noticeText };

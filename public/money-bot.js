@@ -612,6 +612,8 @@ function seen() {
 /* the server: this page's own address, with the session cookie, and a header no other site can add */
 const HEADERS = { 'X-Atlas-Money': 'same-origin' };
 const talk = options => fetch('/money/messages' + (options.seen ? '?seen=' + options.seen : ''), { redirect: 'manual', cache: 'no-store', ...options, headers: { ...HEADERS, ...options.headers } });
+// What was sent here and has not reached the server: this page alone has it (app.js asks before it loads a newer Atlas).
+window.AtlasMoneyUnsent = () => chat.filter(m => m.remote && !m.id && (m.going || ['maybe', 'out', 'busy'].includes(m.state))).map(m => m.text);
 let line = Promise.resolve(); // one after the other, in the order they were written
 function deliver(m) {
   line = line.then(async () => {
@@ -704,7 +706,7 @@ function pick(node, add) {
 const ours = target => target instanceof Element && !!target.closest('#money-stage, #money-set');
 // The page's own controls keep working while the bar is open.
 const LEAVE = '[data-manual-refresh], .stack-sheet-close, .stack-chip, .stack-now, .stack-refresh, [data-stack-cash-info], .stack-cash-evidence, .sc-go, [data-stack-move], [data-boot-notice], '
-  + '.page-day-notice, .app-release-notice, .stack-retry, .sc-completed > summary, .stack-credit-issues, a[href]';
+  + '.page-day-notice, .stack-retry, .sc-completed > summary, .stack-credit-issues, a[href]';
 let held = false, hold = 0, from = null, inside = false;
 document.addEventListener('click', e => {
   if (!ui.comp || !(e.target instanceof Element) || ours(e.target)) return;

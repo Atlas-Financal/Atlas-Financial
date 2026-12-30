@@ -585,6 +585,33 @@ function reloadsForItsScripts(goOn) {
   } catch { return false; } // Without a release, storage or timing the page opens as it always has.
 }
 
+// What the top line of the Budget page says about a refresh (owner, Dale, 2026-12-29: "there must be a better way" than a bar over
+// the page): 'updating', 'failed', or nothing. stack-shell.js draws it beside the arrow and hears of a change through refreshTold.
+let refreshSays = null, refreshTold = () => {};
+function sayRefresh(says) {
+  refreshSays = says;
+  const page = document.documentElement;
+  if (says) page?.setAttribute?.('data-refresh-says', says); else page?.removeAttribute?.('data-refresh-says');
+  refreshTold();
+}
+// A newer Atlas is waiting: the arrow, with a green dot, loads it. True when it is this that the tap was for.
+let newerWaits = false;
+function loadNewerAtlas() {
+  if (!newerWaits) return false;
+  const field = document.getElementById('money-msg'), typed = field?.value?.trim() || '';
+  // A message that has not reached the server is on this page only.
+  const unsent = (window.AtlasMoneyUnsent?.() || []).join('\n');
+  const asks = typed || unsent ? 'Load the new version of Atlas now? Your message to Money is not sent yet. It will be back in the chat for you to send.'
+    : document.documentElement.classList.contains('stack-sheet-open') ? 'Load the new version of Atlas now? The open list will close.' : '';
+  if (asks && !confirm(asks)) return true;
+  if (unsent && field) { // the unsent text is put back after the reload (stack-shell.js keepDraft)
+    field.value = [unsent, typed].filter(Boolean).join('\n');
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+  location.reload();
+  return true;
+}
+
 // A resumed Budget document can keep earlier scripts even with no-store HTTP
 // responses. Compare its response-bound build label with the incumbent HTML;
 // never replace that label with the probe's identity or refresh financial data.
@@ -613,23 +640,17 @@ function watchBudgetRelease() {
       if (!response.ok || !response.headers.get('content-type')?.includes('text/html')) return;
       const currentBuild = buildFrom(new DOMParser().parseFromString(await response.text(), 'text/html'));
       if (!currentBuild) return;
-      if (currentBuild === loadedBuild) { notice?.remove(); notice = null; return; }
+      if (currentBuild === loadedBuild) { notice?.remove(); notice = null; newerWaits = false; refreshTold(); return; }
       if (notice) return;
-      notice = document.createElement('aside');
-      notice.className = 'app-release-notice';
+      // For a screen reader; everyone else sees the dot at the arrow. Does not remount views, close sheets or move focus.
+      notice = document.createElement('p');
+      notice.className = 'app-release-said';
       notice.setAttribute('data-app-release', '');
-      notice.setAttribute('aria-label', 'Atlas update');
-      const message = document.createElement('p');
-      message.setAttribute('role', 'status');
-      message.textContent = 'An Atlas update is available. Finish any unsaved work before reloading.';
-      const reload = document.createElement('button');
-      reload.type = 'button';
-      reload.textContent = 'Reload Atlas';
-      reload.addEventListener('click', () => {
-        if (confirm('Reload Atlas now? Unsaved input and pending work on this page will be cleared. Cancel to finish it first.')) location.reload();
-      });
-      notice.append(message, reload);
-      document.body.append(notice); // Does not remount views, close sheets or move focus.
+      notice.setAttribute('role', 'status');
+      document.body.append(notice);
+      notice.textContent = 'A new version of Atlas is ready. The refresh button at the top loads it.';
+      newerWaits = true;
+      refreshTold();
     } catch { /* An unavailable release check does not change app/data/auth state. */ }
     finally { clearTimeout(timeout); inFlight = false; }
   }
@@ -696,7 +717,7 @@ function markPageDated(loadedDay) {
     reload.type = 'button';
     reload.setAttribute('data-page-day-reload', '');
     reload.textContent = 'Reload for today';
-    // Same confirmation as the "Reload Atlas" update notice: unsaved input would be cleared.
+    // It asks first: unsaved input would be cleared.
     reload.addEventListener('click', () => {
       if (typeof confirm !== 'function' || confirm('Reload now? Unsaved input and pending work on this page will be cleared. Cancel to finish it first.')) location.reload();
     });
@@ -989,14 +1010,20 @@ const App = (() => {
         mount.append(controls);
       }
     }
-    function showRefreshNotice(message) {
+    // Beside figures a refresh covers nothing: the top line says it (sayRefresh), and this sentence is for a screen reader only
+    // (stack.css). A page without figures has nothing to cover; there it can be read, with its button.
+    function showRefreshNotice(message, says = 'failed', again = null) {
       if (wrap && !notice.isConnected) wrap.prepend(notice);
+      const figures = DATA?.liveOverlay?.applied === true && DATA.liveOverlay.operatingPlan !== 'unavailable';
       notice.className = 'note-box';
+      if (figures) notice.setAttribute('data-said-above', ''); else notice.removeAttribute('data-said-above');
       notice.textContent = message + ' ';
+      sayRefresh(says);
+      if (figures) return;
       const check = document.createElement('button');
       check.type = 'button';
-      check.textContent = 'Check for updated data';
-      check.addEventListener('click', () => location.reload());
+      check.textContent = again ? 'Retry' : 'Check for updated data';
+      check.addEventListener('click', again || (() => location.reload()));
       notice.append(check);
     }
     let follow = null;
@@ -1030,6 +1057,7 @@ const App = (() => {
           && !(data.meta?.asOf < previous.meta?.asOf) && (!kept || kept.attempt?.attemptedAt)) {
           await SettlementSave.publishBackground(() => {
             if (!still()) return;
+            sayRefresh(null);
             DATA = data;
             const asof = $('asof');
             if (asof) asof.textContent = formatSiteAsOfChip(DATA, PERIODS);
@@ -1137,7 +1165,7 @@ const App = (() => {
                   const asof = $('asof');
                   if (asof) asof.textContent = formatSiteAsOfChip(DATA, PERIODS);
                   rerender();
-                  showRefreshNotice('Updating. Showing the last complete refresh.');
+                  showRefreshNotice('Updating. Showing the last complete refresh.', 'updating');
                 });
               }
             }
@@ -1170,6 +1198,7 @@ const App = (() => {
               await SettlementSave.publishBackground(() => {
                 if (!current() || Date.now() >= deadline) return;
                 callbackEntered = true;
+                sayRefresh(null);
                 DATA = data;
                 const asof = $('asof');
                 if (asof) asof.textContent = formatSiteAsOfChip(DATA, PERIODS);
@@ -1254,9 +1283,7 @@ const App = (() => {
             && DATA.liveOverlay.operatingPlan === 'live' && DATA.meta?.asOf
             && DATA.liveOverlay.observedAt && document.documentElement?.classList?.contains('stack-view')) {
           restoreShell();
-          notice.className = 'note-box';
-          notice.textContent = 'Refreshing… ';
-          notice.append(cancel);
+          showRefreshNotice('Refreshing…', 'updating');
         }
         const early = typeof window !== 'undefined' ? window.AtlasEarlyData : null;
         const usable = !forceRefresh && ordinaryRead?.early === true && early && typeof early.take === 'function';
@@ -1324,7 +1351,7 @@ const App = (() => {
         if (forceRefresh && backgroundRefresh && DATA !== null) {
           follows = DATA;
           restoreShell();
-          showRefreshNotice('Refresh running in the background.');
+          showRefreshNotice('Refresh running in the background.', 'updating');
           return;
         }
         // Legacy completed responses still rebuild the once-wired views.
@@ -1357,8 +1384,8 @@ const App = (() => {
         refresh.disabled = false;
         restoreShell();
         if (backgroundRefresh) showRefreshNotice(d?.liveOverlay?.retainedRefresh
-          ? 'Updating. Showing the last complete refresh.' : 'Updating. Current data is not available yet.');
-        else notice.remove();
+          ? 'Updating. Showing the last complete refresh.' : 'Updating. Current data is not available yet.', 'updating');
+        else { notice.remove(); sayRefresh(null); }
       }).catch(err => {
         if (publicationStarted) publicationFailed = true;
         if (err.message === 'auth') return;
@@ -1369,18 +1396,12 @@ const App = (() => {
         if (forceRefresh && ordinary && DATA !== null && !publicationStarted) {
           controller.abort();
           restoreShell();
-          notice.className = 'note-box';
-          notice.textContent = (cancelled ? 'Refresh cancelled.' : failed)
-            + ' This page has not been updated. ' + formatSiteAsOfChip(DATA, PERIODS) + '. ';
-          const again = document.createElement('button');
-          again.type = 'button';
-          again.textContent = 'Retry';
-          again.addEventListener('click', () => load(true));
-          notice.append(again);
+          showRefreshNotice((cancelled ? 'Refresh cancelled.' : failed) + ' This page has not been updated. ' + formatSiteAsOfChip(DATA, PERIODS) + '.', 'failed', () => load(true));
           return;
         }
         isolateShell();
         controller.abort();
+        sayRefresh(null);
         notice.className = 'note-box crit';
         notice.textContent = publicationFailed
           ? 'Page initialization failed. Figures remain unavailable. Reload the page to continue. '

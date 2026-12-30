@@ -63,7 +63,8 @@ console.log('3. the stylesheet is scoped');
       if (text[i] === '{') {
         const head = text.slice(start, i).trim();
         if (depth === 0 && head.startsWith('@media')) { const end = matching(text, i); walk(text.slice(i + 1, end)); i = end; start = i + 1; continue; }
-        if (depth === 0) selectors.push(...head.split(',').map(s => s.trim()));
+        // An animation's name is no selector; ours start with "stack-".
+        if (depth === 0 && !/^@keyframes stack-/.test(head)) selectors.push(...head.split(',').map(s => s.trim()));
         depth++;
       } else if (text[i] === '}') { depth--; if (depth === 0) start = i + 1; }
     }

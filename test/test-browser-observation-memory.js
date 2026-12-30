@@ -51,7 +51,7 @@ fs.mkdirSync(output, { recursive: true });
         qualified: response.headers()['x-atlas-observation-qualified'],
         checkedAt: response.headers()['x-atlas-observation-checked-at'] };
     });
-    const ready = () => page.waitForFunction(() => window.__syntheticRenderCycles.length > 0 && !document.querySelector('[data-boot-notice]') && !!document.querySelector('[data-stack-refresh]'));
+    const ready = () => page.waitForFunction(() => window.__syntheticRenderCycles.length > 0 && !!document.querySelector('[data-stack-refresh]'));
     mock.hold();
     await page.goto(app.base + '/', { waitUntil: 'domcontentloaded' });
     await ready();
@@ -79,13 +79,13 @@ fs.mkdirSync(output, { recursive: true });
       const response = page.waitForResponse(r => new URL(r.url()).searchParams.get('refresh') === 'force');
       await page.locator('[data-stack-refresh]').click();
       assert.equal((await response).status(), 202);
-      await notice.getByText('Refresh running in the background.', { exact: false }).waitFor();
+      await notice.getByText('Refresh running in the background.', { exact: false }).waitFor({ state: 'attached' });
+      assert.match(await page.locator('[data-stack-said]').textContent(), /^Updating/, 'the top line says it');
       assert.ok(!await page.locator('.site-head').evaluate(element => element.inert));
     };
     const showResult = async () => {
       await (await settledBrowserPage(app)).arrayBuffer();
-      await Promise.all([page.waitForEvent('domcontentloaded'),
-        notice.getByRole('button', { name: 'Check for updated data', exact: true }).click()]);
+      await page.reload({ waitUntil: 'domcontentloaded' });
       await ready();
     };
     mock.hold();
@@ -94,7 +94,7 @@ fs.mkdirSync(output, { recursive: true });
     await until(() => mock.calls.length === forceCount + 1, 'manual check starts while the old picture remains visible');
     assert.equal(await page.evaluate(() => App.data.liveOverlay.fetchedAt), CLOCK,
       '202 does not replace current data or reload while the provider is held');
-    assert.equal(await notice.getByRole('button', { name: 'Cancel', exact: true }).count(), 0);
+    assert.equal(await notice.locator('button').count(), 0, 'nothing to tap lies over the page');
     mock.release();
     await showResult();
     assert.equal(mock.calls.length - forceCount, 11);

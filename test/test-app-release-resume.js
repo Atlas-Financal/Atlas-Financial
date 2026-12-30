@@ -15,7 +15,9 @@ function harness(label = 'Running commit 1111111') {
     append(...children) { this.children.push(...children); },
     remove() { const i = notices.indexOf(this); if (i >= 0) notices.splice(i, 1); },
   });
-  const doc = { visibilityState: 'visible', getElementById: () => null,
+  const field = { value: '' }; let listOpen = false;
+  const doc = { visibilityState: 'visible', getElementById: id => (id === 'money-msg' ? field : null),
+    documentElement: { classList: { contains: name => name === 'stack-sheet-open' && listOpen } },
     querySelector: () => ({ textContent: label }), createElement: node,
     body: { append: n => notices.push(n) }, addEventListener: (k, fn) => { documentEvents[k] = fn; } };
   const clock = class extends Date { static now() { return now; } };
@@ -26,6 +28,7 @@ function harness(label = 'Running commit 1111111') {
     DOMParser: class { parseFromString(text) { return { querySelector: () => ({ textContent: text }) }; } },
     confirm: () => confirmed, location: { reload: () => { reloads++; } },
   });
+  context.window = context;
   vm.runInContext(source, context);
   vm.runInContext('watchBudgetRelease()', context);
   return { requests, notices, timers, doc, windowEvents,
@@ -35,6 +38,8 @@ function harness(label = 'Running commit 1111111') {
     setLabel: value => { response = { ok: true, headers: { get: () => 'text/html' }, text: async () => value }; },
     setResponse: value => { response = value; }, confirm: () => { confirmed = true; },
     get reloads() { return reloads; },
+    type: text => { field.value = text; }, list: open => { listOpen = open; },
+    tap: () => vm.runInContext('loadNewerAtlas()', context), // what a tap on the refresh arrow asks first (stack-shell.js)
   };
 }
 const flush = () => new Promise(resolve => setImmediate(resolve));
@@ -45,6 +50,7 @@ const flush = () => new Promise(resolve => setImmediate(resolve));
   h.visible('hidden'); h.visible('visible'); await flush();
   assert.equal(h.requests.length, 1, 'visibility return checks the shell');
   assert.equal(h.notices.length, 0, 'unchanged release is quiet');
+  assert.equal(h.tap(), false, 'and the arrow refreshes');
   assert.equal(h.requests[0].url, '/index.html');
   assert.equal(h.requests[0].options.cache, 'no-store');
   assert.equal(h.requests[0].options.redirect, 'error');
@@ -54,12 +60,15 @@ const flush = () => new Promise(resolve => setImmediate(resolve));
   h.resume(); h.resume(); await flush();
   assert.equal(h.requests.length, 2, 'overlapping checks coalesce');
   assert.equal(h.notices.length, 1);
-  h.notices[0].children[1].click();
-  assert.equal(h.reloads, 0, 'cancelling protects unsaved work');
-  h.confirm(); h.notices[0].children[1].click(); assert.equal(h.reloads, 1, 'only confirmed action reloads');
+  assert.equal(h.notices[0].children.length, 0, 'the sentence has no button: the arrow loads it');
+  h.type('half a mess'); assert.equal(h.tap(), true); assert.equal(h.reloads, 0, 'cancelling protects a half-typed message');
+  h.type(''); h.list(true); assert.equal(h.tap(), true); assert.equal(h.reloads, 0, 'and an open list');
+  h.list(false); assert.equal(h.tap(), true); assert.equal(h.reloads, 1, 'with neither, one tap loads it');
+  h.type('half a mess'); h.confirm(); h.tap(); assert.equal(h.reloads, 2, 'confirmed, it loads too');
   h.advance(); h.resume(); await flush(); assert.equal(h.notices.length, 1, 'repeat events never duplicate notice');
   h.setLabel('Running commit 1111111'); h.advance(); h.resume(); await flush();
   assert.equal(h.notices.length, 0, 'rollback to loaded release removes obsolete notice');
+  assert.equal(h.tap(), false, 'and the arrow refreshes again');
   for (const value of ['Running build unavailable', 'Running commit invalid', 'Login']) {
     h.setLabel(value); h.advance(); h.resume(); await flush(); assert.equal(h.notices.length, 0);
   }
