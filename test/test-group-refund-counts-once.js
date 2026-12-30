@@ -104,13 +104,13 @@ async function plainRun(rows) {
   eq(edited.sheet, '$25', 'edited children: sheet $25');
 
   // 4. A child added to the group (40 + 10 / -25, parent net 25).
-  //    Two counted purchases in one group: which of them the refund reverses cannot be proved, so none of the refund is applied as known
-  //    spend (Atlas review of #2369, 53aa8939): spent 50, the refund 25 unmatched. This pinned 25 before.
+  //    RE-POINT (one rule for money that comes back): both purchases stand in groceries, so whichever the 25 undoes, 40 + 10 - 25 = 25 is spent,
+  //    the group's own net. It pinned 50 with the 25 unmatched, because nobody can tell which of the two came back.
   const extra = await run(25, [[7002, 40], [7003, -25], [7004, 10]], { includeChildren: true });
-  eq(extra.spent, 50, 'extra child: spent 50, the refund cannot be placed');
-  eq(extra.purchases, [40, 10], 'extra child: the two purchases listed, the refund apart');
-  eq(extra.unlinkedTotal, 25, 'extra child: the refund is unmatched');
-  eq(extra.sheet, '$50', 'extra child: sheet $50');
+  eq(extra.spent, 25, 'extra child: spent 25, the group\'s net');
+  eq([...extra.purchases].sort((a, b) => a - b), [-25, 10, 40], 'extra child: the two purchases and the refund listed');
+  eq(extra.unlinkedTotal, null, 'extra child: nothing is unmatched');
+  eq(extra.sheet, '$25', 'extra child: sheet $25');
 
   // 5. A refund larger than its purchase (40 / -50, parent net -10). This pinned spent -10 before Grok Bot's ruling (rule 17, Slack
   //    2026-12-02, issue #1706 comments 7348215375 and 7349916291): the linked refund is capped at the purchase, so the category reads 0
@@ -130,12 +130,12 @@ async function plainRun(rows) {
   eq(standalone.purchases, [40, -25], 'standalone refund is listed with its purchase');
   eq(standalone.unlinkedTotal, null, 'standalone refund is no longer listed under Refunds not linked');
 
-  // 7. Control: grouped children whose group parent row is absent from the
-  //    packet stay unlinked — the fix follows only a link the packet proves.
+  // 7. Grouped children whose group parent row is absent from the packet: the group proves nothing, but the market is the same one, so they read
+  //    like the standalone pair above. RE-POINT (one rule for money that comes back): this pinned 40 with the 25 unlinked.
   const kid = (id, amount) => ({ ...plain(id, amount), group_parent_id: 7001 });
   const dangling = await run(15, [[7002, 40], [7003, -25]], { includeChildren: true, includeParent: false });
-  eq(dangling.spent, 40, 'parent absent: refund does not net');
-  eq(dangling.unlinkedTotal, 25, 'parent absent: refund listed as unlinked');
+  eq(dangling.spent, 15, 'parent absent: 40 - 25 = 15, by the shop');
+  eq(dangling.unlinkedTotal, null, 'parent absent: nothing is unlinked');
 
   const ungroupedPending = await plainRun([{ ...plain(7008, 40), is_pending: true, status: 'pending' }]);
   eq(ungroupedPending.spent, 40, 'ungrouped pending purchases still use the existing Budget rule');
