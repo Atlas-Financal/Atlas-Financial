@@ -395,7 +395,11 @@ function questions(upTo = chat, without = null) {
 // May this undelivered message still be sent? An answer only while it is the last word on a question that is as it was: nothing
 // from Money about it since, and no other answer to it, whatever became of that one. A typed yes or no names no question, so
 // it goes stale with anything new from Money as well.
+function hasRetryProof(m) {
+  return !!m.retryMark && (!seenMark || m.retryMark.split('.')[0] === seenMark.split('.')[0]);
+}
 function canAgain(m) {
+  if (!hasRetryProof(m)) return false;
   if (m.state !== 'failed' && m.state !== 'busy' && m.state !== 'maybe') return false;
   const typed = !m.line && SAYS.test(m.text);
   if (!m.line && !typed) return true;
@@ -469,7 +473,7 @@ function drawComp(jump) {
   // At the bottom, where it is seen, and not at the old message. The same yes goes out again, under the same number.
   const slow = late(); lateShown = slow || null;
   if (slow) log.append(h('li', { class: 'money-line money-it money-late' }, h('span', {}, 'No answer to your ' + (/^n/i.test(slow.text) ? 'No' : 'Yes') + ' yet. Money may be waiting for an OK in Grok Bot.'),
-    carefully(h('button', { type: 'button' }, 'Ask again'), () => { if (late() !== slow) return; slow.going = true; slow.since = Date.now(); deliver(slow); drawComp(); })));
+    hasRetryProof(slow) && carefully(h('button', { type: 'button' }, 'Ask again'), () => { if (late() !== slow || !hasRetryProof(slow)) return; slow.going = true; slow.since = Date.now(); deliver(slow); drawComp(); })));
   const quick = suggestions().map(t => h('button', { type: 'button', on: () => say(t) }, t));
   if (box && quick.length) log.append(h('li', { class: 'money-quick', role: 'group', 'aria-label': 'Suggestions' }, quick));
   el.hints.hidden = box || !quick.length; el.hints.replaceChildren(...(box ? [] : quick));
@@ -624,17 +628,27 @@ function deliver(m) {
       await Promise.race([refresh(), new Promise(done => setTimeout(done, 4000))]);
       if (questions(chat, m).some(q => !saw.includes(q.id))) { m.state = 'changed'; m.going = false; drawComp(); return plan(); }
     }
+    const repeating = m.attempted === true;
+    if (repeating && !hasRetryProof(m)) { m.state = 'maybe'; m.going = false; drawComp(); return plan(); }
+    const retry = repeating ? { retryMark: m.retryMark, retryId: m.id || null } : {};
+    m.attempted = true;
+    m.attemptMark = seenMark; // the list proved before this attempt, not a later poll's run
     let state = null; // this page does not know: the message or only its reply was lost on the way
     try {
-      const r = await talk({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ who: m.who, text: m.text, picks: m.about || [], nonce: m.nonce, line: m.line || null }) });
+      const r = await talk({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ who: m.who, text: m.text, picks: m.about || [], nonce: m.nonce, line: m.line || null, ...retry }) });
       if (r.type === 'opaqueredirect' || r.status === 401) state = 'out';
       else if (r.status === 429) state = 'busy';
-      else if (r.status === 409) state = 'changed';
+      else if (r.status === 409) {
+        const body = await r.json();
+        if (body.status === 'unknown') { state = 'maybe'; m.retryMark = null; }
+        else state = 'changed';
+      }
       else if (r.status === 400 || r.status === 403 || r.status === 404) state = 'refused';
-      else if (r.ok) { const { message } = await r.json(); m.id = message.id; m.decides = message.decides; m.line = message.line || null; m.known = state = message.state; }
+      else if (r.ok) { const { message, mark } = await r.json(); m.retryMark = mark || null; m.id = message.id; m.decides = message.decides; m.line = message.line || null; m.known = state = message.state; }
     } catch { /* no connection, or it broke */ }
     // An answer that came while this was on its way has already closed it.
     if (m.state !== 'answered' && (state || m.state !== 'sent')) m.state = state || 'maybe';
+    if (state === 'busy' && !repeating && m.attemptMark) m.retryMark = m.attemptMark;
     m.going = false; m.unsure = state ? 0 : asks + 1;
     // The server knows better: this page's question is over. What it has, the newer question or the other answer, comes at once.
     if (m.state === 'changed') { const q = chat.find(x => x.id === m.line); if (q) q.past = true; await refresh(); }
@@ -666,17 +680,24 @@ function decide(n, run) {
   for (const m of chat) {
     if (!m.unsure || m.unsure > n || m.going) continue;
     m.unsure = 0;
-    if (m.state === 'maybe' && (!run || run === seenMark.split('.')[0])) m.state = m.known || 'failed';
+    if (m.state !== 'maybe') continue;
+    if (m.retryMark && m.retryMark === seenMark && m.id && m.known) m.state = m.known;
+    else if (!m.id && !m.known && m.attemptMark && m.attemptMark === seenMark) {
+      m.state = 'failed'; m.retryMark = seenMark;
+    } // A first or changed run/list cannot establish absence.
   }
 }
 function take({ mark: now, messages }) {
   const first = !seenMark, another = !first && now.split('.')[0] !== seenMark.split('.')[0];
   seenMark = now;
+  // Absence after a prune or a restart is not evidence. Retire repeat proof
+  // for a message the current list no longer remembers.
+  for (const m of chat) if (m.remote && !messages.some(x => x.id === m.id || (x.nonce && x.nonce === m.nonce))) m.retryMark = null;
   const fresh = [];
   for (const m of messages) {
     const have = chat.find(x => x.id === m.id || (m.nonce && x.nonce === m.nonce));
-    if (have) { have.id = m.id; if (m.who !== 'money') { have.decides = m.decides; have.line = m.line || null; have.known = m.state; } if (m.state && (!have.going && have.state !== 'changed' || m.state === 'answered')) have.state = m.state; continue; }
-    fresh.push({ id: m.id, who: m.who, text: m.text, picks: m.picks, ...(m.who === 'money' ? { to: m.to } : { line: m.line, decides: m.decides, remote: true, state: m.state, known: m.state, nonce: m.nonce, about: null, since: Date.now() - m.ago }) });
+    if (have) { have.id = m.id; if (m.who !== 'money') { have.decides = m.decides; have.line = m.line || null; have.known = m.state; have.retryMark = now; } if (m.state && (!have.going && have.state !== 'changed' || m.state === 'answered')) have.state = m.state; continue; }
+    fresh.push({ id: m.id, who: m.who, text: m.text, picks: m.picks, ...(m.who === 'money' ? { to: m.to } : { line: m.line, decides: m.decides, remote: true, attempted: true, retryMark: now, state: m.state, known: m.state, nonce: m.nonce, about: null, since: Date.now() - m.ago }) });
   }
   // The server began anew and no longer knows what was asked: no answer to it can come.
   if (another) for (const m of chat) if (open(m) && !m.going && !messages.some(x => x.id === m.id)) m.state = 'gone';
