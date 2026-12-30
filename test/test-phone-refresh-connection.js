@@ -34,11 +34,11 @@ async function open(mode) {
       if (route === '/data.json?refresh=status') {
         statusReads++;
         if (mode === 'bodySilent') return Promise.resolve({status:200,ok:true,headers:new Headers({'X-Atlas-Observation-Qualified':'true'}),json:()=>new Promise((_,reject)=>options.signal.addEventListener('abort',()=>{aborted++;reject(new DOMException('invented abort','AbortError'));},{once:true}))});
-        if (mode === 'silent' || mode === 'offline') return new Promise((_, reject) => {
+        if (mode === 'silent' || mode === 'offline' && !network.onLine || mode === 'offline' && statusReads===1) return new Promise((_, reject) => {
           options.signal.addEventListener('abort', () => { aborted++; reject(new DOMException('invented abort','AbortError')); }, { once:true });
         });
-        if (mode === 'lost' || mode === 'recover' && [1,3].includes(statusReads)) return Promise.reject(new TypeError('invented connection lost'));
-        if (mode === 'recover' && statusReads === 2 || mode==='runningLong' && statusReads<=8) return reply(fixture, 200, { 'X-Atlas-Refresh-State': 'running' });
+        if (mode === 'lost' || mode === 'quiet-recover' && statusReads<=2 || mode === 'recover' && [1,3].includes(statusReads)) return Promise.reject(new TypeError('invented connection lost'));
+        if (mode === 'offline' && statusReads===2 || mode === 'recover' && statusReads === 2 || mode==='runningLong' && statusReads<=8) return reply(fixture, 200, { 'X-Atlas-Refresh-State': 'running' });
         const newer = structuredClone(fixture); newer.liveOverlay.fetchedAt = newer.liveOverlay.observedAt = '2026-08-20T18:20:00.000Z';
         return reply(newer, 200, { 'X-Atlas-Observation-Qualified': 'true' });
       }
@@ -51,7 +51,7 @@ async function open(mode) {
   const arrow = page.document.created.find(node => node.hasAttribute('data-manual-refresh'));
   arrow.listeners.click.forEach(fn=>fn({preventDefault(){}}));
   const start = now, reads=()=>statusReads;
-  const until = async pred => { for(let i=0;i<120;i++){if(pred())return;await pause(10);}throw Error('invented polling did not settle'); };
+  const until = async pred => { for(let i=0;i<240;i++){if(pred())return;await pause(10);}throw Error('invented polling did not settle'); };
   await until(() => mode==='manual-offline' ? forceReads>0 : statusReads>0);
   const signalledAt = now;
   if(mode==='offline' || mode==='manual-offline') { network.onLine=false; for(const fn of events.offline || [])fn({}); }
@@ -67,12 +67,23 @@ async function open(mode) {
     assert.equal(page.blockHtml('waterfall'),figures);
     assert.equal(page.document.__root.querySelector('[data-stack-updated]').textContent,updated);
     assert.ok(['offline','manual-offline'].includes(mode) ? now-signalledAt <= 1000 : now-start <= 20000,mode+': arrow stops well before the 245s overall job deadline; elapsed '+(now-start));
-    assert.ok(statusReads <= 2, mode+': at most two missed status reads');
+    assert.ok(statusReads <= 2, mode+': at most two missed status reads before the quiet notice');
     assert.ok(page.document.created.some(n=>n.textContent.includes('This page has not been updated.')));
+    if(mode==='offline') {
+      network.onLine=true; for(const fn of events.online || []) fn({});
+      await until(()=>app.data!==before);
+      assert.equal(statusReads,3,'online follows the original server job');
+    } else if(mode==='quiet-recover') {
+      await until(()=>app.data!==before);
+      assert.equal(statusReads,3,'quiet poll finds the original server result');
+    } else if(mode!=='manual-offline') {
+      await until(()=>now-start>=245000);
+      await pause(40);
+    }
   }
   assert.equal(forceReads,1,'a running server job was never started again by retries or resume');
   const done=reads(); await pause(50); assert.equal(reads(),done,'no more status reads after terminal outcome');
   assert.deepEqual(page.errors,[]);
   console.log('PASS',mode,'status reads',statusReads,'aborted',aborted,'elapsed simulated ms',now-start);
 }
-(async()=>{for(const mode of ['lost','silent','bodySilent','offline','manual-offline','recover','runningLong'])await open(mode);process.exit(0)})().catch(error=>{console.error(error);process.exit(1)});
+(async()=>{for(const mode of ['lost','silent','bodySilent','offline','manual-offline','quiet-recover','recover','runningLong'])await open(mode);process.exit(0)})().catch(error=>{console.error(error);process.exit(1)});

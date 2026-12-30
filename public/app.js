@@ -766,6 +766,10 @@ function watchHouseholdDay(currentEvidenceDay, comeBack) {
     if (!day || !end || data === drawn) return;
     drawn = data;
     if (first || day > end) return;
+    const evidence = shownCurrentDay(data);
+    // A passive status can carry another old reading: drawing it does not turn its balance date into today.
+    const valid = evidence && day <= currentThrough(evidence, extendableCurrentDay(data, typeof Forecast !== 'undefined' ? Forecast : null));
+    if (!valid) return;
     loadedDay = day;
     if (!marked) return;
     marked = false;
@@ -1029,7 +1033,8 @@ const App = (() => {
     function cancelFollow() {
       if (!follow) return;
       clearTimeout(follow.timer);
-      if (follow.offline) removeEventListener('offline', follow.offline);
+      if (follow.offline) globalThis.removeEventListener?.('offline', follow.offline);
+      if (follow.online) globalThis.removeEventListener?.('online', follow.online);
       follow.controller.abort();
       follow = null;
     }
@@ -1060,6 +1065,7 @@ const App = (() => {
     // The existing background installation leaves open lists and half-typed messages in place. A running job is followed, not started.
     let comingBack = false;
     async function comeBack(message = null) {
+      if (follow?.quiet) { follow.wake(); return; }
       if (comingBack || loading || follow || !DATA || publicationFailed) return;
       comingBack = true;
       const previous = DATA, still = () => DATA === previous && !loading && !follow && !publicationFailed;
@@ -1067,6 +1073,13 @@ const App = (() => {
       const nothing = () => { if (message && still()) showRefreshNotice(message); };
       try {
         const response = await fetch('/data.json?refresh=status', { credentials: 'same-origin', cache: 'no-store', signal: controller.signal });
+        if (response.status === 401 && still()) {
+          isolateShell();
+          notice.className = 'note-box is-loading';
+          notice.textContent = 'Sign in to view Budget.';
+          location.href = '/login';
+          return;
+        }
         if (!response.ok) { nothing(); return; }
         const running = response.headers?.get('X-Atlas-Refresh-State') === 'running';
         let data = await response.json();
@@ -1111,36 +1124,56 @@ const App = (() => {
       const connectionLost = 'Connection lost. This page has not been updated.';
       // A connection loss is not a provider failure. Two consecutive unanswered status reads are enough to stop the arrow;
       // an actual running response resets the count. Retain the page, and never send another refresh to find out.
-      let lastRead = null, missed = 0;
+      let lastRead = null, missed = 0, checking = false, wakePending = false;
       const atDeadline = () => (lastRead === null ? statusUnavailable
         : lastRead === 'lost' ? connectionLost : 'Refresh running in the background. This page has not been updated.');
-      const offline = active.offline = () => finish(connectionLost, true);
-      addEventListener('offline', offline);
-      const missing = (reason) => {
+      const quiet = reason => {
+        const changed = !active.quiet || lastRead !== reason;
+        active.quiet = true;
         lastRead = reason;
+        if (changed) showRefreshNotice(reason === 'lost' ? connectionLost : statusUnavailable);
+      };
+      const offline = active.offline = () => {
+        if (!current()) return;
+        quiet('lost');
+        if (active.abortRead) active.abortRead();
+        else later();
+      };
+      active.wake = () => {
+        if (!active.quiet || !current()) return;
+        if (checking) { wakePending = true; return; }
+        clearTimeout(active.timer);
+        active.timer = setTimeout(check, 0);
+      };
+      active.online = active.wake;
+      globalThis.addEventListener?.('offline', offline);
+      globalThis.addEventListener?.('online', active.online);
+      const missing = reason => {
         if (++missed >= 2 || globalThis.navigator?.onLine === false) {
-          finish(reason === 'lost' || globalThis.navigator?.onLine === false ? connectionLost : statusUnavailable, true);
-          return;
-        }
+          quiet(globalThis.navigator?.onLine === false ? 'lost' : reason);
+        } else lastRead = reason;
         later();
       };
       const later = () => {
         if (!current()) { finish(); return; }
-        if (globalThis.navigator?.onLine === false) { offline(); return; }
         const remaining = deadline - Date.now();
-        if (remaining <= 0) { finish(atDeadline()); return; }
-        active.timer = setTimeout(check, Math.min(delay, remaining));
+        if (remaining <= 0) { finish(atDeadline(), active.quiet); return; }
+        if (globalThis.navigator?.onLine === false) quiet('lost');
+        clearTimeout(active.timer);
+        active.timer = setTimeout(check, Math.min(active.quiet ? 8000 : delay, remaining));
         delay = Math.min(delay * 2, 4000);
       };
       async function check() {
-        if (!current()) return;
-        if (globalThis.navigator?.onLine === false) { offline(); return; }
+        if (!current() || checking) return;
         const remaining = deadline - Date.now();
-        if (remaining <= 0) { finish(atDeadline()); return; }
+        if (remaining <= 0) { finish(atDeadline(), active.quiet); return; }
+        if (globalThis.navigator?.onLine === false) { quiet('lost'); later(); return; }
+        checking = true;
         const read = new AbortController();
         const abortRead = () => read.abort();
         controller.signal.addEventListener('abort', abortRead, { once: true });
-        let readTimedOut = false, publishing = false;
+        let readTimedOut = false, publishing = false, interrupted = false;
+        active.abortRead = () => { interrupted = true; abortRead(); };
         const stalled = () => {
           // Retry a stalled read, but don't retry through a publication guard.
           if (publishing) { finish(statusUnavailable); return; }
@@ -1149,6 +1182,7 @@ const App = (() => {
         };
         let timeout = setTimeout(stalled, Math.min(8000, remaining));
         const retryTimedOutRead = () => {
+          if (interrupted && Date.now() < deadline) { later(); return true; }
           if (!readTimedOut && Date.now() < deadline) return false;
           if (Date.now() >= deadline) { lastRead = null; finish(atDeadline(), true); }
           else missing(null);
@@ -1186,6 +1220,11 @@ const App = (() => {
             return;
           }
           if (refreshState === 'running') {
+            if (active.quiet) {
+              active.quiet = false;
+              delay = 500;
+              showRefreshNotice('Refresh running in the background.', 'updating');
+            }
             // #2242 option B: a page still showing the cold shell (no live data yet) takes the dated saved picture the server
             // has confirmed for this household while the refresh keeps running. Nothing else in a running answer is read.
             const showing = DATA?.liveOverlay;
@@ -1198,7 +1237,7 @@ const App = (() => {
                 && typeof retained?.observedAt === 'string' && Number.isFinite(Date.parse(retained.observedAt))) {
                 publishing = true;
                 await SettlementSave.publishBackground(() => {
-                  if (!current() || Date.now() >= deadline) return;
+                  if (!current() || interrupted || Date.now() >= deadline) return;
                   DATA = previous = data;
                   const asof = $('asof');
                   if (asof) asof.textContent = formatSiteAsOfChip(DATA, PERIODS);
@@ -1251,7 +1290,7 @@ const App = (() => {
               let installed = false, callbackEntered = false;
               publishing = true;
               await SettlementSave.publishBackground(() => {
-                if (!current() || Date.now() >= deadline) return;
+                if (!current() || interrupted || Date.now() >= deadline) return;
                 callbackEntered = true;
                 periodsOwed = false;
                 sayRefresh(null);
@@ -1280,6 +1319,9 @@ const App = (() => {
         } finally {
           clearTimeout(timeout);
           controller.signal.removeEventListener('abort', abortRead);
+          active.abortRead = null;
+          checking = false;
+          if (wakePending) { wakePending = false; active.wake(); }
           if (installOutcome !== null) {
             // Best effort, status only. This is not a publication acknowledgment
             // and never reaches the settlement or data routes.
@@ -1297,6 +1339,7 @@ const App = (() => {
     function load(forceRefresh = false) {
       if (publicationFailed) { location.reload(); return; }
       if (loading) return;
+      if (forceRefresh && follow?.quiet) { follow.wake(); return; }
       cancelFollow();
       loading = true;
       if (wrap && !notice.isConnected) wrap.prepend(notice);
@@ -1310,7 +1353,7 @@ const App = (() => {
       let cancelled = false;
       const timer = setTimeout(() => controller.abort(), 180000);
       const disconnected = () => controller.abort();
-      if (forceRefresh) addEventListener('offline', disconnected);
+      if (forceRefresh) globalThis.addEventListener?.('offline', disconnected);
       notice.className = 'note-box is-loading';
       if (forceRefresh) notice.setAttribute('data-force-refresh', '');
       else notice.removeAttribute('data-force-refresh');
@@ -1485,7 +1528,7 @@ const App = (() => {
         loading = false;
         refresh.disabled = publicationFailed;
         clearTimeout(timer);
-        if (forceRefresh) removeEventListener('offline', disconnected);
+        if (forceRefresh) globalThis.removeEventListener?.('offline', disconnected);
         if (follows && !publicationFailed && DATA === follows) followRefresh(follows);
         else awaitPeriods();
       });

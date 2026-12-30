@@ -32,6 +32,7 @@ async function prove(candidate) {
       if (!route.startsWith('/data.json')) return read(null);
       dataRequests.push(route);
       if (dataRequests.length === 1) return read(old);
+      if (reply === null) return { status: 401, ok: false };
       if (route !== '/data.json?refresh=status') throw Error('resume tried to start a provider refresh');
       return read(reply);
     },
@@ -58,6 +59,20 @@ async function prove(candidate) {
   assert.equal(dataRequests.length, 3, 'one status per pickup');
   assert.equal(app.data, shown);
   assert.equal(page.blockHtml('waterfall'), before);
+  // A newly served but dated picture after the grace has passed must never reset the page's age.
+  now = Date.parse('2026-08-24T18:00:00.000Z'); turn(true); clocks.forEach(fn=>fn());
+  assert.ok(doc.documentElement.getAttribute('data-page-day-passed'));
+  reply = structuredClone(candidate);
+  reply.liveOverlay.fetchedAt = '2026-08-21T18:30:00.000Z';
+  reply.liveOverlay.observedAt = reply.liveOverlay.fetchedAt;
+  if(reply.liveOverlay.retainedRefresh) reply.liveOverlay.retainedRefresh.observedAt=reply.liveOverlay.fetchedAt;
+  turn(false); await pause(100);
+  assert.equal(app.data.liveOverlay.fetchedAt,'2026-08-21T18:30:00.000Z');
+  assert.ok(doc.documentElement.getAttribute('data-page-day-passed'), 'an old passive reading does not erase the dated notice');
+  // A 401 on pickup is an authentication refusal, never an old-page fallback.
+  now += 10000; reply = null; turn(true); turn(false); await pause(100);
+  assert.equal(page.sandbox.location.href, '/login');
+  assert.ok(doc.created.some(el=>el.textContent==='Sign in to view Budget.'));
   assert.deepEqual(page.errors, []);
   console.log('PASS phone resume: no unattended read, one status on pickup, newest reading in place, no rollback');
 }
