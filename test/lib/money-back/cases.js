@@ -216,6 +216,19 @@ c('50 bought where it lands, both cards paid whole', hundred(D, fifty, ...sent(B
 c('50 bought where it lands, only that card paid', hundred(D, fifty, ...toD(50, '28')), { running: 650, finished: 650 });
 c('a period later to another card, its own card then paid whole', [diner(C, '10', 100, g), diner(D, '21', -40, g), ...sent(B, 100, '28')], { before: 700, running: 700, finished: 800 });
 c('repaid, and a period later back to another card', [diner(C, '10', 100, g), ...sent(B, 100, '12'), diner(D, '21', -40, g)], { before: 700, finished: 840 });
+// The same from Weekly, or from both: whichever of the household's cash accounts sends it, those 40 are gone, once. Beyond what the card is owed only
+// Bills' cash counts, as before.
+const fromWeekly = (amount, date) => [row(W, date, amount, 'Invented card payment', CCP, { notes: NOTE }), row(C, date, -amount, 'PAYMENT - THANK YOU', CCP)];
+c('back to another card, Weekly pays it whole', hundred(D, ...fromWeekly(100, '28')), { running: 700, finished: 700 });
+c('back to another card, Weekly pays 30', hundred(D, ...fromWeekly(30, '28')), { finished: 740 });
+c('back to another card, Weekly pays 60 and Bills 40', hundred(D, ...fromWeekly(60, '24'), ...sent(B, 40, '28')), { running: 700, finished: 700 });
+c('back to another card, Bills pays 60 and Weekly 40', hundred(D, ...sent(B, 60, '24'), ...fromWeekly(40, '28')), { running: 700, finished: 700 });
+c('back to another card, Weekly pays 150', hundred(D, ...fromWeekly(150, '28')), { running: 700, finished: 700 });
+c('back to another card, Bills pays 100 and Weekly 100', hundred(D, ...sent(B, 100, '24'), ...fromWeekly(100, '28')), { running: 700, finished: 700 });
+c('back to another card, Weekly pays 100 and Bills 20', hundred(D, ...fromWeekly(100, '24'), ...sent(B, 20, '28')), { running: 680, finished: 680 });
+c('back to another card, Weekly pays it whole in January', hundred(D, ...fromWeekly(100, J('08'))), { finished: 740, next: 700, later: 760 });
+c('a period later to another card, Weekly then pays it whole', [diner(C, '10', 100, g), diner(D, '21', -40, g), ...fromWeekly(100, '28')], { before: 700, running: 700, finished: 800 });
+c('back to Weekly, Weekly pays the card whole', hundred(W, ...fromWeekly(100, '28')), { finished: 740 });
 // Bought before the household was opened on November 6: the read of January 1 no longer reaches back to it, the ledger's group still ties the two.
 for (const [name, options] of [['its return', {}], ['the purchase', { groupDay: 'first' }]]) for (const acct of [W, C]) {
   c(`bought before the opening on ${acct === W ? 'Weekly' : 'a card'}, given back in a group dated by ${name}`, [diner(acct, '2026-11-02', 60, g), diner(acct, '22', -60, g)], { finished: 860 }, options);

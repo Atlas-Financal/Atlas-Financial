@@ -1633,6 +1633,9 @@
         let downOpen = 0, downThrough = '';
         // What earlier periods took off for purchases nobody has repaid yet, by the cash itself: never more than that is left for a later payment to repay.
         let stillOpen = Infinity, interestLeft = 0;
+        // What this card is still owed though the Budget no longer counts it, because its return landed elsewhere (awayFrom). Whichever of the household's cash
+        // accounts repays it, that money is gone, once. Of the rest only Bills' cash counts, as before.
+        let awayOpen = 0;
         // Not on a pay-down card: all its cash is weighed by itself.
         const charged = test => payDownOnly.has(account) ? 0 : (chargedInterest.get(account) || []).reduce((sum, row) => sum + (row.start && test(row.start) ? row.cents : 0), 0);
         const downCounted = test => ordered.reduce((sum, row) => sum + (row.accountId === account && !row.pending && byRef.has(row.ref) && periodOf(row.date) && test(periodOf(row.date))
@@ -1653,7 +1656,9 @@
           const queued = test => state.queue.reduce((sum, row) => sum + (test(row) ? Math.max(0, remainingCents(row)) : 0), 0);
           // A period in which the card did nothing else is not in this list, but its interest came off all the same.
           const quiet = charged(day => day < start && (priorStart === undefined || day > priorStart));
-          stillOpen = Math.max(0, stillOpen + quiet - [...lateLegs.values()].reduce((sum, back) => sum + (back.start < start && back.start > priorStart ? back.cents : 0), 0));
+          const between = [...lateLegs.values()].filter(back => back.start < start && back.start > priorStart), cameBack = rows => rows.reduce((sum, back) => sum + back.cents, 0);
+          awayOpen += Math.min(cameBack(between.filter(back => back.leg)), state.queue.reduce((sum, row) => sum + Math.max(0, remainingCents(row)), 0));
+          stillOpen = Math.max(0, stillOpen + quiet - cameBack(between));
           interestLeft = Math.min(interestLeft + quiet, Math.max(0, stillOpen - queued(() => true)));
           // Payments nobody can tell apart prove nothing about it.
           const olderInterest = ambiguousPaymentPeriods.has(paymentPeriodKey(account, start)) ? 0 : interestLeft;
@@ -1850,7 +1855,7 @@
           const isLate = row => !!row.original && !row.goal && !row.tx.annualFeeReversalOf && periodOf(row.original.date) < start;
           const lateBack = [...[...lateLegs.values()].filter(back => back.start === start), ...period.refunds.filter(isLate).map(row => ({ date: row.tx.date, cents: row.cents }))]
             .sort((a, b) => a.date.localeCompare(b.date));
-          const settledLate = open => lateBack.reduce((settled, back) => settled + Math.min(back.cents, Math.max(0, open - settled - sortedPayments.reduce((sum, pair) =>
+          const settledLate = (open, backs = lateBack) => backs.reduce((settled, back) => settled + Math.min(back.cents, Math.max(0, open - settled - sortedPayments.reduce((sum, pair) =>
             sum + (!savingsLegOf(pair.cash.tx) && pair.cash.tx.date < back.date ? effective.get(pair) : 0), 0))), 0);
           // What a return for another card's purchase covers here: this period's purchases, then older ones still open; one for an older purchase only the older ones.
           const here = crossed.filter(row => row.leg.account === account && row.start === start), bought = purchased > 0 ? purchased + pendingBought : 0;
@@ -1880,6 +1885,9 @@
             - Math.max(0, refundTaken - purchased - pendingBought) - settledLate(olderOpen));
           const goalShift = goalOpen - billed(goals.filter(row => !row.pending));
           const chargeBase = purchased + pendingBought + billed(ownBills.filter(row => row.pending)) + goalShift + interest - givenBack(false) - budgetRefund;
+          const downOlder = everyday ? 0 : downOpen + downCounted(p => p > downThrough && p < start), downNow = everyday ? 0 : downCounted(p => p === start);
+          const awayCounted = everyday ? Math.min(awayNow, budgetRefund) : awayNow, before = everyday ? olderOpen : downOlder;
+          awayOpen += awayCounted + settledLate(before) - settledLate(before, lateBack.filter(back => !back.leg));
           // Savings can pay part of the minimum beside Bills (3.7). Its cents settle only the minimum and are no cost to Bills:
           // Bills' excess is Bills' own cents beyond the purchases or the part of the minimum Savings left open.
           // One from Savings that nothing names is no cash of Bills either. It settles nothing, and it is no doubt about what Bills paid.
@@ -1897,7 +1905,7 @@
           // What Weekly repaid, older debt first, is no longer there for Bills to repay. What came back to Weekly is open again.
           const ownInterest = running ? interest : charged(day => day === start), weekly = { older: 0, now: 0 };
           // On the running page a return tied to no payment is counted by the card itself: there Bills' payments stay as they were.
-          if (everyday && !cutoffMinimum && !estimated.length && !(running && period.reversals.some(pair => pair.untied))) {
+          if ((everyday && !cutoffMinimum || awayOpen > 0) && !estimated.length && !(running && period.reversals.some(pair => pair.untied))) {
             const fromWeekly = pair => householdCashLocationId(pair.cash.tx) === WEEKLY_ACCOUNT_ID, net = new Map();
             let back = period.reversals.reduce((sum, pair) => sum + (fromWeekly(pair) && !reversalTargets.has(pair) ? pair.card.cents : 0), 0);
             for (const pair of sortedPayments.slice().reverse()) {
@@ -1905,13 +1913,19 @@
               back -= cut; net.set(pair, sent(pair) - cut);
             }
             // A refund of what was already repaid leaves a credit on the card; it repays none of the interest.
-            let oldLeft = olderDue, interestDue = ownInterest, netLeft = Math.max(0, chargeBase - interest - goalOpen), grossLeft = netLeft + givenBack(false) + budgetRefund;
+            const ownBack = period.refunds.reduce((sum, row) => sum + (isLate(row) ? 0 : row.cents), 0);
+            let oldLeft = everyday ? olderDue : Math.max(0, downOlder - settledLate(downOlder)), interestDue = ownInterest, netLeft = Math.max(0, everyday ? chargeBase - interest - goalOpen : downNow - awayNow - ownBack);
+            let spare = everyday ? givenBack(false) + budgetRefund - awayCounted : ownBack;
             for (const pair of sortedPayments.slice().sort((a, b) => a.card.tx.date.localeCompare(b.card.tx.date) || fromWeekly(b) - fromWeekly(a))) {
               if (savingsLegOf(pair.cash.tx)) continue;
-              const old = Math.min(net.get(pair), oldLeft), gross = Math.min(net.get(pair) - old, grossLeft), bought = Math.min(gross, netLeft);
-              const charge = Math.min(net.get(pair) - old - gross, interestDue);
-              oldLeft -= old; grossLeft -= gross; netLeft -= bought; interestDue -= charge;
-              if (fromWeekly(pair) && posted(pair)) { weekly.older += old; weekly.now += bought + charge; }
+              let left = net.get(pair);
+              const some = most => { const cents = Math.max(0, Math.min(left, most)); left -= cents; return cents; };
+              const old = some(oldLeft), bought = some(netLeft), away = some(awayOpen), credit = some(spare), charge = some(interestDue);
+              oldLeft -= old; netLeft -= bought; awayOpen -= away; spare -= credit; interestDue -= charge;
+              if (!posted(pair)) continue;
+              if (everyday && !cutoffMinimum && fromWeekly(pair)) { weekly.older += old; weekly.now += bought + charge; }
+              // What Bills sends beyond the card's own target is taken off as such (payDownPaid); any other cash of the household only here.
+              if (away > 0 && pair.cash.tx.accountRole === 'household-cash' && !billsCash(pair.cash.tx)) cashNotBack.push({ account, accountLabel: label(account), date: pair.cash.tx.date, spendingCardExcess: true, cents: away });
             }
           }
           // A payment noted for this card, sent after the next statement closed, pays that minimum: its own period's open minimum
@@ -1947,7 +1961,6 @@
           // One whose note names only the card first repays what the card already had off: older purchases, then this period's (or its own
           // minimum, where that is more). Only what goes beyond them comes off; all of it still counts toward the next minimum.
           const ownTaken = minimums.reduce((sum, m) => sum + (m.held ? 0 : m.cents - m.covered) - ownOpen.get(m), 0), olderRepaid = new Map(), repaidBy = new Map(), repaidRest = new Map();
-          const downOlder = everyday ? 0 : downOpen + downCounted(p => p > downThrough && p < start), downNow = everyday ? 0 : downCounted(p => p === start);
           // What a refund, another account or a payment nobody confirmed may have cleared is not left for these payments.
           const downCleared = everyday ? 0 : awayNow + period.refunds.reduce((sum, row) => sum + (isLate(row) ? 0 : row.cents), 0) + estimated.reduce((sum, leg) => sum + leg.cents, 0)
             + sortedPayments.reduce((sum, pair) => sum + (billsPairs.includes(pair) ? 0 : effective.get(pair)), 0);
