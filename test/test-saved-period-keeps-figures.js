@@ -38,7 +38,7 @@ async function shown(data, start = P) {
   const line = name => { const own = text('<' + html.split(`data-row="${name}"`)[1].split(/<\/button>|<\/li>|<\/div>\s*(?:<\/section>|<div)/)[0]); return (own.match(/(?:[+−]?\$[\d,.]+|—)(?: \/ (?:\$[\d,.]+|—))?/) || [''])[0]; };
   const sheet = (kind, id) => { const bill = (view.bills || []).find(item => item.id === id); return bill && page.sandbox.StackSheet.html(ctx, `${kind}:${id}@${bill.date}`); };
   const pair = text(page.blockHtml('credit').split('data-stack-credit-total')[1].split('stack-credit-go')[0]).match(/(?:\$[\d,.]+|—) \/ (?:\$[\d,.]+|—)/)?.[0];
-  return { saved: !!view.capturedClose, view, sheet, pair, lines: Object.fromEntries(LINES.map(name => [name, line(name)])) };
+  return { saved: !!view.capturedClose, view, sheet, pair, context: ctx, lines: Object.fromEntries(LINES.map(name => [name, line(name)])) };
 }
 // Reads [date, hour, 'restart'], with the timed save at its own time unless `save` is false.
 async function play(reads, { rows = ROWS, save = true } = {}) {
@@ -167,4 +167,33 @@ test('a bill saved as paid keeps its tick, and no other bill gets one', async ()
   assert.equal(marks(bill => { bill.actual = null; }), false, 'marked paid without a payment');
   assert.equal(marks(bill => { bill.status = 'still due'; }), false, 'a part of it');
   assert.equal(marks(bill => { Object.assign(bill, { status: 'planned', settlement: 'unverified', actual: null }); }), false, 'not paid');
+
+  // #2742: the selected saved mortgage's headline must use the same saved
+  // proof as its history row. By hand: plan 1,300. At 1,300 or 1,310 paid
+  // the record proves the whole; 900 or no actual, or still Due, does not.
+  // No present-period evidence can restore a missing tick after a save.
+  for (const [name, edit, expected] of [
+    ['exact', () => {}, true],
+    ['above', bill => { bill.actual = 1310; }, true],
+    ['below', bill => { bill.actual = 900; }, false],
+    ['no payment amount', bill => { bill.actual = null; }, false],
+    ['still due', bill => { bill.status = 'still due'; }, false],
+    ['unverified', bill => { Object.assign(bill, { status: 'planned', settlement: 'unverified', actual: null }); }, false],
+  ]) {
+    const data = structuredClone(x.data), bill = data.periodHistory.filter(item => item.content.kind === 'closing').flatMap(item => item.content.publication.bills)
+      .find(item => item.id === 'mortgage-pay' && item.date === '2026-11-03');
+    edit(bill);
+    const before = JSON.stringify(data.periodHistory);
+    const own = await shown(data, '2026-10-30');
+    const headline = own.sheet('mortgage', 'mortgage-pay').split('<ul class="stack-sheet-hist">')[0];
+    assert.equal(tick(headline), expected ? 1 : 0, name + ': selected saved mortgage tick');
+    // A later copy of the history can disagree with the archive. It can
+    // neither add a false tick to the selected close nor take a proved
+    // one away. The amount and settlement stay the captured row's own.
+    const latest = own.context.recommendation.billHistory['mortgage-pay'].find(entry => entry.date === '2026-11-03');
+    latest.paidConfirmed = !expected;
+    const afterHistoryChange = own.sheet('mortgage', 'mortgage-pay').split('<ul class="stack-sheet-hist">')[0];
+    assert.equal(tick(afterHistoryChange), expected ? 1 : 0, name + ': later history cannot change the selected tick');
+    assert.equal(JSON.stringify(data.periodHistory), before, name + ': archive bytes unchanged');
+  }
 });
