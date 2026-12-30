@@ -1,0 +1,51 @@
+{"k":"attack S01. minimum paid late in period 2","hand":[800,760,800,760,760],"got":{"before":800,"running":760,"finished":[760,"not saved","no figure",760],"next":760,"later":760,"trip":0}}
+{"k":"attack S05. minimum and spend paid in three pieces","hand":[800,680,680,800,800],"got":{"before":800,"running":710,"finished":680,"next":800,"later":800,"trip":0}}
+{"k":"attack S09. statement-minimum note while last period's purchase unpaid","hand":[720,800,800,800,800],"got":{"before":720,"running":760,"finished":760,"next":800,"later":800,"trip":0}}
+{"k":"attack S13. two cards, everything paid to A","hand":[800,610,610,800,800],"got":{"before":800,"running":610,"finished":610,"next":800,"later":800,"trip":0}}
+{"k":"attack S17. return after full payment, same period","hand":[800,720,720,750,750],"got":{"before":800,"running":720,"finished":720,"next":750,"later":750,"trip":0}}
+{"k":"attack S21. everything returned, minimum paid next period","hand":[800,760,800,760,760],"got":{"before":800,"running":760,"finished":[760,"not saved","no figure",760],"next":760,"later":760,"trip":0}}
+{"k":"attack S25. goal payment from Savings covers the card minimum","hand":[800,800,800,800,800],"got":{"before":800,"running":800,"finished":800,"next":800,"later":800,"trip":100}}
+{"k":"attack S29. purchase on the card being paid down","hand":[800,750,750,800,800],"got":{"before":800,"running":750,"finished":705,"next":800,"later":800,"trip":0}}
+{"k":"attack S35. bill and interest on the paid-down card","hand":[800,740,740,800,800],"got":{"before":800,"running":740,"finished":715,"next":800,"later":800,"trip":0}}
+{"k":"attack S39. unnoted debit equal to the one minimum","hand":[800,760,760,800,800],"got":{"before":800,"running":720,"finished":[720,"not saved","no figure",720],"next":800,"later":800,"trip":0}}
+{"k":"attack S43. planned minimum part paid","hand":[800,760,775,800,800],"got":{"before":800,"running":760,"finished":[760,"not saved","no figure",760],"next":800,"later":800,"trip":0}}
+{"k":"attack S47. unspent restaurants, minimum note, cents","hand":[800,740,754.5,740,800],"got":{"before":800,"running":740,"finished":754.5,"next":740,"later":800,"trip":0}}
+{"k":"attack S51. returned goal purchase beside groceries","hand":[800,760,760,800,800],"got":{"before":800,"running":760,"finished":760,"next":800,"later":800,"trip":200}}
+{"k":"attack S02. minimum never paid","hand":[800,760,800,760,800],"got":{"before":800,"running":760,"finished":[760,"not saved","no figure",760],"next":800,"later":800,"trip":0}}
+{"k":"attack S06. minimum bigger than purchase, paid late","hand":[800,760,770,790,790],"got":{"before":800,"running":760,"finished":[760,"not saved","no figure",760],"next":790,"later":790,"trip":0}}
+{"k":"attack S10. open minimum while last period's purchase unpaid","hand":[720,800,800,800,800],"got":{"before":720,"running":760,"finished":[760,"not saved","no figure",760],"next":800,"later":800,"trip":0}}
+{"k":"attack S14. two minimums, three payments","hand":[775,770,770,775,775],"got":{"before":775,"running":770,"finished":770,"next":775,"later":775,"trip":0}}
+{"k":"attack S18. return of last period's unpaid purchase","hand":[720,800,840,800,800],"got":{"before":720,"running":800,"finished":840,"next":800,"later":800,"trip":0}}
+{"k":"attack S22. goal purchase paid from Savings","hand":[800,800,800,800,800],"got":{"before":800,"running":800,"finished":800,"next":800,"later":800,"trip":150}}
+{"k":"attack S26. card being paid down, three payments","hand":[800,750,750,675,675],"got":{"before":800,"running":750,"finished":750,"next":675,"later":675,"trip":0}}
+{"k":"attack S32. bill on card, then a January purchase","hand":[800,782,782,758,758],"got":{"before":800,"running":782,"finished":782,"next":758,"later":758,"trip":0}}
+{"k":"attack S36. minimum paid, first seen after the save","hand":[800,760,800,760,760],"got":{"before":800,"running":760,"finished":[760,"not saved",760,760],"next":800,"later":800,"trip":0}}
+{"k":"attack S40. unnoted debit, two cards expect the same","hand":[800,680,760,720,800],"got":{"before":800,"running":680,"finished":[680,"not saved","no figure",680],"next":800,"later":800,"trip":0}}
+{"k":"attack S44. minimum part paid, rest late, then January's","hand":[785,775,775,760,760],"got":{"before":["not saved","no figure",760],"running":775,"finished":775,"next":735,"later":760,"trip":0}}
+{"k":"attack S48. overspent plan, rolling card repayments","hand":[700,710,710,720,780],"got":{"before":700,"running":710,"finished":710,"next":720,"later":780,"trip":0}}
+{"k":"attack S52. interest on an everyday card inside the minimum","hand":[771.75,793.25,793.25,800,800],"got":{"before":771.75,"running":793.25,"finished":793.25,"next":800,"later":800,"trip":0}}
+{"k":"attack S03. minimum paid in the period before, then a purchase","hand":[760,800,800,770,770],"got":{"before":760,"running":800,"finished":800,"next":770,"later":770,"trip":0}}
+{"k":"attack S07. last period's purchase paid in two halves","hand":[720,800,800,800,800],"got":{"before":720,"running":800,"finished":800,"next":800,"later":800,"trip":0}}
+{"k":"attack S11. paid twice by mistake","hand":[800,640,640,800,800],"got":{"before":800,"running":640,"finished":640,"next":800,"later":800,"trip":0}}
+{"k":"attack S15. one minimum from Savings, a purchase from Weekly","hand":[800,750,750,780,780],"got":{"before":800,"running":750,"finished":750,"next":780,"later":780,"trip":0}}
+{"k":"attack S19. return of last period's paid purchase","hand":[720,800,840,800,800],"got":{"before":720,"running":800,"finished":840,"next":800,"later":800,"trip":0}}
+{"k":"attack S23. goal and groceries all paid from Bills","hand":[800,740,740,800,800],"got":{"before":800,"running":740,"finished":740,"next":800,"later":800,"trip":90}}
+{"k":"attack S27. paid-down card with interest","hand":[800,750,750,786.4,786.4],"got":{"before":800,"running":750,"finished":750,"next":772.8,"later":772.8,"trip":0}}
+{"k":"attack S33. bill paid before the card shows it","hand":[800,765,765,800,800],"got":{"before":800,"running":730,"finished":730,"next":800,"later":800,"trip":0}}
+{"k":"attack S37. purchase repayment first seen after the save","hand":[800,730,730,800,800],"got":{"before":800,"running":730,"finished":730,"next":800,"later":800,"trip":0}}
+{"k":"attack S41. one unnoted debit for two cards' purchases","hand":[800,613.1,613.1,800,800],"got":{"before":800,"running":613.1,"finished":613.1,"next":800,"later":800,"trip":0}}
+{"k":"attack S45. January minimum paid on Dec 31","hand":[800,770,770,775,775],"got":{"before":800,"running":770,"finished":770,"next":775,"later":775,"trip":0}}
+{"k":"attack S49. payment days before the purchase, same period","hand":[800,720,720,800,800],"got":{"before":800,"running":720,"finished":720,"next":800,"later":800,"trip":0}}
+{"k":"attack S53. January minimum half paid with a small purchase","hand":[760,800,800,760,775],"got":{"before":760,"running":800,"finished":800,"next":760,"later":[760,"not saved","not saved"],"trip":0}}
+{"k":"attack S04. purchase bigger than minimum, one payment","hand":[800,720,720,800,800],"got":{"before":800,"running":720,"finished":720,"next":800,"later":800,"trip":0}}
+{"k":"attack S08. last and this period paid together, then card B","hand":[720,740,740,760,760],"got":{"before":720,"running":740,"finished":740,"next":760,"later":760,"trip":0}}
+{"k":"attack S12. double payment then a purchase next period left unpaid","hand":[800,640,640,720,720],"got":{"before":800,"running":640,"finished":640,"next":720,"later":720,"trip":0}}
+{"k":"attack S16. return before payment","hand":[800,750,750,800,800],"got":{"before":800,"running":750,"finished":750,"next":800,"later":800,"trip":0}}
+{"k":"attack S20. return credited to the other card","hand":[800,720,720,800,800],"got":{"before":800,"running":720,"finished":720,"next":800,"later":800,"trip":0}}
+{"k":"attack S24. goal from Savings, groceries from Bills next period","hand":[800,740,740,800,800],"got":{"before":800,"running":740,"finished":740,"next":800,"later":800,"trip":90}}
+{"k":"attack S28. interest inside an unpaid minimum, paid late in two","hand":[800,750,786,764,764],"got":{"before":800,"running":750,"finished":[750,"not saved","no figure",750],"next":750,"later":750,"trip":0}}
+{"k":"attack S34. bill, small purchase, minimum, three payments","hand":[800,760,760,800,800],"got":{"before":800,"running":760,"finished":742,"next":800,"later":800,"trip":0}}
+{"k":"attack S42. minimum note paid, paid again, then a little more","hand":[800,720,720,785,785],"got":{"before":800,"running":720,"finished":720,"next":785,"later":785,"trip":0}}
+{"k":"attack S46. purchases over three periods, late payments","hand":[720,766.67,766.67,745,745],"got":{"before":720,"running":766.67,"finished":766.67,"next":745,"later":745,"trip":0}}
+{"k":"attack S50. paid in one period, bought in the next","hand":[720,720,720,800,800],"got":{"before":720,"running":720,"finished":720,"next":800,"later":800,"trip":0}}
+{"k":"attack S38. card never shows the payment","hand":[800,710,710,785,785],"got":{"before":800,"running":710,"finished":710,"next":785,"later":[null,"not saved","not saved"],"trip":null}}
