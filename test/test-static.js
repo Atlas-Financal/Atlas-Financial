@@ -55,6 +55,9 @@ console.log('\n=== the page has somewhere to put every figure ===');
     for (const m of page.source.matchAll(/\bid="([\w-]+)"/g)) made.add(m[1]);
     for (const m of page.source.matchAll(/getElementById\('([^']+)'\)/g)) used.push(m[1]);
   }
+  // The chat (money-bot.js) is served beside the page scripts and makes its elements with its own helper, h('tag', { id: '...' }).
+  // The shell looks two of them up (Back, the unsent message); renamed or gone there, this turns red.
+  for (const m of read('public/money-bot.js').matchAll(/\bh\('\w+', \{ id: '([\w-]+)'/g)) made.add(m[1]);
   const missing = [...new Set(used.filter(id => !made.has(id)))];
   ok(used.length > 0, 'positive control: the page scripts look up at least one element by id', String(used.length));
   ok(missing.length === 0, 'index.html or a page script makes every element the page scripts look up by id',

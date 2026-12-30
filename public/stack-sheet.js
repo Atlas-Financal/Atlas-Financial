@@ -7,7 +7,7 @@
  *   budget:<id>        a row of the selected view's householdBudget, with the transactions Forecast counted into its Spent
  *   card:<id>          a credit line (window.StackCredit.line(ctx, id), the credit block's one Forecast reading)
  *   savings:<id>       the selected Savings item's published tagged spending and matching rows
- * Escape, the close button or the scrim closes it; focus returns to the row.
+ * Escape, the close button, the scrim or a swipe down closes it; focus returns to the row.
  *
  * L-001: prints only what Forecast publishes. No arithmetic on money; a field that is not published prints nothing.
  */
@@ -472,10 +472,61 @@
     if (restoreFocus && row?.isConnected) row.focus({ preventScroll: true });
   }
 
+  // A finger that pulls the sheet down closes it: from its grip and head at any time, from anywhere else while the sheet stands at
+  // its top (further down the finger scrolls the list). The sheet follows the finger; let go early it goes back. With reduced
+  // motion it still follows, and then closes or returns at once.
+  const PULL_CLOSE = 90, PULL_FLICK = 0.5; // pixels, and pixels per millisecond
+  let pull = null;
+  const calm = () => !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  function pullStart(event) {
+    if (pull?.moving) settle(false);
+    pull = null;
+    const sheet = event.target?.closest?.('.stack-sheet'), finger = event.touches[0];
+    if (!sheet || event.touches.length !== 1 || !container?.contains(sheet)) return;
+    if (sheet.scrollTop <= 0 || event.target.closest('.stack-sheet-grab, .stack-sheet-head')) {
+      pull = { sheet, x: finger.clientX, y: finger.clientY, by: 0, last: event.timeStamp, speed: 0, moving: false };
+    }
+  }
+  function pullMove(event) {
+    if (!pull) return;
+    const finger = event.touches[0], dy = finger.clientY - pull.y, dx = finger.clientX - pull.x;
+    if (event.touches.length !== 1 || !pull.sheet.isConnected) { settle(false); return; }
+    // The first movement decides: up or sideways is the page's own scrolling, and stays so for this finger.
+    if (!pull.moving) {
+      if (dy <= 0 || dx > dy || dx < -dy || !event.cancelable) { pull = null; return; }
+      pull.moving = true;
+      pull.sheet.style.transition = 'none';
+    }
+    event.preventDefault();
+    const by = dy > 0 ? dy : 0, ms = event.timeStamp - pull.last;
+    if (ms > 0) pull.speed = (by - pull.by) / ms;
+    pull.by = by; pull.last = event.timeStamp;
+    pull.sheet.style.transform = by ? `translateY(${by}px)` : '';
+  }
+  function settle(mayClose, at) {
+    const { sheet, by, speed, last, moving } = pull;
+    pull = null;
+    if (!moving) return;
+    const leaves = mayClose && (by > PULL_CLOSE || (by > 24 && speed > PULL_FLICK && at - last < 80));
+    const done = () => { if (leaves && sheet.isConnected) close(); };
+    if (!sheet.isConnected) return;
+    sheet.style.transition = '';
+    if (calm() || typeof sheet.animate !== 'function') { sheet.style.transform = ''; done(); return; }
+    const from = `translateY(${by}px)`;
+    sheet.style.transform = leaves ? 'translateY(100%)' : '';
+    const run = sheet.animate([{ transform: from }, { transform: leaves ? 'translateY(100%)' : 'none' }], { duration: leaves ? 170 : 220, easing: 'cubic-bezier(.2,.8,.2,1)' });
+    run.onfinish = done;
+    if (leaves) setTimeout(done, 260); // a phone that drops the animation still closes
+  }
+
   let wired = false;
   function wire() {
     if (wired) return;
     wired = true;
+    document.addEventListener('touchstart', pullStart, { passive: true });
+    document.addEventListener('touchmove', pullMove, { passive: false }); // it holds the page only while a sheet is pulled
+    document.addEventListener('touchend', event => { if (pull) settle(true, event.timeStamp); });
+    document.addEventListener('touchcancel', () => { if (pull) settle(false); });
     document.addEventListener('click', event => {
       const target = event.target;
       if (!target || !target.closest) return;
