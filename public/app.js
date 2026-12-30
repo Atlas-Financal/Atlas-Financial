@@ -1012,16 +1012,18 @@ const App = (() => {
       && typeof shown.meta?.asOf === 'string' && shown.meta.asOf === data?.meta?.asOf;
     // Somebody is back at a page whose pay period has ended (#2721). It asks for what a reload would show and puts it in place, so an
     // open list and a half-typed message stay. A refresh this starts on the server is followed like any other; if that brings
-    // nothing, the page asks once more, for the server then dates the old reading by the attempt and the calendar rolls.
+    // nothing, and somebody is still there, the page asks once more, for the server then dates the old reading by the attempt and the
+    // calendar rolls. If that fails too, the page says what the refresh said.
     let comingBack = false;
     async function comeBack(message = null) {
       if (comingBack || loading || follow || !DATA || publicationFailed) return;
       comingBack = true;
       const previous = DATA, still = () => DATA === previous && !loading && !follow && !publicationFailed;
       const controller = new AbortController(), timer = setTimeout(() => controller.abort(), 60000);
+      const nothing = () => { if (message && still()) showRefreshNotice(message); };
       try {
         const response = await fetch('/data.json', { credentials: 'same-origin', signal: controller.signal });
-        if (!response.ok) return;
+        if (!response.ok) { nothing(); return; }
         const running = response.headers?.get('X-Atlas-Refresh-State') === 'running', data = await response.json();
         const overlay = data?.liveOverlay, kept = overlay?.retainedRefresh;
         if (still() && overlay?.applied === true && overlay.operatingPlan !== 'unavailable' && !weaker(previous, data)
@@ -1035,9 +1037,9 @@ const App = (() => {
           });
         }
         if (loading || follow) return;
-        if (running) followRefresh(DATA, message ? undefined : reason => comeBack(reason));
-        else if (message && DATA === previous) showRefreshNotice(message);
-      } catch { /* No connection: the page stays marked, and asks when somebody comes back again. */ }
+        if (running) followRefresh(DATA, message ? undefined : reason => (document.hidden ? showRefreshNotice(reason) : comeBack(reason)));
+        else nothing();
+      } catch { nothing(); /* No connection: the page stays marked, and asks when somebody comes back again. */ }
       finally { clearTimeout(timer); comingBack = false; }
     }
     function followRefresh(previous, failed = showRefreshNotice) {

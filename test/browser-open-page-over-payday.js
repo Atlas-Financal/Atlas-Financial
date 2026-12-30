@@ -53,6 +53,7 @@ async function open(browser, viewport) {
       const first = site.asked.length === 1, state = headers => ({ 'content-type': 'application/json', ...headers });
       if (first) return route.fulfill({ json: OLD });
       if (how !== 'status') { // an open or the button: the page keeps what there is while the server reads
+        if (how === 'open' && site.failed && site.down) return site.down === 'line' ? route.abort('connectionreset') : route.fulfill({ status: 503, json: { error: 'data unavailable' } });
         if (how === 'open' && site.failed) return route.fulfill({ json: FAILED, headers: state({ 'X-Atlas-Observation-Qualified': 'false' }) });
         site.running = 1;
         return route.fulfill({ status: how === 'force' ? 202 : 200, json: { ...OLD, liveOverlay: { ...OLD.liveOverlay, retainedRefresh: { observedAt: EVENING, asOf: LAST_DAY, attempt: { source: null, qualified: false, checkedAt: null, attemptedAt: null, reason: 'current-observation-unavailable' } } } },
@@ -77,7 +78,8 @@ async function open(browser, viewport) {
     const chip = document.querySelector('[data-stack-period-now]');
     return { period: document.querySelector('.stack-period-range')?.textContent, name: shown(chip) ? chip.textContent.trim() : null,
       current: document.querySelector('[data-stack-period][aria-current]')?.dataset.stackPeriod, chosen: document.querySelector('[data-stack-period][aria-pressed="true"]')?.dataset.stackPeriod,
-      old: document.documentElement.getAttribute('data-page-day-passed'), notice: !!document.querySelector('[data-page-day-notice]') };
+      old: document.documentElement.getAttribute('data-page-day-passed'), notice: !!document.querySelector('[data-page-day-notice]'),
+      says: document.querySelector('[data-boot-notice]')?.textContent.trim() || null };
   });
   site.night = async () => { await page.clock.setFixedTime(new Date(MORNING)); await page.clock.runFor(61000); await page.waitForTimeout(150); };
   const turn = hidden => page.evaluate(hidden => {
@@ -150,6 +152,17 @@ async function run(browser) {
     {
       const s = await open(browser, viewport); s.refresh = 'bad'; await s.away(); await s.night(); await s.back(); await s.until(async () => (await s.look()).chosen === NEW, 'the calendar');
       const after = await s.look(); ok(right(after), 'the new period stands there by its name', JSON.stringify(after)); await s.done();
+    }
+
+    console.log(name + ': 7. and when the second read fails as well, or nobody is there for it any more, the page says so');
+    for (const [how, reads] of [['server', 2], ['line', 2], ['nobody', 1]]) {
+      const s = await open(browser, viewport); s.refresh = 'bad'; s.down = how; await s.away(); await s.night(); await s.back();
+      if (how === 'nobody') { await s.until(async () => s.asked.includes('open') && s.asked.filter(a => a === 'open').length === 2, 'the first read'); await s.away(); }
+      await s.until(async () => (await s.look()).says, 'what the refresh said'); const after = await s.look();
+      ok(/^Refresh withheld\. This page has not been updated\./.test(after.says) && after.old === LAST_DAY && after.chosen === ENDED && after.name === null, how + ': nothing came, and it is said', JSON.stringify(after));
+      ok(s.asked.slice(1).filter(a => a === 'open').length === reads, how + ': ' + reads + ' read(s)', s.asked.join());
+      if (how === 'nobody') { s.down = null; await s.back(); await s.until(async () => (await s.look()).chosen === NEW, 'back again'); ok((await s.look()).name === 'This pay period', 'whoever comes back later gets the right period'); }
+      await s.done();
     }
   }
   console.log(`\nPASS ${checks} checks: a page left open over a payday (#2721)`);
