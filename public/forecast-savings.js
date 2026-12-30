@@ -767,7 +767,7 @@
     const posted = tx => tx?.savingsPostingEvidence === 'posted' && tx.pending === false
       && tx.currency?.toLowerCase() === 'cad' && !tx.pendingPostedAmbiguous
       && !tx.pendingPostedDuplicate && !tx.coverageCurrencyConflict;
-    const loose = [], given = new Map(), giveBack = (ref, cents) => given.set(ref, (given.get(ref) || 0) + cents);
+    const loose = [], given = []; // what came back already: of a purchase of which goal and day, and how much
     for (const row of candidates) {
       const refund = byId.get(row.transactionRef), own = row.linkRefs.filter(ref => tagRefs.has(ref));
       // An unsettled refund cannot affect cash, even with native membership.
@@ -795,7 +795,7 @@
       if (!proved && own.length === 1 && row.reason !== 'refund-unlinked') loose.push({ row, tag: own[0], cents: -savingsCents(refund.amount, true) });
       else if (!proved) Object.assign(row, { state: 'unresolved', reason: 'refund-unlinked', occurrenceKey: null });
       else {
-        giveBack(tag[0], -savingsCents(refund.amount, true));
+        given.push({ tag: tag[0], date: charge.date, cents: -savingsCents(refund.amount, true) });
         if (row.state === 'posted' && !row.linkRefs.includes(tag[0])) row.linkRefs.push(tag[0]);
         // Exactly one posted purchase. Its refunds in aggregate cannot
         // consume a different purchase to make an excess look resolved.
@@ -807,9 +807,9 @@
     for (const { row, tag, cents } of loose.sort((a, b) => a.row.date.localeCompare(b.row.date))) {
       const bought = result.evidence.reduce((sum, item) => sum + (item.direction === 'charge' && item.date <= row.date && item.linkRefs.includes(tag)
         && (item.state === 'posted' || rawByRef.get(item.transactionRef)?.tagPostingState === 'posted') ? savingsCents(byId.get(item.transactionRef)?.amount, true) || 0 : 0), 0);
-      const counted = Math.min(cents, bought - (given.get(tag) || 0));
+      const counted = Math.min(cents, bought - given.reduce((sum, back) => sum + (back.tag === tag && back.date <= row.date ? back.cents : 0), 0));
       if (!(counted > 0)) { Object.assign(row, { state: 'unresolved', reason: 'refund-unlinked', occurrenceKey: null }); continue; }
-      giveBack(tag, counted);
+      given.push({ tag, date: row.date, cents: counted });
       if (counted < cents) row.refundCents = counted;
     }
   }

@@ -1226,65 +1226,6 @@
     return !(tx.id != null && rows.some(row => row && row !== tx && row.parentId != null && String(row.parentId) === String(tx.id)));
   }
 
-  // #1706 (Grok Bot, rule 17, Slack 2026-12-02 07:02 and 08:00 MST; issue comments 7348215375, 7349916291): a refund the ledger groups
-  // with its purchase counts only if it is posted, on the same account and in the same currency, and counts once. The capped part
-  // reduces only that purchase; any excess stays unmatched (no category, not income). Several refunds in one group share the one
-  // purchase, in date then id order. Returns null for a row that is not a grouped child refund; otherwise the part that matches and
-  // the part that does not. Atlas pairs nothing itself: it reads the ledger's own group and applies the ruling to it.
-  function groupedRefundShare(tx, packet, plan, opts) {
-    if (tx && tx.refundPaidFromPay === true) return null; // #2755: the from-pay tag proves the whole refund; no purchase of a group caps it
-    if (!tx || !(Number(tx.amount) < 0) || transactionPendingState(tx) !== 'posted') return null;
-    const txs = packet && Array.isArray(packet.transactions) ? packet.transactions : [];
-    if (tx.parentId == null) {
-      // A posted negative native group net has no proved purchase to reduce
-      // unless its members were returned as rows. Metadata confers no cap.
-      if (tx.isGroup === true && tx.isLedgerGroup === true && !(tx.id != null && txs.some(row =>
-        row && row !== tx && row.parentId != null && String(row.parentId) === String(tx.id)))) {
-        return { matched: 0, excess: roundCent(-Number(tx.amount)), parent: tx };
-      }
-      return null;
-    }
-    const parent = txs.find(row => row && row !== tx && row.isGroup === true && row.id != null && String(row.id) === String(tx.parentId));
-    // Only a ledger group's own proof applies; a legacy split keeps its existing reading.
-    if (!parent || parent.isLedgerGroup !== true) return null;
-    // Identity must be proved on both sides: a row with no known account or currency matches nothing (Dot's FINISH, #2307 7546212250).
-    const where = row => { const account = row.atlasAccountId || row.account || row.accountId, currency = row.currency; return account && currency ? account + '|' + currency : null; };
-    if (!where(tx)) return { matched: 0, excess: roundCent(-Number(tx.amount)), parent };
-    const category = linkedCategoryRefund(tx, classifyCurrentPeriodTransaction(tx, plan, opts), plan, opts);
-    // Posted-only (Dot's FINISH #2307 7563370367, lead's B5 decision 7563077455: nothing on a ledger row tells an original pending purchase
-    // from a pending twin of a posted charge). The ONE original is a POSTED row of this provider group: positive exact cents, same proved
-    // account and currency as the refund, dated on or before the observation, that the page counts as spend in the refund's own category. A
-    // pending row of any date never lends cap and never competes with a posted original; no row is matched across the group boundary. Zero
-    // or two or more such rows apply none of the refund. A transfer, payment or other debit beside it never qualifies.
-    const cutoff = typeof packet.observationAsOf === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(packet.observationAsOf) ? packet.observationAsOf : null;
-    const { unposted } = budgetGroupPosting(packet);
-    const dated = row => typeof row.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(row.date) && !!cutoff && row.date <= cutoff;
-    const group = txs.filter(row => row && row.parentId != null && String(row.parentId) === String(tx.parentId) && where(row) === where(tx));
-    const original = row => {
-      const amount = Number(row.amount);
-      if (!(amount > 0) || !isFinite(amount) || roundCent(amount) !== amount || category == null || !dated(row)) return false;
-      if (transactionPendingState(row) !== 'posted' || unposted.has(row) || row.pendingPostedAmbiguous === true || row.contradictoryEvidence === true) return false;
-      const cls = classifyCurrentPeriodTransaction(row, plan, opts);
-      return cls.kind === 'spend' && cls.categoryId === category;
-    };
-    const none = { matched: 0, excess: roundCent(-Number(tx.amount)), parent };
-    if (parent.groupMembersIncomplete === true || !dated(tx)) return none;
-    const purchases = group.filter(original);
-    if (purchases.length !== 1) return none;
-    let room = Number(purchases[0].amount);
-    // Only a refund independently proved against this same purchase's category consumes its cap: a transfer credit, or a credit in another
-    // category, is not a refund of this purchase and takes none of it, wherever it sorts (Atlas review of 2e2a7758).
-    const refunds = group.filter(row => Number(row.amount) < 0 && roundCent(Number(row.amount)) === Number(row.amount) && dated(row) && transactionPendingState(row) === 'posted' && !unposted.has(row)
-      && linkedCategoryRefund(row, classifyCurrentPeriodTransaction(row, plan, opts), plan, opts) === category)
-      .sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.id).localeCompare(String(b.id)));
-    for (const row of refunds) {
-      const take = Math.min(-Number(row.amount), Math.max(0, room));
-      room = roundCent(room - take);
-      if (row === tx) return { matched: roundCent(take), excess: roundCent(-Number(tx.amount) - take), parent, originalRef: purchases[0].coverageRef };
-    }
-    return null;
-  }
-
   // #2755: a refund that the ledger's from-pay tag proves goes back where its purchase stands, whatever that is: a category without a
   // Budget row and a purchase without a category stand in Other spending. Null for every other refund, and for what is no household spending.
   function paidFromPayCategory(tx, asCharge) {
@@ -1317,12 +1258,13 @@
   // ONE RULE FOR MONEY THAT COMES BACK (#1706, #2511, #2519, #2536, #2591, #2624, #2687; the paper is comment 8203724884 on #2488).
   // A posted credit is a return only when a purchase can be pointed at, and then it undoes what that purchase took off: once, in the pay
   // period in which it posts (the owner, Dec 4: "the refund row counts when it appears"; Dec 5: counted against its purchase). The purchase is
-  // proved by the ledger's own group (groupedRefundShare), or by the shop: the observer names the purchases of the same shop (moneyBackFrom,
-  // provider-observe.js), as far as MONEY_BACK_QUESTIONS below allows. Every purchase gives back what it cost and no more, to all credits together,
-  // latest purchase first. What a goal paid is the goal's (forecast-savings.js) and gives the Budget nothing.
+  // proved by the ledger's own group, whose credits never leave it (#1706: the rest of such a credit stays unmatched), or by the shop: the observer
+  // names the purchases of the same shop (moneyBackFrom, provider-observe.js), as far as MONEY_BACK_QUESTIONS below allows. Every purchase gives back
+  // what it cost and no more, to all credits together: what came back is used up for every later credit, whatever proved it. What a goal paid is the
+  // goal's: a credit with the goal's tag is read there alone (forecast-savings.js), and one without it never takes a goal's purchase here.
   // A credit of no known shop that the ledger files under a named category lowers that category in the same period only, down to zero (CORE1-r4 R23).
   // Any other credit changes no figure; it lists on its own. One reading per packet, plan and window: the Budget rows, the category sums, the list of
-  // unlinked refunds, the card payments, and so the page, the finished period and both saves, all get the same answer.
+  // unlinked refunds, the card payments, and so the page, the finished period and both saves, all get the same answer and decide nothing themselves.
   // Three of the paper's questions would change the owner's answer of Dec 5 (#821, 7438245194: payee, account and category match exactly one purchase
   // within a stated window). Until the owner answers, each stays as it was before this rule. One line each; the paper recommends true, true and 90.
   // The ledger's own group needs none of them: it always wins.
@@ -1347,7 +1289,8 @@
   function moneyBackReading(packet, plan, opts, from, to) {
     const txs = packet && Array.isArray(packet.transactions) ? packet.transactions : [];
     let stamp = txs.length;
-    txs.forEach((row, i) => { if (row) stamp += (Number(row.amount) || 0) * (i + 3) + (row.pending === true ? i : 0) + (row.kindHint ? i * 5 : 0) + String(row.categoryLabel || '').length * 7 + (Number(String(row.date).slice(-2)) || 0); });
+    txs.forEach((row, i) => { if (row) stamp += (Number(row.amount) || 0) * (i + 3) + (row.pending === true ? i : 0) + (row.kindHint ? i * 5 : 0) + String(row.categoryLabel || '').length * 7 + (Number(String(row.date).slice(-2)) || 0)
+      + (row.moneyBackFrom?.length || 0) * 11 + (row.linkedItemRefundUnresolved || row.moneyBackNever || row.possibleGoalReturn ? 13 : 0); });
     const known = moneyBackReadings.get(txs) || [];
     const had = known.find(one => one.plan === plan && one.from === from && one.to === to && one.stamp === stamp);
     if (had) return had.shares;
@@ -1355,23 +1298,29 @@
     known.push({ plan, from, to, stamp, shares });
     moneyBackReadings.set(txs, known.slice(-12));
     const { unposted } = budgetGroupPosting(packet), cents = value => Math.round(Number(value) * 100);
+    const lineOf = row => normalizeCategoryLabel(row.categoryLabel || ''), accountOf = row => row.atlasAccountId || row.account || row.accountId;
     // Never a card payment, never a Savings-linked refund (CORE1-r4 R24). Card payment: any evidence the card detector already reads, whatever the
     // row's category. Savings: a recorded Savings link naming the row, in any state, or a Savings item membership, however the goal is displayed.
+    // Not the mark of a credit that MAY be a goal's (linkedItemRefundUnresolved): that one is held out below unless its own purchase is proved.
     const savingsLinked = new Set((packet && packet.savingsLinks && Array.isArray(packet.savingsLinks.evidence) ? packet.savingsLinks.evidence : [])
       .map(item => item && item.transactionRef).filter(ref => ref != null).map(String));
-    const excluded = row => row.tdCardPaymentCredit === true || row.cardPaymentIdentity === true || row.tdCardPaymentIdentity === true
+    const payment = row => row.tdCardPaymentCredit === true || row.cardPaymentIdentity === true || row.tdCardPaymentIdentity === true
       || row.cardPaymentCreditPair === true || !!row.provedPayerReceipt || row.payingSideCardPaymentKind === true
       || ['cardPaymentNoteDestination', 'cardPaymentDestination', 'minimumCategoryDebt'].some(key => typeof row[key] === 'string' && row[key] !== '')
       || ['card-payment', 'payment', 'transfer', 'internal-transfer', 'bill-payment'].includes(normalizeCategoryLabel(row.kindHint || ''))
       || isTdCardPaymentIdentity(row) === true
-      || typeof row.annualFeeReversalOf === 'string' && row.annualFeeReversalOf !== '' // the card's own fee, given back on the card alone
+      || typeof row.annualFeeReversalOf === 'string' && row.annualFeeReversalOf !== ''; // the card's own fee, given back on the card alone
+    const excluded = row => payment(row)
       || row.moneyBackNever === true // the bank's or a person's own words (provider-observe.js): no shop gave this back
       || row.possibleGoalReturn === true // it may be a goal purchase coming back (provider-observe.js): never in the Budget, so nothing to give back there
-      || (row.id != null && savingsLinked.has(String(row.id)))
+      || (row.id != null && row.linkedItemRefundUnresolved !== true && savingsLinked.has(String(row.id)))
       || !!savingsItemMember(row, plan, classifyOpts) || !!savingsItemMember(row, plan, classifyOpts, true);
     // The pay period a row belongs to: the window asked for, or its own spending cycle for an earlier one.
     const periodOf = date => (!from || date >= from) ? { start: from || '', end: to || '9999-12-31' } : spendingCycle(plan, date);
-    const purchases = [], credits = [], offsets = [], seen = new Set();
+    const purchases = [], credits = [], seen = new Set(), groups = new Map(), lines = new Map();
+    // What a line spent in a period, and what already came back on it there.
+    const lineIn = (category, start) => { const key = category + ' ' + start; if (!lines.has(key)) lines.set(key, { spent: 0, back: 0 }); return lines.get(key); };
+    for (const row of txs) if (row && row.isGroup === true && row.id != null) groups.set(String(row.id), row);
     for (const row of txs) {
       if (!row || typeof row.date !== 'string' || to && row.date > to || transactionPendingState(row) !== 'posted' || unposted.has(row) || skipSplitParent(row, packet)) continue;
       const amount = Number(row.amount);
@@ -1385,83 +1334,100 @@
         const named = cls.kind === 'spend' && !cls.needsConfirmation && !classificationIncompleteHouseholdSpend(cls);
         const repeated = row.id != null && seen.has(String(row.id));
         if (row.id != null) seen.add(String(row.id));
-        purchases.push({ row, goal, period, category: named ? cls.categoryId : null, left: cents(amount),
+        if (!goal && named && cls.categoryId) lineIn(cls.categoryId, period.start).spent += cents(amount);
+        purchases.push({ row, goal, category: named ? cls.categoryId : null, left: cents(amount),
           sure: !repeated && row.pendingPostedAmbiguous !== true && row.contradictoryEvidence !== true && (!row.currency || String(row.currency).toLowerCase() === 'cad') });
-      } else if (cls.kind === 'refund') credits.push({ row, cls, period });
+      } else if (cls.kind === 'refund') credits.push({ row, cls, period, due: -cents(amount) });
     }
     const inOrder = (a, b) => String(a.row.date).localeCompare(String(b.row.date)) || String(a.row.id).localeCompare(String(b.row.id));
     const mayBeIncome = incomeCredits(packet, plan, classifyOpts, to);
-    // The ledger's own groups first: a group always wins.
+    const credible = row => !row.kindHint && row.isIncome !== true && row.pendingPostedAmbiguous !== true && row.contradictoryEvidence !== true
+      && ['household-cash', 'revolving-credit'].includes(row.accountRole) && (!row.currency || String(row.currency).toLowerCase() === 'cad') && !mayBeIncome(row);
+    // Takes up to `limit` out of these purchases, in this order. What it takes is gone for every later credit.
+    const useUp = (list, limit) => { const used = []; for (const buy of list) {
+      const part = Math.min(buy.left, limit);
+      if (part > 0) { buy.left -= part; limit -= part; used.push({ buy, cents: part }); }
+    } return used; };
+    // The answer for one credit: `parts` say on which line how much came off, `purchases` which purchases gave it back.
+    const answer = (credit, parts, used, more) => {
+      const matched = parts.reduce((sum, part) => sum + part.cents, 0);
+      for (const part of parts) if (part.category) lineIn(part.category, credit.period.start).back += part.cents;
+      shares.set(credit.row, { matched: matched / 100, excess: (credit.due - matched) / 100, late: parts.reduce((sum, part) => sum + (part.late ? part.cents : 0), 0) / 100,
+        parts: parts.map(part => ({ ...part, amount: part.cents / 100 })), purchases: used.map(({ buy, cents: part }) => ({ ref: buy.row.coverageRef, account: accountOf(buy.row), cents: part })), ...more });
+    };
+    const partsOf = (credit, used) => { const parts = []; for (const { buy, cents: part } of used) {
+      const late = buy.row.date < credit.period.start, same = parts.find(one => one.category === buy.category && one.late === late);
+      if (same) same.cents += part; else parts.push({ category: buy.category, late, cents: part });
+    } return parts; };
+    // Which of these purchases may an untagged credit give back? None of a goal; and beside a goal's purchase only one on the credit's own line, when no
+    // purchase of the goal is on it.
+    const ordinary = (row, bought) => { const own = buy => !!row.categoryLabel && lineOf(buy.row) === lineOf(row);
+      return !bought.some(buy => buy.goal) ? bought : bought.some(buy => buy.goal && own(buy)) ? [] : bought.filter(own); };
+    const nearest = (credit, account) => { const { row, period } = credit, near = buy => (account && accountOf(buy.row) === accountOf(row) ? 4 : 0) + (buy.row.date >= period.start ? 2 : 0) + (lineOf(row) && lineOf(buy.row) === lineOf(row) ? 1 : 0);
+      return (a, b) => near(b) - near(a) || inOrder(b, a); };
     const inGroup = (row, other) => row.parentId != null && other !== row && String(other?.parentId) === String(row.parentId);
-    const single = credits.filter(credit => {
-      // Grouped with money that is no purchase, such as a transfer: the ledger says that it belongs there, so no purchase comes back.
-      if (txs.some(row => inGroup(credit.row, row) && row.amount > 0) && !purchases.some(buy => inGroup(credit.row, buy.row))) return false;
-      const linked = linkedCategoryRefund(credit.row, credit.cls, plan, classifyOpts), share = groupedRefundShare(credit.row, packet, plan, classifyOpts);
-      if (!linked || share && share.matched <= 0) return credit.row.isGroup !== true;
-      const own = share && purchases.find(buy => buy.row.coverageRef === share.originalRef && String(buy.row.parentId) === String(credit.row.parentId));
-      if (own) own.left = Math.max(0, own.left - cents(share.matched));
-      if (!own || own.row.date < credit.period.start) offsets.push({ category: linked, period: credit.period, cents: share ? cents(share.matched) : -cents(credit.row.amount) });
-      if (own && own.row.date < credit.period.start) shares.set(credit.row, { late: share.matched, grouped: true });
-      return false;
-    }).sort(inOrder);
-    for (const credit of single) {
-      const { row, cls, period } = credit, due = -cents(row.amount);
-      const category = excluded(row) ? null : classifyCurrentPeriodTransaction.identifiedCategoryRefund(row, cls, plan, classifyOpts) || null;
-      const take = (list, limit, more) => {
-        let rest = limit;
-        const used = [];
-        for (const buy of list) {
-          const part = Math.min(buy.left, rest);
-          if (part <= 0) continue;
-          buy.left -= part; rest -= part; used.push({ buy, part });
-        }
-        const lateCents = used.reduce((sum, { buy, part }) => sum + (buy.row.date < period.start ? part : 0), 0), matched = limit - rest;
-        const line = category && used.some(({ buy }) => buy.category === category) ? category : used[0]?.buy.category ?? null;
-        shares.set(row, { category: line, matched: matched / 100, excess: (due - matched) / 100, late: lateCents / 100, ...more });
-      };
-      const shop = Array.isArray(row.moneyBackFrom) ? new Set(row.moneyBackFrom.map(String)) : null;
-      let bought = shop ? purchases.filter(buy => buy.sure && buy.row.id != null && shop.has(String(buy.row.id)) && buy.row.date <= row.date) : [], asBefore = false;
-      if (bought.length) {
-        if (excluded(row) || row.kindHint || row.isIncome === true || row.linkedItemRefundUnresolved === true || row.pendingPostedAmbiguous === true || row.contradictoryEvidence === true
-          || !['household-cash', 'revolving-credit'].includes(row.accountRole) || row.currency && String(row.currency).toLowerCase() !== 'cad' || mayBeIncome(row)) continue;
-        const grouped = bought.filter(buy => inGroup(row, buy.row));
-        if (grouped.length) bought = grouped;
-        let open = bought.filter(buy => !buy.goal);
-        // A goal bought at this shop too, and the credit carries no goal's tag: it is the ordinary purchase's only when its line says so.
-        if (bought.some(buy => buy.goal)) {
-          const own = buy => !!row.categoryLabel && normalizeCategoryLabel(buy.row.categoryLabel) === normalizeCategoryLabel(row.categoryLabel);
-          open = bought.some(buy => buy.goal && own(buy)) ? [] : open.filter(own);
-        }
-        if (!grouped.length && open.length) {
-          const fits = open.filter(buy => moneyBackFits(row, buy.row, period.start)), { otherAccountOrLine, severalPurchases, daysAfterPurchase } = MONEY_BACK_QUESTIONS;
-          asBefore = !fits.length ? !(otherAccountOrLine && daysAfterPurchase > 0) : fits.length > 1 && !severalPurchases;
-          open = fits;
-        }
-        open = open.filter(buy => buy.left > 0);
-        const first = buy => (buy.row.date >= period.start ? 2 : 0) + (category && buy.category === category ? 1 : 0);
-        open.sort((a, b) => first(b) - first(a) || inOrder(b, a));
-        const room = open.reduce((sum, buy) => sum + buy.left, 0);
-        if (!asBefore && room > 0) take(open, Math.min(due, room), { shop: true });
-        // What a question leaves open reads as before this rule: the line it is filed under, in the same period, or nothing.
-        if (!asBefore) continue;
+    const shopBuys = row => { const shop = new Set((row.moneyBackFrom || []).map(String));
+      return purchases.filter(buy => buy.sure && buy.row.id != null && shop.has(String(buy.row.id)) && buy.row.date <= row.date); };
+    const cutoff = typeof packet?.observationAsOf === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(packet.observationAsOf) ? packet.observationAsOf : null;
+    const dated = row => /^\d{4}-\d{2}-\d{2}$/.test(row.date) && !!cutoff && row.date <= cutoff;
+    const proved = row => !!accountOf(row) && !!row.currency && roundCent(Number(row.amount)) === Number(row.amount) && dated(row);
+    // 1. What the ledger itself ties. True when the credit is the ledger's to answer, also where the answer is nothing: it then goes no further.
+    const tied = credit => {
+      const { row, cls, due } = credit, linked = linkedCategoryRefund(row, cls, plan, classifyOpts), group = row.parentId == null ? row.isGroup === true ? row : null : groups.get(String(row.parentId));
+      // The from-pay tag, or a split from before the ledger's own groups, proves the whole credit; its purchase is used up all the same.
+      if (row.refundPaidFromPay === true || group && group.isLedgerGroup !== true) {
+        if (!linked) return true;
+        const paid = new Set((packet.savingsLinks?.fromPay || []).map(item => String(item?.transactionRef))), own = row.refundPaidFromPay === true ? shopBuys(row).filter(buy => paid.has(String(buy.row.id))) : purchases.filter(buy => inGroup(row, buy.row));
+        const used = useUp(own.filter(buy => !buy.goal).sort(nearest(credit)), due);
+        answer(credit, [{ category: linked, late: false, cents: due }], used, { linked });
+        return true;
       }
-      if (!category) continue;
-      const here = purchases.filter(buy => !buy.goal && buy.category === category && buy.period.start === period.start);
-      const room = Math.max(0, here.reduce((sum, buy) => sum + buy.left, 0) - offsets.reduce((sum, back) => sum + (back.category === category && back.period.start === period.start ? back.cents : 0), 0));
-      take(here.sort((a, b) => (a.row.date <= row.date ? 0 : 1) - (b.row.date <= row.date ? 0 : 1) || inOrder(b, a)), Math.min(due, room), { category });
+      if (row.parentId == null && !group) return false;
+      if (!group) { // The group itself is not in this reading, so it proves nothing; but the credit still belongs to it: only the shop's purchase in it can come back.
+        const used = excluded(row) || !credible(row) ? [] : useUp(ordinary(row, shopBuys(row).filter(buy => inGroup(row, buy.row))).filter(buy => !buy.goal).sort(nearest(credit, true)), due);
+        if (used.length) answer(credit, partsOf(credit, used), used);
+        return true;
+      }
+      // #1706 (rule 17, issue comments 7348215375, 7349916291): posted rows of a complete group alone, account and currency known on both sides; a
+      // transfer, a payment or a pending row in it never lends anything. A native group that came back as one line proves no purchase.
+      const bought = group === row || group.groupMembersIncomplete === true || payment(row) || !proved(row) || !linked && (excluded(row) || !credible(row)) ? []
+        : ordinary(row, purchases.filter(buy => buy.sure && inGroup(row, buy.row) && proved(buy.row) && buy.row.currency === row.currency)).filter(buy => !buy.goal);
+      const used = useUp(bought.sort(nearest(credit, true)), due);
+      answer(credit, partsOf(credit, used), used, { linked, parent: group });
+      return true;
+    };
+    // Period by period, so that a later credit never changes what an earlier period already gave back.
+    for (const start of [...new Set(credits.map(credit => credit.period.start))].sort()) {
+      const single = credits.filter(credit => credit.period.start === start).sort(inOrder).filter(credit => !tied(credit)), byLine = [];
+      // 2. The shop.
+      for (const credit of single) {
+        const { row, due } = credit, shop = shopBuys(row);
+        if (!shop.length) { if (!excluded(row)) byLine.push({ credit }); continue; }
+        if (excluded(row) || !credible(row)) continue;
+        const bought = ordinary(row, shop).filter(buy => !buy.goal && buy.left > 0), fits = bought.filter(buy => moneyBackFits(row, buy.row, start));
+        const { otherAccountOrLine, severalPurchases, daysAfterPurchase } = MONEY_BACK_QUESTIONS;
+        if (!bought.length) continue; // all of it came back already, or it may be the goal's
+        if (fits.length === 1 || fits.length > 1 && severalPurchases) { const used = useUp(fits.sort(nearest(credit)), due); answer(credit, partsOf(credit, used), used); }
+        else if (fits.length || !(otherAccountOrLine && daysAfterPurchase > 0)) byLine.push({ credit, bought });
+      }
+      // 3. What no purchase answers, or a question leaves open, reads as before this rule: the line it is filed under, in the same period, or nothing.
+      // A credit that may be a goal's is held out, as it was; and a known shop gives back no more than was bought there and is not back yet.
+      for (const { credit, bought } of byLine) {
+        const { row, cls, due } = credit, category = row.linkedItemRefundUnresolved === true ? null : classifyCurrentPeriodTransaction.identifiedCategoryRefund(row, cls, plan, classifyOpts) || null;
+        if (!category) continue;
+        const line = lineIn(category, start), limit = Math.max(0, Math.min(due, line.spent - line.back, bought ? bought.reduce((sum, buy) => sum + buy.left, 0) : due));
+        if (bought) useUp(bought.sort(nearest(credit)), limit);
+        answer(credit, limit > 0 ? [{ category, late: false, cents: limit }] : [], []);
+      }
     }
     return shares;
   }
-  // The answer for one credit in one window: { category (null: Other spending), matched, excess, late (the part whose purchase an earlier period took off) },
-  // or null when it is no return. A return the ledger grouped with its purchase keeps groupedRefundShare's figures; only its late part is told here.
+  // The answer for one posted credit in one window, or null when it is no return at all: { matched, excess, late (the part whose purchase an earlier period
+  // took off), parts (per line: category, null for Other spending; late; cents and amount), purchases (which ones gave it back: ref, account, cents) }, and
+  // for a credit in a ledger group its parent, also where nothing matched.
   function moneyBackShare(tx, packet, plan, opts, from, to) {
     if (!tx || !(Number(tx.amount) < 0) || transactionPendingState(tx) !== 'posted' || typeof tx.date !== 'string' || from && tx.date < from || to && tx.date > to) return null;
-    const share = moneyBackReading(packet, plan, opts, from, to).get(tx);
-    return share && !share.grouped ? share : null;
-  }
-  // The part of a return, grouped or not, whose purchase an earlier pay period already took off.
-  function moneyBackLate(tx, packet, plan, opts, from, to) {
-    return !tx || !(Number(tx.amount) < 0) ? 0 : moneyBackReading(packet, plan, opts, from, to).get(tx)?.late || 0;
+    return moneyBackReading(packet, plan, opts, from, to).get(tx) || null;
   }
 
   // Where a pending debit linked to a bill occurrence (packet.representedActuals, sortedPending) stands: 'outside-cycle' (an occurrence outside the
@@ -1700,26 +1666,18 @@
         // Signed: with no same-period spend to absorb it the category shows
         // negative spent. A refund dated after a period closes is outside
         // that period's window, so it never rewrites the closed period.
-        const share = groupedRefundShare(tx, packet, plan, classifyOpts);
-        const refundCat = state === 'posted' && !(share && share.matched <= 0) ? linkedCategoryRefund(tx, cls, plan, classifyOpts) : null;
-        const ownerCredit = !refundCat ? moneyBackShare(tx, packet, plan, opts, periodStart, asOf) : null;
-        if (refundCat) {
-          if (!out.byId.has(refundCat)) out.byId.set(refundCat, { posted: 0, pending: 0, count: 0 });
-          const row = out.byId.get(refundCat);
-          row.count += 1;
-          add(row, state, share ? -share.matched : amt);
-          if (share && share.excess > 0) out.excluded.refunds = roundCent((out.excluded.refunds || 0) - share.excess);
-        } else if (ownerCredit && ownerCredit.matched > 0) {
-          // It goes where its purchase stands: a named category, the dated Other target, or the spending still to confirm.
-          const line = ownerCredit.category || (datedOtherTarget != null ? OTHER_SPEND_ID : null);
+        // The one reading says which line it goes to: a named category, the dated Other target, or the spending still to confirm.
+        const share = moneyBackShare(tx, packet, plan, opts, periodStart, asOf), lines = new Set();
+        for (const part of share?.parts || []) {
+          const line = part.category || (datedOtherTarget != null ? OTHER_SPEND_ID : null);
           if (line && !out.byId.has(line)) out.byId.set(line, { posted: 0, pending: 0, count: 0 });
           const row = line ? out.byId.get(line) : out.unclassified;
-          if (line) row.count += 1;
-          add(row, 'posted', -ownerCredit.matched);
-          if (ownerCredit.excess > 0) out.excluded.refunds = roundCent((out.excluded.refunds || 0) - ownerCredit.excess);
-        } else {
-          out.excluded.refunds = roundCent((out.excluded.refunds || 0) + amt);
+          if (line && !lines.has(line)) row.count += 1;
+          lines.add(line);
+          add(row, 'posted', -part.amount);
         }
+        const rest = share ? -share.excess : amt;
+        if (rest) out.excluded.refunds = roundCent((out.excluded.refunds || 0) + rest);
         continue;
       }
       if (cls.kind === 'interest') { out.excluded.interest = roundCent((out.excluded.interest || 0) + amt); continue; }
@@ -2191,7 +2149,7 @@
 
   return {
     ownTransferName, unassignedDebitKind, otherIncomeReceiptEligible, heldOutflowCycleSpend, postedUnassignedCashIds, pendingPostedDuplicateIdSet, pendingHoldReleases, heldOutflowReader,
-    budgetSupportingRowSink, classifyCurrentPeriodTransactionCore, sumCategoryActuals, groupedRefundShare, pairHouseholdInternalMovements, repeatBillPaymentIds, householdRowSpent, ownerAllowanceListing, provenPendingSavingsMoves,
-    moneyBackShare, moneyBackLate, moneyBackExpected, MONEY_BACK_QUESTIONS, lineOfCreditPayments, paidFromPayCategory,
+    budgetSupportingRowSink, classifyCurrentPeriodTransactionCore, sumCategoryActuals, pairHouseholdInternalMovements, repeatBillPaymentIds, householdRowSpent, ownerAllowanceListing, provenPendingSavingsMoves,
+    moneyBackShare, moneyBackExpected, MONEY_BACK_QUESTIONS, lineOfCreditPayments, paidFromPayCategory,
   };
 });

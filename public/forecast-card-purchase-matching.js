@@ -13,7 +13,7 @@
     addDays, cardMinimumState, cardPaymentDestinationConflict, cardPaymentNoteEvidence,
     CardPeriodMovement, cardMoneyCents, unassignedDebitKind, currentPeriodActualsPacket, expectedCreditLineMinimumCents, incomingCardReversalIdentity, provenInternalMovementForTx,
     classifyCurrentPeriodTransaction, coverageEvidenceComplete, coverageRowFor, definiteNotedCard,
-    diffDays, financialDate, groupedRefundShare, householdBudgetSupportingRows, householdCashLocationId, moneyBackExpected, moneyBackShare,
+    diffDays, financialDate, householdBudgetSupportingRows, householdCashLocationId, moneyBackExpected, moneyBackShare,
     isRevolvingCardAccount, isRevolvingCardFinanceCharge, isTdCardPaymentCredit,
     isTdRewardsRedemptionCredit, linkedCategoryRefund, normalizeCategoryLabel,
     obligationOccurrences, pendingHoldReleaseLeg, pendingPostedDuplicateIdSet, savingsCents,
@@ -688,6 +688,9 @@
       const refundRows = [], returnLegs = [];
       const nativeGroupIds = new Set((Array.isArray(packet.transactions) ? packet.transactions : [])
         .filter(tx => tx?.isGroup === true && tx.isLedgerGroup === true && tx.id != null).map(tx => String(tx.id)));
+      // What a credit gives back, by the one reading, in its own pay period.
+      const moneyBackIn = tx => { const cycle = spendingCycle(plan, tx.date);
+        return cycle ? moneyBackShare(tx, packet, plan, {}, cycle.start, cycle.end < asOf ? cycle.end : asOf) : null; };
       for (const tx of pool) {
         const card = cardLike(tx);
         // Owner direction (Dale, #821, 2026-12-01): a payment onto a pay-down-only
@@ -771,20 +774,17 @@
             const itemRefund = cls.kind === 'savings-item' && cls.direction === 'refund'
               && asCharge.kind === 'savings-item' && asCharge.occurrenceKey === cls.occurrenceKey;
             const categoryRefund = linkedCategoryRefund(tx, cls, plan, { packet });
-            // A native group summary without an emitted purchase is not a
-            // card refund either. Use the ledger's same no-proof verdict.
-            if (!itemRefund && categoryRefund && tx.parentId == null && tx.isLedgerGroup === true
-              && groupedRefundShare(tx, packet, plan, { packet })?.matched === 0) {
+            // A credit in a native group is what the one reading of money that comes back says it is (moneyBackReading). The return of one purchase
+            // on this card is that purchase's refund here. Any other return weighs below as one without a group does, and what gave
+            // nothing back stays on the category's existing To confirm path, never FIFO coverage.
+            const back = itemRefund ? null : moneyBackIn(tx);
+            if (!itemRefund && tx.refundPaidFromPay !== true && tx.parentId != null && nativeGroupIds.has(String(tx.parentId)) && (back || categoryRefund)) {
+              const original = back?.purchases.length === 1 ? purchases.get(back.purchases[0].ref) : null;
+              if (original?.accountId === account && !original.pending && periodOf(original.date) <= periodOf(tx.date)) {
+                refundRows.push({ tx, account, cents: back.purchases[0].cents, original });
+              } else if (back?.matched > 0 || !categoryRefund) purposeUnconfirmed.push({ tx, account, cents: -cents });
+            } else if (back?.parent) {
               purposeUnconfirmed.push({ tx, account, cents: -cents });
-            } else if (!itemRefund && categoryRefund && tx.refundPaidFromPay !== true && tx.parentId != null && nativeGroupIds.has(String(tx.parentId))) {
-              // The existing ledger group proves the one original and its shared refund cap.
-              // Excess stays on the category's existing To confirm path, never FIFO coverage.
-              const share = groupedRefundShare(tx, packet, plan, { packet });
-              const original = purchases.get(share?.originalRef);
-              if (share?.matched > 0 && original?.accountId === account && !original.pending
-                && periodOf(original.date) <= periodOf(tx.date)) {
-                refundRows.push({ tx, account, cents: savingsCents(share.matched), original });
-              }
             } else if (itemRefund || categoryRefund) {
               if (tx.pending === false) refundRows.push({ tx, account, cents: -cents, goal: !!itemRefund });
               // #2457: a pending native group credit proves no refund (a bare group flag is not proof): the identical standalone pending credit's purpose hold.
@@ -1344,7 +1344,7 @@
         }
       }
       // A return the ledger's own goal link names: the Budget leaves it alone, the goal purchase needs that much less repaid.
-      const goalReturns = purposeUnconfirmed.filter(leg => packet.savingsLinks?.evidence?.some(item => item?.direction === 'refund'
+      const goalReturns = purposeUnconfirmed.filter(leg => !(moneyBackIn(leg.tx)?.matched > 0) && packet.savingsLinks?.evidence?.some(item => item?.direction === 'refund'
         && String(item.transactionRef) === String(leg.tx.id))).map(leg => ({ ...leg, goal: true }));
       // Walk each card's pay periods in order; the queue holds uncovered
       // posted purchases (confirmed opening carry first, then by date).
@@ -1632,9 +1632,8 @@
           && (inBudget(row) || billCharges.includes(row)) ? savingsCents(row.amount) : 0), 0);
         // #2624: a return of an earlier period's purchase settles what was still open of it on its day. What the card already had is a credit there: it
         // makes neither this period's purchases nor what was repaid before it cost less. What is sent after it finds that much less to repay.
-        const lateLegs = new Map(purposeUnconfirmed.filter(leg => leg.account === account).flatMap(leg => { const cycle = spendingCycle(plan, leg.tx.date);
-          const late = cycle ? moneyBackShare(leg.tx, packet, plan, {}, cycle.start, cycle.end < asOf ? cycle.end : asOf)?.late : 0;
-          return late > 0 ? [[leg.tx, { start: cycle.start, date: leg.tx.date, cents: savingsCents(late) }]] : []; }));
+        const lateLegs = new Map(purposeUnconfirmed.filter(leg => leg.account === account).flatMap(leg => { const late = moneyBackIn(leg.tx)?.late;
+          return late > 0 ? [[leg.tx, { start: periodOf(leg.tx.date), date: leg.tx.date, cents: savingsCents(late) }]] : []; }));
         for (const [start, period] of periodList) {
           const purchased = period.purchases.reduce((sum, row) => sum + savingsCents(row.amount), 0);
           const priorOutstanding = state.queue.length > 0;

@@ -86,6 +86,7 @@ c('goal: returned twice with its tag', [air(C, '19', 90, trip), air(C, '22', -60
 c('goal: tagged return pending', [air(C, '19', 90, trip), air(C, '30', -30, { ...trip, pending: true, until: J('02') }), air(C, J('02'), -30, { ...trip, from: J('02') })], { trip: 60 });
 c('goal: tagged return without a purchase', [air(C, '22', -50, trip)], { trip: 0 });
 c('goal: grouped too much beside another purchase', [air(C, '18', 200, trip), air(C, '19', 90, { ...trip, group: 1 }), air(C, '22', -30, { ...trip, group: 1 }), air(C, '23', -40, trip)], { trip: 220 });
+c('goal: more back than it cost, then another present wholly returned in its group', [air(C, '10', 90, trip), air(C, '19', -100, trip), air(M, '20', 80, { ...trip, group: 1 }), air(M, '22', -80, { ...trip, group: 1 })], { trip: 0 });
 c('goal: returned with the other goal\'s tag', [air(C, '19', 90, trip), air(C, '22', -30, { tag: GIFTS })], { trip: 90 });
 // A monthly bill of 70 from Bills, paid in November and in December: 1,000 - 200 - 70 = 730 finished, 1,000 - 260 - 70 = 670 running.
 c('a phone bill in a tagged group', [air(C, '19', 90, { group: 1, groupTag: TRIP }), phone('22', { group: 1 }), phone('2026-11-22')], { running: 670, finished: unsaved(730), later: LATER, trip: 90 }, PHONE);
@@ -94,6 +95,14 @@ c('a transfer in the tagged group', [air(C, '19', 90, { ...trip, group: 1, group
 c('groceries without a tag in the tagged group', [air(C, '19', 90, { ...trip, group: 1, groupTag: TRIP }), grocer(C, '20', 27, { group: 1 })], { trip: 117 });
 // The group and its tag exist only since December 22: the first period was saved before that, 800 - 90, and stays so.
 c('tag on the group, returned a period later', [air(C, '10', 90, { group: 1, groupTag: TRIP }), air(C, '22', -30, { group: 1, from: '22' })], { before: 710, trip: 60 });
+
+// A shop where a goal bought and an ordinary purchase was made too, and what is left of that one says whose the credit can be. What a switched-off question
+// leaves open is held out, as before: 80 of groceries at the shop, 90 or 80 tagged there, and 80 back without a tag.
+const airFood = (acct, date, amount) => air(acct, date, amount, { cat: 'Groceries' });
+c('goal: the groceries there came back already', [airFood(C, '10', 80), airFood(C, '11', -80), air(C, '19', 80, trip), airFood(C, '22', -80)], { trip: 80 });
+c('goal: the groceries there came back already, in one period', [airFood(C, '18', 80), airFood(C, '19', -80), air(C, '20', 80, trip), airFood(C, '22', -80)], { trip: 80 });
+asks([6], { finished: 800 }, 'goal: the groceries there are a period older', [air(C, '10', 90, trip), airFood(C, '11', 80), airFood(C, '22', -80)], { before: 720, finished: 880, trip: 90 });
+asks([2], { running: 720, finished: 720 }, 'goal: the groceries there were on another card', [air(C, '19', 90, trip), airFood(M, '20', 80), airFood(C, '22', -80)], { trip: 90 });
 
 // What is no return, or can't be known to be one: Surplus is never higher for it.
 cases.noReturn = list = [];
@@ -171,5 +180,16 @@ asks([6], { running: 600, finished: 600 }, 'no plan row, later, over the plan', 
 asks([2, 3], { running: 670, finished: 670 }, 'two lines, part of each back in one credit', [grocer(C, '19', 80), grocer(C, '20', 50, { cat: 'Hobby' }), grocer(C, '22', -100, none)], { running: 740, finished: 770 });
 asks([2], { running: 620, finished: 620 }, 'return, then a new purchase there', [diner(C, '19', 100), diner(C, '22', -100, none), diner(C, '27', 80)], { running: 720, finished: 720 });
 c('91 days later', [diner(C, '2026-09-20', 100), diner(C, '22', -100)], {});
+
+// A credit in a ledger group gives back what that group bought, once and no more, whatever its own text says; it never takes another purchase.
+const back = (acct, date, amount, n) => row(acct, date, amount, 'RETOUR 88' + n, 'Restaurants', { group: 1 }), bistro = (acct, date, amount) => diner(acct, date, amount, { payee: 'Invented Bistro' });
+c('a group credited twice, beside another dinner', [diner(C, '19', 100, { group: 1 }), bistro(M, '20', 100), back(C, '22', -100, 1), back(C, '23', -100, 2)], { running: 700, finished: 700 });
+c('two in a group, more back than they cost, beside another dinner', [diner(C, '18', 30, { group: 1 }), diner(C, '19', 20, { group: 1 }), bistro(M, '20', 100), back(C, '22', -90, 1)], { running: 700, finished: 700 });
+// 40 and 60 bought, 25 back: 75 is owed and Bills pays it on the 28th. The 25 it sends in January is for old debt and comes off then: 740 and 800 less 25.
+const pair = more => [diner(C, '19', 40, more), diner(C, '20', 60, more), diner(C, '22', -25, more)], paid = sent(B, 75, '28'), older = sent(B, 25, J('08'));
+c('two in a group and part of it back, the card paid', [...pair({ group: 1 }), ...paid], { running: 725, finished: 725 });
+c('the same, and 25 of old debt paid in January', [...pair({ group: 1 }), ...paid, ...older], { running: 725, finished: 725, next: 715, later: 775 });
+c('the same without a group', [...pair(), ...paid, ...older], { running: 725, finished: 725, next: 715, later: 775 });
+c('75 bought, nothing back, and 25 of old debt', [diner(C, '19', 75), ...paid, ...older], { running: 725, finished: 725, next: 715, later: 775 });
 
 module.exports = cases;

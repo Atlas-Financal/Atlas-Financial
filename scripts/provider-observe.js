@@ -11229,12 +11229,6 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
     const from = shopPurchases.filter(buy => buy.row.date <= row.date && sameShop(buy.shop, shop) && (!word || buy.shop.texts.some(text => text.includes(word))));
     return { never: !!word && !from.length, from };
   };
-  // A credit without a goal's tag from a shop where a goal bought too is an ordinary return when its line fits an ordinary purchase there that holds it,
-  // and no purchase of the goal. Otherwise either could be meant.
-  const ordinaryReturn = (row, from) => {
-    const own = from.filter(buy => row.categoryLabel && buy.row.categoryLabel === row.categoryLabel);
-    return own.length > 0 && !own.some(buy => buy.tagged) && own.reduce((sum, buy) => sum + Math.round(buy.row.amount * 100), 0) >= Math.round(-row.amount * 100);
-  };
   const unassignedCashIds = Forecast.classifyCurrentPeriodTransaction.postedUnassignedCashIds(opts.plan, {
     ...classifyPacket, observationAsOf: asOf, cardMinimumOwnership: minimumOwnership.status,
   }, asOf);
@@ -11261,7 +11255,7 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
     if (back?.never && row.pending === false) row.moneyBackNever = true;
     if (back?.from.length) row.moneyBackFrom = back.from.map(buy => buy.row.id);
     if (!hits.length && !unlinkedRefundRefs && possibleGoalReturn(row, cls)) row.possibleGoalReturn = true;
-    if (unlinkedRefundRefs && !(back && row.pending === false && ordinaryReturn(row, back.from))) {
+    if (unlinkedRefundRefs) {
       row.linkedItemRefundUnresolved = true;
       savingsLinks.evidence.push({ transactionRef: row.id, date: row.date,
         linkRefs: [...unlinkedRefundRefs].sort(), direction: 'refund',

@@ -49,7 +49,7 @@
   scheduledAmountState, scheduledAmountUnknowns, scheduledAmountValue, scheduledInputState, sealHistoricalIncomeRow,
   simulateModel, simulationCashFloor, skipSplitParent, spendableHouseholdCash, spendingCycle, startingCashOpeningRows,
   stackBillPartContext, stackBillPartOf, startingCashRowTrust, streamAmount, sumCategoryActuals, timelineEstimatedDaleRegime, timelinePayPeriodWindows,
-  transactionPendingState, uniqueSpendingCycle, unlinkedCategoryRefund, withSavingsItemCardRow, groupedRefundShare, linkedCategoryRefund,
+  transactionPendingState, uniqueSpendingCycle, unlinkedCategoryRefund, withSavingsItemCardRow, linkedCategoryRefund,
   moneyBackShare,
   } = lookup;
   // The recommend module loads after this one and needs these functions when it loads. Each helper it owns is looked up on
@@ -478,20 +478,15 @@
         if (!isFinite(amount) || !(amount < 0)) continue;
         const cls = classifyCurrentPeriodTransaction(tx, plan, classifyOpts);
         if (cls.kind !== 'refund') continue;
-        // #1706: a grouped refund counts only up to its purchase, on the same account and currency; the rest is unmatched and lists on its own.
-        const share = groupedRefundShare(tx, packet, plan, classifyOpts), unmatchedOf = share && share.matched <= 0 && (linkedCategoryRefund(tx, cls, plan, classifyOpts) || uncategorisedGroupCredit(tx, plan, classifyOpts));
-        if (share && share.matched > 0 && share.excess > 0) {
-          unlinkedRefundRows.push(reconTxFrom({ ...tx, amount: -share.excess }, { kind: 'refund', reason: 'refund-unlinked', includeReason: 'refund-unlinked' }));
-          continue;
-        }
-        // The part of a credit that came back (moneyBackReading) is not listed again; any excess lists on its own.
-        const ownerCredit = moneyBackShare(tx, packet, plan, opts, windowStart, through);
-        if (ownerCredit && ownerCredit.matched > 0) {
-          if (ownerCredit.excess > 0) {
-            unlinkedRefundRows.push(reconTxFrom({ ...tx, amount: -ownerCredit.excess }, { kind: 'refund', reason: 'refund-unlinked', includeReason: 'refund-unlinked' }));
+        // The part of a credit that came back (moneyBackReading) is not listed again; the rest lists on its own.
+        const share = moneyBackShare(tx, packet, plan, opts, windowStart, through);
+        if (share && share.matched > 0) {
+          if (share.excess > 0) {
+            unlinkedRefundRows.push(reconTxFrom({ ...tx, amount: -share.excess }, { kind: 'refund', reason: 'refund-unlinked', includeReason: 'refund-unlinked' }));
           }
           continue;
         }
+        const unmatchedOf = share?.parent && (linkedCategoryRefund(tx, cls, plan, classifyOpts) || uncategorisedGroupCredit(tx, plan, classifyOpts));
         if (!unmatchedOf && !unlinkedCategoryRefund(tx, cls, plan, classifyOpts)) continue;
         // The unproved parent net is unmatched, without the source
         // descriptions of a qualified category credit.
