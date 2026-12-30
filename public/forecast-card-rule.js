@@ -36,6 +36,12 @@
       const out = new Map(), of = id => { if (!out.has(id)) out.set(id, { off: 0, held: 0, paidBack: 0, beyond: 0, beyondCount: 0, dueHere: 0 }); return out.get(id); };
       let unnamed = 0;
       for (const card of cards.values()) { card.old += card.now; card.now = 0; }
+      // Before a period still to come, what is open now is paid, and repays what the card is owed first.
+      if (period.future) for (const id of new Set(open.map(row => row.card))) {
+        const before = open.filter(row => row.card === id && row.due < period.start), card = book(id);
+        card.old = Math.max(0, card.old - asked(before));
+        for (const row of before) row.left = 0;
+      }
       // A charge the Budget or Bills counts stands on the list; one that neither counts comes off here as well.
       for (const row of period.charges) { const card = book(row.card); card.now += row.cents; if (row.uncharged) card.expected += row.cents; }
       for (const row of period.uncounted) { book(row.card).now += row.cents; of(row.card).off += row.cents; }
@@ -275,7 +281,14 @@
       }
       return { start: cycle.start, end: cycle.end, ended, charges, uncounted, goals, returns, payments, unclear, covers, over };
     });
-    const first = cycles[0].start, last = addDays(cycles.at(-1).end, 45);
+    // The periods still to come: the minimums that fall due in them, against what the cards will still be owed.
+    for (let i = 0, end = cycles.at(-1).end; i < PERIODS_BACK; i++) {
+      const next = spendingCycle(plan, addDays(end, 1));
+      if (!next || !(next.end > end)) break;
+      periods.push({ start: next.start, end: next.end, ended: false, future: true, charges: [], uncounted: [], goals: [], returns: [], payments: [] });
+      end = next.end;
+    }
+    const first = cycles[0].start, last = addDays(periods.at(-1).end, 45);
     const family = row => { const older = row.continuesRow != null && (plan.obligations || []).find(one => one?.id === row.continuesRow); return older && older !== row ? family(older) : row.id; };
     // A line whose interest is added to the debt states its cash minimum beside it (nonCash, cashPayment).
     const minimums = (plan.obligations || []).filter(row => row && row.debtId != null && (row.nonCash || row.effect === 'payment') && isCard(row.debtId)).flatMap(row =>

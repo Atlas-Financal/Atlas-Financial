@@ -2353,16 +2353,16 @@
       let cardAdjustmentCents = !lookback && scopedRefresh && !scopedAdjustmentKnown ? null
         : cardAdjusts ? cardCredit.adjustmentCents : overlap ? -overlap : 0;
       // The one card rule (forecast-card-rule.js) says what the cards and the line of credit take off this period, and what is still held.
-      const rule = !scopedRefresh && billLoadParts?.cardMinimums && beyondMinimum && cardAdjustmentCents !== null && (role === 'active' || lookback)
+      const rule = !scopedRefresh && billLoadParts?.cardMinimums && beyondMinimum && cardAdjustmentCents !== null && (role === 'active' || role === 'future' || lookback)
         ? lookup.cardRuleTerm(lookup.cardRuleBooks(plan, asOf, debts, opts), window.start,
           billLoadParts.cardMinimums.reduce((sum, card) => sum + savingsCents(card.amount, true), 0), heldSpend?.unexplainedPosted) : null;
       if (rule) {
-        const late = lateListedCents(window, plan, asOf, debts, opts, period => calendarPeriodWaterfalls(plan, asOf, alloc, plans, debts,
+        const late = role === 'future' ? new Map() : lateListedCents(window, plan, asOf, debts, opts, period => calendarPeriodWaterfalls(plan, asOf, alloc, plans, debts,
           { ...opts, periodWindows: completedPayPeriodWindows(plan, asOf, 6).filter(past => past.start === period.start) }).calendarPeriods[0]);
         // A close of an older build may not have taken an early payment of a minimum due here: then the minimum still stands. Its card term says so.
         const listedLate = new Set((currentPeriodActualsPacket(opts)?.transactions || []).filter(tx => tx.firstListedAt).map(tx => tx.coverageRef));
         const books = lookup.cardRuleBooks(plan, asOf, debts, opts), lacks = new Map();
-        for (const [id, rows] of beyondTerms?.earlyPaid || []) for (const row of rows) if (row.untaken > 0 && !listedLate.has(row.ref)) {
+        for (const [id, rows] of role !== 'future' && beyondTerms?.earlyPaid || []) for (const row of rows) if (row.untaken > 0 && !listedLate.has(row.ref)) {
           if (!lacks.has(row.start)) { const past = books.find(one => one.start === row.start); lacks.set(row.start, past ? Math.max(0, past.off - past.dueHere - row.took) : 0); }
           const part = Math.min(row.untaken, lacks.get(row.start));
           lacks.set(row.start, lacks.get(row.start) - part);
