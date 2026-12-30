@@ -207,7 +207,7 @@
       }
       for (const card of movement?.cards || []) for (const row of card.posted || []) {
         if (!(row.amount > 0) || !CardPeriodMovement.returnedPayment(row)) continue;
-        const value = cents(row.amount), back = cameBack.findIndex(one => one.cents === value && one.card === card.id && one.date <= row.date);
+        const value = cents(row.amount), back = cameBack.findIndex(one => one.cents === value && (!one.card || one.card === card.id) && one.date <= row.date);
         if (back >= 0) { cameBack.splice(back, 1); continue; }
         const could = sent.filter(tx => tx.date <= row.date && (cardOf(tx) === card.id || !cardOf(tx) && pays(tx)) && open(tx) >= value).reverse();
         // The bank's own credit may not say whose payment it gives back: beside the card's return, amount and account do.
@@ -230,7 +230,7 @@
       for (const [tx, id] of named) if (id) claim(tx, id);
       const payments = [];
       for (const [tx, id] of named) {
-        const savings = fromSavings(tx), found = id || (savings ? null : claim(tx, null)) || categoryCard(tx);
+        const savings = fromSavings(tx), found = id || (savings ? null : claim(tx, null)) || categoryCard(tx) || (isCard(payingSidePayment(tx)?.byAmountCard) ? payingSidePayment(tx).byAmountCard : null);
         const at = found ? -1 : nameless.findIndex(row => row.date === tx.date && row.cents === cents(tx.amount) && row.savings === savings);
         if (!found && at < 0) continue;
         if (at >= 0) nameless.splice(at, 1);
