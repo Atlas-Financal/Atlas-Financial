@@ -500,12 +500,18 @@ el.bar.addEventListener('submit', e => { e.preventDefault(); const t = el.msg.va
 }
 
 /* ---------------------------------------------------------------- the conversation */
+// The one place where a question is offered to an answering module before it goes to Money: window.AtlasMoneyAnswers.answer(given),
+// asked at once, with what it is given here and nothing else. A text is shown as the answer and Money hears nothing of the
+// question; anything else, an error too, and it goes to Money. Without such a module Quick, above, is asked with the same.
+// A tapped Yes or No never comes here (say, below).
 function quickAnswer(text, about) {
   try {
     const ctx = StackBlocks.context();
     const when = bill => printed(document.querySelector('#stack-root [data-stack-sheet="' + CSS.escape('bill:' + bill.id + '@' + bill.date) + '"] [data-bill-when]'));
-    return Quick.answer(text, { ctx, picks: about, when, money: (v, o) => StackBlocks.money(v, o), billName: label => StackBlocks.billName(label),
-      savedClose: !!document.querySelector('#stack-root [data-saved-close]'), stale: root.hasAttribute('data-page-day-passed') });
+    const given = { ctx, picks: about, when, money: (v, o) => StackBlocks.money(v, o), billName: label => StackBlocks.billName(label),
+      savedClose: !!document.querySelector('#stack-root [data-saved-close]'), stale: root.hasAttribute('data-page-day-passed') };
+    const module = window.AtlasMoneyAnswers, answer = module ? module.answer({ ...given, text, who: mine.who }) : Quick.answer(text, given);
+    return typeof answer === 'string' && answer.trim() ? answer : null;
   } catch { return null; }
 }
 function say(text, question = null) {

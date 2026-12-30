@@ -471,6 +471,18 @@ const stop = s => new Promise(resolve => { s.close(resolve); s.closeAllConnectio
       await page.reload(); await page.locator('#money-bot').tap(); await heard('Noted too.'); assert.deepEqual(await quotes(), expected, 'the same after a reload'); await s.context.close();
     });
 
+    await check('an answering module is asked once, before Money, with what the page shows; silence, nonsense or an error goes to Money, a tapped Yes past it', async () => {
+      await anew(); const s = await open(phone), { page } = s; await page.locator('#money-bot').tap();
+      await page.evaluate(() => { window.offered = []; window.AtlasMoneyAnswers = { answer(given) { offered.push({ keys: Object.keys(given).sort(), text: given.text, who: given.who, picks: given.picks.length, stale: given.stale, savedClose: given.savedClose, period: typeof given.ctx.selectedPeriodKey });
+        if (/one/.test(given.text)) return '<b>From</b> the module.'; if (/two/.test(given.text)) return null; if (/three/.test(given.text)) return Promise.resolve('late'); if (/four/.test(given.text)) throw new Error('broken'); return ' '; } }; });
+      await s.write('Question one'); await until(async () => (await s.lines('it')).length === 1, 'the module'); assert.deepEqual([await s.lines('it'), inbox.length], [['<b>From</b> the module.'], 0], 'as text, and Money hears nothing');
+      for (const [n, word] of [[1, 'two'], [2, 'three'], [3, 'four'], [4, 'surplus']]) { await s.write('Question ' + word); await until(() => inbox.length === n, word); assert.equal(inbox.at(-1).text, 'Question ' + word); }
+      const offered = await page.evaluate(() => window.offered); assert.equal(offered.length, 5, 'once each');
+      assert.deepEqual(offered[0], { keys: ['billName', 'ctx', 'money', 'picks', 'savedClose', 'stale', 'text', 'when', 'who'], text: 'Question one', who: 'dale', picks: 0, stale: false, savedClose: false, period: offered[0].period });
+      await post(inbox.at(-1).id, 'Move it. OK?'); await page.locator('.money-yes').waitFor(); await wait(1200); await page.locator('.money-yes').tap(); await sentAfter(5, 'the Yes'); assert.equal(await page.evaluate(() => window.offered.length), 5);
+      assert.deepEqual(s.errors, []); await s.context.close();
+    });
+
     await check('another device sees a message on its way fail; and after five minutes without an answer there is one plain line', async () => {
       const at = server.address().port; await stop(server); server = await listen(app(ENV), at);
       let release; const held = new Promise(resolve => { release = resolve; }); slow = held; reply = () => null;
