@@ -8,7 +8,7 @@
   if (typeof module !== 'undefined' && module.exports && typeof require === 'function') module.exports = factory;
   else root.ForecastCardRule = factory;
 })(typeof window !== 'undefined' ? window : globalThis, function createForecastCardRule({
-  BILLS_ACCOUNT_ID, CardPeriodMovement, DESIGNATED_RESERVE_ID, addDays, billAssignedAmount, calendarBillSections, calendarHouseholdBudget, cardPeriodMovements, cardStatementDateForDue,
+  BILLS_ACCOUNT_ID, CardPeriodMovement, DESIGNATED_RESERVE_ID, addDays, billAssignedAmount, calendarBillSections, calendarHouseholdBudget, capitalisingCashMinimumOccurrences, cardPeriodMovements, cardStatementDateForDue,
   classifyCurrentPeriodTransaction, currentPeriodActualsPacket, householdCashLocationId, isRevolvingCardAccount, normalizeCategoryLabel, obligationOccurrences, payingSidePayment, recommendationCardAnswers,
   savingsCents, savingsDate, spendingCycle, statementPaymentsReflectedThrough, TRANSFER_CATEGORY_LABELS, utilisation,
 }) {
@@ -233,8 +233,9 @@
       return { start: cycle.start, end: cycle.end, ended, charges, uncounted, goals, returns, payments, unclear, over };
     });
     const first = cycles[0].start, last = addDays(cycles.at(-1).end, 45);
-    const minimums = (plan.obligations || []).filter(row => row?.effect === 'payment' && row.debtId != null && !row.nonCash && isCard(row.debtId)).flatMap(row =>
-      obligationOccurrences(row, first, last, null, plan).filter(one => one.amount > 0 && one.date >= first).map(one => {
+    // A line whose interest is added to the debt states its cash minimum beside it (nonCash, cashPayment).
+    const minimums = (plan.obligations || []).filter(row => row && row.debtId != null && (row.nonCash || row.effect === 'payment') && isCard(row.debtId)).flatMap(row =>
+      (row.nonCash ? capitalisingCashMinimumOccurrences(row, first, last) : obligationOccurrences(row, first, last, null, plan)).filter(one => one.amount > 0 && one.date >= first).map(one => {
         const scheduled = one.scheduledDate || one.date, read = statementPaymentsReflectedThrough(plan, row.id, scheduled);
         return { card: String(row.debtId), due: one.date, close: cardStatementDateForDue(debts, row.debtId, one.date), cents: cents(one.amount),
           planned: !(row.statementOccurrences || []).some(record => record?.scheduledDate === scheduled), read };
