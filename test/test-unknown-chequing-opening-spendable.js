@@ -52,7 +52,6 @@ function fixture(aRow, bRow) {
 }
 
 const disclosureCases = [];
-const PRECISE = /\$\s?\d/;
 
 /* ---- defect cases: Chequing A carries no numeric evidence ---- */
 const UNKNOWN_ROWS = [
@@ -380,22 +379,15 @@ async function checkCashDisclosure() {
   for (const { name, plan, expected } of disclosureCases) {
     const page = await loadStackPage({ data: { meta: { asOf: AS_OF }, plan, debts: [], revolvingExtra: [] } });
     if (page.status() !== 'rendered') throw new Error(name + ': Stack ' + page.status());
-    const root = page.document.getElementById('stack-root');
-    const controls = root.querySelector('[data-stack-cash-info]').innerHTML;
-    const button = controls.match(/<button\b[^>]*\bdata-budget-cash-how\b[^>]*>/);
-    const panelId = button && button[0].match(/\baria-controls="([^"]+)"/);
-    if (!panelId) throw new Error(name + ': Stack cash disclosure has no panel target');
-    const panel = root.querySelector('#' + panelId[1]).innerHTML;
-    const block = panel.match(/<details\b[^>]*data-payday-breakdown="Money available"[^>]*>[\s\S]*?<\/details>/);
-    if (!block) throw new Error(name + ': Money available missing from the linked panel');
-    const headline = block[0].match(/<summary><h3>Money available<\/h3><span\b[^>]*>([^<]*)<\/span>/);
-    if (!headline) throw new Error(name + ': Money available has no headline');
+    const { paydayAllocation, paydayShellTrust } = page.context().recommendation;
+    const text = page.document.getElementById('stack-root').innerHTML + ['timeline', 'waterfall', 'cards', 'credit'].map(block => page.blockHtml(block)).join('');
+    ok(!/Money available/.test(text), name + ': the page has no line for the money available (Dale, 2026-12-29)');
     if (expected === null) {
-      ok(headline[1] === 'Unavailable' && !PRECISE.test(block[0]),
-        name + ': Money available is unavailable and shows no numeric subtotal');
+      ok(paydayAllocation.available === null && paydayShellTrust?.available !== 'calculated',
+        name + ': the page\'s own answer has no money available, never a subtotal');
     } else {
-      ok(headline[1] === '$' + expected.toFixed(2),
-        name + ': Money available shows the expected combined chequing balance');
+      ok(paydayAllocation.available === expected,
+        name + ': the page\'s own answer has the expected combined chequing balance');
     }
   }
 }
