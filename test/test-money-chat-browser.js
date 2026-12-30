@@ -63,7 +63,8 @@ const stop = s => new Promise(resolve => { s.close(resolve); s.closeAllConnectio
     const presses = [];
     await context.route(u => u.pathname === '/data.json' && u.searchParams.has('refresh'), async route => {
       const force = route.request().url().endsWith('force'); if (force) presses.push(Date.now());
-      const now = await route.fetch({ url: at + '/data.json' }); await route.fulfill({ response: now, status: force ? 202 : 200, headers: { ...now.headers(), 'x-atlas-refresh-state': 'running' } });
+      const now = await route.fetch({ url: at + '/data.json' }); if (now.status() !== 200) return route.fulfill({ response: now });
+      await route.fulfill({ response: now, status: force ? 202 : 200, headers: { ...now.headers(), 'x-atlas-refresh-state': 'running' } });
     });
     await before(context, page);
     await page.goto(at + '/');
@@ -425,6 +426,39 @@ const stop = s => new Promise(resolve => { s.close(resolve); s.closeAllConnectio
       await until(() => inbox.length === 1, 'sent'); assert.equal(inbox[0].text, 'First line\nsecond line'); assert.equal((await submits.jsonValue()).length, 1, 'through the form, for whoever listens to it');
       assert.equal(await field.inputValue(), ''); assert.ok(Math.abs(await high() - one) < 2, 'one line again');
       await s.context.close();
+    });
+
+    await check('the conversation stays where somebody reads; what is written here brings it to the end', async () => {
+      await anew(); reply = m => 'Answer to ' + m.text + '. '.repeat(1) + 'More words to fill a line or two of the conversation.'; const s = await open(phone), { page } = s, log = page.locator('#money-log'); await page.locator('#money-bot').tap();
+      for (const n of [1, 2, 3, 4]) { await s.write('Message ' + n); await until(async () => (await s.lines('it')).length === n, 'answer ' + n); }
+      reply = () => null; await s.write('A slow one'); await until(() => inbox.length === 5, 'sent'); const gap = () => log.evaluate(e => e.scrollHeight - e.scrollTop - e.clientHeight);
+      assert.ok(await gap() <= 40, 'at the end after writing'); await log.evaluate(e => { e.scrollTop = 0; }); await wait(200);
+      await post(inbox[4].id, 'Here it is.'); await until(async () => (await s.lines('it')).length === 5, 'the answer'); await wait(500); assert.equal(await log.evaluate(e => e.scrollTop), 0, 'the answer does not take the place away');
+      await page.evaluate(() => { visualViewport.dispatchEvent(new Event('resize')); dispatchEvent(new Event('resize')); }); await wait(200); assert.equal(await log.evaluate(e => e.scrollTop), 0, 'nor does the keyboard');
+      await s.write('Now me'); await until(async () => await gap() <= 40, 'to the end'); await s.context.close();
+    });
+
+    await check('the figure never rests on an amount or an arrow, on the page and in a drawer, on a small phone too', async () => {
+      for (const [side, viewport] of [['right', phone.viewport], ['right', { width: 375, height: 553 }], ['left', phone.viewport]]) {
+        const s = await open({ ...phone, viewport }), { page } = s, bot = page.locator('#money-bot'); await bot.waitFor();
+        await page.evaluate(v => localStorage.setItem('atlas.money.v1', JSON.stringify({ side: v })), side); await page.reload(); await bot.waitFor(); await wait(900);
+        const hidden = () => page.evaluate(() => { const b = document.getElementById('money-bot').getBoundingClientRect(), seen = document.querySelectorAll('#stack-root .n, #stack-root .stack-n, #stack-root .sc-a, #stack-root .sc-f, #stack-root .sc-go, #stack-root .stack-credit-go, .stack-sheet-txa');
+          return [...seen].filter(e => { const r = e.getBoundingClientRect(); return r.width && e.textContent.trim() !== '' && r.left < b.right - 4 && r.right > b.left + 4 && r.top < b.bottom - 3 && r.bottom > b.top + 3 && (document.elementsFromPoint(Math.min(r.right - 1, innerWidth - 1), Math.min(Math.max(r.top + r.height / 2, 0), innerHeight - 1)).some(x => x === e || e.contains(x))); }).map(e => e.className + ' ' + e.textContent.trim().slice(0, 20)); });
+        assert.deepEqual(await hidden(), [], side + ' as the page opens'); await page.locator('[data-stack-card="budget"] .sc-go').evaluate(e => e.click()); await wait(700);
+        const end = await page.evaluate(() => document.documentElement.scrollHeight - innerHeight);
+        for (let y = 0; y <= end; y += 140) { await page.evaluate(y => scrollTo(0, y), y); await wait(620); assert.deepEqual(await hidden(), [], side + ' ' + viewport.width + ' at ' + y); }
+        await page.locator('[data-stack-sheet="budget:groceries"]').evaluate(e => e.click()); await page.locator('.stack-sheet-txa').first().waitFor(); await wait(900); assert.deepEqual(await hidden(), [], side + ' in a drawer');
+        const inDrawer = await bot.boundingBox(), free = await page.evaluate(b => ![...document.querySelectorAll('.stack-sheet .stack-sheet-txa')].some(e => e.getBoundingClientRect().bottom > b), inDrawer.y);
+        if (free) assert.ok(inDrawer.x >= 0 && inDrawer.x + inDrawer.width <= viewport.width + 1, 'amounts behind the drawer do not push it aside');
+        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'the page is no wider for it');
+        const box = await bot.boundingBox(); await page.touchscreen.tap(side === 'left' ? Math.max(8, box.x + box.width - 12) : Math.min(viewport.width - 8, box.x + 12), box.y + 44); await page.locator('#money-comp').waitFor(); // in reach all the same
+        await s.context.close();
+      }
+    });
+
+    await check('signed out: the chat offers the way to the sign-in, not a button an app has not got', async () => {
+      await anew(); const s = await open(phone), { page } = s; await page.locator('#money-bot').tap(); await s.context.clearCookies(); await s.write('Hello');
+      await page.locator('.money-note', { hasText: 'You are signed out.' }).waitFor(); await page.locator('.money-note button', { hasText: 'Sign in' }).tap(); await page.waitForURL('**/login'); await s.context.close();
     });
 
     await check('another device sees a message on its way fail; and after five minutes without an answer there is one plain line', async () => {

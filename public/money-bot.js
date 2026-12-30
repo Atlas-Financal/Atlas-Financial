@@ -285,7 +285,7 @@ let folding = null, hintAt = 0;
 function openComp(type) {
   if (!ui.comp) {
     folding?.cancel(); folding = null;
-    ui.comp = true; ui.box = chat.length > 0; root.classList.add('money-picking'); el.comp.hidden = false;
+    ui.comp = true; atEnd = true; ui.box = chat.length > 0; root.classList.add('money-picking'); el.comp.hidden = false;
     watch.observe(document.getElementById('stack-root'), { childList: true, subtree: true });
     looking = setInterval(look, LOOK_MS);
     drawComp(true); mark(); Bot.place(); seen(); ask(true);
@@ -388,7 +388,7 @@ function hint() {
 }
 setInterval(() => { if (!ui.comp || document.hidden || el.msg.value) return; hintAt++; el.msg.placeholder = hint(); }, 3400);
 
-const NOTE = { held: 'Sent after the answer.', failed: 'Not delivered.', maybe: 'Maybe not delivered.', busy: 'Too many at once. Try again in a few minutes.', out: 'You are signed out. Reload the page and sign in.', refused: 'This could not be sent.', gone: 'No answer came. Please ask again.', changed: 'This question has changed. Please look again.' };
+const NOTE = { held: 'Sent after the answer.', failed: 'Not delivered.', maybe: 'Maybe not delivered.', busy: 'Too many at once. Try again in a few minutes.', out: 'You are signed out.', refused: 'This could not be sent.', gone: 'No answer came. Please ask again.', changed: 'This question has changed. Please look again.' };
 const noteOf = m => (!m.remote || m.who === 'money' ? '' : NOTE[open(m) && !m.decides && m.state !== 'held' && Date.now() - m.since >= WAIT_MS ? 'gone' : m.state] || '');
 const firstWords = text => { const all = text.replace(/\s+/g, ' '); return all.length <= 40 ? all : all.slice(0, 40).replace(/\s\S*$/, '') + '\u2026'; };
 function draw(m, before) {
@@ -411,6 +411,7 @@ function drawNote(m) {
   m.note = sign;
   m.node.querySelector('.money-note')?.remove();
   if (note) m.node.append(h('div', { class: 'money-note' }, h('span', {}, note),
+    m.state === 'out' && h('button', { type: 'button', on: () => document.querySelector('[data-manual-refresh]')?.click() }, 'Sign in'), // the page's own refresh leads there
     canAgain(m) && carefully(h('button', { type: 'button' }, 'Send again'), () => { if (!canAgain(m)) return; m.state = 'sending'; m.going = true; m.since = Date.now(); deliver(m); drawComp(); })));
 }
 let lateShown = null;
@@ -457,7 +458,10 @@ function drawComp(jump) {
 }
 // To the newest line, but never while a finger is on the conversation: then as soon as it has gone.
 let finger = false, missed = false;
-function toEnd() { if (finger) missed = true; else el.log.scrollTop = el.log.scrollHeight; }
+// Nor while somebody reads further up: only from the end itself (within 40 px), or for what was just written here.
+let atEnd = true;
+function toEnd() { if (!atEnd) return; if (finger) missed = true; else el.log.scrollTop = el.log.scrollHeight; }
+el.log.addEventListener('scroll', () => { atEnd = el.log.scrollHeight - el.log.scrollTop - el.log.clientHeight <= 40; }, { passive: true });
 el.log.addEventListener('pointerdown', () => { finger = true; });
 for (const end of ['pointerup', 'pointercancel']) document.addEventListener(end, () => { if (finger && missed) setTimeout(toEnd, 60); finger = missed = false; }, true);
 // How tall the bar is once every movement has ended: never more than half of what is visible.
@@ -509,7 +513,7 @@ function say(text, question = null) {
   // A tapped yes or no is about its question and nothing else: what is pointed at waits for the next message.
   const about = ui.used || question ? [] : picks, m = { who: mine.who, text, picks: about.map(p => p.name), line: question && question.id };
   const answer = question ? null : quickAnswer(text, about.length ? about : picks);
-  chat.push(m); ui.box = true; if (!question) ui.used = true;
+  chat.push(m); ui.box = true; atEnd = true; if (!question) ui.used = true;
   if (answer) {
     ui.answering++;
     setTimeout(() => { ui.answering--; arrive({ who: 'money', text: answer }); }, 450);
@@ -684,11 +688,18 @@ const Bot = (() => {
   const happy = () => { glee = performance.now() + 1500; slept = false; mood(); clearTimeout(timers.g); timers.g = setTimeout(mood, 1550); };
   const lookAt = (node, ms) => { const r = node.getBoundingClientRect(); rest = performance.now() + ms; if (!busy()) point(r.left + r.width * .4, r.top + r.height / 2); };
   function wake() { if (slept) { slept = false; mood(); } clearTimeout(timers.s); timers.s = setTimeout(() => { if (busy()) return wake(); slept = true; mood(); }, 40000); }
+  // Never on a printed amount or an arrow: on a phone the figure steps aside to the edge of the screen while the page moves and while
+  // one of them stands where it would sit. The figures of the page end left of that edge.
+  const PRINTED = '.n, .stack-n, .sc-a, .sc-f, .sc-go, .stack-credit-go, .stack-chip-value, .stack-sheet-txa, .stack-sheet-close, .stack-refresh, .budget-cash-how';
+  let still = true;
+  const covers = a => { const sheet = document.documentElement.classList.contains('stack-sheet-open') && document.querySelector('.stack-sheet'); // what lies behind an open drawer is not seen
+    return [.08, .36, .64, .92].some(x => [.06, .28, .5, .72, .94].some(y => document.elementsFromPoint(a.left + a.width * x, a.top + a.height * y).some(e => !el.stage.contains(e) && (!sheet || sheet.contains(e)) && e.closest(PRINTED)))); };
+  const aside = a => (innerWidth >= 700 || ui.set || (still && !covers(a)) ? 0 : mine.side === 'left' ? -48 : 48);
   function place() {
     const stage = el.stage.getBoundingClientRect(), a = el.perch.getBoundingClientRect();
     root.style.setProperty('--money-cw', (stage.width >= 700 ? 520 : stage.width - 24) + 'px');
     if (ui.comp) { const low = parseFloat(getComputedStyle(el.comp).bottom), k = .64; at = { x: (stage.width >= 700 ? stage.width / 2 - 260 : 12) + 11, y: stage.height - low - 27 - 30 * k - 1, k }; }
-    else at = { x: a.left - stage.left, y: a.top - stage.top, k: 1 };
+    else at = { x: a.left - stage.left + aside(a), y: a.top - stage.top, k: 1 };
     const to = 'translate(' + at.x.toFixed(1) + 'px,' + at.y.toFixed(1) + 'px) scale(' + at.k + ')';
     if (bot.style.transform !== to) bot.style.transform = to;
   }
@@ -705,6 +716,9 @@ const Bot = (() => {
   const play = kind => { bot.classList.remove('money-tip', 'money-lean'); void bot.offsetWidth; bot.classList.add(kind); clearTimeout(timers.t); timers.t = setTimeout(() => bot.classList.remove('money-tip', 'money-lean'), kind === 'money-tip' ? 2950 : 1950); };
   const trick = () => { if (lively() && bot.dataset.mood === 'idle') play(Math.random() < .6 ? 'money-tip' : 'money-lean'); setTimeout(trick, 9000 + Math.random() * 9000); };
   function start() {
+    addEventListener('scroll', () => { if (ui.comp) return; if (still) { still = false; place(); } clearTimeout(timers.p); timers.p = setTimeout(() => { still = true; place(); }, 250); }, { passive: true, capture: true });
+    // A drawer that opens, a card that unfolds, a period that changes.
+    document.addEventListener('click', () => { if (!ui.comp) for (const ms of [30, 450]) setTimeout(place, ms); });
     addEventListener('pointermove', e => { wake(); if (e.pointerType !== 'mouse' || busy() || performance.now() < rest) return; lastPointer = performance.now(); if (moving()) point(e.clientX, e.clientY); }, { passive: true });
     addEventListener('pointerdown', e => { wake(); if (busy()) return; rest = performance.now() + (e.pointerType === 'mouse' ? 0 : 1700); point(e.clientX, e.clientY); }, { passive: true, capture: true });
     addEventListener('scroll', e => { wake(); const y = e.target === document ? scrollY : e.target.scrollTop || 0, d = y - sy; sy = y; if (!moving() || busy() || performance.now() < rest - 1500 || Math.abs(d) > 400) return; lastPointer = performance.now() - 1600; gaze(0, Math.max(-12, Math.min(8, d * 1.2))); }, { passive: true, capture: true });
@@ -753,7 +767,7 @@ function fit() {
   root.classList.toggle('money-kb', kb);
   if (kb) { root.style.setProperty('--money-vh', vv.height + 'px'); root.style.setProperty('--money-vt', vv.offsetTop + 'px'); }
   else { root.style.removeProperty('--money-vh'); root.style.removeProperty('--money-vt'); }
-  Bot.place(); if (ui.comp) { pad(); el.log.scrollTop = el.log.scrollHeight; }
+  Bot.place(); if (ui.comp) { pad(); toEnd(); }
 }
 // Once, when the page has drawn its figures and this file's stylesheet is there. Without either there is no figure in the corner.
 let styled = false, begun = false;
