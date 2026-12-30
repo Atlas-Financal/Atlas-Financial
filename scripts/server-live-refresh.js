@@ -474,12 +474,16 @@ if (!isMainThread) {
     return ObservationMemory.planWithheld(data)
       && Forecast.incomeReconciliationState(data.plan, data.meta?.asOf).issues.length > 0;
   }
-  // A picture restored at boot can be weeks old: only one without a hold is kept (#2811). On the page it stands for today only while the
-  // pay period it was read in still runs. The slot keeps it, for whatever a save or a calculation reads of it.
+  // A picture restored at boot can be weeks old: only one without a hold is kept (#2811). The page is given it while the pay period it was
+  // read in still runs, and in the first days of the next one: a bank that delivers late over a payday and a long weekend (Friday to
+  // Monday) must not empty the page. The slot keeps it, for whatever a save or a calculation reads of it.
+  const LATE_BANK_DAYS = 4;
   function outOfPeriod(picture) {
     if (!observations.wasRestored(picture)) return false;
-    const start = day => Forecast.paydayPeriodOrigin(picture.data.plan, day), read = start(picture.data.meta.asOf);
-    return !read || read !== start(financialDay());
+    const start = day => Forecast.paydayPeriodOrigin(picture.data.plan, day), today = financialDay();
+    const read = start(picture.data.meta.asOf), running = start(today);
+    if (!read || !running) return true;
+    return read !== running && (today >= Forecast.addDays(running, LATE_BANK_DAYS) || read !== start(Forecast.addDays(running, -1)));
   }
   function retainedDisplay(canonical, env, accountId, attempt, persist = true, preferClear = true, page = false) {
     try {

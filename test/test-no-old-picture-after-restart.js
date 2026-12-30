@@ -1,11 +1,13 @@
 'use strict';
 /* After a restart the server has only the one kept picture until the first refresh is through, about two minutes on the real server. That
  * picture can be weeks old, because only a complete one without a hold is kept (#2811). The page shows it only when it belongs to the pay
- * period that is running now. An older one is never drawn: the page says that current data is not available yet, and the figures come with
+ * period that is running now, or to the one before it in the first four days after a payday: the bank can deliver late over a holiday, and the
+ * page must not be empty then. An older one is never drawn: the page says that current data is not available yet, and the figures come with
  * the refresh. What is kept, and what a save or a calculation reads of it, is as before.
  *
  * Invented household, by hand: pay 1,400 every second Friday from Oct 9, Budget 300. In Oct 9 to 22, 500 is spent: 1,400 - 500 = 900. In
- * Nov 6 to 19, 350 is spent by the 9th: 1,050, and 380 by the 10th: 1,020.
+ * Nov 6 to 19, 350 is spent by the 9th: 1,050, and 380 by the 10th: 1,020. In Dec 18 to 31, 340 is spent: 1,060. January 1 is a payday and a
+ * holiday, a Friday.
  *
  * The real server (server.js in a process of its own, with its real refresh), stopped and started again, and the real page scripts, over
  * loopback. Only the bank and the store of the one picture are the test's. `node test/test-no-old-picture-after-restart.js [case]` */
@@ -18,10 +20,11 @@ const { atlas, provider } = require('./test-server-observation-memory');
 const { loadStackPage } = require('./lib/budget-page-harness');
 const Pictures = require('../scripts/retained-picture-store');
 
-const spend = [['2026-10-12', 500], ['2026-11-08', 350], ['2026-11-10', 30]];
+const spend = [['2026-10-12', 500], ['2026-11-08', 350], ['2026-11-10', 30], ['2026-12-20', 340]];
 const reading = (day, more = {}, tweak = () => {}) => household({ day, ...more, spend: spend.filter(([date]) => date <= day),
   tweak(w) { w.budget = w.budget.slice(0, 1); tweak(w); } });
-const OLD = reading('2026-10-20'), YESTERDAY = reading('2026-11-09'), NOW = reading('2026-11-10'), PAYDAY = reading('2026-11-20');
+const OLD = reading('2026-10-20'), YESTERDAY = reading('2026-11-09'), NOW = reading('2026-11-10');
+const WINTER = { pay: ['2026-12-04', '2026-12-18', '2027-01-01'] }, EVE = reading('2026-12-31', WINTER);
 const WAS = '+$900', EARLIER = '+$1,050', RIGHT = '+$1,020';
 const COLD = 'Updating. Current data is not available yet.', DATED = 'Updating. Showing the last complete refresh.';
 const until = async ready => { while (!(await ready())) await new Promise(resolve => setTimeout(resolve, 10)); };
@@ -111,14 +114,30 @@ const CASES = {
       assert.deepEqual([...new Set([...it.seen, ...again.seen])], [null], 'nor afterwards');
     } finally { await server.close(); }
   },
-  async 'the kept picture is of the period that ended yesterday'(store) {
-    await keptFrom(YESTERDAY, store);
-    const server = await restarted(PAYDAY, store), it = await opened(server);
-    try {
-      await it.looked();
-      assert.deepEqual([...new Set(it.seen)], [null]);
-      assert.equal(it.says(), COLD);
-    } finally { await server.close(); }
+  async 'the bank is late over January 1: the picture of December 31 stays, with its time, until the first good reading'(store) {
+    await keptFrom(EVE, store);
+    for (const [day, shown] of [['2027-01-01', true], ['2027-01-04', true], ['2027-01-05', false]]) {
+      const server = await restarted(reading(day, WINTER), store), it = await opened(server);
+      try {
+        await (shown ? until(it.surplus) : it.looked());
+        assert.deepEqual([...new Set(it.seen)].filter(Boolean), shown ? ['+$1,060'] : [], day);
+        assert.equal(it.says(), shown ? DATED : COLD, day);
+        if (shown) assert.equal(it.app.data.liveOverlay.retainedRefresh.observedAt, EVE.payload.fetchedAt, day);
+        server.bank.release();
+        await until(() => it.surplus() === '+$1,100');
+        assert.equal(it.app.data.liveOverlay.retainedRefresh, undefined, day);
+      } finally { await server.close(); }
+    }
+  },
+  async 'a picture of December 11 is shown neither on December 30 nor on January 1'(store) {
+    await keptFrom(reading('2026-12-11', WINTER), store);
+    for (const day of ['2026-12-30', '2027-01-01']) {
+      const server = await restarted(reading(day, WINTER), store), it = await opened(server);
+      try {
+        await it.looked();
+        assert.deepEqual([[...new Set(it.seen)], it.says()], [[null], COLD], day);
+      } finally { await server.close(); }
+    }
   },
   async 'the kept picture is of the running pay period: shown while the refresh runs, as before'(store) {
     await keptFrom(YESTERDAY, store);

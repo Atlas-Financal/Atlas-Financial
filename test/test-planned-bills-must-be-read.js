@@ -101,9 +101,11 @@ const tests = {
         for (const moment of DAYS) { if (restart) s.restart(); out.push(await s.refresh(...feed(...moment), mode)); }
         return out;
       });
-      // Never blank, never another time than that of the last complete reading.
+      // Never blank, never another time than that of the last complete reading. Only a server that starts more than two weeks later, in the
+      // second pay period after it, shows no figure: the kept picture is then too old to stand for today (#2811).
       for (const [i, r] of readings.entries()) {
         const live = r.data.liveOverlay, when = DAYS[i].join(' ') + (restart ? ', restarted' : '');
+        if (restart && DAYS[i][0] === '2026-11-14') { assert.deepEqual([live.applied, live.retainedRefresh], [false, undefined], when); continue; }
         assert.deepEqual([live.applied, live.retainedRefresh?.observedAt, surplus(r.data)], [true, H.iso(at('2026-10-20', 10)), RIGHT], when);
       }
     }
