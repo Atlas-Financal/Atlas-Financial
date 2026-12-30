@@ -21,6 +21,10 @@
  * provedZeroSpend, currentSubtotal and the head totals are as FL-C2 had them); a note naming the card or a confirmed purpose
  * still counts.
  *
+ * Since 2026-12-30 the expected figures are no longer that recorded reading: with a comparison gap it printed $0 or a dash, and for a
+ * payment above the purchases only the part matched to them, beside a list with the whole payment. What was paid is read on the paying
+ * side, so a late card feed takes nothing from it: every shape prints the whole payment, worked by hand (byHand below).
+ *
  * Invented data only. `node test/test-fix-c4-delayed-feed-as-base.js`
  */
 const assert = require('node:assert/strict');
@@ -33,8 +37,40 @@ const ASOF = '2026-09-20';
 const text = html => String(html).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
 const addDay = (d, n) => new Date(Date.parse(d + 'T12:00:00Z') + n * 864e5).toISOString().slice(0, 10);
 
-// key: lag|purchase|payment|note|purpose|timing|payer -> [row [paid,spent], sheet 'Paid back X Still owing Y', Credit heading]
-const BASE_READING = {"1|80|50|none|none|same|bills":["[50,80]","$50 $30","Credit $50 / $80"],"1|80|50|none|none|next|bills":["[50,80]","$50 $30","Credit $50 / $80"],"1|80|50|none|none|purchase-after-stamp|bills":["[0,80]","— —","Credit $0 / $80"],"1|80|50|none|none|receipt-after-stamp|bills":["[0,80]","— —","Credit $0 / $80"],"1|80|50|none|purchases|same|bills":["[50,80]","$50 $30","Credit $50 / $80"],"1|80|50|card|none|same|bills":["[50,80]","$50 $30","Credit $50 / $80"],"1|80|50|card|none|next|bills":["[50,80]","$50 $30","Credit $50 / $80"],"1|80|50|card|purchases|same|bills":["[50,80]","$50 $30","Credit $50 / $80"],"1|80|80|none|none|same|bills":["[80,80]","$80 $0","Credit $80 / $80"],"1|80|80|none|none|next|bills":["[80,80]","$80 $0","Credit $80 / $80"],"1|80|80|none|none|purchase-after-stamp|bills":["[0,80]","— —","Credit $0 / $80"],"1|80|80|none|none|receipt-after-stamp|bills":["[0,80]","— —","Credit $0 / $80"],"1|80|80|none|purchases|same|bills":["[80,80]","$80 $0","Credit $80 / $80"],"1|80|80|card|none|same|bills":["[80,80]","$80 $0","Credit $80 / $80"],"1|80|80|card|none|next|bills":["[80,80]","$80 $0","Credit $80 / $80"],"1|80|80|card|purchases|same|bills":["[80,80]","$80 $0","Credit $80 / $80"],"1|80|100|none|none|same|bills":["[100,80]","$100 $0","Credit $100 / $80"],"1|80|100|none|none|next|bills":["[80,80]","$80 $0","Credit $80 / $80"],"1|80|100|none|none|purchase-after-stamp|bills":["[0,80]","— —","Credit $0 / $80"],"1|80|100|none|none|receipt-after-stamp|bills":["[100,80]","$100 $0","Credit $100 / $80"],"1|80|100|none|purchases|same|bills":["[80,80]","$80 $0","Credit $80 / $80"],"1|80|100|card|none|same|bills":["[100,80]","$100 $0","Credit $100 / $80"],"1|80|100|card|none|next|bills":["[80,80]","$80 $0","Credit $80 / $80"],"1|80|100|card|purchases|same|bills":["[80,80]","$80 $0","Credit $80 / $80"],"1|80|120|none|none|same|bills":["[120,80]","$120 $0","Credit $120 / $80"],"1|80|120|none|none|next|bills":["[80,80]","$80 $0","Credit $80 / $80"],"1|80|120|none|none|purchase-after-stamp|bills":["[0,80]","— —","Credit $0 / $80"],"1|80|120|none|none|receipt-after-stamp|bills":["[120,80]","$120 $0","Credit $120 / $80"],"1|80|120|none|purchases|same|bills":["[80,80]","$80 $0","Credit $80 / $80"],"1|80|120|card|none|same|bills":["[120,80]","$120 $0","Credit $120 / $80"],"1|80|120|card|none|next|bills":["[80,80]","$80 $0","Credit $80 / $80"],"1|80|120|card|purchases|same|bills":["[80,80]","$80 $0","Credit $80 / $80"],"1|120|50|none|none|same|bills":["[50,120]","$50 $70","Credit $50 / $120"],"1|120|50|none|none|next|bills":["[50,120]","$50 $70","Credit $50 / $120"],"1|120|50|none|none|purchase-after-stamp|bills":["[0,120]","— —","Credit $0 / $120"],"1|120|50|none|none|receipt-after-stamp|bills":["[0,120]","— —","Credit $0 / $120"],"1|120|80|none|none|same|bills":["[80,120]","$80 $40","Credit $80 / $120"],"1|120|80|none|none|next|bills":["[80,120]","$80 $40","Credit $80 / $120"],"1|120|80|none|none|purchase-after-stamp|bills":["[0,120]","— —","Credit $0 / $120"],"1|120|80|none|none|receipt-after-stamp|bills":["[0,120]","— —","Credit $0 / $120"],"1|120|100|none|none|same|bills":["[100,120]","$100 $20","Credit $100 / $120"],"1|120|100|none|none|next|bills":["[100,120]","$100 $20","Credit $100 / $120"],"1|120|100|none|none|purchase-after-stamp|bills":["[0,120]","— —","Credit $0 / $120"],"1|120|100|none|none|receipt-after-stamp|bills":["[0,120]","— —","Credit $0 / $120"],"1|120|120|none|none|same|bills":["[120,120]","$120 $0","Credit $120 / $120"],"1|120|120|none|none|next|bills":["[120,120]","$120 $0","Credit $120 / $120"],"1|120|120|none|none|purchase-after-stamp|bills":["[0,120]","— —","Credit $0 / $120"],"1|120|120|none|none|receipt-after-stamp|bills":["[0,120]","— —","Credit $0 / $120"],"2|80|50|none|none|same|bills":["[50,80]","$50 $30","Credit $50 / $80"],"2|80|50|none|none|next|bills":["[0,80]","— —","Credit $0 / $80"],"2|80|50|none|none|purchase-after-stamp|bills":["[0,80]","— —","Credit $0 / $80"],"2|80|50|none|none|receipt-after-stamp|bills":["[0,80]","— —","Credit $0 / $80"],"2|80|80|none|none|same|bills":["[80,80]","$80 $0","Credit $80 / $80"],"2|80|80|none|none|next|bills":["[0,80]","— —","Credit $0 / $80"],"2|80|80|none|none|purchase-after-stamp|bills":["[0,80]","— —","Credit $0 / $80"],"2|80|80|none|none|receipt-after-stamp|bills":["[0,80]","— —","Credit $0 / $80"],"2|80|100|none|none|same|bills":["[100,80]","$100 $0","Credit $100 / $80"],"2|80|100|none|none|next|bills":["[0,80]","— —","Credit $0 / $80"],"2|80|100|none|none|purchase-after-stamp|bills":["[0,80]","— —","Credit $0 / $80"],"2|80|100|none|none|receipt-after-stamp|bills":["[100,80]","$100 $0","Credit $100 / $80"],"2|80|120|none|none|same|bills":["[120,80]","$120 $0","Credit $120 / $80"],"2|80|120|none|none|next|bills":["[0,80]","— —","Credit $0 / $80"],"2|80|120|none|none|purchase-after-stamp|bills":["[0,80]","— —","Credit $0 / $80"],"2|80|120|none|none|receipt-after-stamp|bills":["[120,80]","$120 $0","Credit $120 / $80"],"2|120|50|none|none|same|bills":["[50,120]","$50 $70","Credit $50 / $120"],"2|120|50|none|none|next|bills":["[0,120]","— —","Credit $0 / $120"],"2|120|50|none|none|purchase-after-stamp|bills":["[0,120]","— —","Credit $0 / $120"],"2|120|50|none|none|receipt-after-stamp|bills":["[0,120]","— —","Credit $0 / $120"],"2|120|80|none|none|same|bills":["[80,120]","$80 $40","Credit $80 / $120"],"2|120|80|none|none|next|bills":["[0,120]","— —","Credit $0 / $120"],"2|120|80|none|none|purchase-after-stamp|bills":["[0,120]","— —","Credit $0 / $120"],"2|120|80|none|none|receipt-after-stamp|bills":["[0,120]","— —","Credit $0 / $120"],"2|120|100|none|none|same|bills":["[100,120]","$100 $20","Credit $100 / $120"],"2|120|100|none|none|next|bills":["[0,120]","— —","Credit $0 / $120"],"2|120|100|none|none|purchase-after-stamp|bills":["[0,120]","— —","Credit $0 / $120"],"2|120|100|none|none|receipt-after-stamp|bills":["[0,120]","— —","Credit $0 / $120"],"2|120|120|none|none|same|bills":["[120,120]","$120 $0","Credit $120 / $120"],"2|120|120|none|none|next|bills":["[0,120]","— —","Credit $0 / $120"],"2|120|120|none|none|purchase-after-stamp|bills":["[0,120]","— —","Credit $0 / $120"],"2|120|120|none|none|receipt-after-stamp|bills":["[0,120]","— —","Credit $0 / $120"]};
+// key: lag|purchase|payment|note|purpose|timing|payer. Every delayed shape, by hand: the whole payment that left Bills in this period over
+// what was bought, and the rest still owing. Two days late with the debit a day before that, it left Bills on September 17, in the period before.
+const DELAYED = ['1|80|50|none|none|same|bills', '1|80|50|none|none|next|bills', '1|80|50|none|none|purchase-after-stamp|bills',
+  '1|80|50|none|none|receipt-after-stamp|bills', '1|80|50|none|purchases|same|bills', '1|80|50|card|none|same|bills',
+  '1|80|50|card|none|next|bills', '1|80|50|card|purchases|same|bills', '1|80|80|none|none|same|bills',
+  '1|80|80|none|none|next|bills', '1|80|80|none|none|purchase-after-stamp|bills', '1|80|80|none|none|receipt-after-stamp|bills',
+  '1|80|80|none|purchases|same|bills', '1|80|80|card|none|same|bills', '1|80|80|card|none|next|bills',
+  '1|80|80|card|purchases|same|bills', '1|80|100|none|none|same|bills', '1|80|100|none|none|next|bills',
+  '1|80|100|none|none|purchase-after-stamp|bills', '1|80|100|none|none|receipt-after-stamp|bills', '1|80|100|none|purchases|same|bills',
+  '1|80|100|card|none|same|bills', '1|80|100|card|none|next|bills', '1|80|100|card|purchases|same|bills',
+  '1|80|120|none|none|same|bills', '1|80|120|none|none|next|bills', '1|80|120|none|none|purchase-after-stamp|bills',
+  '1|80|120|none|none|receipt-after-stamp|bills', '1|80|120|none|purchases|same|bills', '1|80|120|card|none|same|bills',
+  '1|80|120|card|none|next|bills', '1|80|120|card|purchases|same|bills', '1|120|50|none|none|same|bills',
+  '1|120|50|none|none|next|bills', '1|120|50|none|none|purchase-after-stamp|bills', '1|120|50|none|none|receipt-after-stamp|bills',
+  '1|120|80|none|none|same|bills', '1|120|80|none|none|next|bills', '1|120|80|none|none|purchase-after-stamp|bills',
+  '1|120|80|none|none|receipt-after-stamp|bills', '1|120|100|none|none|same|bills', '1|120|100|none|none|next|bills',
+  '1|120|100|none|none|purchase-after-stamp|bills', '1|120|100|none|none|receipt-after-stamp|bills', '1|120|120|none|none|same|bills',
+  '1|120|120|none|none|next|bills', '1|120|120|none|none|purchase-after-stamp|bills', '1|120|120|none|none|receipt-after-stamp|bills',
+  '2|80|50|none|none|same|bills', '2|80|50|none|none|next|bills', '2|80|50|none|none|purchase-after-stamp|bills',
+  '2|80|50|none|none|receipt-after-stamp|bills', '2|80|80|none|none|same|bills', '2|80|80|none|none|next|bills',
+  '2|80|80|none|none|purchase-after-stamp|bills', '2|80|80|none|none|receipt-after-stamp|bills', '2|80|100|none|none|same|bills',
+  '2|80|100|none|none|next|bills', '2|80|100|none|none|purchase-after-stamp|bills', '2|80|100|none|none|receipt-after-stamp|bills',
+  '2|80|120|none|none|same|bills', '2|80|120|none|none|next|bills', '2|80|120|none|none|purchase-after-stamp|bills',
+  '2|80|120|none|none|receipt-after-stamp|bills', '2|120|50|none|none|same|bills', '2|120|50|none|none|next|bills',
+  '2|120|50|none|none|purchase-after-stamp|bills', '2|120|50|none|none|receipt-after-stamp|bills', '2|120|80|none|none|same|bills',
+  '2|120|80|none|none|next|bills', '2|120|80|none|none|purchase-after-stamp|bills', '2|120|80|none|none|receipt-after-stamp|bills',
+  '2|120|100|none|none|same|bills', '2|120|100|none|none|next|bills', '2|120|100|none|none|purchase-after-stamp|bills',
+  '2|120|100|none|none|receipt-after-stamp|bills', '2|120|120|none|none|same|bills', '2|120|120|none|none|next|bills',
+  '2|120|120|none|none|purchase-after-stamp|bills', '2|120|120|none|none|receipt-after-stamp|bills'];
+const byHand = key => {
+  const [lag, purchase, payment, , , timing] = key.split('|');
+  if (lag === '2' && timing === 'next') return ['[0,' + purchase + ']', '\u2014 \u2014', 'Credit $0 / $' + purchase];
+  return ['[' + payment + ',' + purchase + ']', '$' + payment + ' $' + Math.max(0, purchase - payment), 'Credit $' + payment + ' / $' + purchase];
+};
 
 async function read(key) {
   const [lagText, purchaseText, amtText, note, purpose, timing, payer] = key.split('|');
@@ -72,15 +108,15 @@ async function read(key) {
     heading: 'Credit ' + text((/data-stack-credit-total[^>]*>([\s\S]*?)<\/span><\/span>/.exec(page.blockHtml('credit')) || [])[1]) };
 }
 
-// RED on FL-C2 and on FL-C3, GREEN on FL-C4: every delayed shape prints what BASE / FL-C printed.
+// Every delayed shape prints the whole payment, as a current feed does.
 async function proveDelayedAsBase() {
   let checked = 0;
-  for (const [key, [row, sheet, heading]] of Object.entries(BASE_READING)) {
-    const r = await read(key);
+  for (const key of DELAYED) {
+    const r = await read(key), [row, sheet, heading] = byHand(key);
     assert.ok(r.line.activityObservedAt, key + ': the card feed is delayed (dated)');
-    assert.equal(r.row, row, key + ': the Stack row paid / spent is the BASE reading');
-    assert.equal(r.sheetPaid, sheet, key + ': the sheet Paid back / Still owing is the BASE reading');
-    assert.equal(r.heading, heading, key + ': the Credit heading is the BASE reading');
+    assert.equal(r.row, row, key + ': the Stack row paid / spent is the whole payment');
+    assert.equal(r.sheetPaid, sheet, key + ': the sheet Paid back / Still owing is the whole payment');
+    assert.equal(r.heading, heading, key + ': the Credit heading is the whole payment');
     checked++;
   }
   assert.ok(checked >= 80, 'delayed shapes checked: ' + checked);
