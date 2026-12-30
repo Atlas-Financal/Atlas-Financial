@@ -8,6 +8,7 @@
  * provider account id.
  */
 const fs = require('fs');
+const { budgetsAnswer } = require('./lib/ledger-without-budgets');
 const path = require('path');
 const http = require('http');
 const net = require('net');
@@ -207,6 +208,10 @@ function startMockProvider(mode) {
     }
     if (url.pathname === '/v2/recurring_items') {
       send(200, { recurring_items: [] });
+      return;
+    }
+    if (budgetsAnswer(url.pathname)) {
+      send(200, budgetsAnswer(url.pathname));
       return;
     }
     if (url.pathname === '/v2/transactions') {

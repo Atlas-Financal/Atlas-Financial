@@ -1,6 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const noBudgets = require('../lib/ledger-without-budgets');
 const http = require('node:http');
 const { EventEmitter } = require('node:events');
 const Observer = require('../../scripts/provider-observe');
@@ -146,8 +147,9 @@ async function fetchPayload(source, day, faultName, previousWeekly, historyDays 
       case 'recurring_items':
         return { recurring_items: [] };
       case 'settings':
+        return noBudgets.settings;
       case 'summary':
-        return {};
+        return noBudgets.summary;
       default:
         throw Error('Unhandled synthetic transport read ' + endpoint);
     }
