@@ -185,6 +185,8 @@
   // The card activity and gross payer figure retain the real debit and date.
   // Bills and Credit alone share this narrower view for minimum coverage.
   const minimumPayerFigures = new WeakMap();
+  const helocOutsidePayments = new WeakMap();
+  const helocOutsidePaid = posted => helocOutsidePayments.get(posted) || 0;
   const minimumPayerFigure = posted => minimumPayerFigures.get(posted) || posted;
   // CORE1-r2 fix 3 (tech lead: Amendment 3.1-1 over #2384). A doubtful paying-side debit (one that may be a repayment but
   // is not attributed) is a doubt about that debit only. The cards its own evidence names (its card note, its payee or
@@ -276,7 +278,11 @@
           }
           continue;
         }
-        let destination = primitives.payingSidePayment(tx);
+        const externalLinePayment = !pending && tx.accountRole === 'household-external' && primitives.money(tx) > 0
+          && tx.cardPaymentNoteDestination === 'heloc' && !tx.cardPaymentDestination && !tx.minimumCategoryDebt
+          && (tx.cardPaymentNoteByAmount === false || tx.cardPaymentCreditPair === true);
+        let destination = externalLinePayment ? { cardId: 'heloc', trust: tx.cardPaymentCreditPair === true ? 'estimated' : 'calculated' }
+          : primitives.payingSidePayment(tx);
         // The minimum observer can already own a posted, categorized debit
         // without an issuer mirror. Preserve that decision, including the
         // later-statement exclusion, without matching the amount again.
@@ -331,7 +337,7 @@
           }
           continue;
         }
-        debitSeen ||= value > 0;
+        debitSeen ||= value > 0 && tx.accountRole !== 'household-external';
         // An internal debit can show the payer was observed without supplying a card payment or reversal.
         if (primitives.unnotedHouseholdMovement?.(tx)) continue;
         if (!bucket) {
@@ -342,6 +348,9 @@
           bucket.gaps.add('payment-direction-unresolved');
         } else {
           bucket.cents += value;
+          if (destination.cardId === 'heloc' && primitives.helocCashPayer?.(tx) === false) {
+            bucket.outside = (bucket.outside || 0) + value;
+          }
           if (!Number.isSafeInteger(bucket.cents)) bucket.gaps.add('transaction-amount-unqualified');
           if (destination.trust === 'estimated') bucket.reasons.add(destination.reason || 'card-payment-by-amount');
           bucket.debits?.push({ date: tx.date, cents: value, ref: tx.coverageRef,
@@ -487,7 +496,8 @@
       // The hold reader needs the exact posted rows accepted by this walk.
       // Keep them in-process and exclude inferred destinations.
       const heloc = byCard.get('heloc');
-      if (primitives.captureHelocPayerDebits && !globalGaps.size && !heloc.gaps.size && heloc.cents > 0) {
+      if (primitives.captureHelocPayerDebits && !heloc.gaps.size && heloc.cents > 0
+        && [...globalGaps].every(gap => gap === 'paying-account-not-observed' && heloc.outside > 0)) {
         primitives.captureHelocPayerDebits(assigned.filter(row => row.cardId === 'heloc').map(row => row.tx));
       }
     }
@@ -496,6 +506,7 @@
       const gaps = new Set([...globalGaps, ...bucket.gaps, ...(pending?.gaps || [])]);
       // Like a posted debit, a qualified in-flight debit observes its payer even without a sync timestamp.
       if (pending?.cents > 0) gaps.delete('paying-account-not-observed');
+      if (id === 'heloc' && bucket.outside > 0) gaps.delete('paying-account-not-observed');
       const total = bucket.cents + (pending?.cents || 0);
       if (!Number.isSafeInteger(total)) gaps.add('transaction-amount-unqualified');
       if (gaps.size) return { amount: null, trust: 'unavailable', reasons: [...gaps] };
@@ -523,6 +534,9 @@
       const pending = inFlight.get(id);
       const postedFigure = paid(id), pendingFigure = paid(id, pending);
       const posted = byCard.get(id);
+      if (id === 'heloc' && postedFigure.amount !== null && posted.outside > 0) {
+        helocOutsidePayments.set(postedFigure, posted.outside);
+      }
       if (posted.later && postedFigure.amount != null) {
         // Keep an independent payment on this card. If every candidate
         // is disputed, the minimum is unknown, not a proved zero.
@@ -1906,6 +1920,8 @@
       // remove the minimum floor already funded outside the Bills plan.
       const source = published(card.id);
       const outside = repaymentEvidence.get(source)?.outsideMinimum || 0;
+      const lineRelease = card.id === 'heloc' ? Math.min(minimumCents, cents(split?.helocMinimumCoverage?.outside) || 0) : 0;
+      targetCents -= lineRelease;
       // A pot-funded charge (potCents) is not payment and never releases the minimum: only outside evidence does (FL-C).
       // CORE1-r4 R31 (CC1): a minimum settled before the period opened is released in full: it is not deducted again. The target
       // falls to the period's own charges and over-limit amount; unknown new charges keep the minimum (the cautious side).
@@ -1939,7 +1955,7 @@
       // hold), but the minimum is offset only by the amount common to every resolution of the pair (the posted purchase once),
       // so the hold never falls below the posted-only reading. The charges term is unchanged.
       const lookalike = countedCents !== null && counted === card.chargesCounted ? card.lookalikeCents || 0 : 0;
-      const minimumFloor = (potCents > 0 || released > 0) && newCharges !== null ? minimumCents - released : minimumCents;
+      const minimumFloor = (potCents > 0 || released > 0) && newCharges !== null ? minimumCents - released : minimumCents - lineRelease;
       const due = Math.max(0, targetCents - (countedCents || 0),
         Math.min(targetCents, minimumFloor) - Math.max(0, (countedCents || 0) - lookalike));
       // Spending-card excess is measured after interest. Only a larger
@@ -2090,7 +2106,10 @@
       // covered reads paid, otherwise unpaid).
       const upcomingProof = future && occurrencePaid && !ledgerOnly.has(occurrencePaid) && !unconfirmedCards.has(String(card.id)) && !hasUnassignedReversal
         && occurrencePaid.trust === 'calculated' && minimum.amount !== null && cents(occurrencePaid.amount) >= cents(minimum.amount);
-      const coveragePaid = occurrencePaid?.reversed === true ? { amount: null, trust: 'unavailable', reasons: occurrencePaid.reasons.slice() }
+      const helocCoverage = card.id === 'heloc' && postedMinimum.amount !== null
+        && !postedMinimum.reasons.includes('paid-unavailable-counted-as-zero') && split?.helocMinimumCoverage;
+      const coveragePaid = helocCoverage ? { amount: helocCoverage.covered, trust: helocCoverage.trust, reasons: helocCoverage.reasons || [] }
+        : occurrencePaid?.reversed === true ? { amount: null, trust: 'unavailable', reasons: occurrencePaid.reasons.slice() }
         : upcomingProof ? { ...occurrencePaid }
         : publication.role === 'current' && occurrencePaid
         && !scoped(card.id) && !hasUnassignedReversal && postedMinimum.amount !== null
@@ -2762,5 +2781,5 @@
       && !!period && spendingCycle(plan, payments[0].date)?.start === period;
   }
   const withoutHeldMinimums = (plan, row, dates, read) => dates.filter(occurrence => !minimumHeldByPayment(plan, row, occurrence, read));
-  return { continuedStatements, withoutHeldMinimums, payerCoverageRefOf, namesOneCard, publishCreditRows, cardPaymentsOnly, creditDisplayView, creditDisplayKeys, currentPurchaseRemainder, collectStatementNote, publishStatementNotes, publish, stackCards, stackCreditLines, rememberMinimumBillRows, earlyMinimumPayments, creditHeadTotals, cardBalanceTotal, withIndependentProgress, hasOpenCreditTarget, heldCardIds, confirmedPaymentSent, minimumPayerFigure, closedPayer, payerCards };
+  return { continuedStatements, withoutHeldMinimums, payerCoverageRefOf, namesOneCard, publishCreditRows, cardPaymentsOnly, creditDisplayView, creditDisplayKeys, currentPurchaseRemainder, collectStatementNote, publishStatementNotes, publish, stackCards, stackCreditLines, rememberMinimumBillRows, earlyMinimumPayments, creditHeadTotals, cardBalanceTotal, withIndependentProgress, hasOpenCreditTarget, heldCardIds, confirmedPaymentSent, minimumPayerFigure, closedPayer, payerCards, helocOutsidePaid };
 });

@@ -2563,7 +2563,8 @@
           // Reuse incumbent receipt semantics: raw credits and normalized
           // benefit/Other Income actuals have different provider signs.
           // The numeric actual guard above forbids its planned fallback.
-          const actual = direction === 'income' ? incomeReceivedAmount(row) : row.actual;
+          const actual = direction === 'income' ? incomeReceivedAmount(row)
+            : row.minimumCoverage?.source === 'Forecast.periodPayerPayments' ? row.minimumCoverage.cashHere ?? row.actual : row.actual;
           amount = roundCent(amount + actual); known++;
           if (rowTrust === 'estimated') trust = 'estimated';
           // Of a bill paid in part, the rest is still due.

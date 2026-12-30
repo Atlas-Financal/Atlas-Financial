@@ -529,7 +529,7 @@
     let accepted = null;
     const helocHoldsByPeriod = new Map();
     const remainingHelocHold = tx => {
-      if (householdCashLocationId(tx) !== BILLS_ACCOUNT_ID || payingSidePayment(tx)?.cardId !== 'heloc') return null;
+      if (!HOUSEHOLD_CHEQUING_IDS.includes(householdCashLocationId(tx)) || payingSidePayment(tx)?.cardId !== 'heloc') return null;
       const observedAsOf = packet.observationAsOf;
       if (!savingsDate(tx.date) || !savingsDate(observedAsOf) || tx.date > observedAsOf) return null;
       const cycle = spendingCycle(plan, tx.date);
@@ -544,17 +544,18 @@
         const bills = calendarBillSections(plan, observedAsOf, billOpts).bills;
         const minima = bills.filter(row => stackBillPartOf(row, billParts)?.debtId === 'heloc');
         const coverage = minima.length === 1 ? minima[0].minimumCoverage : null;
-        let countedCents = coverage?.source === 'Forecast.periodPayerPayments' ? savingsCents(coverage.covered) : null;
+        let countedCents = coverage?.source === 'Forecast.periodPayerPayments'
+          ? Math.max(0, savingsCents(coverage.covered) - (savingsCents(coverage.outside) || 0)) : null;
         const payerEvidence = billOpts.cardCoverageReuse.helocPaid?.get(cycle.start);
         const holds = new Map();
-        if (countedCents > 0 && payerEvidence) {
-          // Apply the one minimum to qualified Bills debits in posting order,
+        if (countedCents !== null && payerEvidence) {
+          // Apply the cash-funded part of the minimum to qualified debits in posting order,
           // retaining each uncovered portion as cash already paid.
-          const billsDebits = payerEvidence.debits.filter(row => householdCashLocationId(row) === BILLS_ACCOUNT_ID
+          const cashDebits = payerEvidence.debits.filter(row => HOUSEHOLD_CHEQUING_IDS.includes(householdCashLocationId(row))
             && !txMatchesRepresentedBill(row, classifyOpts));
-          billsDebits.sort((a, b) => a.date.localeCompare(b.date)
+          cashDebits.sort((a, b) => a.date.localeCompare(b.date)
             || String(a.coverageRef || a.id).localeCompare(String(b.coverageRef || b.id)));
-          for (const debit of billsDebits) {
+          for (const debit of cashDebits) {
             const debitCents = cardMoneyCents(debit);
             const overlap = debit.helocRecurringBillOverlap;
             if (overlap && debit.provedPayerReceipt?.cardId === 'heloc'
@@ -1744,40 +1745,83 @@
   }
 
   // OD-044 (Amendments 3.3 and 3.11, manual 12.3): most line-of-credit payments carry no ledger note, but the bank gives both
-  // sides one reference. A Bills debit is the line's payment when that reference sits, on close dates, on exactly two rows: the
+  // sides one reference. An own-account debit is the line's payment when that reference sits, on close dates, on exactly two rows: the
   // debit and a receipt on the line's own account for exactly the opposite amount. Any further row of that reference near either
   // side, any other name on the debit (a note always wins), or the same amount leaving the line again within RETURN_DAYS ties
   // it to nothing. A posted debit needs a posted receipt; a pending one may show as pending, and releases nothing.
   const RETURN_DAYS = 3;
-  function lineOfCreditPayments(transactions) {
+  function lineOfCreditPayments(transactions, withdrawn = new Set()) {
     const rows = (transactions || []).filter(Boolean), legs = [];
+    const identityCounts = new Map(), references = new Map();
+    for (const tx of rows) {
+      const id = String(tx.id);
+      identityCounts.set(id, (identityCounts.get(id) || 0) + 1);
+    }
+    const transfer = tx => TRANSFER_CATEGORY_LABELS.has(normalizeCategoryLabel(tx.categoryLabel))
+      || ['transfer', 'internal-transfer', 'payment', 'card-payment'].includes(normalizeCategoryLabel(tx.kindHint));
+    const lineNote = tx => tx.cardPaymentNoteDestination === 'heloc' && tx.cardPaymentNoteByAmount === false;
     for (const tx of rows) {
       const parsed = parseTdInternalTransferIdentity(tx), date = financialDate(tx.date);
       // The pending copy of a posted row is that row, not a second one.
-      if (!parsed || !date || (tx.pending === true && tx.pendingPostedDuplicate === true)) continue;
+      if ((!parsed && !transfer(tx) && !lineNote(tx) && tx.helocPaymentReturn !== true) || !date
+        || (tx.pending === true && tx.pendingPostedDuplicate === true)) continue;
       const cents = savingsCents(tx.amount, true), owner = tx.atlasAccountId || tx.accountId || tx.account;
       const posted = tx.pending === false && tx.savingsPostingEvidence === 'posted';
-      legs.push({ tx, date, cents, posted, to: parsed.tfrDirection === 'TO', reference: parsed.tfrReference, line: tx.accountRole === 'heloc',
+      const leg = { tx, date, cents, posted, to: parsed?.tfrDirection === 'TO', reference: parsed?.tfrReference,
+        line: tx.accountRole === 'heloc' && owner === 'heloc',
         clean: cents != null && (posted || (tx.pending === true && tx.savingsPostingEvidence === 'pending'))
           && typeof tx.currency === 'string' && tx.currency.toLowerCase() === 'cad' && tx.id != null
-          && rows.filter(other => String(other.id) === String(tx.id)).length === 1
+          && identityCounts.get(String(tx.id)) === 1
           && [tx.atlasAccountId, tx.accountId, tx.account].every(id => !id || id === owner)
-          && !tx.coverageCurrencyConflict && !tx.pendingPostedAmbiguous && !tx.contradictoryEvidence && !tx.isGroup && tx.parentId == null });
+          && !tx.coverageCurrencyConflict && !tx.pendingPostedAmbiguous && !tx.contradictoryEvidence && !tx.isGroup && tx.parentId == null };
+      legs.push(leg);
+      if (leg.reference) {
+        if (!references.has(leg.reference)) references.set(leg.reference, []);
+        references.get(leg.reference).push(leg);
+      }
     }
     // A bare "credit card payment" category or kind says it is a payment and names no card, so it competes with nothing.
     const named = tx => ({ ...tx, categoryLabel: null, kindHint: null, kind: null, payingSideCardPaymentKind: false });
+    const eligible = ({ tx, clean, cents, posted }) => clean && cents > 0
+      && ['household-cash', 'household-reserve', 'household-external'].includes(tx.accountRole)
+      && (tx.accountRole !== 'household-external' || posted)
+      && !tx.representedBill && !tx.nearDueBillCandidate && !tx.linkedBillMisfit && !tx.billReturnMate
+      && !tx.outgoingETransferIdentity && !isTdCardPaymentIdentity(tx);
+    const returned = (debit, receipt, explicitOnly) => legs.some(leg => leg.line && leg.clean && leg.posted
+      && (leg.tx.helocPaymentReturn === true || (!explicitOnly && leg.to)) && leg.cents === debit.cents
+      && leg.date >= debit.date && leg.date <= addDays(receipt?.date > debit.date ? receipt.date : debit.date, RETURN_DAYS));
     const payments = new Map();
-    for (const debit of legs) {
+    const near = leg => leg.reference
+      ? references.get(leg.reference).filter(other => other !== leg && transferSidesClose(leg.date, other.date)) : [];
+    const unpairedDebits = legs.filter(leg => eligible(leg) && leg.posted && transfer(leg.tx) && !near(leg).length
+      && (!leg.reference || leg.to)
+      && (!competingTransferCardEvidence(named(leg.tx)) || lineNote(leg.tx)));
+    const unpairedReceipts = legs.filter(leg => leg.line && leg.posted && leg.clean && leg.cents < 0
+      && (!leg.reference || !leg.to)
+      && (transfer(leg.tx) || leg.tx.bankTfrReceipt === true) && !near(leg).length);
+    const sameAmount = (debit, receipt) => debit.cents === -receipt.cents && transferSidesClose(debit.date, receipt.date);
+    // A missing reference can use a unique amount and date match. Two supplied references must agree.
+    const compatible = (debit, receipt) => !(debit.reference && receipt.reference) && sameAmount(debit, receipt);
+    for (const debit of legs.filter(eligible)) {
       const { tx } = debit;
-      if (!debit.clean || !debit.to || !(debit.cents > 0) || householdCashLocationId(tx) !== BILLS_ACCOUNT_ID
-          || tx.representedBill || tx.nearDueBillCandidate || tx.linkedBillMisfit || tx.billReturnMate
-          || tx.outgoingETransferIdentity || isTdCardPaymentIdentity(tx) || competingTransferCardEvidence(named(tx))) continue;
-      const near = leg => legs.filter(other => other !== leg && other.reference === leg.reference && transferSidesClose(leg.date, other.date));
+      if (lineNote(tx)) {
+        const [receipt, second] = debit.reference ? near(debit) : [];
+        const tied = receipt?.line && receipt.clean && receipt.posted && !receipt.to && !second
+          && receipt.tx.bankTfrReceipt === true && near(receipt).length === 1 && sameAmount(debit, receipt);
+        if (returned(debit, tied ? receipt : null, !tied)) withdrawn.add(tx.id);
+      }
+      if (competingTransferCardEvidence(named(tx))) continue;
+      if (unpairedDebits.includes(debit)) {
+        const receipts = unpairedReceipts.filter(leg => compatible(debit, leg));
+        if (receipts.length === 1 && unpairedDebits.filter(leg => compatible(leg, receipts[0])).length === 1
+          && !returned(debit, receipts[0], false)) payments.set(tx.id, receipts[0].tx.atlasAccountId);
+        continue;
+      }
+      if (!debit.to) continue;
       const [receipt, second] = near(debit);
       if (!receipt || second || near(receipt).length !== 1 || !receipt.clean || receipt.to || !receipt.line
           || receipt.tx.bankTfrReceipt !== true || receipt.cents !== -debit.cents || (debit.posted && !receipt.posted)) continue;
-      if (legs.some(leg => leg.line && leg.to && leg.cents === debit.cents && leg.date >= debit.date
-          && leg.date <= addDays(receipt.date > debit.date ? receipt.date : debit.date, RETURN_DAYS))) continue;
+      if (returned(debit, receipt, false)) continue;
       payments.set(tx.id, receipt.tx.atlasAccountId);
     }
     return payments;

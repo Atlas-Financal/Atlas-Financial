@@ -10740,6 +10740,8 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
       ...(CARD_ISSUER_TEXTS.filter(issuer => issuer.test(tx.originalName || tx.payee || '')).length > 1 ? { payeeNamesTwoCards: true } : {}),
       cardFinanceChargeIdentity: flags.cardFinanceChargeIdentity,
       ...(flags.helocFinanceChargeIdentity === true ? { helocFinanceChargeIdentity: true } : {}),
+      ...(amount > 0 && tx.pending === false && savingsPostingEvidence === 'posted' && atlasAccountRole(mapping) === 'heloc'
+        && /^payment (?:reversed|returned)$/i.test(String(tx.originalName || '').trim()) ? { helocPaymentReturn: true } : {}),
       internalTransferIdentity: flags.internalTransferIdentity,
       externalCashDeposit: flags.externalCashDeposit,
       cashWithdrawalIdentity: flags.cashWithdrawalIdentity,
@@ -11116,10 +11118,11 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
     }
     stripRawTransactionMetadata(tx);
   }
-  // OD-044 (Amendments 3.3 and 3.11, manual 12.3): a Bills debit whose other side the bank posted to the line of credit is read as
+  // OD-044 (Amendments 3.3 and 3.11, manual 12.3): an own-account debit whose other side the bank posted to the line of credit is read as
   // the line's payment, as if noted by amount (estimated, never the ledger's own note). The rule is Forecast's (lineOfCreditPayments).
   // The pair marker keeps it to this reading: no stored proof, so a later note naming another card still wins.
-  const linePayments = Forecast.classifyCurrentPeriodTransaction.lineOfCreditPayments(txs);
+  const withdrawnLinePayments = new Set();
+  const linePayments = Forecast.classifyCurrentPeriodTransaction.lineOfCreditPayments(txs, withdrawnLinePayments);
   // OD-044, Amendment 3.3(2): an earlier transfer proved this number another own account, yet the line answers this debit. Two proofs
   // that disagree move nothing and release nothing: it counts once, unresolved. A number two payments put on the line proves no account.
   const earlier = Forecast.observeTdTransferCounterparties(txs.filter(tx => tx.accountRole !== 'heloc'), transferDescriptors);
@@ -11128,7 +11131,14 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
   const disputed = new Set(txs.filter(tx => tx && linePayments.has(tx.id) && earlier.has(tx.id)
     && onLine.filter(number => number === sentTo(tx)).length === 1).map(tx => tx.id));
   for (const tx of txs) {
-    if (tx && linePayments.has(tx.id) && !disputed.has(tx.id)) Object.assign(tx, { cardPaymentNoteDestination: linePayments.get(tx.id), cardPaymentNoteByAmount: true, cardPaymentCreditPair: true });
+    if (!tx) continue;
+    if (withdrawnLinePayments.has(tx.id)) {
+      delete tx.cardPaymentNoteDestination;
+      delete tx.cardPaymentNoteByAmount;
+    } else if (linePayments.has(tx.id) && !disputed.has(tx.id)) {
+      Object.assign(tx, { cardPaymentNoteDestination: linePayments.get(tx.id), cardPaymentNoteByAmount: true, cardPaymentCreditPair: true });
+    }
+    delete tx.helocPaymentReturn;
   }
   // CORE1-r4 R4, B4 (tech lead, B4C): once the posted row of a same-day pending/posted pair is the payment of a plan bill,
   // settled by the bill's own reviewed recurring item and marked bill verified (addRecurringVerifiedBillHits), the pending

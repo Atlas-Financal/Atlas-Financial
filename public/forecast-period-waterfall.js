@@ -1607,6 +1607,10 @@
           return s + Math.abs(Number(r.amount) || 0);
         }, 0));
       const budgetOpts = Object.assign({}, opts);
+      const billContext = stackBillPartContext(plan);
+      const helocBills = bills.filter(row => row.minimumCoverage?.source === 'Forecast.periodPayerPayments'
+        && stackBillPartOf(row, billContext)?.debtId === 'heloc');
+      if (helocBills.length === 1) budgetOpts.helocMinimumCoverage = helocBills[0].minimumCoverage;
       // Dated opening is not the current operating plan. Role stays
       // anchored to that dated as-of; do not invent a later opening or
       // wall-clock as-of. A later payday window whose opening was the
@@ -2295,7 +2299,9 @@
       const paidOverlap = lookback && cardCredit ? closedMinimumOffset(coverageRowCard.finishedCoverage(cardCoverage, window.start), window, budget, bills, billLoadParts, overlapByCard, offsetByCard, justEnded) : 0;
       // What an earlier period already took off for a minimum due here is given back in the finished period too (3.11): off once.
       const earlyByCard = lookback && cardCredit ? earlierMinimumCents(beyondTerms?.earlyPaid, billLoadParts?.cardMinimums, paidOverlap ? offsetByCard : new Map()) : new Map();
-      const overlap = paidOverlap + [...earlyByCard.values()].reduce((sum, cents) => sum + cents, 0) - (lookback && cardCredit && billLoadParts?.cardMinimums
+      const helocOutside = lookback && cardCredit ? bills.reduce((sum, row) => sum
+        + (row.minimumCoverage?.source === 'Forecast.periodPayerPayments' ? savingsCents(row.minimumCoverage.outside) || 0 : 0), 0) : 0;
+      const overlap = paidOverlap + helocOutside + [...earlyByCard.values()].reduce((sum, cents) => sum + cents, 0) - (lookback && cardCredit && billLoadParts?.cardMinimums
         ? closedCardInterest(cardCredit.credit?.lines, budget, { cardMinimums: billLoadParts.cardMinimums.map(row => ({ ...row,
           amount: row.amount - (earlyByCard.get(row.debtId) || 0) / 100 })) }, paidOverlap ? overlapByCard : new Map(), interestByCard) : 0);
       if (cardAdjusts) {
@@ -3008,6 +3014,7 @@
       const extraCents = lookback ? 0 : beyondMinimum?.spendingCardExcess || 0;
       if (cardCredit) periodCardCreditByPeriod.set(periods[periods.length - 1], { ...cardCredit, adjusts: cardAdjusts,
         ...(cardAdjusts && beyondMinimum?.rows.length ? { extraRows: beyondMinimum.rows } : {}),
+        ...(helocOutside ? { helocOutside } : {}),
         // In a finished period that extra is only what a card gave back and the bank has not: gone all the same (3.11).
         ...(beyondMinimum?.cents > extraCents ? { payDownCents: beyondMinimum.cents - extraCents, payDownRows: beyondMinimum.rows } : {}), ...(overlap ? { closedMinimumOffset: overlap } : {}), ...(justEnded ? { justEnded } : {}),
         ...(independentTerms ? { independentTerms } : {}),

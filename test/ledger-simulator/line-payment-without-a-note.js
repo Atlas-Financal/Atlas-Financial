@@ -18,6 +18,8 @@ const row = (date, amount, account, name, extra = {}) => H.lm({ date, amount, ca
 const sent = (amount = 70, date = DAY, ref = 'AB123', extra = {}) => row(date, amount, 'chequing-a', ref + TO_LINE, extra);
 const landed = (amount = 70, date = DAY, ref = 'AB123', extra = {}) => row(date, -amount, LINE, ref + FROM_BILLS, extra);
 const drawn = (date, amount = 70) => [row(date, -amount, 'chequing-a', 'AB127 TFR-FR 7000009'), row(date, amount, LINE, 'AB127 TFR-TO 7000002')];
+const outside = (amount = 70, date = DAY, ref = 'AB123', extra = {}) => row(date, amount, 'outside', ref + TO_LINE,
+  { providerAccountId: 9010, ...extra });
 const toSavings = [row(DAY, 70, 'chequing-a', 'AB125 TFR-TO 7000004'), row(DAY, -70, 'savings', 'AB125 TFR-FR 7000002')];
 // OD-044, Amendment 3.3(2): an earlier transfer proved the number to be Weekly and a receipt on the line answers the debit.
 // The two proofs disagree, so neither moves nor releases anything: the debit counts once, unresolved, whatever day it lands.
@@ -48,21 +50,22 @@ const PROVED = [
 const NOTED = { notes: 'card payment: HELOC' }, PENDING = { pending: true };
 const CARD_PAYMENT = 111; // a ledger category that says "a card payment" and names no card
 
-function household(txs, asOf, due) {
+function household(txs, asOf, due, amount = 70) {
   const w = world({ asOf, txs: [
     H.lm({ date: '2026-10-10', amount: 300, category: 'Groceries', account: 'chequing-a', payee: 'Invented market' }),
     H.lm({ date: '2026-10-10', amount: 100, category: 'Restaurants', account: 'chequing-a', payee: 'Invented diner' }),
     ...txs, L.payroll(NEXT)].filter(tx => tx.date <= asOf) });
   w.categories.push({ id: CARD_PAYMENT, name: 'Credit Card Payment' });
   w.obligations = [{ id: 'invented-line-minimum', label: 'Invented line minimum', debtId: LINE, effect: 'payment', frequency: 'once',
-    date: due, amount: 70, payingAccount: 'chequing-a', confidence: 'confirmed' }];
+    date: due, amount, payingAccount: 'chequing-a', confidence: 'confirmed' }];
   w.accounts.push({ id: LINE, providerId: 9006, collection: 'debts', role: 'heloc', label: 'Invented line', value: 5000, held: true, raw: { type: 'loan' } });
+  w.accounts.push({ providerId: 9010, role: 'household-external', label: 'Invented outside account', value: 500, held: true });
   for (const account of w.accounts) {
     account.value = w.transactions.filter(tx => tx.plaid_account_id === account.providerId && !tx.is_pending)
       .reduce((sum, tx) => sum + (account.id === LINE ? 1 : -1) * Number(tx.amount), account.id === LINE ? 5000 : 0);
     account.raw = { ...account.raw, status: 'active', plaid_last_successful_update: asOf + 'T12:00:00.000Z' };
   }
-  w.debts.push({ id: LINE, label: 'Invented line', structure: 'Revolving', secured: true, balance: w.accounts.at(-1).value, rate: 0.06,
+  w.debts.push({ id: LINE, label: 'Invented line', structure: 'Revolving', secured: true, balance: w.accounts.find(a => a.id === LINE).value, rate: 0.06,
     limit: 20000, evidenceDate: asOf, pending: 0 });
   return w;
 }
@@ -168,7 +171,7 @@ function checkDoubts() {
   assert.deepEqual(tied([{ ...debit, payingSideCardPaymentKind: true }, receipt]), [['d', LINE]], 'a bare payment kind names no card');
   const either = [{ currency: 'usd' }, { currency: null }, { savingsPostingEvidence: 'unknown' }, { contradictoryEvidence: true }, { pendingPostedAmbiguous: true },
     { coverageCurrencyConflict: true }, { isGroup: true }, { parentId: 'p' }, { accountId: 'other' }, { amount: null }, { date: null }];
-  const paying = [{ atlasAccountId: 'chequing-b' }, { accountRole: 'household-reserve', atlasAccountId: 'savings' }, { representedBill: true },
+  const paying = [{ accountRole: 'unmapped', atlasAccountId: 'chequing-b' }, { representedBill: true },
     { nearDueBillCandidate: { id: 'b' } }, { linkedBillMisfit: { id: 'b' } }, { billReturnMate: 'x' }, { outgoingETransferIdentity: true },
     { tdCardPaymentIdentity: true }, { cardPaymentIdentity: true }, { cardPaymentDestination: 'mbna' }, { minimumCategoryDebt: 'travelvisa' },
     { cardMinimumOwned: true }, { cardPaymentNoteDestination: 'travelvisa' }, { cardPaymentNoteDestination: 'unknown' }, { cardPaymentNoteDestination: LINE }];
@@ -189,6 +192,189 @@ async function proveLinePaymentWithoutANote() {
   await checkProvedElsewhere();
 }
 
-module.exports = { proveLinePaymentWithoutANote, CASES, check, checkDoubts, checkNoteNamingACard, checkPaidEarly, checkSavedClose, checkProvedElsewhere, PROVED };
+function ownPayerCases() {
+  const weekly = row(DAY, 70, 'chequing-b', 'AB123' + TO_LINE);
+  const plainOutside = row(DAY, 70, 'outside', 'Invented payment out', { providerAccountId: 9010 });
+  const plainReceipt = row(DAY, -70, LINE, 'Invented payment received');
+  // Income 1400 less the 400 Budget leaves 1000. An open 70 minimum or a 70
+  // cash debit leaves 930. External payments meet the minimum without using that cash.
+  const settled = (surplus, paid = 70) => ({ surplus, paid, minimumPaid: 70 });
+  const held = { surplus: 930, paid: 0, minimumPaid: 0 };
+  return [
+    ['Bills control', [sent(), landed()], settled(930)],
+    ['outside pair across adjacent business days', [outside(), landed(70, '2026-10-14')], settled(1000)],
+    ['outside note with no receipt', [outside(70, DAY, 'AB123', NOTED)], settled(1000)],
+    ['outside excess leaves 1000', [outside(100), landed(100)], settled(1000, 100)],
+    ['pending outside debit with a receipt', [outside(70, DAY, 'AB123', PENDING), landed()], held],
+    ['only the receipt', [landed()], held],
+    ['only an unnoted debit', [outside()], held],
+    ['eight days after due', [outside(70, '2026-10-21'), landed(70, '2026-10-21')], settled(1000),
+      { asOf: '2026-10-21', due: '2026-10-13' }],
+    ['outside and Bills both pay 70', [outside(), landed(), sent(70, DAY, 'AB124'), landed(70, DAY, 'AB124')], settled(930, 140)],
+    ['two outside debits for one receipt', [outside(), outside(), landed()], held],
+    ['one outside debit for two receipts', [outside(), landed(), landed()], held],
+    ['returned outside payment', [outside(), landed(), row('2026-10-14', 70, LINE, 'AB127 TFR-TO 7000010')], held],
+    ['Weekly pays 70', [weekly, row(DAY, -70, LINE, 'AB123 TFR-FR 7000006')], settled(930)],
+    ['both posted transfer legs without a bank reference', [plainOutside, plainReceipt], settled(1000)],
+    ['a bank reference on the debit only', [outside(), plainReceipt], settled(1000)],
+    ['a bank reference on the receipt only', [plainOutside, landed()], settled(1000)],
+    ['two unreferenced debits for one receipt', [plainOutside, { ...plainOutside, id: 590004 }, plainReceipt], held],
+    ['two unreferenced receipts for one debit', [plainOutside, plainReceipt, { ...plainReceipt, id: 590005 }], held],
+    ['returned outside payment with a note', [outside(70, DAY, 'AB123', NOTED), landed(),
+      row('2026-10-14', 70, LINE, 'PAYMENT REVERSED')], held],
+  ];
+}
+
+async function checkOwnPayers() {
+  const failures = [];
+  for (const entry of ownPayerCases()) {
+    try { await check(entry); } catch (error) { failures.push(error); }
+  }
+  if (failures.length) assert.fail(failures.map(error => error.message + '\n'
+    + JSON.stringify({ actual: error.actual, expected: error.expected })).join('\n'));
+}
+
+function captureInput(w) {
+  H.productionOpening(w);
+  const accountMap = H.accountMapOf(w, { captureCash: true });
+  const raw = H.rawPayload(w, { captureCash: true });
+  return { data: H.canonicalOf(w, H.planOf(w)), accountMap, identity: H.identityOf(w), periods: [],
+    payload: { provider: 'lunchmoney', fetchedAt: raw.fetchedAt, accounts: raw.plaid_accounts,
+      categories: raw.categories, tags: raw.tags, transactions: raw.transactions,
+      pendingCoverage: { ...raw.pendingCoverage, truncated: false }, transactionWindow: { ...raw.transactionWindow, truncated: false } } };
+}
+
+function saveThrough(trigger, input, book, period) {
+  const { clockOf } = require('../fixtures/saved-history-household');
+  const { data: canonical, payload } = input;
+  const shared = { canonical, env: {}, buildInput: () => input, now: clockOf(input) };
+  return trigger === 'refresh'
+    ? require('../../scripts/period-history-refresh-capture').runWorker({ ...shared, payload, open: async () => book.store })
+    : require('../../scripts/period-history-auto-capture').runOnce({ ...shared, period, windowStart: payload.fetchedAt,
+      openStore: async () => book.store, observe: async () => ({ qualified: true, evidence: { payload } }) });
+}
+
+async function checkFinishedOwnPayers() {
+  const Live = require('../../scripts/live-plan');
+  const period = { start: PERIOD, end: '2026-10-22' };
+  for (const [name, txs, expected, when] of ownPayerCases()) {
+    const input = captureInput(household(txs, '2026-10-24', when?.due || '2026-10-20'));
+    const data = Live.fromObservation(input).data;
+    const page = await L.loadStackPage({ data });
+    const view = page.context().recommendation.payPeriodViews.find(row => row.start === PERIOD);
+    const settled = expected.minimumPaid === 70;
+    assert.equal(view.bills.find(row => row.id === 'invented-line-minimum')?.remaining, 70 - expected.minimumPaid, name);
+    assert.equal(view.balanceAfterDeductions, expected.surplus, name + ' finished Balance After Deductions');
+    if (settled) assert.equal(L.money(L.waterfallRows(page, PERIOD).surplus), expected.surplus, name + ' finished Surplus');
+    await checkSaveAndRestart(input, period, settled ? expected.surplus : null, name);
+  }
+}
+
+async function checkSaveAndRestart(input, period, surplus, name) {
+  const { archive } = require('../fixtures/saved-history-household');
+  const Live = require('../../scripts/live-plan');
+  for (const trigger of ['refresh', 'timer']) {
+    const book = archive();
+    const save = await saveThrough(trigger, input, book, period);
+    assert.equal(save.closing, surplus === null ? 'history-closing-incomplete' : 'appended', `${name} ${trigger}`);
+    assert.deepEqual(book.closes(period.start).map(record => record.content.publication.closeStackSurplus?.amount),
+      surplus === null ? [] : [surplus], `${name} ${trigger} saved figure`);
+    if (surplus === null) continue;
+    const restarted = Live.fromObservation(input).data;
+    restarted.periodHistory = book.rows();
+    const reopened = await L.loadStackPage({ data: restarted });
+    assert.equal(L.money(L.waterfallRows(reopened, period.start).surplus), surplus, `${name} ${trigger} after restart`);
+  }
+}
+
+async function checkAcrossPaydays() {
+  const rows = [sent(15, '2026-10-22', 'AB123', NOTED), outside(690.65, '2026-10-24', 'AB124'),
+    landed(690.65, '2026-10-24', 'AB124'),
+    H.lm({ date: '2026-10-25', amount: 300, category: 'Groceries', account: 'chequing-a' }),
+    H.lm({ date: '2026-10-25', amount: 100, category: 'Restaurants', account: 'chequing-a' })];
+  const oct = household(rows, '2026-10-26', '2026-10-27', 655.25);
+  const { page } = await L.serve(oct);
+  const views = page.context().recommendation.payPeriodViews;
+  const old = views.find(view => view.start === PERIOD);
+  const current = views.find(view => view.start === NEXT);
+  // October 9: 1400 - 400 - 15 = 985. October 23: 1400 - 400 = 1000.
+  // 15 + 690.65 covers 655.25, and the excess outside the cash pool is 50.40.
+  assert.deepEqual([old.stackSummary.surplus.amount, current.stackSummary.surplus.amount,
+    current.bills.find(bill => bill.id === 'invented-line-minimum')?.actual], [985, 1000, 705.65]);
+  await checkSaveAndRestart(captureInput(oct), { start: PERIOD, end: '2026-10-22' }, 985, 'cash left in the earlier period');
+  const ended = household([...rows, L.payroll('2026-11-06')], '2026-11-07', '2026-10-27', 655.25);
+  await checkSaveAndRestart(captureInput(ended), { start: NEXT, end: '2026-11-05' }, 1000, 'both payments meet the later minimum');
+}
+
+async function checkDecemberClose() {
+  const { archive, visit } = require('../fixtures/saved-history-household');
+  const Live = require('../../scripts/live-plan');
+  const period = { start: '2026-12-18', end: '2026-12-31' };
+  const closeInput = (day, paid) => {
+    const rows = [L.payroll(period.start), L.payroll('2027-01-01'),
+      H.lm({ date: '2026-12-20', amount: 300, category: 'Groceries', account: 'chequing-a' }),
+      H.lm({ date: '2026-12-20', amount: 100, category: 'Restaurants', account: 'chequing-a' })];
+    if (paid) rows.push(outside(70, '2027-01-02'), landed(70, '2027-01-02'));
+    return captureInput(household(rows, day, '2026-12-25')); // paid eight days after the due date
+  };
+  const failures = [];
+  for (const day of ['2027-01-05', '2027-01-14']) {
+    for (const trigger of ['refresh', 'timer']) {
+      const book = archive();
+      const save = input => saveThrough(trigger, input, book, period);
+      const before = await visit(closeInput('2027-01-01', false), book);
+      const input = closeInput(day, true);
+      const result = await save(input);
+      const closes = book.closes(period.start);
+      // 1400 - 400, with the outside payment releasing all 70 and taking no cash.
+      const actual = [before.closing, result.closing, closes.map(record => record.content.publication.closeStackSurplus?.amount)];
+      try { assert.deepEqual(actual, ['history-closing-incomplete', 'appended', [1000]], `${day} ${trigger}`); }
+      catch (error) { failures.push(error.message); continue; }
+      const bytes = structuredClone(book.table);
+      const restarted = Live.fromObservation(input).data;
+      restarted.periodHistory = book.rows();
+      const page = await L.loadStackPage({ data: restarted });
+      assert.equal(L.money(L.waterfallRows(page, period.start).surplus), 1000, 'saved Surplus after restart');
+      assert.equal((await save(input)).closing, 'already-captured');
+      assert.deepEqual(book.table.slice(0, bytes.length), bytes, 'saved record bytes');
+    }
+  }
+  if (failures.length) assert.fail(failures.join('\n'));
+}
+
+async function checkRetained({ mock }, inputs) {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const Observer = require('../../scripts/provider-observe');
+  const Live = require('../../scripts/live-plan');
+  let input;
+  mock.method(Observer, 'resolveLiveCredential', async () => ({ token: 'invented-placeholder', source: 'fixture' }));
+  mock.method(Observer, 'fetchLunchMoneyLive', async () => structuredClone(input.payload));
+  const read = fs.readFileSync;
+  mock.method(fs, 'readFileSync', (file, ...args) => typeof file === 'string' && path.resolve(file) === Observer.DEFAULT_IDENTITY
+    ? JSON.stringify(input.identity) : read(file, ...args));
+  for (const [name, reading] of inputs) {
+    input = reading;
+    const env = { ATLAS_LIVE_OVERLAY: 'live', ATLAS_LIVE_OVERLAY_NOW: input.payload.fetchedAt,
+      ATLAS_LUNCHMONEY_API_BASE: 'http://127.0.0.1:1/v2',
+      ATLAS_PROVIDER_ACCOUNT_MAP_JSON: JSON.stringify(input.accountMap) };
+    let proof;
+    const fresh = await Live.applyForServer(input.data, env, { onObservation: seen => { proof = seen; } });
+    assert.ok(proof?.qualified && proof.evidence, `${name} survives the server's retention comparison`);
+    const restarted = await Live.applyForServer(input.data, env, { evidence: proof.evidence });
+    assert.deepEqual(restarted, fresh, `${name} replays after restart`);
+  }
+}
+
+const checkRetainedLinePayments = context => {
+  const names = ['outside pair across adjacent business days', 'outside note with no receipt',
+    'both posted transfer legs without a bank reference', 'returned outside payment with a note'];
+  return checkRetained(context, ownPayerCases().filter(([label]) => names.includes(label))
+    .map(([label, rows]) => [label, captureInput(household(rows, '2026-10-14', '2026-10-20'))]));
+};
+
+module.exports = { proveLinePaymentWithoutANote, CASES, check, checkDoubts, checkNoteNamingACard, checkPaidEarly, checkSavedClose,
+  checkProvedElsewhere, PROVED, checkOwnPayers, checkFinishedOwnPayers, checkAcrossPaydays, checkDecemberClose, checkRetainedLinePayments,
+  captureInput, saveThrough, checkRetained };
 if (require.main === module) proveLinePaymentWithoutANote().then(() => console.log('PASS line payment without a note'))
   .catch(error => { console.error(error); process.exitCode = 1; });

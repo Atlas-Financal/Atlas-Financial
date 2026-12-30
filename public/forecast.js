@@ -590,6 +590,7 @@
       balanceEvidence: opts.cardPeriodBalanceEvidence || null, overlay: opts.liveOverlay || null }, {
       date: savingsDate, cents: savingsCents, money: cardMoneyCents, addDays, skipParent: skipSplitParent,
       payingSidePayment, billsAccountId: BILLS_ACCOUNT_ID, savingsAccountId: DESIGNATED_RESERVE_ID,
+      helocCashPayer: tx => HOUSEHOLD_CHEQUING_IDS.includes(householdCashLocationId(tx)),
       captureHelocPayerDebits,
       // The one qualified TD "PAYMENT - THANK YOU" receipt identity (Grok Bot ruling, rule 17, 2026-11-17): a signed credit on a
       // mapped TD card. The card publication reads it for a posted card-side credit only; it never decides the payer's side.
@@ -13094,6 +13095,7 @@
     const shownMinimums = minimums || displayMinimums;
     const split = shownMinimums ? { cardMinimums: minimums ? minimums.map(card => ({ debtId: card.debtId, amount: card.amount })) : shownMinimums,
       trust: minimums ? splitTrust || 'calculated' : 'unavailable', displayOnly: !minimums,
+      helocMinimumCoverage: opts.helocMinimumCoverage,
       spendingExcess: beyondMinimum?.spendingCards,
       occurrencePaid: CardPeriodMovement.earlyMinimumPayments(shownMinimums, window.start,
         spendingCycle.bind(null, plan), expectedCreditLineMinimumCents.bind(null, plan), beyondMinimum?.unresolvedArrears,

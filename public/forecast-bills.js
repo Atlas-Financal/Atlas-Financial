@@ -368,11 +368,38 @@
   function helocPayingSideCoverage(plan, event, asOf, opts, holder) {
     const cycle = payingSideRead(plan, event, asOf, opts, holder, 'heloc');
     if (!cycle) return null;
-    const { paid } = holder.helocPaid.get(cycle.start);
-    if (!paid || typeof paid.amount !== 'number' || !['calculated', 'estimated'].includes(paid.trust)
-      || !Array.isArray(paid.reasons) || paid.reasons.includes('paid-unavailable-counted-as-zero')) return null;
-    const paidCents = savingsCents(paid.amount);
-    return paidCents != null && paidCents > 0 ? { paidCents, trust: paid.trust, reasons: paid.reasons.slice() } : null;
+    const previous = c => spendingCycle(plan, addDays(c.start, -1));
+    const next = c => spendingCycle(plan, addDays(c.end, 1));
+    const before = previous(cycle), after = next(cycle);
+    const linePlan = { ...plan, bills: [], income: [], commitments: [], obligations: (plan.obligations || [])
+      .filter(row => row?.debtId === 'heloc') };
+    const minima = (start, end) => expandEvents(linePlan, start, end, { keepRepresented: true })
+      .filter(row => row.date >= start && row.date <= end && row.debtId === 'heloc' && row.effect === 'payment'
+        && (row.minimumAmount > 0 || row.amount < 0));
+    const oneDue = rows => rows.length === 1 && rows[0].id === event.id && rows[0].date === event.date;
+    if (!oneDue(minima(cycle.start, cycle.end))) return null;
+    let paidCents = 0, outsideCents = 0, trust = 'calculated';
+    const reasons = new Set();
+    for (const source of [before, cycle, after]) {
+      if (!source || source.start > asOf) continue;
+      if (source !== cycle) {
+        // A posting belongs to its own cycle's HELOC minimum first. Where that cycle has no minimum,
+        // use it only when exactly one neighboring occurrence can claim it, early or late.
+        if (minima(source.start, source.end).length || !oneDue(minima(previous(source)?.start || source.start,
+          next(source)?.end || source.end))) continue;
+        payingSideRead(plan, { date: source.start }, asOf, opts, holder, 'heloc');
+      }
+      const paid = holder.helocPaid.get(source.start)?.paid;
+      if (!paid || !['calculated', 'estimated'].includes(paid.trust)
+        || !Array.isArray(paid.reasons) || paid.reasons.includes('paid-unavailable-counted-as-zero')) continue;
+      const amount = savingsCents(paid.amount);
+      if (!(amount > 0)) continue;
+      paidCents += amount;
+      outsideCents += source === cycle ? CardPeriodMovement.helocOutsidePaid(paid) : amount;
+      if (paid.trust === 'estimated') trust = 'estimated';
+      for (const reason of paid.reasons) reasons.add(reason);
+    }
+    return paidCents > 0 ? { paidCents, outsideCents, trust, reasons: [...reasons] } : null;
   }
   // #1982 (owner, Dale 2026-12-01: "Yes on #1982"; Grok Bot rulings): once a debit has POSTED out of Bills and the paying-side
   // reading counts it toward exactly this card (a note, a native link, a posted receipt, or the one card whose confirmed
@@ -410,6 +437,9 @@
       return { due, covered, full: covered === due,
         evidence: { source: 'Forecast.periodPayerPayments', covered: covered / 100, paid: heloc.paidCents / 100,
           due: due / 100, status: covered === due ? 'covered-by-payment' : 'partial', paymentIds: [], trust: heloc.trust,
+          // The one split of the minimum: what this period's own cash paid meets it first, money from outside the rest.
+          ...(heloc.outsideCents > 0 ? { outside: Math.max(0, covered - (heloc.paidCents - heloc.outsideCents)) / 100,
+            cashHere: (heloc.paidCents - heloc.outsideCents) / 100 } : {}),
           ...(heloc.reasons.length ? { reasons: heloc.reasons } : {}) } };
     }
     // The minimum of the period that just ended is judged by its own payments, never by today's Bills balance (Amendment 3.1-2).
