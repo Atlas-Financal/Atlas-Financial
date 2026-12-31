@@ -67,7 +67,7 @@ async function proveSavingsRowsFundedNeeded() {
   assert.ok(spend.amount > 0 && spend.amount !== item.saved, 'the tagged amount differs from funded, so the row tells them apart');
   assert.ok(withTag.loomRow, 'loom has a row that opens');
   // The share ($250.34) is the whole claim (goal $251.85 less Spent): the published flag badges it, Spent reads of the Goal.
-  assert.equal(walk(withTag.loomRow).text, `Invented loom | Due Dec 11, 2026 | ✓ | Funded | ${cents(spend.amount)} spent of $251.85`,
+  assert.equal(walk(withTag.loomRow).text, `Invented loom | Dec 11, 2026 | ✓ | Funded | ${cents(spend.amount)} spent of $251.85`,
     'the row says the sheet\'s Spent of the Goal beneath the Funded badge');
   assert.ok(/sc-badge/.test(withTag.loomRow));
   assert.ok(!/width:/.test(withTag.loomRow), 'no bar draws a share the sheet withholds');
@@ -93,7 +93,7 @@ async function proveSavingsRowsFundedNeeded() {
   if (plainRow) {
     // Savings blitz S2: the loom is funded to its need, and the row has the one format, funded of goal, with no badge and no bar.
     // Funded to its whole claim with a published Spent of $0 for its tag: the badge, and that published zero of the Goal beneath it.
-    assert.equal(walk(plainRow).text, `Invented loom | Due Dec 11, 2026 | ✓ | Funded | $0 spent of ${cents(plainItem.needed)}`,
+    assert.equal(walk(plainRow).text, `Invented loom | Dec 11, 2026 | ✓ | Funded | $0 spent of ${cents(plainItem.needed)}`,
       'control: a funded item with a published Spent of $0 reads "$0 spent of" its goal');
     assert.ok(/sc-badge/.test(plainRow) && !/width:/.test(plainRow), 'the funded row has the badge and no bar');
   }

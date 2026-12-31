@@ -12,7 +12,7 @@ async function proveSavingsCompletedPeriod() {
   for (const day of [5, 12]) {
     const before = await read(day);
     assert.equal(before.goal('kite').completed, false);
-    assert.equal(before.goal('kite').text, 'Invented kite | Due Oct 21, 2026 | ✓ | Funded | $100 spent of $251.85');
+    assert.equal(before.goal('kite').text, 'Invented kite | Oct 21, 2026 | ✓ | Funded | $100 spent of $251.85');
     assert.equal(before.goal('loom').item.saved, 38.15);
   }
   for (const result of [await read(8, close), await read(13)]) {
@@ -21,7 +21,7 @@ async function proveSavingsCompletedPeriod() {
     assert.equal(done.text, 'Invented kite | ✓ | Completed | $100 spent of $251.85');
     assert.ok(done.item?.saved == null && done.item?.needed == null);
     assert.equal(done.terms.Spent, '$100');
-    assert.equal(result.goal('loom').text, 'Invented loom | Due Dec 11, 2026 | $190 | of $251.85');
+    assert.equal(result.goal('loom').text, 'Invented loom | Dec 11, 2026 | $190 | of $251.85');
     assert.deepEqual([result.totals.saved, result.totals.needed, result.totals.unallocated], [190, 251.85, 0]);
   }
   const earlierDate = await read(15);
