@@ -3,9 +3,9 @@
 // with, once, on the page and in the saved close. What was sent before the statement closed pays none of it.
 // By hand: pay 1,400 every second Friday, Budget 400, minimum 60 due Oct 22, statement Oct 14, groceries 100 on the card on Oct 12.
 //   The close of Oct 9 to 22: all that was sent repays the 100 bought, so 1,400 - 100 = 1,300, whatever is left of the minimum.
-//   The next period: 1,400 - 400 = 1,000, less the part of what is left that is more than the purchases still owed (3.8).
-//     20 on Oct 10 and 40 on Oct 18     1,300, 20 owing    1,000: 40 of the purchases is still owed as well
-//     60 on Oct 10                      1,300, 60 owing      980: 40 is still owed
+//   The next period: 1,400 - 400 = 1,000, less the unpaid carried minimum; a prior purchase is not itself a payment.
+//     20 on Oct 10 and 40 on Oct 18     1,300, 20 owing      980
+//     60 on Oct 10                      1,300, 60 owing      940
 //     60 on Oct 18                      1,300, nothing     1,000
 // The same minimum due Oct 28, partly or wholly paid before the payday of Oct 23. The period the money left takes it off; the close of
 // Oct 23 to Nov 5 holds only the rest, never the 60 again (3.11):

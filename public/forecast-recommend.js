@@ -18,7 +18,7 @@
   publishBudgetPeriodFundingCore, savingsClosingWalks, cashAssessmentByPeriod, laggedPeriodTerms, planTermsUnderHold, billsAccountReadingByPublication,
   BILLS_ACCOUNT_ID, CALENDAR_MONTH_DAYS, CARD_BILLS_SHORTFALL_ESTIMATE_BASIS, CARD_ESTIMATE_CAUSE, CARD_PURCHASE_TWIN_ESTIMATE_BASIS,
   DALE_PAYROLL_REGIME_FROM, EPSILON, EXTRA_FACILITY_HEADROOM, HOUSEHOLD_CHEQUING_IDS, LUNCH_MONEY_BUDGET_CARRIED,
-  REFUND_LABELS, actualsCoverageState, addDays, cardMinimumPaidFrom, cardRuleBooks, applyCapturedPeriodHistory, assetRows, atLeast, below,
+  REFUND_LABELS, actualsCoverageState, addDays, cardMinimumPaidFrom, cardRuleBooks, cardPaymentDoubtOnly, applyCapturedPeriodHistory, assetRows, atLeast, below,
   billBelongsOnPaydayWaterfall, billInPeriodAssignedLoad, billOccurrenceCashAmount, billPaymentVerified, billScheduleDisplayTrust,
   billsAccountRowEstimated, budgetAllowanceDays, budgetBreakdown, budgetSavingsCashSeed, calendarBillSections, calendarIncomeSections,
   canAutoCoverOpeningGap, capturedHistoryRecords, cardCoverageNoAdvice, cardCoverageState, cardCoverageTrust, coverageRowCard,
@@ -2462,9 +2462,31 @@
       const facts=book.minimumFacts.filter(fact=>fact.card===id&&fact.obligationId===obligation.id&&fact.due===row.date&&fact.scheduled===(scheduledDate||row.scheduledDate||row.date)&&fact.cents===savingsCents(row.planned));
       if(facts.length!==1)return null;
       const fact=facts[0], sends=fact.provedSends||[];
-      if(fact.left!==0 || !sends.length || sends.reduce((n,one)=>n+one.cents,0)!==fact.cents)return null;
+      if(fact.left!==0)return null;
       if((packet.transactions||[]).some(tx=>tx.date>=period.start&&tx.date<=period.end&&(tx.pending===true||tx.contradictoryEvidence||tx.pendingPostedAmbiguous)&&[tx.cardPaymentNoteDestination,tx.cardPaymentDestination,tx.minimumCategoryDebt].includes(id)))return null;
-      return {actual:sends.filter(one=>one.date>=period.start&&one.date<=period.end).reduce((n,one)=>n+one.cents,0)/100,prepaid:sends.filter(one=>one.date<period.start).reduce((n,one)=>n+one.cents,0)/100,cashSentDates:[...new Set(sends.map(one=>one.date))].sort()};
+      if(sends.length) {
+        if(sends.reduce((n,one)=>n+one.cents,0)!==fact.cents)return null;
+        return {actual:sends.filter(one=>one.date>=period.start&&one.date<=period.end).reduce((n,one)=>n+one.cents,0)/100,prepaid:sends.filter(one=>one.date<period.start).reduce((n,one)=>n+one.cents,0)/100,cashSentDates:[...new Set(sends.map(one=>one.date))].sort()};
+      }
+      // A same-card posted Bills/Savings cohort can have indistinguishable
+      // issuer receipts after payday. The existing matcher proves the whole
+      // cohort, not a pairing of individual receipts. It establishes the
+      // ordinary Bills minimum cash only when the rule independently charges
+      // that exact occurrence here; Weekly and any other uncertainty wait.
+      receiptCoverage ||= cardCoverageState(plan,asOf,opts);
+      if(!cardPaymentDoubtOnly(receiptCoverage,packet,period,book.namedRefs))return null;
+      const payers=(packet.transactions||[]).filter(tx=>tx.date>=period.start&&tx.date<=period.end&&tx.amount>0&&book.namedRefs.has(tx.coverageRef));
+      if(payers.length<2||!payers.some(tx=>tx.accountRole==='household-reserve')||!payers.some(tx=>tx.atlasAccountId===BILLS_ACCOUNT_ID)
+        ||!payers.every(tx=>tx.cardPaymentNoteDestination===id&&tx.cardPaymentNoteByAmount!==true&&tx.pending===false&&tx.savingsPostingEvidence==='posted'
+          && !tx.contradictoryEvidence&&!tx.pendingPostedAmbiguous&&!tx.pendingPostedDuplicate&&!!tx.coverageRef)
+        ||new Set(payers.map(tx=>tx.coverageRef)).size!==payers.length)return null;
+      const matches=(receiptCoverage.payments||[]).filter(payment=>payment.date>=period.start&&payment.date<=period.end);
+      const key=(date,amount)=>date+'@'+savingsCents(amount);
+      if(matches.length!==payers.length||!matches.every(payment=>payment.status==='reconciled'&&coverageRowCard(payment)===id)
+        ||matches.map(payment=>key(payment.date,payment.amount)).sort().join('|')!==payers.map(tx=>key(tx.date,tx.amount)).sort().join('|'))return null;
+      const cash=payers.filter(tx=>tx.atlasAccountId===BILLS_ACCOUNT_ID), line=book.cards.get(id);
+      if(line?.dueHere!==fact.cents || line.off<fact.cents || cash.reduce((n,tx)=>n+savingsCents(tx.amount),0)<fact.cents)return null;
+      return {actual:fact.cents/100,prepaid:0,cashSentDates:[...new Set(cash.map(tx=>tx.date))].sort()};
     };
     const settledActual = (rows, direction) => {
       if (!readable || invalidEvidence || !Array.isArray(rows)) return unknown(actualReason || 'Actual evidence unavailable.');

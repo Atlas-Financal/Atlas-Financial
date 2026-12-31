@@ -697,6 +697,15 @@
           if(tx.pending!==true || !(tx.amount>0) || tx.date<view.start || tx.date>view.end
             || !['household-cash','household-reserve'].includes(tx.accountRole) || tx.pendingTreatment==='confirmed-settled')return false;
           const payer=lookup.payingSidePayment(tx);
+          // Native own-account TO transfer classification is not a card
+          // payment merely because the ledger gave it a transfer category.
+          // Conflicting or competing card evidence remains unresolved.
+          if(tx.internalTransferIdentity===true && tx.tfrDirection==='TO' && !!tx.tfrReference
+            && tx.outgoingETransferIdentity!==true && tx.eTransferDescriptor!==true
+            && !tx.contradictoryEvidence && !tx.pendingPostedAmbiguous
+            && payer?.reason!=='card-payment-destination-conflict'
+            && !tx.cardPaymentDestination && !tx.minimumCategoryDebt
+            && !lookup.competingTransferCardEvidence(tx))return false;
           return !!payer && !payer.cardId && !payer.byAmountCard;
         });
       if (!view.capturedClose && view.role === 'lookback' && (pendingUnknownPayer || closeCardHold(result?.cardPurchaseCoverage, view.start))) {

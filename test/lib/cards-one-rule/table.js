@@ -76,7 +76,7 @@ t('row', 'c. 100 sent the day before the 80 is bought, on the card that day', [.
 t('row', 'd. 20 bought last period, 80 the day after 100 is sent', [buy(D, '10', 20), ...pay(B, D, 100, '22', { shown: '23' }), buy(D, '23', 80)], [780, 720, 720, 800, 800], { ...free, card: D });
 // Weekly and Savings pay
 t('payer', 'a. 60 bought, Weekly pays 60, then Bills 100', [buy(D, '19', 60), ...pay(W, D, 60, '24'), ...pay(B, D, 100, '28')], [800, 640, 640, 800, 800]);
-t('payer', 'b. 60 bought, Bills pays 100, then Weekly 60', [buy(D, '19', 60), ...pay(B, D, 100, '24'), ...pay(W, D, 60, '28')], [800, 640, 640, 800, 800], free, 'Q'); // question 1 answered yes; no: 700
+t('payer', 'b. 60 bought, Bills pays 100, then Weekly 60', [buy(D, '19', 60), ...pay(B, D, 100, '24'), ...pay(W, D, 60, '28')], [800, 700, 700, 800, 800], free, 'Q'); // Q1 as on main: Weekly60 excess excluded; previous proposed yes was640
 t('payer', 'c. nothing bought, Weekly pays the 40 due', pay(W, D, 40, '28'), [800, 760, 760, 800, 800], min(D));
 t('payer', 'd. nothing bought, Savings pays the 40 due', pay(S, D, 40, '28'), [800, 800, 800, 800, 800], min(D));
 t('payer', 'e. 60 bought, Savings pays 60, then Bills 100', [buy(D, '19', 60), ...pay(S, D, 60, '24'), ...pay(B, D, 100, '28')], [800, 700, 700, 800, 800]);

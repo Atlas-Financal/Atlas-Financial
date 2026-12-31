@@ -3,6 +3,8 @@
 // It had seen the four recommended answers of RULE.md. `node attack.js` holds them against rule.js; `cases(h)` gives them to play.js as rows of the bench.
 // SETTLED: those whose first reading a written decision overrules, with the figures that then hold. Nothing else was changed.
 const SETTLED = {
+  S05: [[800, 710, 710, 800, 800], 'Q1 as on main: 30 Weekly beyond the list/minimum takes nothing off'],
+  S31: [[700, 800, 800, 700, 700], 'Q1 as on main: 40 Weekly excess after the minimum already funded takes nothing off'],
   S30: [[740, 800, 800, 778, 778], 'decided December 30: interest on the line of credit counts when it is paid; the charge of 22 has not left the account'],
   S02: [[800, 760, 800, 760, 800], 'OD-055 and the ruling of December 28 on #2719: an unpaid minimum rolls over, planned or billed'],
   S19: [[720, 800, 840, 800, 800], '#2785: a return undoes what its purchase took off, on the day it posts; the purchase cost 40 in the end, not 80'],
@@ -13,16 +15,24 @@ const SETTLED = {
 // The second set (attack-2.json), by another run of the same model, that saw neither the rule, the table, the first set nor a recommended answer.
 // First hit rate, before any correction: 41 of 52. S22 corrected the arithmetic.
 const SETTLED_2 = {
+  S04: [[770, 800, 800, 770, 770], 'Q1 as on main: 30 Weekly after the explicit Bills minimum is excess'],
+  S05: [[800, 770, 770, 800, 800], 'Q1 as on main: 20 Weekly after the earlier minimum is excess; hand only, main may withhold a close'],
+  S30: [[750, 700, 700, 800, 800], 'Q1 as on main: 50 Weekly after the minimum was already met in December is excess'],
+  S31: [[800, 770, 770, 800, 800], 'Q1 as on main: 30 Weekly excess after Bills/Savings allocation'],
+  S41: [[800, 764.5, 764.5, 800, 800], 'Q1 as on main: 35.50 Weekly beyond the bill and net purchase list is excess'],
+  S46: [[800, 640, 640, 800, 800], 'Q1 as on main: 25 Weekly on the wrong card is excess'],
+  S49: [[765, 765, 765, 800, 800], 'Q1 as on main: 10 Weekly after earlier minimum payments is excess'],
+  S52: [[774.25, 800, 800, 760.57, 760.57], 'Q1 as on main: 19.65 Weekly excess after the interest/purchase list is exhausted'],
   S08: [[775, 795, 795, 765, 770], 'question 4, no: the rest of a planned minimum that was partly paid does not roll'],
-  S16: [[760, 730, 730, 685, 685], 'the plan\'s own rule, aggregate per card per pay period: within a period the order of a payment and a purchase does not matter'],
+  S16: [[760, 730, 730, 690, 690], 'Q1 as on main: 5 Weekly beyond the aggregate list is excess; plan still aggregates purchases and payments'],
   S20: [[700, 800, 840, 770, 770], '#2785: a return undoes what its purchase took off, on the day it posts'],
   S25: [[800, 800, 800, 800, 800], 'Amendment 3.5: a purchase for a goal comes off nowhere'],
   S27: [[760, 800, 800, 760, 760], 'as S16: the interest and the payment of one period'],
   S29: [[750, 800, 800, 600, 600], 'decided December 30: interest on the line of credit counts when it is paid'],
   S36: [[800, 710, 770, 740, 770], 'OD-044, two candidates count toward nothing; OD-072; OD-055'],
   S37: [[800, 740, 770, 764.75, 794.75], 'OD-044 names a card only for a debit from Bills'],
-  S42: [[770, 750, 750, 770, 770], 'as S16'],
-  S45: [[800, 740, 740, 755, 755], 'OPEN: Savings repaid a purchase the Budget counted, then Bills pays the same amount. Only 60 left the accounts Surplus is judged on, so 60 comes off; the household by hand takes 120'],
+  S42: [[770, 720, 720, 800, 800], 'Q1 as on main: January Weekly excess excluded; Q2 explicit other-period statement minimum comes off in December and cannot repay December purchase; lead accepted exact two-period total'],
+  S45: [[800, 740, 740, 800, 800], 'Sentence 5: Savings does not reduce the Budget list for Bills; same 60 counted once. Q1 as on main: later 45 Weekly excess excluded'],
 };
 const all = [...require('./attack.json').map(one => ({ ...one, first: one.hand, hand: SETTLED[one.id]?.[0] || one.hand })),
   ...require('./attack-2.json').map(one => ({ ...one, id: '2-' + one.id, first: one.hand, hand: SETTLED_2[one.id]?.[0] || one.hand }))];

@@ -3,8 +3,8 @@
 // It knows no pending rows, no payment that bounces, no line of credit and no plan that is not spent. Every card's statement closes on the 8th.
 // `node rule.js` = the table, `node further.js` = the further figures.
 const P = [['2026-12-04', '2026-12-17'], ['2026-12-18', '2026-12-31'], ['2027-01-01', '2027-01-14']], SAVED = 0; // the first reading after the period's end saves it; what is seen later counts in the running one
-// The four questions for the owner (RULE.md), each answered here and nowhere else. `true` is what is recommended, but for the fourth.
-const QUESTIONS = { weeklyBeyondComesOff: true, namedMinimumRepaysOlder: true, payDownCardIsLikeAnyCard: true, partPaidPlannedMinimumRolls: false };
+// The four questions for the owner (RULE.md). Q1 stays as on main, not decided; other bench switches remain experimental.
+const QUESTIONS = { weeklyBeyondComesOff: false, namedMinimumRepaysOlder: true, payDownCardIsLikeAnyCard: true, partPaidPlannedMinimumRolls: false };
 // When does interest lower Surplus? On the line of credit when it is paid (decided December 30: the charge has not left the account). On cards when it is
 // charged, as Atlas does and the tech lead ruled (D125); the same sentence would say when it is paid. Asked, not decided. { payDown, everyday }
 const INTEREST_WHEN_PAID = { loan: true, payDown: false, everyday: false };
@@ -17,7 +17,7 @@ function figures(x, sw = {}, ask = QUESTIONS) {
   // Per card: what earlier periods counted and is still owed, the same of this one, what is owed though a return landed elsewhere, goal purchases, minimums.
   const cards = {}, card = id => cards[id] ||= { old: 0, now: 0, away: 0, goal: 0, mins: [] };
   const interestWhenPaid = id => sw.interest?.[kindOf(id)] ?? INTEREST_WHEN_PAID[kindOf(id)], kindOf = id => id === 'heloc' ? 'loan' : id === 'triangle' ? 'payDown' : 'everyday';
-  const isCard = id => !['chequing-a', 'chequing-b', 'savings'].includes(id), off = [0, 0, 0], spent = [200, 200, 200], bills = [0, 0, 0]; let goalByCash = 0, cash = 0, givenBack = 0;
+  const isCard = id => !['chequing-a', 'chequing-b', 'savings'].includes(id), off = [0, 0, 0], spent = [200, 200, 200], bills = [0, 0, 0]; let goalByCash = 0, cash = 0, givenBack = 0, weeklyExcess = 0;
   for (const [id, day, amount, statement] of x.options.minimums || []) for (const mo of sw.jan && day < 28 ? ['2027-01'] : ['2026-12', '2027-01']) { const due = mo + '-' + String(day).padStart(2, '0'); card(id).mins.push({ due, close: closeOf(due), left: amount, amount, planned: !statement }); }
   for (const b of x.options.bills || []) { const p = per('2026-12-' + String(b.day).padStart(2, '0')); bills[p] += b.amount; }
   // A bill stands on its card's list from the day Bills counts it or the card shows it, whichever is first.
@@ -54,17 +54,17 @@ function figures(x, sw = {}, ask = QUESTIONS) {
       const alike = ask.payDownCardIsLikeAnyCard || !x.payDown?.(id), take = k => { if (!alike && (k === 'old' || k === 'now')) return 0; const t = Math.min(left, c[k]); c[k] -= t; left -= t; return t; }, older = stmt && !meets.length && r.date >= nextClose(stmt);
       if (savings) take('goal'); else if (!stmt || older || ask.namedMinimumRepaysOlder) take('old'); if (!older && !savings) { take('now'); off[p] += take('away'); }
       const rest = Math.min(left, Math.max(0, Math.max(0, ...meets.map(m => m.left)) - (r.amount - left))); left -= rest; if (!savings) off[p] += rest;
-      if (!savings) goalByCash += take('goal'); if (!savings && (!weekly || ask.weeklyBeyondComesOff)) off[p] += left;
+      if (!savings) goalByCash += take('goal'); if (!savings && (!weekly || ask.weeklyBeyondComesOff)) off[p] += left; else if (weekly && !savings) weeklyExcess += left;
       for (const m of meets) m.left = Math.max(0, m.left - r.amount); }
     
     const fin = 1000 - bills[p] - off[p]; fig['run' + p] = fin - Math.max(base + extraPlan, spent[p]) - holds(p); fig['fin' + p] = fin - spent[p];
     if (!ask.partPaidPlannedMinimumRolls) for (const c of Object.values(cards)) for (const m of c.mins) if (m.planned && m.left < m.amount && m.due <= P[p][1]) m.left = 0;
   }
   // The check of RULE.md: what the cards took off in all = the cash that left for them + what their lists still hold - what repaid goal purchases
-  // - what came back for purchases that were already repaid.
+  // - what came back for purchases that were already repaid - the excluded Weekly excess (sentence 4).
   const sum = list => list.reduce((a, b) => a + b, 0), listed = sum(Object.values(cards).map(c => c.old + c.now));
   const out = [fig.fin0, fig.run1, fig.fin1, fig.run2, fig.fin2];
-  Object.defineProperty(out, 'gap', { value: Math.round((sum(spent) - 600 + sum(bills) + sum(off) - (cash + listed - goalByCash - givenBack)) * 100) / 100 }); return out;
+  Object.defineProperty(out, 'gap', { value: Math.round((sum(spent) - 600 + sum(bills) + sum(off) - (cash + listed - goalByCash - givenBack - weeklyExcess)) * 100) / 100 }); return out;
 }
 module.exports = figures;
 if (require.main === module) { const h = require('./household.js'), T = require('./table.js')(h), { D, P: Q, C, NOTE_D } = h.cards; let ok = 0;

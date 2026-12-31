@@ -26,7 +26,7 @@ Every figure here is invented. The sentences are the rule, `rule.js` is the same
 | 3 | On a card you are only paying down, does a payment first repay what was bought or charged on it? (`2605 g`, `2525 i`) | running yes, finished no | yes, one rule for all cards. The card rule of December 22 and the sheet of December 23 pull apart here (#2656, case 52) |
 | 4 | Only part of a minimum that is planned, not billed, was paid: does the rest roll over? | not at all saved | no: draft #2736 built it so from the owner's words (#821, 7551918654). Ruling B on #2719 would roll both. One never paid at all rolls (OD-055) |
 
-The answers stand in one place, `QUESTIONS` in `rule.js`; it holds the recommended ones.
+Question 1: as on main, not decided. The bench oracle uses no for Q1 (Weekly excess is excluded from Surplus and from the conservation check), while the other experimental switches remain as before. An explicit settled case is recorded separately when its owner/lead decision overrides a recommendation.
 
 Not a question for the owner: does a new statement's minimum already contain the unpaid older one? Sentence 7 says yes; main holds the larger one too (#2440).
 
