@@ -13,6 +13,9 @@ const again = (amount, next, date = '2026-12-28') => [...pay(CARD, amount, date,
 const rows = [
   ['the save comes after the row', pay(CARD, 40, '2026-12-30', late), [800, 760, 800, 800, quiet], { saves: ['2027-01-02'] }],
   ['the save comes before the row', pay(CARD, 40, '2026-12-30', late), usual],
+  // The prior 40 minimum really was settled from Savings. Its close saved 800; this distinct late Bills debit is a new cost only in January.
+  ['a minimum paid from Savings, then a distinct Bills debit listed after the save', [...pay(CARD, 40, '2026-12-28', {}, { from: SAVINGS }), ...pay(CARD, 40, '2026-12-30', late)], usual, due([CARD, 30, 40])],
+  ['the same extra payment from Savings changes neither period', [...pay(CARD, 40, '2026-12-28', {}, { from: SAVINGS }), ...pay(CARD, 40, '2026-12-30', late, { from: SAVINGS })], [800, 800, 800, 800, quiet], due([CARD, 30, 40])],
   ['the save comes before the row, listed January 5', pay(CARD, 40, '2026-12-30', { from: '2027-01-05' }), usual],
   ['pending in December, posted January 4 as a new row, December saved without it',
     [...pay(CARD, 40, '2026-12-30', { pending: true, until: '2027-01-04' }, { receipt: null }), ...pay(CARD, 40, '2026-12-30', { id: 910001, from: '2027-01-04' })], [760, 800, 760, 760, quiet], { saves: DAILY, seen: '2027-01-11', waits: [760, 760, 800, 800, quiet] }], // pending counts while December runs (OD-056)
