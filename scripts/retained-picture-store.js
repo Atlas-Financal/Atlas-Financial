@@ -198,6 +198,51 @@ function joined(record, before, observations) {
   } catch (_) { return record; }
 }
 
+// A newer historical read of an older clear picture may be persisted at
+// that same clear timestamp, never as a new clear observation. The existing
+// row's other bytes remain authoritative. A competing history whose posted
+// references are not carried by this reader is not replaced.
+const historyAt = picture => typeof picture?.closedHistoryAt === 'string'
+  && ISO.test(picture.closedHistoryAt) && Date.parse(picture.closedHistoryAt) > Date.parse(picture.checkedAt)
+  ? picture.closedHistoryAt : null;
+function joinedHistory(record, before) {
+  try {
+    const next = JSON.parse(record), saved = JSON.parse(before), mine = next.picture, theirs = saved.picture;
+    if (next.schema !== SCHEMA || saved.schema !== SCHEMA || next.source !== SOURCE || saved.source !== SOURCE
+        || mine?.checkedAt !== theirs?.checkedAt || !historyAt(mine) || Date.parse(historyAt(mine)) <= Date.parse(historyAt(theirs) || theirs.checkedAt)
+        || mine.householdAccountId !== theirs.householdAccountId || mine.lastBudgetAccountId !== theirs.lastBudgetAccountId
+        || mine.credentialSource !== theirs.credentialSource || !isDeepStrictEqual(mine.context, theirs.context)) return null;
+    // The row at the same instant must be the exact same clear observation.
+    // Never use an apparent date match to overwrite an unrelated picture.
+    const withoutHistory = data => { const { closedPeriods, ...liveOverlay } = data.liveOverlay; return { ...data, liveOverlay }; };
+    if (!isDeepStrictEqual(withoutHistory(mine.data), withoutHistory(theirs.data))) return null;
+    const fresh = mine.data.liveOverlay.closedPeriods?.reads || [], overlay = theirs.data.liveOverlay, old = overlay.closedPeriods || {};
+    // Two servers can have the same last clear picture but different
+    // historical facts. Only the actual ancestor of this proof may be
+    // extended, also when several updates coalesced before a write.
+    const origins = mine.closedHistoryOrigins, ancestor = require('node:crypto').hash('sha256', JSON.stringify(old.reads || []));
+    if (!Array.isArray(origins) || origins.length > 12 || !origins.every(hash => typeof hash === 'string' && /^[a-f0-9]{64}$/.test(hash))
+        || !origins.includes(ancestor)) return null;
+    const rows = new Map((old.reads || []).map(row => [row.start, row]));
+    let changed = false;
+    for (const item of fresh) {
+      const read = item.list?.at(-1), prior = rows.get(item.start)?.list?.at(-1);
+      if (!read || !(Date.parse(read.at) > Date.parse(prior?.at || theirs.checkedAt))) continue;
+      if (!Array.isArray(read.ledger) || Date.parse(read.at) > Date.parse(historyAt(mine))) return null;
+      if (prior && (prior.base !== read.base
+          || (prior.ledger || []).some(([ref, tx]) => tx.cents > 0 && !read.ledger.some(([key]) => key === ref)))) return null;
+      rows.set(item.start, item); changed = true;
+    }
+    if (!changed || ![...rows.values()].some(row => row.list?.at(-1)?.at === historyAt(mine))) return null;
+    theirs.data.liveOverlay = { ...overlay, closedPeriods: { ...old,
+      reads: [...rows.values()].sort((a, b) => a.start.localeCompare(b.start)).slice(-12) } };
+    theirs.closedHistoryAt = historyAt(mine);
+    theirs.closedHistoryOrigins = origins;
+    const text = JSON.stringify(saved);
+    return Buffer.byteLength(text, 'utf8') <= MAX_BYTES ? text : null;
+  } catch (_) { return null; }
+}
+
 // At most one save and one restore can reach this executor at a time per store.
 // No credentials, archive connection or retries belong to the validation worker.
 // `report` is told why a null result is not an answer about the picture: 'timeout' (the worker did not finish in time) or
@@ -259,7 +304,7 @@ function create({ env: baseEnv = process.env, observations, clock = Date.now, op
   const openStore = open || (() => require('./private-period-history-postgres').openRetainedPicturePostgres({ env }));
   // A failed or busy load is retried at most every RETRY_MS, so a down database never slows every request.
   let retryAt = 0;
-  let restoring = null, restored = false, savedAt = null, saving = false, pending = false;
+  let restoring = null, restored = false, savedAt = null, savedHistoryAt = null, saving = false, pending = false;
   let restoreContext = null, restoreAttestation = null;
   let bootRetries = 0, bootRetryTimer = null;
   let restoreState = 'idle';
@@ -397,6 +442,7 @@ function create({ env: baseEnv = process.env, observations, clock = Date.now, op
       return note('kept-memory', null, loadDiag);
     }
     savedAt = picture.checkedAt;
+    savedHistoryAt = historyAt(picture);
     const proof = restoreAttestation;
     let attestState = 'awaiting-attestation';
     // A fast identity response can arrive after the caller's bounded wait
@@ -504,7 +550,9 @@ function create({ env: baseEnv = process.env, observations, clock = Date.now, op
     // Nothing clear to save (every read since boot was held or incomplete) is now said, not silent. A picture that is not
     // newer than the saved one is the ordinary quiet case.
     if (!picture) { note('save-skipped-no-clear-picture'); return false; }
-    if (savedAt && Date.parse(picture.checkedAt) <= Date.parse(savedAt)) return false;
+    if (savedAt && (Date.parse(picture.checkedAt) < Date.parse(savedAt)
+        || Date.parse(picture.checkedAt) === Date.parse(savedAt) && (!historyAt(picture)
+          || Date.parse(historyAt(picture)) <= Date.parse(savedHistoryAt || savedAt)))) return false;
     const ended = gate.saveStarted?.();
     try { return await savePicture(picture, wait); } finally { ended?.(); }
   }
@@ -525,13 +573,29 @@ function create({ env: baseEnv = process.env, observations, clock = Date.now, op
     // The DB guard remains authoritative if another process wrote a newer row.
     if (pending) {
       const current = observations.exportClear();
-      if (!current || current.checkedAt !== picture.checkedAt ||
+      if (!current || current.checkedAt !== picture.checkedAt || historyAt(current) !== historyAt(picture) ||
           current.householdAccountId !== picture.householdAccountId ||
           !isDeepStrictEqual(current.context, picture.context)) return false;
     }
-    const result = await withStore(async store => store.writePicture({ checkedAt: picture.checkedAt,
-      record: joined(record, await store.readPicture(), observations) }), wait);
-    if (result.status === 'ok') { savedAt = picture.checkedAt; note(result.value, { validationMs }, workerTiming); }
+    const result = await withStore(async store => {
+      const before = await store.readPicture();
+      // Same-clear history-only update; do not let joined() rewrite active
+      // lists or other fields of that record, and compare before writing.
+      if (before && historyAt(picture)) {
+        let prior;
+        try { prior = JSON.parse(before).picture; } catch (_) { /* Ordinary validation below. */ }
+        if (prior?.checkedAt === picture.checkedAt) {
+          const extended = joinedHistory(record, before);
+          return extended ? store.writePicture({ checkedAt: picture.checkedAt, record: extended, before }) : 'kept-newer';
+        }
+      }
+      return store.writePicture({ checkedAt: picture.checkedAt, record: joined(record, before, observations) });
+    }, wait);
+    if (result.status === 'ok') {
+      savedAt = picture.checkedAt;
+      if (result.value === 'written') savedHistoryAt = historyAt(picture);
+      note(result.value, { validationMs }, workerTiming);
+    }
     else note(result.status === 'busy' ? 'busy' : result.code);
     return result.status === 'busy';
   }

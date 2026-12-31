@@ -500,16 +500,23 @@ function createPeriodHistoryPostgresStore({ client, schema = DEFAULT_SCHEMA, cla
     if (!rows.length) return null;
     return typeof rows[0]?.record === 'string' ? rows[0].record : fail('history-io-failed');
   }
-  async function writePicture({ checkedAt, record } = {}) {
+  async function writePicture({ checkedAt, record, before } = {}) {
     if (typeof record !== 'string' || !record.length || Buffer.byteLength(record, 'utf8') > PICTURE_MAX_BYTES
-      || typeof checkedAt !== 'string' || !INSTANT.test(checkedAt) || Number.isNaN(Date.parse(checkedAt))) fail('history-picture-invalid');
+      || typeof checkedAt !== 'string' || !INSTANT.test(checkedAt) || Number.isNaN(Date.parse(checkedAt))
+      || before !== undefined && (typeof before !== 'string' || !before.length || Buffer.byteLength(before, 'utf8') > PICTURE_MAX_BYTES)) fail('history-picture-invalid');
     let result;
     try {
-      result = await q('INSERT INTO ' + PICTURE + ' (slot, checked_at, record) VALUES (1, $1::timestamptz, $2)'
-        + ' ON CONFLICT (slot) DO UPDATE SET checked_at = EXCLUDED.checked_at, record = EXCLUDED.record'
-        + ' WHERE ' + PICTURE + '.checked_at < EXCLUDED.checked_at', [checkedAt, record]);
+      // A proved late historical row can extend the record without refreshing
+      // its active picture. Exact prior text and date are both required; a
+      // concurrent newer clear picture or competing historical write wins.
+      result = before === undefined
+        ? await q('INSERT INTO ' + PICTURE + ' (slot, checked_at, record) VALUES (1, $1::timestamptz, $2)'
+          + ' ON CONFLICT (slot) DO UPDATE SET checked_at = EXCLUDED.checked_at, record = EXCLUDED.record'
+          + ' WHERE ' + PICTURE + '.checked_at < EXCLUDED.checked_at', [checkedAt, record])
+        : await q('UPDATE ' + PICTURE + ' SET record = $2 WHERE slot = 1 AND checked_at = $1::timestamptz AND record = $3',
+          [checkedAt, record, before]);
     } catch (error) { if (owns(error)) throw error; fail('history-io-failed'); }
-    if (!result || result.command !== 'INSERT' || ![0, 1].includes(result.rowCount)) fail('history-io-failed');
+    if (!result || result.command !== (before === undefined ? 'INSERT' : 'UPDATE') || ![0, 1].includes(result.rowCount)) fail('history-io-failed');
     return result.rowCount === 1 ? 'written' : 'kept-newer';
   }
   // Separate scalar display table. Never exposed through the archive/picture handles.

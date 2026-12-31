@@ -36,12 +36,13 @@ function transferEvidence(transfer, byId, byRef) {
     ? { entries, date: transfer.date, total: transfer.total } : null;
 }
 
-function read(data, activity, payload) {
+function read(data, activity, payload, historicalOnly = false) {
   const period = activity?.previousBudget, packet = data.liveOverlay?.currentPeriodActuals;
   const window = packet?.transactionWindow;
   if (!period || window?.complete !== true || window.truncated || window.hasMore
       || !(window.startDate <= period.start && window.endDate >= packet.observationAsOf) || packet.transactionCoverage !== 'complete'
-      || packet.pendingCoverage !== 'complete' || data.liveOverlay.scopedCardRefresh || data.liveOverlay.retainedRefresh) return null;
+      || packet.pendingCoverage !== 'complete' || data.liveOverlay.retainedRefresh
+      || (!historicalOnly && data.liveOverlay.scopedCardRefresh) || (historicalOnly && !period.whole)) return null;
   const transactions = packet.transactions;
   const byId = indexBy(transactions, item => item.id);
   const byRef = indexBy(transactions, item => item.coverageRef);
@@ -408,6 +409,83 @@ function wholeWithRevision(previous, next, there, kept, capture) {
   return { ...now, read: { ...now.read, revision: { ...revision, rows: [...corrected].map(([id, [cents,label]]) => [id,cents,label]),
     delta: old.delta + changed, creditDelta: old.creditDelta + creditDelta, credit } } };
 }
+// A scoped active hold can withhold the old period's full equation while
+// all of its Budget rows are independently reconciled. Only a new ordinary
+// posted household-cash purchase with an exact row/contribution witness
+// may correct that archive here. No held card, bill, return or income
+// can give money back, and every other bank fact must be identical.
+function heldCashAdditions(known, next, there, display, kept) {
+  const old = known?.read?.revision, raw = old?.raw;
+  if (!old || !Array.isArray(old.facts) || !Array.isArray(next.facts) || !raw?.contrib
+      || !Array.isArray(raw.rows) || !old.policy || old.policy !== next.policy
+      || !display.planFingerprint || display.planFingerprint !== kept?.planFingerprint) return known;
+  const beforeFacts = new Map(old.facts), afterFacts = new Map(next.facts);
+  if ([...beforeFacts].some(([ref, fact]) => !isDeepStrictEqual(fact, afterFacts.get(ref)))) return known;
+  const added = [...afterFacts].filter(([ref]) => !beforeFacts.has(ref));
+  if (!added.length) return known;
+  const oldContrib = new Map(raw.contrib), currentContrib = new Map(contributions(next));
+  if ([...oldContrib].some(([ref, parts]) => !isDeepStrictEqual(parts, currentContrib.get(ref)))) return known;
+  const changes = new Map(), admitted = new Set();
+  const F = require('../public/forecast'), packet = display.data.liveOverlay.currentPeriodActuals;
+  for (const [ref, [, signature]] of added) {
+    // Every prior reference is still present: an absent/reimported
+    // predecessor cannot become new money. Distinct concurrently listed
+    // posted references may legitimately be two equal purchases.
+    if (!signature) return known;
+    const tx = next.byRef.get(ref), parts = currentContrib.get(ref);
+    if (!tx || tx.accountRole !== 'household-cash' || !tx.atlasAccountId || tx.coverageRef !== ref
+        || tx.pending !== false || tx.savingsPostingEvidence !== 'posted' || tx.currency !== 'cad'
+        || !Number.isFinite(tx.amount) || tx.amount <= 0 || tx.date < next.start || tx.date > next.end
+        || tx.isGroup || tx.parentId != null || tx.splitParentId != null || tx.pendingPostedAmbiguous
+        || tx.pendingPostedDuplicate || tx.contradictoryEvidence || tx.representedBill || tx.pendingBillLink
+        || tx.linkedBillMisfit || tx.nearDueBillCandidate || tx.cardPaymentIdentity || tx.cardPaymentNoteDestination
+        || tx.internalTransferIdentity || tx.outgoingETransferIdentity || tx.beyondLateBill || tx.cardMinimumOwned) return known;
+    const cents = Math.round(tx.amount * 100), cls = F.classifyCurrentPeriodTransaction(tx, display.data.plan, { packet, currentPeriodActuals: packet });
+    if (!Number.isSafeInteger(cents) || cents / 100 !== tx.amount || cls.kind !== 'spend' || cls.householdSpending !== true
+        || cls.needsConfirmation || !F.classifyCurrentPeriodTransaction.householdBudgetSupportingSpendEligible(cls)
+        || !Array.isArray(parts) || parts.length !== 1 || parts[0][0] !== (cls.atlasRow || cls.categoryId)
+        || parts[0][1] !== cents || oldContrib.has(ref)) return known;
+    changes.set(parts[0][0], (changes.get(parts[0][0]) || 0) + cents);
+    admitted.add(ref);
+  }
+  if ([...currentContrib.keys()].some(ref => !oldContrib.has(ref) && !admitted.has(ref))) return known;
+  // Across a changed or unversioned process, verify the earlier contribution
+  // under this rule, from the retained compatible reading, rather than
+  // asserting that the two versions are the same.
+  if (!(old.engine && old.engine === next.engine)) {
+    try {
+      const source = kept?.data, overlay = source?.liveOverlay;
+      if (!overlay || visibleFacts(overlay.currentPeriodActuals?.transactions, next) !== old.visible) return known;
+      const { closedPeriods, ...liveOverlay } = overlay;
+      const replay = F.cardActivityForDisplay({ ...source, liveOverlay })?.previousBudget;
+      if (replay?.start !== next.start || replay.end !== next.end || !replay.whole
+          || !isDeepStrictEqual(contributions({ whole: replay.whole, transactions: overlay.currentPeriodActuals.transactions }), raw.contrib)) return known;
+    } catch (_) { return known; }
+  }
+  const before = new Map(sumsOf({ rows: raw.rows }).map(([id, cents]) => [id, cents])),
+    after = new Map(sumsOf(next.whole).map(([id, cents]) => [id, cents]));
+  if ([...new Set([...before.keys(), ...after.keys(), ...changes.keys()])].some(id =>
+    (after.get(id) || 0) - (before.get(id) || 0) !== (changes.get(id) || 0))) return known;
+  const cents = [...changes.values()].reduce((sum, amount) => sum + amount, 0);
+  if (!Number.isSafeInteger(cents) || !Number.isSafeInteger(old.delta - cents)) return known;
+  const corrected = new Map(old.rows.map(([id, amount, label]) => [id, [amount, label]]));
+  for (const [id, amount] of changes) {
+    const [prior, label] = corrected.get(id) || [0, next.whole.rows.find(row => row.id === id)?.label || id];
+    if (!Number.isSafeInteger(prior + amount)) return known;
+    corrected.set(id, [prior + amount, label]);
+  }
+  const now = wholeRead(known, next, there);
+  if (!now || now === known) return known;
+  const revision = { ...old, rows: [...corrected].map(([id, [amount, label]]) => [id, amount, label]),
+    delta: old.delta - cents, facts: next.facts, visible: next.visible, engine: next.engine, policy: next.policy,
+    // Only Budget changed. Keep the previous Credit equation and its paid
+    // proof, and do not manufacture a full equation for the held reading.
+    raw: { rows: next.whole.rows.map(({ id, label, spent }) => ({ id, label, spent })), credit: raw.credit,
+      formula: null, contrib: [...currentContrib.entries()] } };
+  return { ...now, read: { ...now.read, credit: known.read.credit, unnamed: known.read.unnamed,
+    beside: known.read.beside, revision } };
+}
+
 // The purchases of the same period in the clear picture before this read (`kept`): after a restart their list goes on.
 function followed(kept, { start, end }) {
   const read = kept?.data.liveOverlay?.closedPeriods?.reads?.find(row => row.start === start && row.end === end)?.list.at(-1);
@@ -430,16 +508,30 @@ function follow(budget, saved) {
     ? wholeWithRevision(theirs, budget.latest, SplitPurchase.replaced(budget.latest.purchaseSeals, [saved.purchaseSeals].filter(Boolean)), saved) : null;
 }
 
-function advance(previous, display, activity, payload, kept, capture) {
+function advance(previous, display, activity, payload, kept, capture, historicalOnly = false) {
   const { data, checkedAt, householdAccountId, context } = display;
   if (!householdAccountId || display.credentialSource !== 'env' || display.lastBudgetAccountId !== householdAccountId
       || data.liveOverlay?.fetchedAt !== checkedAt || checkedAt !== payload.fetchedAt) return null;
   const same = previous?.householdAccountId === householdAccountId && isDeepStrictEqual(previous.context, context);
-  const next = read(data, activity, payload);
+  const next = read(data, activity, payload, historicalOnly);
   if (!next) return same ? previous : null;
   next.policy = typeof display.planFingerprint === 'string' ? digest([display.planFingerprint, next.policy]) : null;
   const there = SplitPurchase.replaced(display.purchaseSeals, [kept?.purchaseSeals].filter(Boolean));
   const inputs = () => ({ ...wholeInputs(next), ...(display.purchaseSeals ? { purchaseSeals: display.purchaseSeals } : {}) });
+  // A held read may advance only the independently reconciled historical
+  // ledger, not the category-review or transfer proof of a new clear read.
+  if (historicalOnly) {
+    const own = same && previous.start === next.start && previous.end === next.end ? previous : null;
+    const known = own?.whole || followed(kept, next);
+    if (!known || !(Date.parse(checkedAt) > Date.parse(known.read.at))) return own;
+    const whole = next.whole.formula ? wholeWithRevision(known, next, there, kept, capture)
+      : heldCashAdditions(known, next, there, display, kept);
+    if (!whole || whole === known) return own;
+    const state = own || { context, householdAccountId, start: next.start, end: next.end,
+      base: { start: next.start, end: next.end, budget: new Map(), balances: new Map(), proof: new Map(),
+        asOf: next.asOf, checkedAt }, verified: new Map(), seen: new Set(), purchases: new Set(), older: [] };
+    return { ...state, checkedAt, whole, latest: null };
+  }
   if (!same || previous.start !== next.start || previous.end !== next.end) {
     const { start, end, budget, balances, asOf } = next, known = followed(kept, next);
     return { context, householdAccountId, start, end, checkedAt,

@@ -1558,15 +1558,70 @@ function create() {
       const receipts = evidence.postedBillReceipts?.length ? structuredClone(evidence.postedBillReceipts) : null;
       const postedBills = receipts && billContext ? { ...billContext, receipts } : null;
       let previousBudget = kept?.householdAccountId === clearDisplay?.householdAccountId ? slot?.previousBudget : null, ended = null;
+      const capture = retained && timedCaptureProofs && sameScope(timedCaptureProofs.scope, { context: retained.context, accountId: retained.householdAccountId })
+        ? timedCaptureProofs.list.find(row => row.end === activity?.previousBudget?.end) : null;
       if (retained && clearDisplay === retained) {
         try {
-          previousBudget = PreviousBudget.advance(previousBudget, retained, activity, evidence.payload,
-            kept?.householdAccountId === retained.householdAccountId ? kept : null,
-            timedCaptureProofs && sameScope(timedCaptureProofs.scope, { context: retained.context, accountId: retained.householdAccountId })
-              ? timedCaptureProofs.list.find(row => row.end === activity?.previousBudget?.end) : null);
+          const prior = kept?.householdAccountId === retained.householdAccountId ? kept : null;
+          // A held reading can have an independently proved historical ledger
+          // newer than the clear picture. Use its own input only for that proof.
+          const historical = prior?.closedHistoryAt && slot?.display?.checkedAt === (previousBudget?.whole?.read?.at || prior.closedHistoryAt)
+            && eligible(slot.display, retained.context, retained.householdAccountId) ? slot.display : prior;
+          previousBudget = PreviousBudget.advance(previousBudget, retained, activity, evidence.payload, historical, capture);
         } catch (_) { previousBudget = null; } // A historical gap cannot block the live display.
         try { ended = ClosedPeriods.carry(kept?.householdAccountId === retained.householdAccountId ? kept : null, retained.data, previousBudget); }
         catch (_) { /* As above. */ }
+      } else if (retained && clearDisplay && Date.parse(retained.checkedAt) > Date.parse(clearDisplay.checkedAt)
+          && eligible(clearDisplay, retained.context, retained.householdAccountId)
+          && retained.credentialSource === 'env' && retained.lastBudgetAccountId === retained.householdAccountId) {
+        // The active display gate still refuses this picture. Only the prior
+        // period's independently complete historical read may move forward.
+        // Never run this for an incomplete list or an unauthenticated/replayed
+        // household, and never make the held picture the clear fallback.
+        try {
+          const historical = clearDisplay.closedHistoryAt && slot?.display?.checkedAt === (previousBudget?.whole?.read?.at || clearDisplay.closedHistoryAt)
+            && eligible(slot.display, retained.context, retained.householdAccountId) ? slot.display : clearDisplay;
+          const budget = PreviousBudget.advance(previousBudget, retained, activity, evidence.payload, historical, capture, true);
+          if (budget?.whole?.read?.at === retained.checkedAt && budget.whole !== previousBudget?.whole) {
+            const updated = ClosedPeriods.carry(clearDisplay, retained.data, budget);
+            const row = updated?.reads?.find(item => item.start === budget.start && item.end === budget.end);
+            if (row?.list?.at(-1)?.at === retained.checkedAt) {
+              const overlay = clearDisplay.data.liveOverlay, old = overlay.closedPeriods || {};
+              const prior = old.reads?.find(item => item.start === row.start)?.list?.at(-1);
+              // No new paid-at-close proof or earlier-reading fallback is
+              // created by a withheld observation.
+              const { paid: ignored, ...history } = row.list.at(-1);
+              const read = { ...history, ...(prior?.paid ? { paid: prior.paid } : {}) };
+              const held = { ...row, list: [read] };
+              // An identical historical observation is not another write of
+              // the old page. Its checkedAt and unchanged-span end alone
+              // do not constitute a change to the historical evidence.
+              const evidenceOf = item => {
+                if (!item) return null;
+                const { at, asOf, totals, paid, revision, ...facts } = item;
+                const { through, ...proof } = revision || {};
+                return { ...facts, ...(revision ? { revision: proof } : {}) };
+              };
+              if (isDeepStrictEqual(evidenceOf(prior), evidenceOf(read))) {
+                previousBudget = budget;
+              } else {
+                const reads = [...(old.reads || []).filter(item => item.start !== row.start), held]
+                  .sort((a, b) => a.start.localeCompare(b.start)).slice(-12);
+                // Keep only the historical read. All active figures, open-row
+                // checks, save eligibility, and the clear picture's date stand.
+                clearDisplay.data.liveOverlay = { ...overlay, closedPeriods: { ...old, reads: structuredClone(reads) } };
+                // Keep bounded ancestors so a coalesced write can still
+                // prove which exact historical record preceded its reads.
+                const priorHash = require('node:crypto').hash('sha256', JSON.stringify(old.reads || []));
+                clearDisplay.closedHistoryOrigins = [priorHash, ...(clearDisplay.closedHistoryOrigins || [])].slice(0, 12);
+                clearDisplay.closedHistoryAt = retained.checkedAt;
+                previousBudget = budget;
+                ended = { ...(old.readings ? { readings: old.readings } : {}),
+                  ...(old.reviews ? { reviews: old.reviews } : {}), reads };
+              }
+            }
+          }
+        } catch (_) { /* A historical gap cannot grant display or capture eligibility. */ }
       }
       // LANE-B3: a new picture keeps every purchase this pay period's earlier pictures (and the session-only
       // delivery) observed and it does not show, so a later reading that still lacks it is judged as having lost it.

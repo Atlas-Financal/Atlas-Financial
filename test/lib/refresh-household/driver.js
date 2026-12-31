@@ -79,7 +79,7 @@ module.exports=function createDriver(root,{identity,displayProbe=false,coldProbe
     // `shared.archive`: opens an archive of the test's own, through whatever connection it wants to show.
     const open=shared.archive||(async()=>{const s=Pg.createPeriodHistoryPostgresStore({client});return {read:(...a)=>s.read(...a),append:(...a)=>s.append(...a),retire:async()=>{}};});
     const pic=async()=>{if(shared.down)throw Error('unavailable');return{readPicture:async()=>shared.picture&&shared.picture.record,
-      writePicture:async p=>{if(shared.picture&&shared.picture.checkedAt>=p.checkedAt)return 'kept-newer';shared.picture=p;return 'written';},retire:async()=>{}};};
+      writePicture:async ({checkedAt,record,before})=>{if(shared.picture&&(before===undefined?shared.picture.checkedAt>=checkedAt:shared.picture.checkedAt!==checkedAt||shared.picture.record!==before))return 'kept-newer';shared.picture={checkedAt,record};return 'written';},retire:async()=>{}};};
     const readShared=e=>Store.readShared(e,pic);
     function boot(){ mem=Memory.create(); const gate=R('scripts/period-history-session-gate').create?.()||undefined;
       ctrl=load({'node:worker_threads':{isMainThread:true,Worker:LocalWorker},
