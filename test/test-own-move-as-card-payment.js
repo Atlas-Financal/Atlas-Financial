@@ -19,6 +19,10 @@ const out = (cents = 1900, more = {}) => row('chequing-a', '2026-09-28', cents, 
 const into = (date, cat = 'Transfer') => row('savings', date, -1900, `QW${100 + 1900 % 97} TFR-FR 7000001`, cat);
 const nameless = () => row('chequing-a', '2026-09-28', 1900, 'AB123 TFR-TO C/C', CARD);
 const CASES = [ // name, rows, by hand
+  ['both sides filed Credit Card Payment with exact same-day internal reference', [out(), into('2026-09-28', CARD)], 1929],
+  ['wrong bank reference', [out(), { ...into('2026-09-28',CARD), payee: 'QZ777 TFR-FR 7000001' }], null],
+  ['duplicate receiving receipt', [out(), into('2026-09-28',CARD), into('2026-09-28',CARD)], null],
+  ['same reference on another day', [out(), into('2026-09-28',CARD), into('2026-09-29',CARD)], null],
   ['nothing moved', [], 1948],
   ['the move, its other side filed Transfer', [out(), into('2026-09-28')], 1929],
   ['its other side a day later', [out(), into('2026-09-29')], 1929],
@@ -58,7 +62,7 @@ async function play(extra) {
   let failed = 0;
   for (const [name, extra, hand] of CASES.filter(([name]) => !process.argv[2] || name.includes(process.argv[2]))) {
     let got;
-    try { got = await play(extra); assert.deepEqual(got, Array(6).fill(hand)); log(`ok - ${name}: ${hand}`); }
+    try { got = await play(extra); assert.deepEqual(got, hand === null ? Array(4).fill(null) : Array(6).fill(hand)); log(`ok - ${name}: ${hand}`); }
     catch (error) { failed++; log(`NOT OK - ${name}: by hand ${hand}, got ${JSON.stringify(got ?? error.message)}`); }
   }
   console.log = log; console.error = err;
