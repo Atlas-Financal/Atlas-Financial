@@ -407,3 +407,37 @@ test('the bill of a closed day stands where its payment stands in the reading, a
   assert.deepEqual(settled([early, reopened]), ['phone', 'water', 'phone']);
   assert.deepEqual(settled([reopened, early]), ['water', 'phone', 'phone']);
 });
+
+// #2568: the household's 2027 calendar extends only the reopening lane, not
+// merchant inference. 1500 salary - 400 groceries - 120 bill = 980. An
+// unproved second debit costs another 120, even before the period closes.
+for (const [holiday, start, due, posted] of [
+  ['Family Day', '2027-02-12', '2027-02-13', '2027-02-16'],
+  ['BC Day', '2027-07-30', '2027-07-31', '2027-08-03'],
+]) {
+  for (const [name, rule, evidence, expected, ids] of [
+    ['exact note', exactNote, { notes: 'bill paid: Invented water' }, 980, ['water']],
+    ['recurring link', recurring, { raw: { recurring_id: 7001 } }, 980, ['water']],
+    ['no proof', {}, {}, 860, []],
+    ['wrong bill note', exactNote, { notes: 'bill paid: Invented other' }, 860, []],
+  ]) test(`#2568 ${holiday}: ${name}`, () => {
+    everywhere(start, posted, [bill('water', due, 120, rule)], [paid(posted, 120, evidence)], expected, ids);
+  });
+}
+
+test('#2568 provincial reopening does not move a bill to a later pay period', () => {
+  // With both grocery pools spent, unproved debit is spending in the later
+  // period (980). A proved bill belongs to its original period (980; next 1100).
+  // Anchor the fixture to an invented Monday payday, the holiday itself.
+  const start = '2027-02-01', next = '2027-02-15', posted = '2027-02-16';
+  for (const [note, expected, ids] of [[undefined, 980, []], ['bill paid: Invented water', 1100, ['water']]]) {
+    H.resetCaptures();
+    const w = world(start, posted, [bill('water', '2027-02-13', 120, exactNote)], [paid(posted, 120, { notes: note }),
+      paid(next, 400, { account: 'chequing-b', category: 'Groceries', payee: 'Invented grocer' })]);
+    w.income[0].anchor = start;
+    const { data, error } = H.dataOf(w);
+    assert.equal(error, null);
+    assert.deepEqual(view(data, posted, start), [980, ids]);
+    assert.deepEqual(view(data, posted, next), [expected, []]);
+  }
+});

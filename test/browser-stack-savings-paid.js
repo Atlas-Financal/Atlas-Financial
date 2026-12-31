@@ -71,10 +71,14 @@ async function run() {
     // (here $100 of $100), with no Funded word and no Paid badge.
     assert.match(await funded.innerText(), /\$100 of \$100/, 'fully funded without a settlement');
     assert.doesNotMatch(await funded.innerText(), /Paid\b/);
+    assert.equal(await funded.locator('.sc-due').innerText(), 'Due Nov 20, 2026');
+    assert.equal(await paid.locator('.sc-due').count(), 0);
     await paid.click();
     const dialog = page.getByRole('dialog', { name: 'Invented settled goal' });
     await dialog.waitFor();
     assert.match(await dialog.innerText(), /Invented shop/, 'the existing sheet shows the linked purchase');
+    assert.equal(await dialog.locator('.stack-sheet-kicker').innerText(), 'Savings');
+    assert.equal(await dialog.locator('.stack-sheet-due').count(), 0);
     await dialog.getByRole('button', { name: 'Close' }).click();
     await completed.press('Space');
     assert.equal(await paid.isVisible(), false, 'keyboard collapses Completed again');

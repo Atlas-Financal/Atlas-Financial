@@ -150,7 +150,8 @@ for (const row of (data.plan.startingCash.breakdown || [])
 const rowAssets = data.assets.reduce((s, a) => s + (a.cash ? (cashById[a.cash] || 0) : (a.value || 0)), 0);
 const rowIncome = (data.income || []).reduce((s, r) => s + (r.total || 0), 0);
 const asOf = data.meta && data.meta.asOf || null;
-const rowCommit = ((data.plan && data.plan.commitments) || [])
+// An item with a first day still to come is not in any published total (owner, December 30, 2026).
+const rowCommit = ((data.plan && data.plan.commitments.filter(row => !(row.savingsFrom > data.meta.asOf))) || [])
   .filter(c => !F.commitmentSettledBy(c, asOf))
   .reduce((s, i) => s + (i.amount || 0), 0);
 const rowLax = ((data.lacrosse && data.lacrosse.sources) || [])

@@ -29,6 +29,18 @@ const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
  // Exact adapter SQL with a fake client. Existing revisions are never
  // addressed by cache reads/writes; absence/wrong shape fails closed.
  const Pg=require('../scripts/private-period-history-postgres');
+ // The ordinary owner retains its closed capability surface. Only the
+ // dedicated optional opener asks for the display's two operations.
+ const {pgWorld,URL_VALUE}=require('./fixtures/period-history-pg-double');
+ const openOwner=require('../scripts/settlement-evidence-postgres-connection').createSettlementEvidencePostgresConnection;
+ const world=pgWorld(), owner=await openOwner({Client:world.Client,config:Pg.parseDatabaseUrl(URL_VALUE),schema:'atlas_period_history',profile:'period-history'});
+ assert.deepEqual(Object.keys(owner).sort(),['onLoss','periodHistory','retainedPicture','retire','status']);await owner.retire();
+ const opt=pgWorld(), dedicated=await Pg.openLastDisplayPostgres({env:{[Pg.ENV_NAME]:URL_VALUE},Client:opt.Client});
+ assert.deepEqual(Object.keys(dedicated).sort(),['readDisplay','retire','writeDisplay']);
+ assert.equal(opt.queries.length,4,'ordinary preflight only, no new table accessed at connect');await dedicated.retire();
+ const bad=pgWorld();
+ await assert.rejects(openOwner({Client:bad.Client,config:Pg.parseDatabaseUrl(URL_VALUE),schema:'atlas_period_history',scope:'invented',profile:'settlement',lastDisplay:true}),e=>e.diagnostic?.category==='invalid-config');
+ assert.equal(bad.constructed,0,'unrelated connection cannot obtain display capability');
  const columns=[['slot','smallint'],['checked_at','timestamp with time zone'],['record','text']].map(([name,type])=>({name,type,kind:'r',persistence:'p',rls:false,required:true,pk:1}));
  let dbRow=null,dbAt=null,queries=[],shape=columns;
  const adapter=Pg.createPeriodHistoryPostgresStore({client:{async query(sql,args){

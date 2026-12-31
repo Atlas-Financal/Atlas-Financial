@@ -72,6 +72,19 @@ store=storage();w=world(store);w.take({...list,messages:[yes,answer,{...yes,id:i
 w.finish();assert.deepEqual(recorded(store),[id('c')]);
 console.log('PASS initial list containing two recent decisions schedules only newest once');
 
+// JOB79: a claimed Yes may receive progress and a definite outcome with the same text/id.
+// Progress (or a superseded late line) must not consume main's successful-refresh receipt.
+const progress={...answer,text:'Working on it.',over:true};
+const pending={...list,claimOpen:true,messages:[{...yes,claimPending:true},progress]};
+const completed={...list,mark:'synthetic.3.0',messages:[yes,{...progress,claimOutcome:true,ago:30}]};
+store=storage();w=world(store,'synthetic.1.0');w.take(pending);w.run();assert.equal(w.c.clicks,0);assert.deepEqual(recorded(store),[]);
+w.take(completed);w.run();assert.equal(w.c.clicks,1,'same visible line upgraded with definite outcome refreshes once');w.finish();assert.deepEqual(recorded(store),[yes.id]);
+w.take(completed);w.run();assert.equal(w.c.clicks,1);
+store=storage();w=world(store);w.take(pending);w.run();assert.equal(w.c.clicks,0,'reload with progress cannot consume receipt');
+w=world(store);w.take(completed);w.run();assert.equal(w.c.clicks,1,'reload with definite outcome recovers existing refresh');
+w=world(storage(),'synthetic.1.0');w.take({...list,messages:[yes,{...answer,over:true}]});w.run();assert.equal(w.c.clicks,0,'late plain text is not an edit result');
+console.log('PASS claimed progress/late text cannot consume receipt; definite outcome (even repeated text) refreshes once and after reload');
+
 // Exact app follower: a status that is accepted but still running, a
 // withheld/failed status, and a qualified installed result are distinct.
 (async () => {

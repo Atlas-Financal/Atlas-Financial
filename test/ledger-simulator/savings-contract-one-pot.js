@@ -34,7 +34,7 @@ async function proveSavingsOnePot() {
     ], 'one pot funds the earlier goal first');
     assert.deepEqual([totals.balance, totals.unallocated], [290, 0]);
     assert.equal(goal('loom').terms.Spent, '$28.99');
-    assert.equal(goal('loom').text, 'Invented loom | $38.15 | of $251.85');
+    assert.equal(goal('loom').text, 'Invented loom | Due Dec 11, 2026 | $38.15 | of $251.85');
     assert.ok(cards.indexOf(goal('kite').row) < cards.indexOf(goal('loom').row));
   }
   const surplus = await reading({ day: 1, opening: 50000, edit: reverse });

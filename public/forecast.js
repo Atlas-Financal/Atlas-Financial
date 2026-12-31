@@ -603,6 +603,7 @@
       // The one qualified TD rewards redemption (Grok Bot ruling, rule 17, 2026-11-17; #1839): a known non-payment credit,
       // read by the card publication for a posted card-side row only, exactly as card purchase coverage reads it.
       tdRewardsRedemptionCredit: isTdRewardsRedemptionCredit,
+      moneyBackShare, // the Budget's canonical return proof, for display only
       ...reconcileCardPurchases.payerEvidence(plan, opts, debts, reconciliation),
       // Stack credit balance snapshot: Forecast's statement-cycle verdict on
       // the snapshot's own published date, never re-derived in the module.
@@ -3144,6 +3145,7 @@
   }
 
   function knowledgeHorizon(plan, asOf, opts) {
+    plan = savingsPlanAt(plan, asOf, opts);
     opts = opts || {};
     const disabled = new Set(opts.disabled || []);
     let lastDated = 0;
@@ -3660,6 +3662,7 @@
   // skip). Malformed statement-contract entries are strictly refused per
   // occurrence and surfaced here so unrelated cash and obligations advance.
   function scheduledAmountState(plan, start, end, opts) {
+    plan = savingsPlanAt(plan, plan?.opening?.asOf < start ? plan.opening.asOf : start, opts);
     const unknowns = scheduledAmountUnknowns(plan, start, end, opts);
     if (!unknowns.length) {
       return { status: 'ready', start, end, source: 'Forecast.scheduledAmountState',
@@ -4621,6 +4624,7 @@
   // The debt walk's amount-free trace stays private; every public caller
   // still uses the same four-argument schedule authority above.
   function expandEventsInternal(plan, start, end, opts, debtTrace) {
+    plan = savingsPlanAt(plan, plan?.opening?.asOf < start ? plan.opening.asOf : start, opts);
     // The options exactly as the caller passed them. resolveDalePayrollWalk
     // returns a new object with a new occurrence-adjustment closure on every
     // call, so only these can be recognised again by a payday search's
@@ -5616,6 +5620,7 @@
   }
 
   function fundingSequence(plan, asOf, opts) {
+    plan = savingsPlanAt(plan, asOf, opts);
     opts = opts || {};
     const disabled = new Set(opts.disabled || []);
     const groupMeta = commitmentGroupMeta(plan);
@@ -10386,8 +10391,7 @@
   // business days have passed since its date: its amount stays the planned figure, tagged estimated
   // (never calculated or received), and it goes back to calculated when the posted deposit is seen.
   // A pending credit near it never changes that: it only adds the hint "Possible pending deposit". Business days are
-  // Monday to Friday by the household's America/Vancouver date: the repository holds no BC holiday
-  // calendar, so a statutory holiday counts as a business day here (the earlier the hold, the more cautious).
+  // weekdays in the household's America/Vancouver date, excluding the verified 2027 household bank closures.
   const MISSING_DEPOSIT_BUSINESS_DAYS = 2;
   function businessDaysAfter(date, asOf, newYearOff) {
     if (!date || !asOf || asOf <= date) return 0;
@@ -10436,7 +10440,7 @@
     if (incomeClassForEvent(plan, event) === 'other') return {};
     const cycle = spendingCycle(plan, asOf);
     if (!cycle || !cycle.start || event.date < cycle.start) return {};
-    const late = businessDaysAfter(event.date, asOf);
+    const late = missingPayBusinessDaysAfter(event.date, asOf);
     return {
       ...(late >= MISSING_DEPOSIT_BUSINESS_DAYS ? { depositStatus: 'to-confirm', businessDaysLate: late } : {}),
       ...(pendingIncomeHint(plan, event, asOf, opts, cycle) ? { pendingDepositHint: true } : {}),
@@ -11571,6 +11575,7 @@
   // The exported recommend(): opens the scope above around one recommend()
   // call and drops it when the outermost call returns or throws.
   function recommendWithIncomeTxFacts(plan, asOf, opts) {
+    plan = savingsPlanAt(plan, asOf, opts);
     const estimatedDisplay = (opts = withLateBillRest(plan, opts))?.retainedFigureTrust === 'estimated';
     if (estimatedDisplay) {
       opts = { ...opts };
@@ -14119,7 +14124,7 @@
   const {
     heldOutflowCycleSpend, postedUnassignedCashIds, pendingPostedDuplicateIdSet, pendingHoldReleases, heldOutflowReader,
     budgetSupportingRowSink, classifyCurrentPeriodTransactionCore, sumCategoryActuals, pairHouseholdInternalMovements, householdRowSpent, ownerAllowanceListing, provenPendingSavingsMoves,
-    moneyBackShare, moneyBackExpected, filedAsPayment, MONEY_BACK_QUESTIONS, lineOfCreditPayments, paidFromPayCategory, ownTransferName,
+    moneyBackShare, moneyBackExpected, filedAsPayment, MONEY_BACK_QUESTIONS, lineOfCreditPayments, paidFromPayCategory, ownTransferName, missingPayBusinessDaysAfter,
   } = registry.useModule(typeof module !== 'undefined' && module.exports && typeof require === 'function'
     ? require('./forecast-ledger-reading') : root.ForecastLedgerReading);
   Object.assign(classifyCurrentPeriodTransaction, { postedUnassignedCashIds, lineOfCreditPayments, MONEY_BACK_QUESTIONS, moneyBackExpected, filedAsPayment });
@@ -14134,7 +14139,7 @@
     savingsLedgerOnlyIndexes, savingsLinkTarget, savingsPlannedRequirements, savingsPolicyBacking,
     savingsProjectedTopUp, savingsReliefIndex, savingsScheduleAgreesWithTopUp, savingsScheduleWithheld,
     savingsCommitmentId, savingsOccurrenceCutoff,
-    savingsStillToFund, savingsTaggedSpendFact, savingsTaggedTalliesFor,
+    savingsStillToFund, savingsTaggedSpendFact, savingsTaggedTalliesFor, savingsPlanAt,
   } = registry.useModule(typeof module !== 'undefined' && module.exports && typeof require === 'function'
     ? require('./forecast-savings') : root.ForecastSavings);
 
@@ -16228,6 +16233,7 @@
   // gross (owner target, current-regime, or historical). Without that the
   // plan pays Shaw twice: once on the calendar and once inside the category.
   function budgetBreakdown(plan, periods, opts) {
+    plan = savingsPlanAt(plan, opts?.asOf || opts?.start || periods?.asOf || plan?.opening?.asOf, opts);
     opts = opts || {};
     const budget = plan.budget;
     if (!budget || !periods) return null;

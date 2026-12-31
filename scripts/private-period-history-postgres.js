@@ -397,20 +397,22 @@ function sqlState(error) {
 }
 function verify(result) {
   if (!result || result.command !== 'SELECT' || !Array.isArray(result.rows)) fail('history-io-failed');
-  const rows = [];
+  const rows = [], baselines = new Map();
   for (const stored of result.rows) {
     let row;
     if (!stored || typeof stored.record !== 'string') fail('history-integrity-failed');
     try { row = JSON.parse(stored.record); } catch { fail('history-integrity-failed'); }
     recordShape(row);
     const { revisionId, ...body } = row;
-    const baseline = rows.find(prior => periodKey(prior.content.period) === periodKey(row.content.period) && BASELINES.includes(prior.content.kind));
+    // Keep the first verified baseline for each exact period, as the previous first-match read did.
+    const key = periodKey(row.content.period), baseline = baselines.get(key);
     // Byte-exact canonical text, recomputed hash, and an unbroken chain.
     if (canonical(row) !== stored.record || digest(body) !== revisionId || stored.revision_id !== revisionId
         || Number(stored.sequence) !== row.sequence || row.sequence !== rows.length + 1
         || row.previousRevision !== (rows.at(-1)?.revisionId || null)
         || row.baselineRevision !== (baseline?.revisionId || null)) fail('history-integrity-failed');
     rows.push(row);
+    if (BASELINES.includes(row.content.kind) && !baselines.has(key)) baselines.set(key, row);
   }
   return rows;
 }
@@ -571,7 +573,7 @@ function parseDatabaseUrl(value) {
   return { host, port, database, user, password, ssl: { rejectUnauthorized: true, servername: host } };
 }
 
-async function connectOwner({ env, Client, schema }) {
+async function connectOwner({ env, Client, schema, lastDisplay = false }) {
   const config = parseDatabaseUrl(env[ENV_NAME]);
   ident(schema);
   // Lazy: the shared connection owner imports this module for its adapter.
@@ -579,7 +581,7 @@ async function connectOwner({ env, Client, schema }) {
   let owner;
   try {
     owner = await createSettlementEvidencePostgresConnection({ profile: 'period-history',
-      Client: Client || require('pg').Client, config, schema });
+      Client: Client || require('pg').Client, config, schema, ...(lastDisplay ? { lastDisplay: true } : {}) });
   } catch (error) {
     const e = new Error('history-store-unavailable'); e.code = 'history-store-unavailable';
     // Sanitized stage/category/SQLSTATE from the owner; never driver text.
@@ -615,7 +617,7 @@ async function openRetainedPicturePostgres({ env = process.env, Client, schema =
 }
 
 async function openLastDisplayPostgres({ env = process.env, Client, schema = DEFAULT_SCHEMA } = {}) {
-  const { owner, wrap } = await connectOwner({ env, Client, schema });
+  const { owner, wrap } = await connectOwner({ env, Client, schema, lastDisplay: true });
   return Object.freeze({ readDisplay: wrap(owner.lastDisplay.read), writeDisplay: wrap(owner.lastDisplay.write), retire: owner.retire });
 }
 

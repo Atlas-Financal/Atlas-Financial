@@ -36,7 +36,7 @@ const eq = (actual, expected, label) => { assert.deepStrictEqual(actual, expecte
 const quiet = async fn => { const e = console.error, l = console.log; console.error = console.log = () => {};
   try { return await fn(); } finally { console.error = e; console.log = l; } };
 const text = h => (h || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
-const sheetText = h => text(h).replace(/^Savings · \S+ \d+ – \d+ /, '');
+const sheetText = text;
 const savingsCard = cards => {
   const at = cards.lastIndexOf('<details', cards.indexOf('data-stack-card="savings"'));
   return cards.slice(at, cards.indexOf('</details>', at) + '</details>'.length);
@@ -51,6 +51,9 @@ const oldRule = {
     for (const view of advice.payPeriodViews || []) {
       const sv = view && view.stackSummary && view.stackSummary.savings;
       if (sv && Array.isArray(sv.details)) {
+        // Isolate the former open-control rule, not the new independent due-date publication.
+        sv.rowDetails = sv.details.filter(d => !d.commitmentCost?.taggedSpend && !d.memberDetails?.length)
+          .map(({ key, dueOn }) => ({ key, ...(dueOn ? { dueOn } : {}) }));
         sv.details = sv.details.filter(d => d.commitmentCost?.taggedSpend || d.memberDetails?.length);
         if (!sv.details.length) delete sv.details;
       }
@@ -108,13 +111,15 @@ const oldRule = {
     //   pour order tagged (Nov 12) -> quiet (Nov 13) -> untagged (Nov 14); the $35 tagged debit is on chequing-b, not a card, so the
     //   tagged-card reserve is 0. tagged: claim = 100 - 35 = 65; net = min(65, 1,000 - 0) = 65; Funded = min(100, 65 + 35) = 100;
     //   Remaining = max(100 - 35, 0) = 65. quiet: claim 60, left 1,000 - 65 = 935, Funded 60. untagged: claim 80, left 875, Funded 80.
-    eq(sheetText(sheet('tagged')), 'Invented tagged goal Goal $100 Funded $100 Spent $35 Remaining $65 Oct 12 Invented merchant $35',
+    eq(sheetText(sheet('tagged')), 'Savings Invented tagged goal Due Nov 12, 2026 Goal $100 Funded $100 Spent $35 Remaining $65 Oct 12 Invented merchant $35',
       'a tagged item lists its tagged rows');
-    eq(sheetText(sheet('tagged-empty')), 'Invented quiet goal Goal $60 Funded $60 Spent $0 Remaining $60',
+    eq(sheetText(sheet('tagged-empty')), 'Savings Invented quiet goal Due Nov 13, 2026 Goal $60 Funded $60 Spent $0 Remaining $60',
       'a tagged item with no rows shows the existing empty state');
     eq(sheet('tagged-empty').includes('stack-sheet-tx'), false, 'with no transaction list');
-    eq(sheetText(sheet('untagged')), 'Invented untagged goal Goal $80 Funded $80 Spent — Remaining —',
+    eq(sheetText(sheet('untagged')), 'Savings Invented untagged goal Due Nov 14, 2026 Goal $80 Funded $80 Spent — Remaining —',
       'an untagged item shows its Funded figure and no tagged-spending lines');
+    for (const [label, due] of [['Invented tagged goal', 'Nov 12, 2026'], ['Invented quiet goal', 'Nov 13, 2026'], ['Invented untagged goal', 'Nov 14, 2026']])
+      eq(rowOf(card, label)?.match(/<small class="sc-due">([^<]+)<\/small>/)?.[1], 'Due ' + due, label + ': exact due date follows the name');
     for (const id of ['tagged-empty', 'untagged']) {
       eq(/corner shop|Invented merchant/.test(sheet(id)), false, id + ': no other item\'s row and no untagged row is listed');
     }

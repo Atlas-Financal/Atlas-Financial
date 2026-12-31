@@ -398,7 +398,8 @@ test('P8b every rewrite grant on the archive table refuses the session (evaluate
 });
 
 test('P4b a correctly re-hashed row with a broken chain link fails closed', { skip }, async () => {
-  for (const breakLink of [row => { row.previousRevision = null; }, row => { row.previousRevision = 'a'.repeat(64); }]) {
+  for (const breakLink of [row => { row.previousRevision = null; }, row => { row.previousRevision = 'a'.repeat(64); },
+    row => { row.baselineRevision = null; }, row => { row.baselineRevision = 'b'.repeat(64); }]) {
     const w = pgWorld();
     const store = await Pg.openPeriodHistoryPostgres({ env: env(), Client: w.Client });
     await store.append({ enabled: true, candidate: capture(input()) });

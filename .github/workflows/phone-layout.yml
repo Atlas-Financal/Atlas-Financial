@@ -6,6 +6,7 @@
 #   test/browser-page-day-notice-contrast.js   the page-day notice is readable on the dark page
 #   test/browser-answer-aside.js               a changed reading does not stop the open page; without a worker the page takes over
 #   test/test-money-chat-browser.js            the chat with Money, every case (a part of its own: it takes minutes)
+#   test/test-money-chat-stand-in-browser.js   James answers when Money does not (in the same part)
 # and, in the other parts, the browser suites no job started before 2026-12-30: the page as a whole (page-*) and the
 # figures on it (figures-*). They are listed below. Not among them: three suites that read the Budget page of before the Stack.
 #
@@ -81,6 +82,7 @@ jobs:
             chat)
               suites=(
                 test-money-chat-browser
+                test-money-chat-stand-in-browser
               ) ;;
             page-1)
               suites=(
