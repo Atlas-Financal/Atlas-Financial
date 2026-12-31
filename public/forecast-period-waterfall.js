@@ -1409,8 +1409,7 @@
         const tx = late.length === 1 && late[0];
         const card = tx && payingSidePayment(tx);
         const terms = pub.predictedEndingBalanceTerms, nowTerms = now.predictedEndingBalanceTerms;
-        const same = ['periodIncome', 'assignedBills', 'householdBudgetHold', 'savingsItemSpending',
-          'heldOutflowSpending', 'manualCardPaymentBeyondMinimum', 'cardRepaymentAdjustment'].every(key =>
+        const same = ['periodIncome', 'householdBudgetHold', 'savingsItemSpending', 'heldOutflowSpending'].every(key =>
           Number(terms?.[key] || 0) === Number(nowTerms?.[key] || 0));
         const posted = row => row?.pending === false && row.savingsPostingEvidence === 'posted'
           && !!row.coverageRef && !row.contradictoryEvidence && !row.pendingPostedAmbiguous
@@ -1425,13 +1424,41 @@
           const offset = savingsCents(pub.balanceAfterDeductions, true) - nominal;
           const matches = (coverage.payments || []).filter(payment => payment.status === 'reconciled' && !payment.reversed
             && (payment.sentOn || payment.date) === tx.date && savingsCents(payment.amount) === amount
-            && payment.minimumOccurrences?.length === 1 && savingsCents(payment.minimumOccurrences[0].amount) === amount);
+            && payment.minimumOccurrences?.length === 1 && savingsCents(payment.minimumOccurrences[0].amount) > 0
+            && savingsCents(payment.minimumOccurrences[0].amount) <= amount);
           const part = matches.length === 1 && matches[0].minimumOccurrences[0];
           const obligation = part && (plan.obligations || []).find(row => row.id === part.obligationId && row.debtId === card.cardId);
           const bill = obligation && (pub.bills || []).filter(row => row.id === part.obligationId
             && (row.scheduledDate || row.date) === part.scheduledDate && row.status === 'PAID' && row.settlement === 'represented'
             && savingsCents(row.actual) === savingsCents(row.planned) && savingsCents(row.actual) === offset);
           if (bill?.length === 1 && offset >= amount) {
+            // The saved occurrence fixes its price; a later plan edit is not
+            // evidence that either posted leg paid less (or more) in December.
+            // Admit only the exact reallocations of this one price change.
+            const fields = ['assignedBills', 'manualCardPaymentBeyondMinimum', 'cardRepaymentAdjustment'];
+            const currentBill = (now.bills || []).filter(row => row.id === part.obligationId
+              && (row.scheduledDate || row.date) === part.scheduledDate);
+            const price = currentBill.length === 1 ? savingsCents(currentBill[0].planned) : null;
+            let proofPlan = plan;
+            if (price === offset || price == null) {
+              if (savingsCents(part.amount) !== amount || !fields.every(key => sum(pub, key) === sum(now, key))) return total;
+            } else {
+              const change = price - offset;
+              const sameOtherBills = pub.bills.length === now.bills.length && pub.bills.every(saved => {
+                const found = now.bills.filter(row => row.id === saved.id && (row.scheduledDate || row.date) === (saved.scheduledDate || saved.date));
+                return found.length === 1 && (saved === bill[0] || savingsCents(found[0].planned) === savingsCents(saved.planned));
+              });
+              if (!sameOtherBills || !Number.isSafeInteger(price) || price <= 0
+                || sum(now, 'assignedBills') - sum(pub, 'assignedBills') !== change
+                || sum(now, 'manualCardPaymentBeyondMinimum') - sum(pub, 'manualCardPaymentBeyondMinimum') !== Math.max(0, -change)
+                || sum(now, 'cardRepaymentAdjustment') - sum(pub, 'cardRepaymentAdjustment') !== -Math.max(0, change)
+                || obligation.fixedInterestMinimum != null || obligation.amountSchedule != null) return total;
+              // A single-day amount term applies to this original scheduled
+              // date alone. This local proof plan is never the served plan;
+              // it does not change a current or future minimum, nor a record.
+              proofPlan = { ...plan, obligations: plan.obligations.map(row => row === obligation ? { ...row,
+                amountSchedule: [{ from: part.scheduledDate, until: addDays(part.scheduledDate, 1), amount: bill[0].planned }] } : row) };
+            }
             const savedRead = closeReadAt(pub);
             if (!Number.isFinite(savedRead)) return total;
             const allocation = reconcileCardPurchases(packet.transactions, { plan, asOf, packet, debts: opts.debts, paymentDiagnostics: true });
@@ -1458,10 +1485,10 @@
               const ids = entry.transactionIds || [entry.transactionId];
               return ids.length && ids.every(id => id != null && beforeIds.has(String(id)));
             }) };
-            const priorOpts = { plan, asOf, packet: priorPacket, debts: opts.debts };
+            const priorOpts = { plan: proofPlan, asOf, packet: priorPacket, debts: opts.debts };
             const prior = reconcileCardPurchases(before, { ...priorOpts, closeFunding: true });
             const priorPairs = reconcileCardPurchases(before, { ...priorOpts, paymentDiagnostics: true });
-            const current = reconcileCardPurchases(packet.transactions, { plan, asOf, packet, debts: opts.debts, closeFunding: true });
+            const current = reconcileCardPurchases(packet.transactions, { plan: proofPlan, asOf, packet, debts: opts.debts, closeFunding: true });
             const owns = (book, pairs, payer, receipt, cents) => {
               const debit = book?.closeDebits?.get(payer.coverageRef);
               const parts = debit?.minimumParts;

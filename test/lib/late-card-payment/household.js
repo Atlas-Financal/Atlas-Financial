@@ -61,7 +61,9 @@ driver.setMap(map);
 async function play(rows, o = {}) {
   // `since`: the history opens earlier. `closes`: older periods, by their first day, saved on the payday after them; `then` ends the play sooner.
   const older = o.since ? every(o.since, Math.round((Date.parse(START) - Date.parse(o.since)) / 12096e5), {}).map(row => row.date) : [];
-  const all = [...ALWAYS, ...older.flatMap(date => [{ ...ALWAYS[0], date }, { ...ALWAYS[7], date: next(date, 3) }]), ...rows], step = (day, hour) => [household(o), at(day, hour).toISOString(), snapshot(all, day, hour, o)];
+  const all = [...ALWAYS, ...older.flatMap(date => [{ ...ALWAYS[0], date }, { ...ALWAYS[7], date: next(date, 3) }]), ...rows], // A test may change the regular minimum on January 1 after both genuine December saves.
+    step = (day, hour) => [household(o.minimumsAfterSave && (day > '2027-01-01' || day === '2027-01-01' && hour > 1)
+      ? { ...o, minimums: o.minimumsAfterSave } : o), at(day, hour).toISOString(), snapshot(all, day, hour, o)];
   const pressed = driver.session(), timed = driver.session(), both = [pressed, timed];
   const surplus = (data, p) => driver.advise(data).payPeriodViews.find(v => v.start === PERIODS[p].start)?.stackSummary?.surplus?.amount ?? null;
   const saved = p => both.map(s => s.rows.map(r => JSON.parse(r.record).content).filter(c => c.kind === 'closing' && c.period.start === PERIODS[p].start).at(-1)?.publication.closeStackSurplus?.amount ?? 'not saved');
@@ -77,11 +79,20 @@ async function play(rows, o = {}) {
   await read('2026-12-17', 0); await save('2026-12-18', 0);
   const [ending] = await read('2026-12-31', 1);
   for (const day of o.saves || ['2027-01-01']) await save(day, 1);
+  const originalDecember = () => both.map(s => s.rows.filter(r => { const c = JSON.parse(r.record).content; return c.kind === 'closing' && c.period.start === PERIODS[1].start; }).map(r => r.record));
+  const beforeEdit = o.minimumsAfterSave && originalDecember();
+  if (beforeEdit) for (const records of beforeEdit) {
+    const record = records.length === 1 && JSON.parse(records[0]).content;
+    const [account, day, amount] = o.minimums[0];
+    if (record?.publication?.bills?.filter(row => row.id === account + '-min' && (row.scheduledDate || row.date) === '2026-12-' + day
+        && row.planned === amount && row.actual === amount && row.status === 'PAID').length !== 1) throw Error('December saved its own exact minimum before the plan edit');
+  }
   restart(); const arrived = await read(o.seen || '2027-01-05', 1, 2); restart();
   const last = await read('2027-01-14', 1, 2), ended = one([...saved(1), arrived[0], last[0]]);
   await save('2027-01-15', 2); restart();
   const later = await read(o.later || '2027-01-20', 1, 2), end = await read('2027-01-28', 1, 2, 3);
   await save('2027-01-29', 3);
+  if (beforeEdit && JSON.stringify(beforeEdit) !== JSON.stringify(originalDecember())) throw Error('December archive bytes changed after plan edit');
   return { ending, ended, running: last[1], finished: one([...saved(2), later[1], end[1]]), after: [end[2], one(saved(3))], arrived: arrived[1] };
 }
 module.exports = { play, driver, pay, buy, BILLS, WEEKLY, SAVINGS, CARD, CARD2, PAY_DOWN, LOC };

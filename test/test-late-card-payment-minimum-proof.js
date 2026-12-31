@@ -86,12 +86,17 @@ const savings=h.pay(h.CARD,40,'2026-12-30',late,{from:h.SAVINGS});
 const rows=[
   ['one real Savings minimum then late Bills', [...before,...bills], [800,800,760,760,[800,800]]],
   ['two equal earlier Savings, one real minimum, late Bills', [...other,...before,...bills], [800,800,760,760,[800,800]]],
-  ['late extra Savings does not cost income', [...before,...savings], [800,800,800,800,[800,800]]]
+  ['late extra Savings does not cost income', [...before,...savings], [800,800,800,800,[800,800]]],
+  // Genuine December archive: 1000 - 200 = 800, its 40 minimum was paid from
+  // Savings. A later regular-price edit cannot reduce or raise the 40 Bills
+  // debit that the bank first lists Jan 2. January must keep 760, not 800.
+  ...[20,60,40].map(amount => ['December minimum 40, regular plan after save '+amount, [...before,...bills], [800,800,760,760,[800,800]],
+    { minimumsAfterSave:[[h.CARD,30,amount]] }])
 ];
 (async()=>{
   await h.driver.ready;
-  for(const [name,transactions,hand] of rows){
-    const result=await h.play(transactions,due);
+  for(const [name,transactions,hand,options] of rows){
+    const result=await h.play(transactions,{...due,...options});
     const got=[result.ending,result.ended,result.running,result.finished,result.after];
     console.log('A47 real refresh/two savers',name,JSON.stringify({hand,got,arrival:result.arrived}));
     if(JSON.stringify(got)!==JSON.stringify(hand)||result.arrived!==hand[2])errors.push(name+': '+JSON.stringify(got));
