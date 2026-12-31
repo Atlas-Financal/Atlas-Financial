@@ -256,6 +256,9 @@
     // OD-062: Spent is the goal's tagged tally, the one figure its row and the assistant read too.
     const spendOf = row => F?.savingsLinkTarget?.displaySpend(row, asOf, overlay);
     const displayName = tx => {
+      // A listed refund already carries the observer's bounded, display-only
+      // shop name. If the name was withheld, do not guess from other text.
+      if (tx.amount < 0 && typeof tx.refundName === 'string' && tx.refundName.trim()) return esc(tx.refundName.trim());
       const payee = tx.displayedPayee || tx.originalMerchant || '';
       const label = window.DisplayName ? window.DisplayName.purchaseHtml(tx, payee, esc) : esc(payee);
       // OD-089: a sorted pending purchase is an ordinary line, never marked Pending.
@@ -294,10 +297,17 @@
     const members = spend?.status === 'known' ? '' : item.memberDetails.map(member =>
       `<h4>${esc(member.label)}</h4>${spendHtml(spendOf(member))}`).join('');
     const paid = item.ownerPaid || item.linkedPaid;
+    const completed = item.completed;
+    // The Completed row uses the same published funding or planned amount as
+    // its card caption. It says nothing about an unproved paid amount.
+    const completedAmount = num(completed?.funded) ? completed.funded : completed?.plannedCost;
+    const completedRow = completed ? row('Completed', num(completedAmount) ? txMoney(completedAmount) : '\u2014') : '';
+    const paidRow = paid && (!completed || cost.paid?.status === 'known')
+      ? row('Paid', cost.paid?.status === 'known' ? txMoney(cost.paid.amount) : 'Amount not given') : '';
     return head('Savings', item.label, dueText(item))
       + (savings.balanceDates ? plain('From bank balance · ' + savings.balanceDates.map(date).join(' / ')) : '')
-      + (paid ? '<dl>' + row('Paid', cost.paid?.status === 'known' ? txMoney(cost.paid.amount) : 'Amount not given')
-        + row('Planned', num(planned) ? txMoney(planned) : null) + '</dl>'
+      + (paid || completed ? '<dl>' + completedRow + paidRow
+        + (paid ? row('Planned', num(planned) ? txMoney(planned) : null) : '') + '</dl>'
         + (over > 0 ? plain(`${txMoney(over)} over the ${num(planned) ? txMoney(planned) + ' ' : ''}planned cost`) : '')
         : '')
       + (spentGoalLabel(item, spend) === 'Over goal' || (item.showSpentOfGoal === true && !spend?.retainedAsOf

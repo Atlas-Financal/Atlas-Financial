@@ -44,10 +44,12 @@ async function geometry(page) {
     range.selectNodeContents(node);
     const rect = range.getBoundingClientRect();
     return { text: node.innerText.replace(/\s+/g, ' ').trim(), left: rect.left, right: rect.right,
-      width: innerWidth, scroll: document.documentElement.scrollWidth };
+      width: innerWidth, scroll: document.documentElement.scrollWidth, height: rect.height,
+      lineHeight: parseFloat(getComputedStyle(node).lineHeight) };
   });
 }
 const fits = g => g.left >= 0 && g.right <= g.width && g.scroll <= g.width;
+const singleLine = g => Number.isFinite(g.lineHeight) && g.height <= g.lineHeight + 2;
 
 (async () => {
   const browser = await chromium.launch({ headless: true, executablePath: process.env.CHROME_PATH });
@@ -57,6 +59,8 @@ const fits = g => g.left >= 0 && g.right <= g.width && g.scroll <= g.width;
       const g = await geometry(page);
       assert.equal(g.text, '$18,589 / $41,024', 'both independently expected totals remain visible');
       assert.ok(fits(g), `Savings totals fit at ${width}px: ${JSON.stringify(g)}`);
+      if (width === 390) assert.ok(singleLine(g), `Open Savings totals stay on one line at 390px: ${JSON.stringify(g)}`);
+      console.log('Savings geometry', JSON.stringify(g));
       const rows = card.locator('[data-stack-sheet]');
       assert.ok(await rows.count() >= 2, 'both goal rows are present');
       const text = await rows.allTextContents();
@@ -72,6 +76,10 @@ const fits = g => g.left >= 0 && g.right <= g.width && g.scroll <= g.width;
       if (width === 320) {
         await page.addStyleTag({ content: 'html.stack-view .sc-savings[open] .sc-f{white-space:nowrap!important;overflow-wrap:normal!important}' });
         assert.equal(fits(await geometry(page)), false, 'restoring the original no-wrap behavior trips the geometry check');
+      }
+      if (width === 390) {
+        await page.addStyleTag({ content: 'html.stack-view .sc-savings[open] .sc-f{font-size:52px!important;white-space:normal!important;overflow-wrap:anywhere!important}' });
+        assert.equal(singleLine(await geometry(page)), false, 'restoring the old wrap behavior trips the 390 single-line check');
       }
       await page.close();
     }
