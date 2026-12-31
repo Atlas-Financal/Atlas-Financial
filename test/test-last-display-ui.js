@@ -28,6 +28,22 @@ const tick=()=>new Promise(r=>setImmediate(r));
  x.refresh();assert.ok(x.panel(),'quiet update keeps the exact dated panel');assert.equal(x.notice.attrs['data-said-above'],'');assert.equal(x.notice.attrs['data-last-display-visible'],'');
  assert.equal(x.notice.children.length,1,'no retry button or update box content');
  x.state.day='2027-01-01';for(const f of [...x.timers.values()])f();assert.equal(x.panel(),undefined);assert.equal(x.ctx.DATA,x.state.original);
+ // Execute the actual initial-load auth response branch against an already shown panel.
+ const expired=fixture();expired.show();await tick();assert.ok(expired.panel());
+ const auth=src.match(/if \(r\.status === 401\) \{[^\n]+\}/)[0];
+ expired.ctx.r={status:401};expired.ctx.location={href:''};
+ assert.throws(()=>vm.runInContext(auth,expired.ctx),/auth/);
+ assert.equal(expired.ctx.location.href,'/login');assert.equal(expired.panel(),undefined,'expired session removes cached figures before navigation');
+ // A followed redirect or opaque redirect is not authority to keep a panel.
+ const redirectBranch=src.match(/if \(r\.redirected[^\n]+clearLastDisplay\(\);/)[0];
+ for(const response of [{status:200,redirected:true},{status:0,type:'opaqueredirect'}]){
+   const redirected=fixture();redirected.show();await tick();assert.ok(redirected.panel());redirected.ctx.r=response;
+   vm.runInContext(redirectBranch,redirected.ctx);assert.equal(redirected.panel(),undefined);
+ }
+ for(const response of [{status:401},{status:0,type:'opaqueredirect'},{status:200,redirected:true}]){
+   const refused=fixture();refused.ctx.fetch=async()=>({...response,json:async()=>record});refused.show();await tick();
+   assert.equal(refused.panel(),undefined);assert.equal(refused.timers.size,0,'auth refusal must not retry or show');
+ }
  const y=fixture();y.show();await tick();assert.ok(y.panel());const fresh={liveOverlay:{applied:true}};y.ctx.DATA=fresh;y.ctx.afterLastDisplay(fresh);assert.equal(y.panel(),undefined);assert.equal(y.ctx.DATA,fresh);
  const missing=fixture(true,204);missing.show();await tick();assert.equal(missing.state.calls,1);assert.equal(missing.panel(),undefined);assert.equal(missing.ctx.DATA,missing.state.original);missing.refresh();assert.equal(missing.notice.children.length,0);
  const off=fixture(false);off.show();await tick();assert.equal(off.state.calls,0);assert.equal(off.panel(),undefined);

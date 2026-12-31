@@ -18,7 +18,7 @@ async function scenario(mode,on){
    throw Error('unexpected archive query');
  }}});
  let writes=0;
- const cache=A.create({env:{ATLAS_LAST_DISPLAY_CACHE:on?'on':'off',ATLAS_PERIOD_HISTORY_DATABASE_URL:'invented'},gate,
+ const cache=A.create({env:{ATLAS_LAST_DISPLAY_CACHE:on?'on':'off',ATLAS_PERIOD_HISTORY_DATABASE_URL:'invented'},gate,now:()=>now().getTime(),
    open:async()=>({writeDisplay:async()=>{assert.equal(gate.saving(),false);writes++;},retire:async()=>{}})});
  const finish=gate.saveStarted();assert.equal(cache.offer(binding,display),on);
  let result;

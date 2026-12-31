@@ -24,6 +24,29 @@ const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
  const disabled=A.create({env:{...env,ATLAS_LAST_DISPLAY_CACHE:'off'},gate,open});await disabled.loadOnce();assert.equal(disabled.offer(binding,display),false);assert.equal(disabled.read(binding),null);assert.equal(reads,0);
  const s=A.create({env,gate,open});const stop=gate.saveStarted();assert.ok(s.offer(binding,display));await wait(15);assert.equal(writes,0);stop();await wait(30);assert.equal(writes,1);assert.equal(s.read(binding),null,'only the boot-loaded record is displayed');assert.equal(s.offer(binding,display),false);assert.equal(s.offer(binding,{...display,at:'2026-10-04T18:00:00Z'}),false);
  const cold=A.create({env,gate,open});await cold.loadOnce();await cold.loadOnce();assert.equal(reads,1);assert.deepEqual(cold.read(binding),display);
+ // An offered future reading must not poison the monotonic in-process slot.
+ const laterAt='2026-10-05T20:00:00Z', honestAt='2026-10-05T19:00:00Z';
+ let currentNow=Date.parse(honestAt), kept=null;
+ const fakeOpen=async()=>({readDisplay:async()=>kept,writeDisplay:async({record})=>{kept=record},retire:async()=>{}});
+ const offerClock=A.create({env,gate:G.create(),open:fakeOpen,now:()=>currentNow});
+ assert.equal(offerClock.offer(binding,{...display,at:laterAt}),false,'future offer must not advance latestAt');
+ assert.ok(offerClock.offer(binding,{...display,at:honestAt}),'honest later display admitted after refusing future');
+ await wait(25);assert.equal(A.decode(kept).display.at,honestAt);
+ // A persisted future slot from an older build is also not a valid watermark.
+ kept=A.encode(binding,{...display,at:laterAt});
+ const bootClock=A.create({env,gate:G.create(),open:fakeOpen,now:()=>currentNow});await bootClock.loadOnce();
+ assert.equal(bootClock.read(binding),null);assert.ok(bootClock.offer(binding,{...display,at:honestAt}),'future on disk must not poison latestAt');
+ await wait(25);assert.equal(A.decode(kept).display.at,honestAt);
+ // A save already in progress at boot must not permanently forfeit the read.
+ const gateBusy=G.create(),endSave=gateBusy.saveStarted();let readCount=0;
+ const bootBusy=A.create({env,gate:gateBusy,open:async()=>({readDisplay:async()=>{readCount++;return encoded},retire:async()=>{}})});
+ const bootWork=bootBusy.loadOnce();await wait(20);assert.equal(readCount,0);endSave();await bootWork;
+ assert.deepEqual(bootBusy.read(binding),display,'one boot request eventually reads once save ends');assert.equal(readCount,1);
+ // A save starting while the first connection opens must get its turn.
+ const gateRace=G.create();let completeOpen,opened=0,actualReads=0;
+ const bootRace=A.create({env,gate:gateRace,open:async()=>{opened++;if(opened===1)await new Promise(resolve=>{completeOpen=resolve});return {readDisplay:async()=>{actualReads++;return encoded},retire:async()=>{}}}});
+ const raceWork=bootRace.loadOnce();await wait(10);const stopRace=gateRace.saveStarted();completeOpen();await wait(15);assert.equal(actualReads,0);assert.equal(opened,1);stopRace();await raceWork;
+ assert.equal(actualReads,1);assert.equal(opened,2);assert.deepEqual(bootRace.read(binding),display);
  // Same period, but the wall clock moved backwards after a restart.
  const future=A.create({env,gate,open,now:()=>Date.parse(at)-1});await future.loadOnce();
  assert.equal(future.read(binding),null,'future-dated stored display must never be shown');
@@ -52,13 +75,20 @@ const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
    queries.push(sql);
    if(sql.includes('pg_catalog.pg_attribute'))return{command:'SELECT',rows:shape};
    if(sql.startsWith('SELECT slot, record'))return{command:'SELECT',rows:dbRow?[{slot:1,record:dbRow}]:[]};
-   if(sql.startsWith('INSERT INTO')&&sql.includes('last_display')){assert.match(sql,/ON CONFLICT \(slot\).*checked_at < EXCLUDED.checked_at/);if(dbAt&&dbAt>=args[0])return{command:'INSERT',rowCount:0};dbAt=args[0];dbRow=args[1];return{command:'INSERT',rowCount:1};}
+   if(sql.startsWith('INSERT INTO')&&sql.includes('last_display')){assert.match(sql,/ON CONFLICT \(slot\).*checked_at < EXCLUDED.checked_at/);if(dbAt&&dbAt>=args[0]&&!(sql.includes('checked_at > $3::timestamptz')&&Date.parse(dbAt)>Date.parse(args[2])))return{command:'INSERT',rowCount:0};dbAt=args[0];dbRow=args[1];return{command:'INSERT',rowCount:1};}
    throw Error('unexpected query');
  }}});
  assert.equal(await adapter.readDisplay(),null);
  assert.equal(await adapter.writeDisplay({checkedAt:at,record:encoded}),'written');
  assert.equal(await adapter.writeDisplay({checkedAt:'2026-10-04T18:00:00Z',record:encoded}),'kept-newer');
  assert.equal(await adapter.readDisplay(),encoded);
+ // A future legacy watermark cannot displace an honest present write.
+ const futureDBAt=new Date(Date.now()+86400000).toISOString();dbAt=futureDBAt;dbRow='invented-future-row';
+ assert.equal(await adapter.writeDisplay({checkedAt:at,record:encoded}),'written');
+ assert.equal(await adapter.readDisplay(),encoded);assert.equal(dbAt,at);
+ await assert.rejects(adapter.writeDisplay({checkedAt:futureDBAt,record:encoded}));
+ assert.equal(await adapter.writeDisplay({checkedAt:'2026-10-04T18:00:00Z',record:encoded}),'kept-newer');
+
  shape=columns.slice(0,2);await assert.rejects(adapter.readDisplay());await assert.rejects(adapter.writeDisplay({checkedAt:at,record:encoded}));
  assert.ok(queries.every(sql=>!sql.includes('.revisions')&&!sql.includes('.picture')));
  const missing=A.create({env,gate,open:async()=>{throw Error('invented missing table')}});await missing.loadOnce();assert.equal(missing.read(binding),null);

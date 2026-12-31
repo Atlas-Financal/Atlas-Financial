@@ -1030,8 +1030,8 @@ const App = (() => {
         try {
           const response=await fetch('/last-display.json',{credentials:'same-origin',cache:'no-store',redirect:'manual',signal});
           if(turn!==displayTurn||signal.aborted||freshView(DATA))return;
+          if(response.status===401||response.type==='opaqueredirect'||response.redirected)return clearLastDisplay();
           if(response.status===200){const record=await response.json();if(turn===displayTurn&&!signal.aborted)showLastDisplay(record);if(lastPanel)return;}
-          else if(response.status===401||response.type==='opaqueredirect')return clearLastDisplay();
         }catch(_){/* optional dated display */}
         if(turn===displayTurn&&!signal.aborted&&Date.now()<deadline)cacheTimer=setTimeout(ask,1000);
       };
@@ -1141,7 +1141,9 @@ const App = (() => {
       const nothing = () => { if (message && still()) showRefreshNotice(message); };
       try {
         const response = await fetch('/data.json?refresh=status', { credentials: 'same-origin', cache: 'no-store', signal: controller.signal });
+        if ((response.redirected || response.type === 'opaqueredirect') && still()) clearLastDisplay();
         if (response.status === 401 && still()) {
+          clearLastDisplay();
           isolateShell();
           notice.className = 'note-box is-loading';
           notice.textContent = 'Sign in to view Budget.';
@@ -1270,7 +1272,9 @@ const App = (() => {
             throw error;
           });
           if (response === null || retryTimedOutRead()) return;
+          if ((response.redirected || response.type === 'opaqueredirect') && current()) clearLastDisplay();
           if (response.status === 401 && current()) {
+            clearLastDisplay();
             isolateShell();
             notice.className = 'note-box is-loading';
             notice.textContent = 'Sign in to view Budget.';
@@ -1469,7 +1473,8 @@ const App = (() => {
           response = fresh();
         }
         return response.then(async r => {
-          if (r.status === 401) { isolateShell(); location.href = '/login'; throw new Error('auth'); }
+          if (r.redirected || r.type === 'opaqueredirect') clearLastDisplay();
+          if (r.status === 401) { clearLastDisplay(); isolateShell(); location.href = '/login'; throw new Error('auth'); }
           if (!r.ok) throw new Error('data unavailable');
           backgroundRefresh = r.headers?.get('X-Atlas-Refresh-State') === 'running'
             || forceRefresh && r.status === 202;

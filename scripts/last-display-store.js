@@ -48,15 +48,33 @@ function matches(record,binding){return record&&validBinding(binding)&&record.bi
 function create({env,gate=Gate.shared,now=Date.now,open=()=>require('./private-period-history-postgres').openLastDisplayPostgres({env})}={}){
   let current=null,latestAt=null,retired=false,loadStarted=false,pending=null,writing=false,waiting=false;
   const on=enabled(env);
+  const notFuture=at=>Date.parse(at)<=now();
   async function loadOnce(){
     if(!on||loadStarted)return;
     loadStarted=true;
-    const held=gate.currentRelease?.();
-    if(held&&!gate.saving?.())await Promise.race([held,new Promise(resolve=>{const timer=setTimeout(resolve,3000);timer.unref?.();})]);
-    const release=gate.saving?.()?null:gate.tryAcquire();
-    if(!release)return;
-    let store;try{store=await open();if(gate.saving?.())return;const found=decode(await store.readDisplay());if(found){if(!latestAt||Date.parse(found.display.at)>Date.parse(latestAt))latestAt=found.display.at;if(!retired)current=found;}}
-    catch(_){}finally{try{await store?.retire()}catch(_){}release();}
+    // Boot is requested once. A saver that owns or starts during that
+    // request must yield the optional read, not cancel it for this process.
+    while(!retired){
+      const held=gate.currentRelease?.();
+      if(held){await held;continue;}
+      if(gate.saving?.()){await gate.afterWork();continue;}
+      const release=gate.tryAcquire();
+      if(!release)continue;
+      let store,retry=false;
+      try{
+        store=await open();
+        if(gate.saving?.())retry=true;
+        else {
+          const found=decode(await store.readDisplay());
+          if(gate.saving?.())retry=true;
+          else if(found&&notFuture(found.display.at)){
+            if(!latestAt||!notFuture(latestAt)||Date.parse(found.display.at)>Date.parse(latestAt))latestAt=found.display.at;
+            if(!retired)current=found;
+          }
+        }
+      }catch(_){}finally{try{await store?.retire()}catch(_){}release();}
+      if(!retry)return;
+    }
   }
   function schedule(){
     if(waiting||writing||!pending)return;
@@ -69,13 +87,13 @@ function create({env,gate=Gate.shared,now=Date.now,open=()=>require('./private-p
       const spare=gate.spare(stop);if(!spare){await gate.afterWork();waiting=false;schedule();return;}
       const release=gate.tryAcquire();if(!release){spare();waiting=false;schedule();return;}
       const record=pending;pending=null;writing=true;waiting=false;
-      try{store=await open();if(!cancelled&&!gate.saving?.()&&!gate.afterRefresh?.())await store.writeDisplay({checkedAt:record.display.at,record:encode(record.binding,record.display)});}
+      try{store=await open();if(!cancelled&&!gate.saving?.()&&!gate.afterRefresh?.()&&notFuture(record.display.at))await store.writeDisplay({checkedAt:record.display.at,record:encode(record.binding,record.display)});}
       catch(_){}finally{try{await store?.retire()}catch(_){}writing=false;release();spare();if(pending)schedule();}
     });
   }
   function offer(binding,display){
     if(!on)return false;const text=encode(binding,display),record=text&&decode(text);
-    if(!record||latestAt&&Date.parse(record.display.at)<=Date.parse(latestAt))return false;
+    if(!record||!notFuture(record.display.at)||latestAt&&notFuture(latestAt)&&Date.parse(record.display.at)<=Date.parse(latestAt))return false;
     // Only persist an offer whose exact published packet was admitted; the
     // cache is never consulted to admit another financial reading.
     latestAt=record.display.at;pending=record;schedule();return true;

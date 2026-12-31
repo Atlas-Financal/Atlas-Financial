@@ -535,12 +535,14 @@ function createPeriodHistoryPostgresStore({ client, schema = DEFAULT_SCHEMA, cla
     return found.rows.length ? (found.rows[0].slot === 1 && typeof found.rows[0].record === 'string' ? found.rows[0].record : fail('history-io-failed')) : null;
   }
   async function writeDisplay({checkedAt, record} = {}) {
+    const now = Date.now();
     if (typeof record !== 'string' || !record.length || Buffer.byteLength(record) > 4096
-      || typeof checkedAt !== 'string' || !INSTANT.test(checkedAt) || Number.isNaN(Date.parse(checkedAt))) fail('history-picture-invalid');
+      || typeof checkedAt !== 'string' || !INSTANT.test(checkedAt) || !Number.isFinite(Date.parse(checkedAt)) || Date.parse(checkedAt) > now) fail('history-picture-invalid');
     await checkDisplayShape();
     const result = await q('INSERT INTO ' + DISPLAY + ' (slot, checked_at, record) VALUES (1, $1::timestamptz, $2)'
       + ' ON CONFLICT (slot) DO UPDATE SET checked_at = EXCLUDED.checked_at, record = EXCLUDED.record'
-      + ' WHERE ' + DISPLAY + '.checked_at < EXCLUDED.checked_at', [checkedAt, record]);
+      + ' WHERE ' + DISPLAY + '.checked_at < EXCLUDED.checked_at OR ' + DISPLAY + '.checked_at > $3::timestamptz',
+      [checkedAt, record, new Date(now).toISOString()]);
     if (!result || result.command !== 'INSERT' || ![0, 1].includes(result.rowCount)) fail('history-io-failed');
     return result.rowCount === 1 ? 'written' : 'kept-newer';
   }
