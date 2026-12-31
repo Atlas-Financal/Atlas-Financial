@@ -330,8 +330,12 @@ test('server wiring: the shared return point passes through the bridge, construc
     'archive preparation has no call site outside that read callback');
   assert.match(publish, /^\s*if \(res\.destroyed\) return;/,
     'destroyed clients are not published to');
-  assert.match(publish, /const page = periodHistoryRead\.withHistory\(OpenRows\.withoutPayeeSeals\(served\), \{ deferRefresh: browserPage && refreshing \}\);\s*const text = browserPage \? pageAnswer\.body\(page, \{ start: !refreshing \}\) : null;\s*if \(text\) res\.type\('json'\)\.send\(text\);\s*else res\.json\(page\);\s*$/,
-    'the synchronous publication callback attaches archive data through the existing call');
+  assert.match(publish, /const page = periodHistoryRead\.withHistory\(OpenRows\.withoutPayeeSeals\(served\), \{ deferRefresh: browserPage && refreshing \}\);\s*const binding = /,
+    'the synchronous publication callback attaches archive data through the existing call, without payee seals, before anything is kept');
+  // The last page (#2859) hangs on the same one answer: a binding beside it, kept only for the actor who received it.
+  assert.match(publish, /const text = browserPage \? pageAnswer\.body\(page, \{ start: !refreshing, displayBinding: binding,\s*\.\.\.\(binding \? \{ afterSend: fn => res\.once\('finish', \(\) => \{ if \(sessionActor\(req\) === browserActor\) fn\(\); \}\) \} : \{\}\) \}\) : null;\s*if \(text\) res\.type\('json'\)\.send\(text\);\s*else res\.json\(page\);\s*$/,
+    'one page answer leaves the server, and nothing follows it');
+  assert.equal((publish.match(/\bpageAnswer\.body\(/g) || []).length, 1, 'one page answer per request');
   assert.doesNotMatch(publish, /\bawait\b|\bservedAtlasData\s*\(|\bprepareBudgetHold\s*\(/,
     'the publication callback does not await an archive or repeat data acquisition');
 

@@ -202,7 +202,7 @@ const MUTANTS = [
   ['the waterfall prints a card row\'s debt id unescaped in its attribute', 'stack-waterfall.js', 'data-debt-id="${escape(line.id)}"><span class="wf-name"><b>${escape(name)}</b>', 'data-debt-id="${String(line.id)}"><span class="wf-name"><b>${escape(name)}</b>', ['hostile card ids (forced)']],
   ['the waterfall prints a card name unescaped on a saved row', 'stack-waterfall.js', '<span class="wf-name"><b>${escape(label)}</b>${showActivity', '<span class="wf-name"><b>${String(label)}</b>${showActivity', ['rows without a pair (forced)']],
   ['the waterfall prints a debt id unescaped on a saved row', 'stack-waterfall.js', 'data-debt-id="${escape(line.id)}"><span class="wf-name"><b>${escape(label)}</b>', 'data-debt-id="${String(line.id)}"><span class="wf-name"><b>${escape(label)}</b>', ['rows without a pair (forced)']],
-  ['the Credit card prints a card name unescaped', 'stack-credit.js', '<b>${esc(line.label)}</b>', '<b>${String(line.label)}</b>', ['household']],
+  ['the Credit card prints a card name unescaped', 'stack-credit.js', '<b>${esc(line.label)}${star}</b>', '<b>${String(line.label)}${star}</b>', ['household']],
   // Retired with the area above: the same mutant now runs against the served page in test/test-card-sheet-name-escaping.js.
   ['the Bills card prints a bill id unescaped in its attribute', 'stack-cards.js', `' data-stack-sheet="' + esc(target) + '"`, `' data-stack-sheet="' + String(target) + '"`, ['household']],
   ['the Savings card prints a goal label unescaped', 'stack-cards.js', `'><span><b class="sc-n">' + esc(label) + '</b>' + (due || '') + '</span>' + right`, `'><span><b class="sc-n">' + String(label) + '</b>' + (due || '') + '</span>' + right`, ['savings (partly funded)']],

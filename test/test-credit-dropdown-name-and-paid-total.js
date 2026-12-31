@@ -157,8 +157,8 @@ console.log('3. Mutants: each returned descriptor is caught');
   const tick = cr.replace("return `<li><button class=\"stack-credit-line\" type=\"button\" data-stack-sheet=\"card:${esc(line.id)}\">`",
     "return `<li><button class=\"stack-credit-line\" type=\"button\" data-stack-sheet=\"card:${esc(line.id)}\"><span class=\"stack-credit-tick is-on\" role=\"img\" aria-label=\"Minimum covered\">\\u2713</span>`");
   assert.notEqual(tick, cr, 'the tick mutant applies');
-  const balance = cr.replace("+ `<span class=\"stack-credit-name\"><span class=\"stack-credit-top\"><b>${esc(line.label)}</b></span>`",
-    "+ `<span class=\"stack-credit-name\"><span class=\"stack-credit-top\"><b>${esc(line.label)}</b></span><small class=\"stack-credit-bal\" data-stack-credit-balance>${esc(money(amountOf(line.balance)))}</small><small>as of Oct 13</small>`");
+  const balance = cr.replace("+ `<span class=\"stack-credit-name\"><span class=\"stack-credit-top\"><b>${esc(line.label)}${star}</b></span>`",
+    "+ `<span class=\"stack-credit-name\"><span class=\"stack-credit-top\"><b>${esc(line.label)}${star}</b></span><small class=\"stack-credit-bal\" data-stack-credit-balance>${esc(money(amountOf(line.balance)))}</small><small>as of Oct 13</small>`");
   assert.notEqual(balance, cr, 'the balance mutant applies');
   for (const [label, source] of [['check mark', tick], ['balance snapshot and date', balance]]) {
     const { html } = stackRows(source);
@@ -213,8 +213,8 @@ console.log('5. A held card (its refresh withheld the purchases to confirm) rend
   }
   // Mutants: the held note returning on either surface is caught by the same checks.
   const cr = read('public/stack-credit.js');
-  const heldRow = cr.replace("+ `<span class=\"stack-credit-name\"><span class=\"stack-credit-top\"><b>${esc(line.label)}</b></span>`",
-    "+ `<span class=\"stack-credit-name\"><span class=\"stack-credit-top\"><b>${esc(line.label)}</b></span>${line.cardActivityHold === true ? '<small>Purchases to confirm \u00b7 As of 2031-03-02</small>' : ''}`");
+  const heldRow = cr.replace("+ `<span class=\"stack-credit-name\"><span class=\"stack-credit-top\"><b>${esc(line.label)}${star}</b></span>`",
+    "+ `<span class=\"stack-credit-name\"><span class=\"stack-credit-top\"><b>${esc(line.label)}${star}</b></span>${line.cardActivityHold === true ? '<small>Purchases to confirm \u00b7 As of 2031-03-02</small>' : ''}`");
   assert.notEqual(heldRow, cr, 'the held-note row mutant applies');
   {
     const e = el();

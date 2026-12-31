@@ -71,7 +71,7 @@ function apartFromClock(data, inputs) {
 
 // In a worker: the calculator that stays loaded (refresh-engine.js), or one started for this. `held`: what the server has already.
 // `reads`: which files that calculator has read so far.
-function answer({ documents, held = [], periodsFile = PERIODS }, port, reads = null) {
+function answer({ documents, held = [], periodsFile = PERIODS, keepDisplay = false }, port, reads = null) {
   const Forecast = require('../public/forecast');
   const { question, asItRan } = pageRules(), periods = periodsIn(periodsFile), done = new Set(held);
   for (const text of documents) {
@@ -82,7 +82,10 @@ function answer({ documents, held = [], periodsFile = PERIODS }, port, reads = n
       const clock = apartFromClock(data, inputs);
       const advice = { ...Forecast.recommend(data.plan, data.meta.asOf, inputs) };
       for (const name of UNREAD) delete advice[name];
-      port.postMessage({ key, ...clock, advice: pack(JSON.stringify(advice)) });
+      const display = keepDisplay && !data.liveOverlay?.paydayViewAsOf
+        ? require('./last-display-store').displayFromAnswer(data, advice) : null;
+      port.postMessage({ key, ...clock, advice: pack(JSON.stringify(advice)),
+        ...(display ? { display, sourceDigest: digest(JSON.stringify(data)) } : {}) });
     }
   }
   port.postMessage({ finished: true, ...(reads ? { reads: reads() } : {}) });
@@ -90,7 +93,7 @@ function answer({ documents, held = [], periodsFile = PERIODS }, port, reads = n
 if (!isMainThread && workerData?.kind === KIND) parentPort.on('message', message => answer(message, parentPort));
 
 // `views`: the documents the page may be given next. `lend`: the calculator that stays loaded, when it is free.
-function create({ build, views = () => [], periodsFile = PERIODS, gate = SessionGate.shared, lend = () => null }) {
+function create({ build, views = () => [], periodsFile = PERIODS, gate = SessionGate.shared, lend = () => null, offerDisplay = null }) {
   const Forecast = require('../public/forecast');
   const { question, asItRan } = pageRules(), periods = periodsIn(periodsFile);
   let held = [], asked = null, wanted = false, waiting = false, cancel = null;
@@ -123,6 +126,14 @@ function create({ build, views = () => [], periodsFile = PERIODS, gate = Session
   const answerable = data => data?.liveOverlay?.applied === true && !!data.plan && !!data.meta
     && !data.liveOverlay.otherIncomeReceipts?.length;
   const byKey = key => held.find(entry => entry.keys.has(key));
+  let publishedDisplay = null;
+  function deliverDisplay(entry) {
+    if (!offerDisplay || !publishedDisplay || !entry?.display || entry.sourceDigest !== publishedDisplay.sourceDigest
+      || entry.display.at !== publishedDisplay.at) return;
+    const binding = publishedDisplay.binding;
+    publishedDisplay = null;
+    try { offerDisplay(binding, entry.display); } catch (_) { /* display only */ }
+  }
 
   // The server has confirmed that a later reading found nothing changed, and nothing but its time differs in the question. Forecast only
   // compares that time with those in the saved periods: when every one of them is before both readings, the answer is the same.
@@ -149,9 +160,19 @@ function create({ build, views = () => [], periodsFile = PERIODS, gate = Session
   }
   // The document's JSON as it is sent (bytes when it has answers beside everything else in it), or null: a page without figures. An ordinary
   // opening without an answer asks for it, for the next. A reading that nobody has worked on yet costs no fingerprint.
-  function body(data, { start = false } = {}) {
+  function body(data, { start = false, displayBinding = null, afterSend = null } = {}) {
     if (!answerable(data)) return null;
     const text = JSON.stringify(data);
+    if (offerDisplay && displayBinding && typeof afterSend === 'function') {
+      const published = { binding: displayBinding, sourceDigest: digest(text), at: data.liveOverlay.fetchedAt };
+      afterSend(() => {
+        if (!publishedDisplay || Date.parse(published.at) >= Date.parse(publishedDisplay.at)) {
+          publishedDisplay = published;
+          const match = held.find(entry => entry.sourceDigest === published.sourceDigest);
+          if (match) deliverDisplay(match);
+        }
+      });
+    }
     try {
       const at = data.liveOverlay.fetchedAt ?? null, times = unchanged.includes(at) ? unchanged : [at];
       const keys = held.some(entry => times.includes(entry.at)) ? keysOf(data, text) : [], found = keys.filter(byKey);
@@ -220,13 +241,13 @@ function create({ build, views = () => [], periodsFile = PERIODS, gate = Session
         batch = held;
         worker.on('message', message => {
           if (over) return;
-          if (message.finished) { held = batch; asked = null; turn++; complete = true; return end(false, message.reads); }
+          if (message.finished) { held = batch; asked = null; turn++; complete = true; for (const entry of held) deliverDisplay(entry); return end(false, message.reads); }
           if (!message.key) return;
           batch = [...batch.filter(entry => !entry.keys.has(message.key)),
-            { keys: new Set([message.key]), rest: message.rest, at: message.at, advice: message.advice }].slice(-KEPT);
+            { keys: new Set([message.key]), rest: message.rest, at: message.at, advice: message.advice, ...(message.display ? {display:message.display,sourceDigest:message.sourceDigest} : {}) }].slice(-KEPT);
         });
         worker.unref();
-        worker.postMessage({ documents, held: held.flatMap(entry => [...entry.keys]), periodsFile });
+        worker.postMessage({ documents, held: held.flatMap(entry => [...entry.keys]), periodsFile, ...(offerDisplay ? {keepDisplay:true} : {}) });
         timer = setTimeout(() => end(true), LIMIT_MS);
         timer.unref();
       } catch (_) { end(true); }

@@ -38,6 +38,7 @@ const Assistant = require('./scripts/assistant-packet.js');
 const PacketWorker = require('./scripts/assistant-packet-worker.js');
 const RunningBuild = require('./scripts/running-build.js');
 const PageAnswer = require('./scripts/page-answer.js');
+const LastDisplay = require('./scripts/last-display-store.js');
 const AssistantMcp = require('./scripts/assistant-mcp.js');
 const LunchMoneyAssistant = require('./scripts/assistant-lunchmoney.js');
 const StandingRuntime = require('./scripts/assistant-standing-runtime.js');
@@ -562,7 +563,7 @@ app.use((req, res, next) => {
     return res.status(401).json({ error: 'not authenticated' });
   }
   if (authed(req)) return next();
-  if (req.path === '/data.json' || req.path === '/balance-history.json') {
+  if (req.path === '/data.json' || req.path === '/balance-history.json' || req.path === '/last-display.json') {
     return res.status(401).json({ error: 'not authenticated' });
   }
   return res.redirect('/login');
@@ -682,7 +683,16 @@ app.get('/data.json', async (req, res) => {
         }
       }
       const page = periodHistoryRead.withHistory(OpenRows.withoutPayeeSeals(served), { deferRefresh: browserPage && refreshing });
-      const text = browserPage ? pageAnswer.body(page, { start: !refreshing }) : null;
+      const binding = browserPage && browserActor && !refreshing && !displayWitness && observationQualified && lastDisplayEnabled
+        && (!refreshStatusOnly || pageAdmission === 'eligible-for-display' && pageAdmissionWitness?.())
+        && !page.liveOverlay?.retainedRefresh && !page.liveOverlay?.scopedCardRefresh
+        && page.periodHistoryStatus?.status !== 'unavailable'
+        ? ServerLiveRefresh.lastDisplayBinding(loadCanonicalData(),environment,
+          {at:page.liveOverlay?.fetchedAt}) : null;
+      if (lastDisplayEnabled && browserPage && !refreshing && !displayWitness && page.liveOverlay?.applied === true
+        && !page.liveOverlay.retainedRefresh) res.once('finish', lastDisplay.retireDisplay);
+      const text = browserPage ? pageAnswer.body(page, { start: !refreshing, displayBinding: binding,
+        ...(binding ? { afterSend: fn => res.once('finish', () => { if (sessionActor(req) === browserActor) fn(); }) } : {}) }) : null;
       if (text) res.type('json').send(text);
       else res.json(page);
     });
@@ -729,12 +739,26 @@ app.get('/balance-history.json', (_req, res) => {
 // Bind the label to this HTML response, not a later metadata fetch or GitHub
 // main. An open tab keeps its own build identity across a deployment.
 const runningBuildSha = Assistant.versionIdentifier(environment).gitSha;
-const budgetHtml = moneyBridge.page(fs.readFileSync(path.join(__dirname, 'public', 'index.html'), 'utf8'))
+const lastDisplayEnabled = !baseSource && LastDisplay.enabled(environment);
+const lastDisplay = LastDisplay.create({env:environment});
+const ordinaryBudgetHtml = moneyBridge.page(fs.readFileSync(path.join(__dirname, 'public', 'index.html'), 'utf8'))
   .replace('Running build unavailable', RunningBuild.label(__dirname, runningBuildSha));
+const budgetHtml = lastDisplayEnabled ? ordinaryBudgetHtml.replace('</head>', '<meta name="atlas-last-display" content="on"></head>') : ordinaryBudgetHtml;
 const runningBuild = budgetHtml.match(/class="running-build"[^>]*>([^<]*)</)?.[1] || 'Running build unavailable';
 // Forecast's answer goes to the page with the data, so the phone does not work it out again. No refresh and no save waits for it.
 const pageAnswer = PageAnswer.create({ build: runningBuild, lend: ServerLiveRefresh.lendEngine, views: () => ServerLiveRefresh.pageViews(loadCanonicalData(), environment)
-  .map(view => periodHistoryRead.withHistory(view, { deferRefresh: true })) });
+  .map(view => periodHistoryRead.withHistory(view, { deferRefresh: true })),
+  ...(lastDisplayEnabled ? { offerDisplay: lastDisplay.offer } : {}) });
+app.get('/last-display.json', (req,res) => {
+  res.set('Cache-Control','no-store');
+  if (!lastDisplayEnabled || !sessionActor(req)) return res.status(204).end();
+  try {
+    const binding = ServerLiveRefresh.lastDisplayBinding(loadCanonicalData(),environment);
+    const display = binding && lastDisplay.read(binding);
+    if (display) return res.json(display);
+  } catch (_) { /* fail closed, optional display only */ }
+  return res.status(204).end();
+});
 app.get(['/', '/index.html'], (_req, res) => res.type('html').end(budgetHtml));
 // Switched-off legacy pages (owner decisions: #787 6709716878, the household
 // uses only the main app at /; #821 6786692208, modellers and plan spend go).
@@ -815,6 +839,7 @@ app.use((_req, res) => res.status(404).type('text/plain').send('Not found'));
 // The saved periods are read before it, flag or no flag: Atlas's own archive, for the first page (#2557).
 app[LIVE_REFRESH_WARMUP] = () => {
   periodHistoryRead.readAtStart();
+  if (lastDisplayEnabled) void lastDisplay.loadOnce();
   return LiveRefreshWarmup.start({ env: environment, composition: baseSource ? 'active' : 'inactive',
     serve: options => ServerLiveRefresh.serve(loadCanonicalData(), environment, options),
     retain(served) { withRetainedSavingsEvidence(served); pageAnswer.prepare(); }, claim: claimProcessWarmUp });
