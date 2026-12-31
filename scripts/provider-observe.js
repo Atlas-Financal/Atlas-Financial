@@ -2183,7 +2183,7 @@ function readRuleLunchMoneyRecurringIds(rule) {
 
 // Lunch Money item-note identity (Grok rule 4, link order 2 of 3). A rule that
 // names lunchMoneyItemNames links a row whose note carries exactly one
-// deliberate "item: <name>" part (";"-separated; prefix in any case, spaces
+// deliberate "item: <name>" part (line-end or ";"-separated; prefix in any case, spaces
 // ignored) whose name equals one of the rule's names, ignoring case. A note
 // with two item parts links nothing by note. Lunch Money's auto-copied
 // recurring description has no prefix and never counts. Alongside, not
@@ -2252,7 +2252,7 @@ function billNoteNamesPlanBill(tx, rule, plan) {
 }
 function readItemNames(notes) {
   if (typeof notes !== 'string') return [];
-  const items = notes.split(';').map(part => part.trim())
+  const items = notes.split(/[;\r\n]+/).map(part => part.trim())
     .filter(part => part.slice(0, ITEM_NOTE_PREFIX.length).toLowerCase() === ITEM_NOTE_PREFIX)
     .map(part => normalizeItemName(part.slice(ITEM_NOTE_PREFIX.length)));
   // A "bill paid: <name>" line (below) is the same deliberate item link, at the same rank: one name, however written.
