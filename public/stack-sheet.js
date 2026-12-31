@@ -279,6 +279,9 @@
     // OD-062: Spent is the goal's tagged tally, the one figure its row and the assistant read too.
     const spendOf = row => F?.savingsLinkTarget?.displaySpend(row, asOf, overlay);
     const displayName = tx => {
+      // A listed refund already carries the observer's bounded, display-only
+      // shop name. If the name was withheld, do not guess from other text.
+      if (tx.amount < 0 && typeof tx.refundName === 'string' && tx.refundName.trim()) return esc(tx.refundName.trim());
       const payee = tx.displayedPayee || tx.originalMerchant || '';
       const label = window.DisplayName ? window.DisplayName.purchaseHtml(tx, payee, esc) : esc(payee);
       // OD-089: a sorted pending purchase is an ordinary line, never marked Pending.
