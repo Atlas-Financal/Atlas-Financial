@@ -4524,7 +4524,7 @@ function aboveRangeTiedBillDebit(rule, tx, plan, mapping, { native = false, note
 // item, a complete read listing it ambiguously (LM_FOUND_AMBIGUOUS: under two items, or twice under one), a deliberate item name other than this bill's (an "item:" part on any line or ";" part, or a second
 // "bill paid:" name), or a category another rule claims as its single-bill category. Above the range the note alone
 // identifies the bill, so any disagreement fails closed and the row stays on the incumbent path (the bound applies).
-function aboveRangeIdentityConflict(rule, tx) {
+function aboveRangeIdentityConflict(rule, tx, allowForeignNote = false) {
   const recurringIds = ruleLunchMoneyRecurringIds(rule);
   const linkedTo = tx.recurringId == null ? '' : String(tx.recurringId).trim();
   if (linkedTo && !recurringIds.includes(linkedTo)) return true;
@@ -4537,10 +4537,38 @@ function aboveRangeIdentityConflict(rule, tx) {
     .map(part => normalizeItemName(part.slice(ITEM_NOTE_PREFIX.length)));
   const names = new Set(itemParts.concat(billPaidNoteNames(notes)).filter(Boolean));
   const own = ruleLunchMoneyItemNames(rule);
-  if ([...names].some(name => !own.includes(name))) return true;
+  if (!allowForeignNote && [...names].some(name => !own.includes(name))) return true;
   const categoryId = tx.categoryId == null ? '' : String(tx.categoryId).trim();
   return categoryClaimedElsewhere(rule, categoryId);
 }
+// A note cannot take away a uniquely owned native link on an exact, posted
+// bill receipt, but it can still contradict that link with a known obligation.
+// This rank is NOT identity on its own, and is never used above the amount range.
+function exactLinkedBillNoteRank(rule, tx, plan, rules) {
+  if (!aboveRangeIdentityConflict(rule, tx)) return 0;
+  const link = String(tx.recurringId ?? '').trim();
+  if (!link || !ruleLunchMoneyRecurringIds(rule).includes(link)
+      || rule[RULE_SET_RECURRING_OWNERS]?.get(link)?.size !== 1
+      || aboveRangeIdentityConflict(rule, tx, true)) return null;
+  const notes = typeof (tx.notes || tx.note) === 'string' ? (tx.notes || tx.note) : '';
+  const names = [...new Set(notes.split(/[;\r\n]+/).map(part => part.trim())
+    .filter(part => part.slice(0, ITEM_NOTE_PREFIX.length).toLowerCase() === ITEM_NOTE_PREFIX)
+    .map(part => normalizeItemName(part.slice(ITEM_NOTE_PREFIX.length)))
+    .concat(billPaidNoteNames(notes)).filter(Boolean))];
+  if (names.length !== 1) return null;
+  const [name] = names;
+  const namesOf = row => [row?.id, row?.label, row?.payee, row?.ledgerName].map(normalizeItemName);
+  const planRows = [...(plan.bills || []), ...(plan.obligations || [])];
+  if (planRows.some(row => row?.id !== rule.eventId && namesOf(row).includes(name))
+      || (plan.debts || []).some(row => namesOf(row).includes(name))
+      || (rules || []).some(other => other?.eventId !== rule.eventId && other?.direction === 'debit'
+      && (ruleLunchMoneyItemNames(other).includes(name)
+        || rulePayeePatterns(other).some(pattern => anyIdentityFieldMatches([name], pattern, rulePayeeMatchMode(other)))
+        || ruleOriginalNamePatterns(other).some(pattern => anyIdentityFieldMatches([name], pattern, rulePayeeMatchMode(other)))))) return null;
+  return planRows.some(row => row?.id === rule.eventId && namesOf(row).includes(name)) ? 1 : 2;
+}
+const LINKED_NOTE_RANK = Symbol('atlas.linkedBillNoteRank');
+
 // Whether every linked row of an occurrence is within the bound, so its bill-paid tie may stand (representedActuals).
 function occurrenceWithinBillRange(eventId, date, providerIds, collapsed, plan, identityRules) {
   const rule = (Array.isArray(identityRules) ? identityRules : []).find(item => item && item.eventId === eventId);
@@ -5459,7 +5487,10 @@ function addOwnerWindowBillHits(input, rules, billIds, postedIdCount, eventHits)
       const mapping = mappingFor(accountMap, tx.providerAccountId);
       if (!mapping?.canonical || !ruleAccountAccepts(rule, mapping.canonical.id, tx, plan) || !(rule.atlasAccountId || billPieceLinked(rule, tx))) continue;
       if (!ruleCurrencyQualified(tx, rule) || identityEvidenceExcluded(tx, rule)) continue;
-      if (aboveRangeIdentityConflict(rule, tx) || billLinkShared(rule, tx, plan)) continue;
+      if (billLinkShared(rule, tx, plan)) continue;
+      const noteRank = exactLinkedBillNoteRank(rule, tx, plan, rules);
+      if (noteRank == null || noteRank > 0 && input.pendingToo && !(input.preCollapseTransactions || []).some(row =>
+        String(row?.providerTransactionId) === id && hasPostedReceipt(row))) continue;
       const amount = lunchMoneyDebitAmount(tx.amount);
       if (!offDueBillDebit(tx, mapping, amount, plan) && !ownerWindowCardBillCharge(tx, mapping, amount, rule, plan)) continue;
       const dates = scheduledEventsOnRange(plan,
@@ -5490,11 +5521,13 @@ function addOwnerWindowBillHits(input, rules, billIds, postedIdCount, eventHits)
       const scheduled = scheduledOccurrence(plan, rule.eventId, date);
       if (scheduled.length !== 1) continue;
       const scheduledAmount = scheduled[0].amount;
+      if (noteRank > 0 && (!(Forecast.diffDays(date, tx.date) > 0) || !specificLink)) continue;
       const recentPaid = billRecentPaidIfShort(input, rules, rule, tx, amount, scheduledAmount, date);
       const tiedShort = withKeptNo(input, NOT_TIED, rule.eventId, tx, date, from => shortBillTie(rule, tx, amount, scheduled[0], recentPaid, from));
       // D126: another payment joins the short ones already there (classifyOccurrenceHits says which are the bill).
       if (eventHits.has(key) && !eventHits.get(key).every(hit => hit && hit.tiedShort) && !(specificLink
         && eventHits.get(key).every(hit => hit && billMerchantEvidenceTier(hit.identityEvidence)))) continue;
+      if (noteRank > 0 && !tiedShort && !billDebitWithinRange(rule, amount, scheduledAmount, recentPaid)) continue;
       if (!tiedShort && !billDebitAmountConsistent(rule, amount, scheduledAmount, { tx, plan, mapping, native: true }, recentPaid)) continue;
       const merchantTier = billMerchantEvidenceTier(tier);
       if (merchantTier && !specificLink
@@ -5506,6 +5539,7 @@ function addOwnerWindowBillHits(input, rules, billIds, postedIdCount, eventHits)
       keys.add(key);
       keysByDebit.set(id, keys);
       hits.push({
+        [LINKED_NOTE_RANK]: noteRank,
         id: rule.eventId,
         date,
         postingDate: tx.date,
@@ -5530,7 +5564,10 @@ function addOwnerWindowBillHits(input, rules, billIds, postedIdCount, eventHits)
   for (const [key, hits] of ownerHits) {
     // A whole payment within two days of the due date goes before one further off.
     const near = hits.filter(hit => Math.abs(Forecast.diffDays(hit.postingDate, hit.date)) <= OFF_DUE_BILL_DAYS);
-    eventHits.set(key, (eventHits.get(key) || []).concat(near.some(hit => !hit.tiedShort) ? near : hits));
+    const eligible = near.some(hit => !hit.tiedShort) ? near : hits;
+    const incumbent = eventHits.get(key) || [];
+    const best = Math.min(...eligible.map(hit => hit[LINKED_NOTE_RANK] ?? 0), ...incumbent.map(() => 0));
+    eventHits.set(key, incumbent.concat(eligible.filter(hit => (hit[LINKED_NOTE_RANK] ?? 0) === best)));
   }
   return new Set([...keysByDebit.values()].filter(keys => keys.size > 1)
     .flatMap(keys => [...keys]));
@@ -6334,7 +6371,7 @@ function nativeBillClaims(input, rules, postedIdCount, returnOnly = new Map()) {
       if (privateLinks.some(marker => (marker.tagId != null && (tx.tagIds || []).some(tag => String(tag) === String(marker.tagId)))
         || (marker.categoryId != null && String(tx.categoryId) === String(marker.categoryId)))) continue;
       const notes = tx.notes || tx.note;
-      if ([...noteItemNames(notes), ...billPaidNoteNames(notes)].some(name => !allowedNames.has(name))) continue;
+      const foreignNote = [...noteItemNames(notes), ...billPaidNoteNames(notes)].some(name => !allowedNames.has(name));
       if (allRules.some(rule => rule?.eventId !== id && ruleCategoryClaims(rule).includes(String(tx.categoryId ?? '')))) continue;
       const scheduled = scheduledOccurrence(plan, id, due);
       if (scheduled.length !== 1 || scheduled[0].date !== due || !(scheduled[0].amount < 0) || !Number.isFinite(scheduled[0].amount)) continue;
@@ -6344,6 +6381,13 @@ function nativeBillClaims(input, rules, postedIdCount, returnOnly = new Map()) {
       // rules and the household paying-account boundary still apply.
       const need = Math.abs(scheduled[0].amount);
       const exact = Math.abs(amount - need) <= IDENTITY_AMOUNT_EPSILON;
+      if (foreignNote && (!plan.bills?.some(row => row?.id === id) || due >= tx.date
+        || nativeId(tx) !== link || source.settlesWhen
+        || !(billAmountWithinRange(source, amount, scheduled[0].amount) || shortBillTie(source, tx, amount, scheduled[0]))
+        || exactLinkedBillNoteRank(source, tx, plan, allRules) == null
+        || originals.some(other => other && String(other.providerTransactionId) !== txId && hasPostedReceipt(other)
+          && nativeId(other) === link && other.amount > 0 && realIsoDay(other.date)
+          && Math.abs(Forecast.diffDays(due, other.date)) <= LINKED_BILL_DAYS))) continue;
       if (role === 'household-cash' && !HOUSEHOLD_CHEQUING_ACCOUNT_IDS.has(mapping.canonical.id)) continue;
       if (!nativeId(tx) && !exact) continue;
       const exactRemainder = billRules.some(rule => rule.settlesWhen === SETTLES_WHEN_EXACT_SCHEDULED_AMOUNT)
@@ -8391,8 +8435,7 @@ function returnedBillPairs(transactions, hits, plan, rules, window, asOf, nameOn
     // Use the original debit's pay period on every refresh. A later
     // return affects that occurrence only, never a new-period bill.
     const start = paydayFromPlan(plan, debit.date);
-    if (!start || window.startDate > start || aboveRangeIdentityConflict(owner[0], debit)
-        || aboveRangeIdentityConflict(owner[0], credit)) continue;
+    if (!start || window.startDate > start) continue;
     const accepted = hits.filter(hit => hit.id === owner[0].eventId && hit.date >= start
       && paydayFromPlan(plan, hit.date) === start
       && hit.providerAccountId === debit.providerAccountId && hit.observedAmount === debit.amount
@@ -8400,6 +8443,11 @@ function returnedBillPairs(transactions, hits, plan, rules, window, asOf, nameOn
     // Paid again at the same amount: the receipt that came back is this debit's own.
     const own = accepted.filter(hit => hit.providerTransactionId === debit.providerTransactionId), [hit, other] = own.length ? own : accepted;
     if (!hit || other) continue;
+    const [occurrence] = scheduledOccurrence(plan, hit.id, hit.date);
+    const exact = occurrence?.kind === 'bill' && Number.isFinite(occurrence.amount) && occurrence.amount < 0 && !hit.aboveRangeTie
+      && (billDebitWithinRange(owner[0], debit.amount, occurrence.amount) || hit.tiedShort);
+    if ([debit, credit].some(row => aboveRangeIdentityConflict(owner[0], row)
+      && (!exact || exactLinkedBillNoteRank(owner[0], row, plan, rules) == null))) continue;
     if (hit.providerTransactionId !== debit.providerTransactionId
         && (hit.postingDateRelation !== LM_MATCHED_RELATION || hit.postingDate <= credit.date
           || debit.date !== hit.date)) continue;
