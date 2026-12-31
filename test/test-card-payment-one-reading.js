@@ -59,7 +59,7 @@ const KINDS = [['travelvisa', 'noted'], ['mbna', 'no note'], ['triangle', 'no no
       ['300 beyond the minimum, 5 interest posted', [...interest(), ...sent('2026-10-14', 300), ...sent('2026-10-19', 50)], 650, 1050],
       // 3. Two minimums of 50, one payment for both and more: 1,400 - 400 - 300.
       ['two minimums, 300 sent', sent('2026-10-19', 300), 700, 1100, { due: ['2026-10-12', '2026-10-19'] }]]) {
-      check(card + ', ' + kind + ': ' + name, [await shown(reading(card, rows, DAY, more)), saved(reading(card, rows, PAYDAY, { ...more, time: PAYDAY + 'T07:01:00.000Z' }))], [run, [end, trust, 'complete']]);
+      check(card + ', ' + kind + ': ' + name, [await shown(reading(card, rows, DAY, more)), saved(reading(card, rows, PAYDAY, { ...more, time: PAYDAY + 'T07:01:00.000Z' }))], [run, [end, trust, name.includes('pending') ? 'incomplete' : 'complete']]); // a pending row is waited for (#2781)
     }
     // 4. Sent on the last day, on the card one or two days later: off in the period it left, on the page and in the close, and not again in the next one.
     // Until the card shows it nothing names one without a note: it comes off whole that evening, beside the minimum and the purchases (OD-072).

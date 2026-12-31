@@ -330,7 +330,7 @@ test('server wiring: the shared return point passes through the bridge, construc
     'archive preparation has no call site outside that read callback');
   assert.match(publish, /^\s*if \(res\.destroyed\) return;/,
     'destroyed clients are not published to');
-  assert.match(publish, /const page = periodHistoryRead\.withHistory\(served, \{ deferRefresh: browserPage && refreshing \}\);\s*const text = browserPage \? pageAnswer\.body\(page, \{ start: !refreshing \}\) : null;\s*if \(text\) res\.type\('json'\)\.send\(text\);\s*else res\.json\(page\);\s*$/,
+  assert.match(publish, /const page = periodHistoryRead\.withHistory\(OpenRows\.withoutPayeeSeals\(served\), \{ deferRefresh: browserPage && refreshing \}\);\s*const text = browserPage \? pageAnswer\.body\(page, \{ start: !refreshing \}\) : null;\s*if \(text\) res\.type\('json'\)\.send\(text\);\s*else res\.json\(page\);\s*$/,
     'the synchronous publication callback attaches archive data through the existing call');
   assert.doesNotMatch(publish, /\bawait\b|\bservedAtlasData\s*\(|\bprepareBudgetHold\s*\(/,
     'the publication callback does not await an archive or repeat data acquisition');
@@ -374,6 +374,21 @@ test('server wiring: the shared return point passes through the bridge, construc
     assert.ok(line.includes('await servedAtlasData('),
       'consumer awaits servedAtlasData: ' + line.trim());
   }
+});
+
+test('server publication strips internal open-row bank seals without changing its retained input', () => {
+  const OpenRows = require(path.join(ROOT, 'scripts/period-open-rows.js'));
+  const inventedSeal = crypto.createHash('sha256').update('invented bank description').digest('hex');
+  const internal = { liveOverlay: { currentPeriodActuals: { transactions: [
+    { date: '2030-01-01', amount: 25, originalDescriptionKnown: true, bankPayeeSeal: inventedSeal },
+    { date: '2030-01-02', amount: -25 },
+  ] } } };
+  const expected = structuredClone(internal);
+  delete expected.liveOverlay.currentPeriodActuals.transactions[0].bankPayeeSeal;
+  const publicData = OpenRows.withoutPayeeSeals(internal);
+  assert.deepEqual(publicData, expected, 'only the private seal is removed');
+  assert.equal(internal.liveOverlay.currentPeriodActuals.transactions[0].bankPayeeSeal, inventedSeal, 'private wait evidence retained');
+  assert.ok(!JSON.stringify(publicData).includes(inventedSeal));
 });
 
 /* ------------------------------------------------- 2. qualified */

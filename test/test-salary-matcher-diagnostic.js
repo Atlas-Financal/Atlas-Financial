@@ -84,6 +84,10 @@ for (const mode of modes) {
     mode + ': full Forecast output unchanged');
   const options = { periods: null, questionsMarkdown: '', now: 'invented-fixed-clock', env: {} };
   const assistant = Assistant.buildPacket({ data: dataAfter, ...options });
+  const internalSeals = after.currentPeriodActuals.transactions.map(row => row.bankPayeeSeal).filter(Boolean);
+  const published = JSON.stringify(assistant);
+  ok(!published.includes('bankPayeeSeal') && internalSeals.every(seal => !published.includes(seal)),
+    mode + ': private bank seals remain absent from the Assistant packet');
   eq(incumbent(assistant), incumbent(Assistant.buildPacket({ data: dataBefore, ...options })), mode + ': incumbent assistant output conserved');
   eq(dataAfter.liveOverlay.observationReceipt.salaryMatcherDiagnostic, packet, mode + ': served existing receipt projection');
   eq(assistant.metadata.observationReceipt.salaryMatcherDiagnostic, packet, mode + ': assistant copies the same receipt');

@@ -56,7 +56,7 @@ function snapshot(rows, open, day, hour) {
 const PERIOD = { start: '2026-12-04', end: '2026-12-17', day: '2026-12-18' };
 const closes = s => s.rows.map(r => JSON.parse(r.record).content).filter(c => c.kind === 'closing' && c.period.start === PERIOD.start).map(c => c.publication.closeStackSurplus?.amount ?? 'no figure');
 // The running figure of Dec 16; then on Dec 18 and 19 what the page shows for the finished period, and what the timer and a refresh have saved; the page on Dec 23.
-async function read(rows) {
+async function read(rows, fiveDeliveries = false) {
   const all = [...EVERY, ...LAST, ...rows], open = { 'chequing-a': 9000, 'chequing-b': 3000, savings: 3000 };
   const step = (date, hour) => [household(open, []), at(date, hour).toISOString(), snapshot(all, open, date, hour)];
   const shown = data => driver.advise(data).payPeriodViews.find(v => v.start === PERIOD.start)?.stackSummary?.surplus?.amount ?? null;
@@ -68,26 +68,35 @@ async function read(rows) {
     await timed.timed(...step(date, 0), PERIOD);
     out.push(shown((await pressed.refresh(...step(date, 12))).data), closes(timed).join() || 'waits', closes(pressed).join() || 'waits');
   }
-  out.push(shown((await pressed.refresh(...step(day('23'), 14))).data));
+  if (fiveDeliveries) {
+    for (const date of ['20','21','22','23','24']) {
+      // Both paths receive the same bank delivery date; midnight snapshots still carry yesterday's sync.
+      await timed.timed(...step(day(date), 11), PERIOD);
+      out.push(shown((await pressed.refresh(...step(day(date), 12))).data), closes(timed).join() || 'waits', closes(pressed).join() || 'waits');
+    }
+  } else out.push(shown((await pressed.refresh(...step(day('23'), 14))).data));
   return out;
 }
 const person = (date, more, from = 'chequing-a') => row(from, day(date), 200, 'SEND E-TFR ***A1b', 'Transfer', more), PENDING = { pending: true };
-const W = 'waits', all = (now, ended = now) => [now, ...Array(7).fill(ended)], waits = [1465, 1465, W, W, 1465, W, W, 1465];
+// `waited`: the page has the figure, and neither save before the bank has decided, whatever the row is (#2781).
+const W = 'waits', waited = x => [x, x, W, W, x, W, W, x], all = (now, ended = now) => [now, ...Array(7).fill(ended)], waits = [1465, 1465, W, W, 1465, W, W, 1465];
 const CASES = { // rows; Dec 16; page, timer, refresh on Dec 18; the same on Dec 19; page on Dec 23, by hand
   posted: [[person('11')], all(1465)], pend: [[person('15', PENDING)], waits], pendw: [[person('15', PENDING, 'chequing-b')], waits],
   // No common id ties the posted copy to the pending row, so the saves wait; with one (latel) they don't.
   late: [[person('15', { ...PENDING, gone: day('19') }), person('15', { from: day('19') })], [1465, 1465, W, W, 1465, W, W, 1465]],
   latel: [[person('15', { ...PENDING, gone: day('19'), plaid: 'h' }), person('15', { from: day('19'), plaid: 'p', pplaid: 'h' })], [1465, 1465, W, W, 1465, 1465, 1465, 1465]],
-  // Vanished: the page lets go of it after three days, as of any pending purchase. A save waits as long, for any server that saw it.
-  gone: [[person('15', { ...PENDING, gone: day('19') })], [1465, 1465, W, W, 1465, W, W, 1665]],
-  // The timer's server first read on Dec 17 and never saw the pending row; the other one did.
-  lands: [[person('15', { ...PENDING, gone: day('17') }), person('17')], [1465, 1465, 1465, W, 1465, 1465, W, 1465]],
+  // Vanished: one later delivered day is not the five distinct deliveries needed to release the hold.
+  gone: [[person('15', { ...PENDING, gone: day('19') })], [1465, 1465, W, W, 1465, W, W, 1465]],
+  gone5: [[person('15', { ...PENDING, gone: day('19') })], [1465, 1465, W, W, 1465, W, W, ...Array.from({length:4},()=>[1465,W,W]).flat(),1665,1665,1665]],
+  // The timer never saw the pending row; the refresh did. Later dated unlinked payment has no exact retained overlap proof, so only its waiting display is a dash.
+  lands: [[person('15', { ...PENDING, gone: day('17') }), person('17')], [1465, null, 1465, W, null, 1465, W, null]],
   landsl: [[person('15', { ...PENDING, gone: day('17'), plaid: 'h' }), person('17', { plaid: 'p', pplaid: 'h' })], all(1465)],
   // The bank keeps the pending row beside its posted copy of another day: 1,465 by hand, 1,265 in any category (bothin). Low, and it is not saved.
   both: [[person('15', PENDING), person('17')], [1465, 1265, W, W, 1265, W, W, 1265]], bothin: [[person('15', PENDING), person('17')].map(r => ({ ...r, cat: 'Groceries' })), [1465, 1265, W, W, 1265, W, W, 1265]],
-  drops: [[person('15', { ...PENDING, gone: day('17') })], [1465, 1665, 1665, W, 1665, 1665, W, 1665]],
-  own: [[row('chequing-a', day('15'), 200, 'AB987 TFR-TO ACCT', 'Transfer', PENDING)], all(1665)],
-  cardp: [[bought('travelvisa', day('09'), 60), row('chequing-a', day('15'), 60, 'TV125 TFR-TO C/C', 'Transfer', { ...PENDING, notes: 'card payment: Travel Visa' })], all(1605)],
+  // Last-day reading no longer contains the pending row; only the timer can save the clean figure, and the server that saw it cannot prove overlap.
+  drops: [[person('15', { ...PENDING, gone: day('17') })], [1465, null, 1665, W, null, 1665, W, null]],
+  own: [[row('chequing-a', day('15'), 200, 'AB987 TFR-TO ACCT', 'Transfer', PENDING)], waited(1665)],
+  cardp: [[bought('travelvisa', day('09'), 60), row('chequing-a', day('15'), 60, 'TV125 TFR-TO C/C', 'Transfer', { ...PENDING, notes: 'card payment: Travel Visa' })], waited(1605)],
 };
 (async () => {
   await driver.ready;
@@ -95,9 +104,9 @@ const CASES = { // rows; Dec 16; page, timer, refresh on Dec 18; the same on Dec
   const names = process.argv.length > 2 ? process.argv.slice(2) : Object.keys(CASES); let failed = 0;
   for (const name of names) {
     const [rows, want] = CASES[name];
-    const got = await read(rows), ok = JSON.stringify(got.map(String)) === JSON.stringify(want.map(String));
+    const got = await read(rows, name === 'gone5'), ok = JSON.stringify(got.map(String)) === JSON.stringify(want.map(String));
     if (!ok) failed++;
-    console.log(`  ${ok ? 'PASS' : 'FAIL'}  ${name}: ${got.map(x => x ?? 'a dash').join(', ')}; expected ${want.join(', ')}`);
+    console.log(`  ${ok ? 'PASS' : 'FAIL'}  ${name}: ${got.map(x => x ?? 'a dash').join(', ')}; expected ${want.map(x => x ?? 'a dash').join(', ')}`);
   }
   driver.close(); process.exit(failed ? 1 : 0);
 })().catch(e => { console.error(e.stack); process.exit(1); });
