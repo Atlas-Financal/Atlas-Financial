@@ -55,7 +55,7 @@ async function display(data,start){
 // Hand right before first actual native observation:
 // Dec30/31 planned income2500 - bill100 - Budget400 - LOC100 - Card50 =1850.
 // Jan1 old waiting on late pay/card: finished known spending 200 and still planned pay gives 2050 (2500−100−200−100−50); no save. Current2000−400−50 carried old card=1550.
-// Jan2 and later: old actual2500-100-280-100-50=1970; old archived once.
+// Jan2 and later: old actual2500-100 - 280 - 100-50=1970; old archived once.
 // New Jan1–14 income2000 (received Dec31 for Jan1), Budget400; the old 50 reserve and reimbursement are not another period's cost ->1600 after old min posts.
 // Jan15 active2000-400=1600; January ended2000-120=1880.
 const hand=d=>({old:d<=E?1850:d===J?2050:1970,active:d<=E?1850:d===J?1550:1600,oldSave:d<posted?null:1970,janSave:d>=N?1880:null});
