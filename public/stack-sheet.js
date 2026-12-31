@@ -81,13 +81,16 @@
     return dates.length ? `<span class="stack-sheet-next stack-n">Next payment ${esc(date(dates[0]))}</span>` : '';
   }
   // Under a card's name: the day its minimum is due (Dale, December 30, 2026). The day of this period's minimum while something of it is still
-  // open, else the next one after it; a finished period has its own day alone. From the periods' own bill rows; without one, nothing.
+  // open, else the next one after it; a finished period has its own day alone. Only a row Forecast marks as this card's minimum names a day (a saved period's
+  // rows carry no mark: there the plan's own row does), by its scheduled day. An open minimum without a day of its own says nothing.
   function minimumDue(line, v) {
     const cards = new Map((ctx?.data?.plan?.obligations || []).filter(row => row && row.debtId).map(row => [row.id, row.debtId]));
-    const days = period => (period?.bills || []).filter(row => row && cards.get(row.id) === line.id && /^\d{4}-\d{2}-\d{2}$/.test(row.date || '')).map(row => row.date).sort();
+    const finished = v.role === 'lookback' || v.timelineRole === 'past' || !!v.capturedClose, dueOn = row => row.scheduledDate || row.date;
+    const isMinimum = row => (row.stackBillPart ? row.stackBillPart === 'cardMinimum' && row.stackBillDebtId === line.id : finished && cards.get(row.id) === line.id);
+    const days = period => (period?.bills || []).filter(row => row && isMinimum(row) && /^\d{4}-\d{2}-\d{2}$/.test(dueOn(row) || '')).map(dueOn).sort();
     const asked = line.minimum?.amount, met = num(asked) && num(line.minimumPaid?.amount) && line.minimumPaid.amount >= asked;
-    const own = days(v)[0], finished = v.role === 'lookback' || v.timelineRole === 'past' || !!v.capturedClose;
-    const next = finished ? null : (ctx?.recommendation?.payPeriodViews || []).filter(period => period.start > v.start).flatMap(days).sort()[0];
+    const own = days(v)[0], open = num(asked) && asked > 0 && !met;
+    const next = finished || open ? null : (ctx?.recommendation?.payPeriodViews || []).filter(period => period.start > v.start).flatMap(days).sort()[0];
     const day = own && (finished || !met) ? own : next;
     return day ? 'Minimum due ' + date(day) : '';
   }
