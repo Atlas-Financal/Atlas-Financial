@@ -221,12 +221,12 @@ console.log('3b. Rows dated after the observation date (Oct 17) never veto the h
   const sameDayPending = serve([debit('2026-10-14', { pending: true }), debit('2026-10-17', { pending: true })]);
   ok(sameDayPending.rows.every(r => !r.nearDue) && sameDayPending.balance === 700,
     'a second pending dated on the observation date still vetoes: neither held, both deducted once (900 - 200 = 700)', String(sameDayPending.balance));
-  // The posted settlement and pairing paths are unchanged: a posted payment
-  // on the due date settles PAID, and a future posted row is still never a copy.
+  // #2723: a posted debit without evidence of settlement on the due date
+  // counts once in the fully spent Budget. The bill is still due: 1400 - 400 - 100 - 100 = 800.
   const settledPaid = serve([debit('2026-10-15')]);
-  ok(settledPaid.balance === 900 && settledPaid.billIn(settledPaid.current, 'hydro')[0].status === 'still due' && settledPaid.remaining === 100
-    && JSON.stringify(settledPaid.paid) === JSON.stringify([]) && settledPaid.rows[0].nearDue && settledPaid.rows[0].nearDue.nameOnlyPayment === true,
-  'posted on the due date by name only (rule 2): not settled; held on the bill and counted once via the reserve (VERC-SHAW), 900');
+  ok(settledPaid.balance === 800 && settledPaid.billIn(settledPaid.current, 'hydro')[0].status === 'still due' && settledPaid.remaining === 100
+    && JSON.stringify(settledPaid.paid) === JSON.stringify([]) && !settledPaid.rows[0].nearDue && spent(settledPaid.rows[0]),
+  'posted on the due date by name only (rule 2): not settled, bill reserved and debit spent once, 800');
 }
 
 console.log('3c. Every veto input reads only evidence effective at the observation date (Atlas blocker 6999072398)');
