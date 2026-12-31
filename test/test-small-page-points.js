@@ -77,14 +77,6 @@ test('upcoming exact completed occurrence follows open rows inside COMPLETED par
   assert.match(stripMarkup(html.slice(closed)), /\$80 spent of \$100/);
   r.check();
 });
-test('owner-closed sheet prints known completed amount, not Amount not given', async () => {
-  const r = await rendered({ ownerPaid: true }), detail = view(r.data, 'current').stackSummary.savings.details.find(x => x.key === 'commitment:done');
-  assert.equal(detail.completed.plannedCost, 100); assert.equal(detail.commitmentCost.paid.status, 'unavailable');
-  const html = doneSheet(r.page); assert.ok(html, 'sheet opens');
-  assert.match(html, /<dt>Completed<\/dt><dd[^>]*>\$100<\/dd>/);
-  assert.doesNotMatch(html, /Amount not given/); assert.match(html, /<dt>Spent<\/dt><dd[^>]*>\$80<\/dd>/);
-  r.check();
-});
 test('goal refund prints existing safe shop field and signed amount, never invented name', async () => {
   const r = await rendered(), detail = view(r.data, 'current').stackSummary.savings.details.find(x => x.key === 'commitment:done');
   const tx = detail.commitmentCost.taggedSpend.recon.find(x => x.amount === -20);
@@ -125,25 +117,6 @@ test('unknown or held amounts and a different Savings roster never acquire displ
   const wrong = changedCards(r.page, v => { v.stackSummary.savings.rowDetails.find(x => x.key === 'commitment:done').members = ['different@2026-11-10']; });
   assert.doesNotMatch(savingsCard(wrong), /class="sc-completed"/);
   r.check();
-});
-test('known completed funding zero is a real amount; a withheld completion stays a dash', async () => {
-  const r = await rendered({ ownerPaid: true }), context = r.page.context();
-  function sheetWith(completed) {
-    const copy = { ...context, recommendation: structuredClone(context.recommendation) };
-    const v = copy.recommendation.payPeriodViews.find(v => v.start === copy.selectedPeriodKey);
-    v.stackSummary.savings.details.find(d => d.key === 'commitment:done').completed = completed;
-    return r.page.sandbox.StackSheet.html(copy, 'savings:commitment:done');
-  }
-  assert.match(sheetWith({ plannedCost:100, funded:0, trust:'calculated' }), /<dt>Completed<\/dt><dd[^>]*>\$0<\/dd>/);
-  assert.match(sheetWith({ plannedCost:null, funded:null, trust:'unknown' }), /<dt>Completed<\/dt><dd[^>]*>—<\/dd>/);
-  assert.match(sheetWith(undefined), /Amount not given/, 'no completion fact preserves ordinary Paid behavior');
-  r.check();
-});
-test('390px-only mobile styling leaves the very small layout and unrelated cards unchanged', () => {
-  const css = fs.readFileSync(path.join(__dirname, '../public/stack-cards.css'), 'utf8');
-  assert.match(css, /\.sc-savings\[open\] \.sc-f\{min-width:0;white-space:normal;overflow-wrap:anywhere\}/, 'original 320 wrap retained');
-  assert.match(css, /@media \(min-width:360px\) and \(max-width:420px\)\{html\.stack-view \.sc-savings\[open\]>summary \.sc-f\{font-size:clamp\(28px,8\.5vw,36px\);white-space:nowrap;overflow-wrap:normal\}\}/,
-    'single-line policy applies only to open Savings at normal phone widths');
 });
 function archive() {
   const rows = [];

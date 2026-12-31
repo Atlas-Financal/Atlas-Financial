@@ -297,17 +297,10 @@
     const members = spend?.status === 'known' ? '' : item.memberDetails.map(member =>
       `<h4>${esc(member.label)}</h4>${spendHtml(spendOf(member))}`).join('');
     const paid = item.ownerPaid || item.linkedPaid;
-    const completed = item.completed;
-    // The Completed row uses the same published funding or planned amount as
-    // its card caption. It says nothing about an unproved paid amount.
-    const completedAmount = num(completed?.funded) ? completed.funded : completed?.plannedCost;
-    const completedRow = completed ? row('Completed', num(completedAmount) ? txMoney(completedAmount) : '\u2014') : '';
-    const paidRow = paid && (!completed || cost.paid?.status === 'known')
-      ? row('Paid', cost.paid?.status === 'known' ? txMoney(cost.paid.amount) : 'Amount not given') : '';
     return head('Savings', item.label, dueText(item))
       + (savings.balanceDates ? plain('From bank balance · ' + savings.balanceDates.map(date).join(' / ')) : '')
-      + (paid || completed ? '<dl>' + completedRow + paidRow
-        + (paid ? row('Planned', num(planned) ? txMoney(planned) : null) : '') + '</dl>'
+      + (paid ? '<dl>' + row('Paid', cost.paid?.status === 'known' ? txMoney(cost.paid.amount) : 'Amount not given')
+        + row('Planned', num(planned) ? txMoney(planned) : null) + '</dl>'
         + (over > 0 ? plain(`${txMoney(over)} over the ${num(planned) ? txMoney(planned) + ' ' : ''}planned cost`) : '')
         : '')
       + (spentGoalLabel(item, spend) === 'Over goal' || (item.showSpentOfGoal === true && !spend?.retainedAsOf

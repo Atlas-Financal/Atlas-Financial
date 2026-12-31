@@ -41,7 +41,7 @@ async function prove(reserve, mutate = false) {
   const html = page.blockHtml('cards');
   const card = html.match(/<li\b[^>]*data-stack-sheet="budget:other-spend"[\s\S]*?<\/li>/);
   assert.ok(card, 'the future Other Spend row is visible');
-  assert.match(strip(card[0]), new RegExp('Other Spend\\s*\\/\\s*\\$' + reserve + '\\b'),
+  assert.match(strip(card[0]), new RegExp('Other Spend\\s+\\$0\\s*\\/\\s*\\$' + reserve + '\\b'),
     'the card prints the reserve');
   const sheet = page.sandbox.StackSheet.html(page.context(), 'budget:other-spend');
   // RP-BUDGET re-point, rule 3.1-1 (unsupported amounts show a dash; zero only when verified). A future period has no posted

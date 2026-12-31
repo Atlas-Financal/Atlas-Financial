@@ -29,8 +29,6 @@ html.stack-view .sc-budget[open] .sc-f i{white-space:nowrap}
 html.stack-view .sc-budget .sc-s{font-size:12px;line-height:1.2}
 /* Keep both Savings totals inside the available grid column on narrow screens. */
 html.stack-view .sc-savings[open] .sc-f{min-width:0;white-space:normal;overflow-wrap:anywhere}
-/* A normal phone holds the two totals on one line; tiny screens keep the wrap safeguard. */
-@media (min-width:360px) and (max-width:420px){html.stack-view .sc-savings[open]>summary .sc-f{font-size:clamp(28px,8.5vw,36px);white-space:nowrap;overflow-wrap:normal}}
 html.stack-view .sc-card[open] .sc-s{margin-top:2px}
 html.stack-view .sc-go{grid-area:g;width:42px;height:42px;border-radius:50%;background:var(--sc-ink);color:var(--sc-k);display:grid;place-items:center}
 html.stack-view .sc-chev{flex:none;width:14px;height:14px;transition:transform .3s cubic-bezier(.2,.8,.2,1)}
