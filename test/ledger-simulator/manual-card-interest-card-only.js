@@ -278,15 +278,16 @@ async function proveManualCardInterestCardOnly() {
     expectedSurplus: 825,
     paymentPayee: 'MBNA M/C',
   });
-  // Manual card 2 (triangle): no new minimum, but OD-055 rolls the whole unpaid September 25 planned amount once.
-  // Baseline 1000 - 150 - 25 = 825; $30 interest shares the carried hold, yielding 820.
+  // Manual card 2 (triangle): the prior plan alone, without an issuer or
+  // saved unpaid occurrence, proves no carry. Baseline 1000 - 150 = 850.
+  // $30 actual interest still lowers it to 820 on the card, not Budget.
   await verifyManualCard({
     cardId: 'triangle',
     minimumDate: '2026-09-25',
     expectedMin: 0,
-    expectedDeduction: 25,
-    expectedClose: 1325,
-    expectedSurplus: 825,
+    expectedDeduction: 0,
+    expectedClose: 1350,
+    expectedSurplus: 850,
     paymentPayee: null,
   });
 }

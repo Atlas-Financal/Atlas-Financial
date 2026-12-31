@@ -165,7 +165,8 @@ const worlds = [
   ['Bills first', [purchase(60), ...bills(), ...pay(WEEKLY, 60, '2026-12-28')], 810],
   ['minimum', a, 750, { minimum: 25 }],
   ['later-read minimum', [purchase(29.70), ...weekly(29.70), ...bills(84.80)],
-    [1045.20, 1250 - 120 - 29.70 - 84.80, 1015.50, 1015.50],
+    // The 29.70 real groceries also enter Budget during the running period.
+    [1015.50, 1250 - 120 - 29.70 - 84.80, 1015.50, 1015.50],
     { direct: 120, budget: 120, income: 1250, minimum: 84.80, read: '2026-12-24' }],
   ['older', [row('2026-12-15', A, 60), ...weekly(), ...bills()], 750, { direct: 150 }],
   ['older Bills alone', [row('2026-12-15', A, 60), ...bills()], 810, { direct: 150 }],

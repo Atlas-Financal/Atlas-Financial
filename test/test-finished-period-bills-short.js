@@ -148,9 +148,8 @@ const tests = {
     for (const line of ['', ', 2026-12-08 statement\nminimum: TD Emerald Flex, 2026-12-08 statement'])
       await saved([...OTHERS, ...LINE, ...sent('tdcc', '2026-12-29', 42, statement(line))], 603);
   },
-  async 'a minimum line that names an older statement: the 42 left all the same'() {
-    // 680 - 42 - 35 = 603. December's own minimum goes on into January.
-    await saved([...OTHERS, ...LINE, ...sent('tdcc', '2026-12-29', 42, statement(', 2026-11-08 statement'))], 603);
+  async 'a minimum line that names an older statement keeps the period waiting'() {
+    await waits([...OTHERS, ...LINE, ...sent('tdcc', '2026-12-29', 42, statement(', 2026-11-08 statement'))]);
   },
   async 'sent the day before the period: taken off there, not here'() {
     // 680 - 35 = 645.
@@ -172,10 +171,9 @@ const tests = {
     for (const [category, notes] of [[NO_FEED], ['Transfer', NOTE.triangle], ['Transfer', NOTE.triangle + '\nminimum: Triangle Mastercard, Dec 8, 2026 statement']])
       await saved([...FOUR, row('chequing-a', '2026-12-22', 19, 'CAN TIRE MC', category, { notes })], 584, { minimums: noFeed });
   },
-  async 'a minimum not paid, or paid in part, goes on into the next period'() {
-    // 680 - 35 = 645. With 150 bought the 20 repays a part of it: 645 - 150 = 495.
-    await saved([...OTHERS, ...LINE], 645);
-    await saved([...OTHERS, ...LINE, BOUGHT, ...sent('tdcc', '2026-12-29', 20)], 495);
+  async 'a minimum not paid, or paid in part, is not known: the period waits'() {
+    await waits([...OTHERS, ...LINE]);
+    await waits([...OTHERS, ...LINE, BOUGHT, ...sent('tdcc', '2026-12-29', 20)]);
   },
   async 'money sent to a card nobody can name: from Bills it comes off, from the everyday account the period waits'() {
     // 603 - 27 = 576. The second is a question of its own beside the one about Bills.
@@ -193,10 +191,10 @@ const tests = {
     // 1,000 - 200 - 11 - 63 - 58 - 48 = 620. Filled late it read 636: the 16 beyond the card's 42 were missing.
     await staysBlank([...sent('cashback', '2026-11-26', 11), ...sent('travelvisa', '2026-11-27', 63), ...sent('tdcc', '2026-11-30', 58), ...sent('heloc', '2026-11-30', 48)], 620);
   },
-  async 'an older period held blank for the Bills balance alone gets the figure it has at its own end'() {
-    // Card A met by 300 from Savings: 1,000 - 200 - 63 - 42 - 35 = 660, late as at its own end.
+  async 'an older period held blank for the Bills balance alone stays blank too'() {
+    // Card A met by 300 from Savings: 1,000 - 200 - 63 - 42 - 35 = 660.
     await staysBlank([bought('cashback', '2026-11-14', 400), ...sent('cashback', '2026-11-26', 300, { from: 'savings' }), ...sent('travelvisa', '2026-11-27', 63),
-      ...sent('tdcc', '2026-11-30', 42), ...sent('heloc', '2026-11-30', 35)], 660, 660);
+      ...sent('tdcc', '2026-11-30', 42), ...sent('heloc', '2026-11-30', 35)], 660);
   },
   async 'Bills holds enough: the same figures, and nothing withheld'() {
     for (const [rows, hand] of [[[...FOUR, BOUGHT], 495], [[...FOUR, BOUGHT, bought('tdcc', '2026-12-28', -120)], 603]]) {

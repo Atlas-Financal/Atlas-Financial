@@ -12,7 +12,7 @@ const CLOSED = '2026-10-09', NEXT = '2026-10-23', AT = '2026-10-23T07:01:00Z';
 const CARDS = { travelvisa: 9101, cashback: 9102 };
 const lm = row => H.lm(CARDS[row.account] ? { ...row, account: 'none', providerAccountId: CARDS[row.account] } : row);
 
-function savedSurplus(rows, cards = ['travelvisa'], { closes = 9, due = '2026-10-13', read = null, second = null } = {}) {
+function savedSurplus(rows, cards = ['travelvisa'], { closes = 9, due = '2026-10-13', read = null, second = null, next = null } = {}) {
   const w = H.baseWorld(NEXT);
   w.debts = cards.map(id => ({ id, label: 'Invented card ' + id, structure: 'Revolving', secured: false, balance: 500, pending: 0,
     rate: .2, limit: 5000, evidenceDate: NEXT, ...(closes ? { statementCloseDay: closes } : {}) }));
@@ -31,7 +31,14 @@ function savedSurplus(rows, cards = ['travelvisa'], { closes = 9, due = '2026-10
   payload.fetchedAt = AT;
   for (const account of payload.plaid_accounts) account.balance_last_update = AT;
   const input = { payload, data: H.canonicalOf(w, H.planOf(w)), accountMap: H.accountMapOf(w), identity: H.identityOf(w), periods: [] };
-  return Pg.project(History.captureClosing(input, { now: () => new Date(AT) })).content.publication.closeStackSurplus.amount;
+  const record=Pg.project(History.captureClosing(input,{now:()=>new Date(AT)}));
+  if (next !== null) {
+    const Live=require('../../scripts/live-plan'), F=require('../../public/forecast');
+    const {data}=Live.fromObservation(structuredClone(input)); data.periodHistory=[record];
+    const views=F.recommend(data.plan,NEXT,F.budgetRecommendInputs(data)).payPeriodViews;
+    assert.equal(views.find(v=>v.start===NEXT).stackSummary.surplus.amount,next,'exact next-period reserve after reopening');
+  }
+  return record.content.publication.closeStackSurplus.amount;
 }
 
 const paid = (account, amount = 60) => [
@@ -64,39 +71,40 @@ function proveClosedMinimumPayer() {
   ]) assert.equal(savedSurplus(rows, cards), hand, name);
   // Due Oct 22, the statement closed on Oct 14: only what Bills sent from that day on can meet this minimum. Is that the whole 60, the
   // close takes the larger of the 100 bought and all that was sent (3.8, 3.11). Is it less, or the statement day unknown, nothing is given
-  // back: 1,400 - 100 - 60. A minimum partly met is still owing, so 20 before and 40 after stay on that lower side too.
+  // back before statement during running. A qualified close counts actual outflow only: 1,400 - 100 = 1,300. A whole unpaid 60
+  // is on the next list (1,000 - 60 = 940), not charged in both periods. Under Q4 the partly paid unbilled plan does not carry.
   const sent = (day, amount = 60) => paid(bills, amount).map(row => on('2026-10-' + day, row)), unnamed = rows => rows.map(({ notes, ...row }) => row);
   for (const [name, rows, hand, options] of [
-    ['60 before the statement', sent(10), 1240],
-    ['60 before the statement, no note', unnamed(sent(10)), 1240],
-    ['20 and 40 before it', [...sent(10, 20), ...sent(11, 40)], 1240],
-    ['20 before it and 40 after', [...sent(10, 20), ...sent(18, 40)], 1240],
+    ['60 before the statement', sent(10), 1300, { next: 940 }],
+    ['60 before the statement, no note', unnamed(sent(10)), 1300, { next: 940 }],
+    ['20 and 40 before it', [...sent(10, 20), ...sent(11, 40)], 1300, { next: 940 }],
+    ['20 before it and 40 after', [...sent(10, 20), ...sent(18, 40)], 1300, { next: 1000 }],
     ['20 and 40 after it', [...sent(17, 20), ...sent(18, 40)], 1300],
-    ['60 the day before the statement', sent(13), 1240],
+    ['60 the day before the statement', sent(13), 1300, { next: 940 }],
     ['60 on the statement\'s day', sent(14), 1300],
     ['60 on the statement\'s day, no note', unnamed(sent(14)), 1300],
-    ['60 sent the day before it, received that day', [on('2026-10-13', sent(14)[0]), sent(14)[1]], 1240],
+    ['60 sent the day before it, received that day', [on('2026-10-13', sent(14)[0]), sent(14)[1]], 1300, { next: 940 }],
     ['60 sent on that day, received the day before', [sent(14)[0], on('2026-10-13', sent(14)[1])], 1300],
     ['40 before it and 60 after', [...sent(10, 40), ...sent(17)], 1300],
     ['60 before it and 60 after', [...sent(10), ...sent(17)], 1280],
     ['60 before it, and 60 from Savings after', [...sent(10), ...paid('savings').map(row => on('2026-10-17', row))], 1300],
     ['60 after it, no note', unnamed(sent(17)), 1300],
-    ['60, the statement day unknown', sent(17), 1240, { closes: null }],
+    ['60, the statement day unknown', sent(17), 1300, { closes: null, next: 1000 }],
     ['40, read that day as 60 still owing, and 60 after', [...sent(17, 40), ...sent(20)], 1300, { read: '2026-10-17' }],
   ]) assert.equal(savedSurplus([buy(100), ...rows], undefined, { closes: 14, due: '2026-10-22', ...options }), hand, name);
-  // Two minimums of 60, one payment before the statement and one after: nobody can say which is met. 1,400 - 200 - 120.
-  assert.equal(savedSurplus([buy(200), ...sent(10), ...sent(17)], undefined, { closes: 14, due: '2026-10-22', second: '2026-10-21' }), 1080, 'two minimums');
+  // Two independent 60 minimums, the later payment meets one and the other remains due. 1,400 - 200 = 1,200, next 1,000 - 60 = 940.
+  assert.equal(savedSurplus([buy(200), ...sent(10), ...sent(17)], undefined, { closes: 14, due: '2026-10-22', second: '2026-10-21', next: 940 }), 1200, 'two minimums');
   // Savings and everyday chequing meet it by the same first day: only what they paid from then on is given back (3.7).
   const other = (account, day, amount = 60) => paid(account, amount).map(row => on('2026-10-' + day, row));
-  for (const [name, rows, hand, closes = 14, second] of [
-    ['Savings before the statement', other('savings', 10), 1340], ['Savings after it', other('savings', 17), 1400], ['Savings 20 before it and 40 after', [...other('savings', 10, 20), ...other('savings', 17, 40)], 1380],
-    ['Savings 120 before it, and 60 due Oct 13 as well', other('savings', 10, 120), 1340, 14, '2026-10-13'], ['Savings 60 before it and 60 after, and 60 due Oct 13 as well', [...other('savings', 10), ...other('savings', 17)], 1400, 14, '2026-10-13'],
-    ['Savings, the statement day unknown', other('savings', 17), 1400, null], ['Savings before it, 100 bought', [buy(100), ...other('savings', 10)], 1240], ['Savings after it, 100 bought', [buy(100), ...other('savings', 17)], 1300],
-    ['everyday chequing before it, 100 bought', [buy(100), ...other(everyday, 10)], 1240], ['everyday chequing after it, 100 bought', [buy(100), ...other(everyday, 17)], 1300],
-  ]) assert.equal(savedSurplus(rows, undefined, { closes, due: '2026-10-22', second }), hand, name);
+  for (const [name, rows, hand, closes = 14, second, next = null] of [
+    ['Savings before the statement', other('savings', 10), 1400, 14, undefined, 940], ['Savings after it', other('savings', 17), 1400], ['Savings 20 before it and 40 after', [...other('savings', 10, 20), ...other('savings', 17, 40)], 1400, 14, undefined, 1000],
+    ['Savings 120 before it, and 60 due Oct 13 as well', other('savings', 10, 120), 1400, 14, '2026-10-13', 940], ['Savings 60 before it and 60 after, and 60 due Oct 13 as well', [...other('savings', 10), ...other('savings', 17)], 1400, 14, '2026-10-13'],
+    ['Savings, the statement day unknown', other('savings', 17), 1400, null], ['Savings before it, 100 bought', [buy(100), ...other('savings', 10)], 1300, 14, undefined, 940], ['Savings after it, 100 bought', [buy(100), ...other('savings', 17)], 1300],
+    ['everyday chequing before it, 100 bought', [buy(100), ...other(everyday, 10)], 1300, 14, undefined, 940], ['everyday chequing after it, 100 bought', [buy(100), ...other(everyday, 17)], 1300],
+  ]) assert.equal(savedSurplus(rows, undefined, { closes, due: '2026-10-22', second, next }), hand, name);
   // 80 bought and more paid than the minimum: only what is beyond the 80 comes off beside it, in one payment or in two.
-  for (const [name, rows, hand, closes = 1] of [['100 at once', sent(12, 100), 1300], ['60 and 40', [...sent(12), ...sent(14, 40)], 1300], ['only the 60', sent(12), 1320], ['100 at once, before the statement', sent(12, 100), 1260, 14]])
-    assert.equal(savedSurplus([buy(80), ...rows], undefined, { closes, due: '2026-10-22' }), hand, '80 bought, ' + name);
+  for (const [name, rows, hand, closes = 1, next = null] of [['100 at once', sent(12, 100), 1300], ['60 and 40', [...sent(12), ...sent(14, 40)], 1300], ['only the 60', sent(12), 1320], ['100 at once, before the statement', sent(12, 100), 1300, 14, 940]])
+    assert.equal(savedSurplus([buy(80), ...rows], undefined, { closes, due: '2026-10-22', next }), hand, '80 bought, ' + name);
 }
 
 module.exports = { proveClosedMinimumPayer };

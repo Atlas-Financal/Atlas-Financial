@@ -10824,6 +10824,11 @@
       if (id !== 'unknown' && Object.keys(CARD_PAYMENT_NOTE_CARDS)
         .some(other => CARD_PAYMENT_NOTE_CARDS[other] !== id && cardPaymentNoteNames(comment, other))) id = 'unknown';
       if (id !== 'unknown' && mentions().some(other => other !== id)) id = 'unknown'; // CORE1-r4 R25 (D2d)
+      // A fixed alias is not authoritative if that same whole-token head fits a different plan card label.
+      if (id !== 'unknown' && Array.isArray(plan?.debts)) for (const other of plan.debts) {
+        const phrase = cardNoteWords(name);
+        if (other?.id !== id && CARD_PAYMENT_NOTE_IDS.has(other?.id) && phrase && cardNoteWithin(phrase, cardNoteWords(other.label))) { id = 'unknown'; break; }
+      }
       found.add(id);
       if (/\(\s*by\s+amount\s*\)/i.test(comment)) byAmount = true;
     }

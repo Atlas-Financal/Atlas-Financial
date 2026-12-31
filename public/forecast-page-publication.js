@@ -690,29 +690,18 @@
           && !Number.isFinite(line.deduction?.amount));
         if (result.scopedCardRefresh === true && surplus.terms && (result.sharedCardRefresh || heldDeductionOpen)) delete surplus.terms.credit;
       }
-      // A still-present payer-side pending payment is not proved to be
-      // the posted debit's copy merely by an amount/date duplicate flag.
-      // An exact settled successor is already collapsed by the observer.
-      const unresolvedPendingPayer = !view.capturedClose && view.role === 'lookback'
-        && (currentPeriodActualsPacket(opts)?.transactions || []).some(tx => tx.pending === true && tx.amount > 0
-          && tx.date >= view.start && tx.date <= view.end && ['household-cash', 'household-reserve'].includes(tx.accountRole)
-          && tx.pendingTreatment !== 'confirmed-settled' && !!lookup.payingSidePayment(tx));
-      // Pair-only uncertainty is scoped by the matcher's own card/period
-      // table. Its closed-period hold excludes some receipt ambiguity, but
-      // Weekly excess has no proved deduction: never save an estimate for
-      // that affected period while the group competes.
-      const weeklyPairHold = !view.capturedClose && view.role === 'lookback' && result?.cardPurchaseCoverage?.status === 'unavailable'
-        && (result.cardPurchaseCoverage.holdAffectedCards || []).some(card => card.pairOnly === true && card.periods?.includes(view.start)
-          && (currentPeriodActualsPacket(opts)?.transactions || []).some(tx => {
-            if (!(tx.amount > 0) || tx.accountRole !== 'household-cash' || lookup.householdCashLocationId(tx) === BILLS_ACCOUNT_ID
-              || tx.date < view.start || tx.date > view.end) return false;
-            const own = lookup.payingSidePayment(tx);
-            return !!own && (!own.cardId || own.cardId === card.cardId);
-          }));
-      if (!view.capturedClose && view.role === 'lookback' && (unresolvedPendingPayer || weeklyPairHold
-        || closeCardHold(result?.cardPurchaseCoverage, view.start) && !lookup.cardPaymentDoubtOnly(result.cardPurchaseCoverage, currentPeriodActualsPacket(opts), view, periodCardCreditByPeriod.get(view)?.namedRefs))) {
+      // An unresolved unnamed authorization is not proof that no cash left.
+      // Preserve the earlier fail-closed gate only for this unknown payer.
+      const pendingUnknownPayer = !view.capturedClose && view.role==='lookback'
+        && (currentPeriodActualsPacket(opts)?.transactions || []).some(tx=>{
+          if(tx.pending!==true || !(tx.amount>0) || tx.date<view.start || tx.date>view.end
+            || !['household-cash','household-reserve'].includes(tx.accountRole) || tx.pendingTreatment==='confirmed-settled')return false;
+          const payer=lookup.payingSidePayment(tx);
+          return !!payer && !payer.cardId && !payer.byAmountCard;
+        });
+      if (!view.capturedClose && view.role === 'lookback' && (pendingUnknownPayer || closeCardHold(result?.cardPurchaseCoverage, view.start))) {
         surplus.cardCloseHeld = true;
-        if (unresolvedPendingPayer || weeklyPairHold || !actual && surplus.basis !== 'last-recorded-snapshot') {
+        if (pendingUnknownPayer || !actual && surplus.basis !== 'last-recorded-snapshot') {
           surplus.amount = null;
           surplus.terms = null;
           surplus.trust = 'unavailable';
@@ -891,6 +880,13 @@
       // The closing period's saved Balance takes an unnamed payment off as its Surplus does (closedLessUnidentified).
       if (!actual && !independent && (view.role === 'active' || view.timelineRole === 'past' || view.lookback === true) && !view.capturedClose
           && !view.paydayTransferDate && coverageNow?.unassignedPaymentPeriod !== view.start) balanceLessUnidentified(view, credit, coverageNow, opts);
+      // Even an unidentified cash debit already counted by the one-rule walk remains estimated.
+      if (!view.capturedClose && !view.paydayTransferDate
+          && (periodCardCreditByPeriod.get(view)?.unidentifiedCents>0 || unidentifiedPaymentCents(credit,false,view)>0
+            || (credit?.unconfirmedPayments || []).some(payment=>payment.silentDestination===true && payment.amount>0 && !payment.fromSavings))) {
+        if (Number.isFinite(surplus.amount)) surplus.trust='estimated';
+        if (Number.isFinite(view.balanceAfterDeductions)) view.balanceAfterDeductionsTrust='estimated';
+      }
       const closedBudget = savedBudgetFigures(view, opts);
       const budgetRows = budgetListRows(view);
       const categoryOverage = currentBudgetOverage(view, surplus, budgetRows);
@@ -971,7 +967,7 @@
     // One the card rule put on its card is no payment without a card, whatever the card's own page still asks.
     const rows = (credit?.unconfirmedPayments || []).filter(p => !named?.has(CardPeriodMovement.payerCoverageRefOf(p)));
     const known = named ? sum((credit?.unconfirmedPayments || []).filter(p => !rows.includes(p))) : 0;
-    const gross = Math.max(0, (Number.isFinite(credit?.postedSent?.unassigned) ? stackCents(credit.postedSent.unassigned) : sum(credit?.unconfirmedPayments || [])) - known) - (savingsToo ? 0 : sum(rows.filter(p => p?.fromSavings)));
+    const gross = Math.max(0, (Number.isFinite(credit?.postedSent?.unassigned) ? stackCents(credit.postedSent.unassigned) : sum(credit?.unconfirmedPayments || [])) - known - (savingsToo ? 0 : sum(rows.filter(p => p?.fromSavings))));
     if (!(gross > 0) || !view?.lookback || view.capturedClose) return gross;
     // The debit may have come off already. Follow the payer's unique bank
     // reference to the exact transaction.
@@ -1268,6 +1264,9 @@
         : ['reason', 'dependsOn', 'paymentHold', 'status', 'budgetReserve', 'planningEstimate', 'deductions']) delete surplus[key];
       return { credit: nextCredit };
     }
+    // The unidentified cash deduction remains estimated even when the one-rule amount already equals the core answer.
+    if (unassignedCents > 0 && Number.isFinite(surplus.amount)) surplus.trust = 'estimated';
+    if (unassignedCents > 0 && Number.isFinite(view.balanceAfterDeductions)) view.balanceAfterDeductionsTrust = 'estimated';
     const surplusChanged = amount !== null && (cents(surplus.amount) !== amount || budgetChanged);
     const creditChanged = Number.isSafeInteger(creditCents) && (cents(credit?.totals?.deduction?.amount) !== creditCents
       || (credit?.lines || []).some(line => line?.cardActivityHold === true));
@@ -2170,7 +2169,7 @@
     } else {
       if (!minimums || !minimums.every(card => isStackFigure(card && card.amount))) return null;
       basis = 'minimums';
-      totalCents = minimums.reduce((sum, card) => sum + stackCents(card.amount), 0) - (entry.closedMinimumOffset || 0);
+      totalCents = minimums.reduce((sum, card) => sum + stackCents(card.amount), 0) - (entry.displayClosedMinimumOffset ?? entry.closedMinimumOffset ?? 0);
     }
     const lines = displayCredit.lines;
     const lineIds = new Set(lines.map(line => String(line.id)));
@@ -2213,6 +2212,9 @@
     const progress = view.budgetProgress;
     // A bill still unpaid at the end is part of the period's cost: what was paid and what is still due make the Bills total.
     const unpaid = (progress?.bills?.actual?.evidence || []).reduce((sum, row) => sum + stackCents(row.unpaid || 0), 0);
+    // Exact posted payer + issuer proof admitted at the missing minimum branch.
+    // Prior sent cash explains the split; the rule's period deduction remains separate.
+    const prepaid = (progress?.bills?.actual?.evidence || []).reduce((sum,row)=>sum+(row.kind==='minimum-carried'?stackCents(row.prepaid||0):0),0);
     // What the credit line was paid above its minimum is in the Bills actual and held as its own row, which Surplus takes off once. Read so
     // for the period that just ended only: in an older one nothing proves what else was paid beyond a minimum.
     const lineOver = (periodCardCreditByPeriod.get(view)?.justEnded && view.heldOutflowsToConfirm?.recon || []).reduce((sum, row) => sum
@@ -2220,7 +2222,7 @@
     if (progress?.source !== 'Forecast.budgetPeriodProgress' || progress.start !== view.start || progress.end !== view.end) return false;
     return [
       [progress.income?.actual, stackCents(view.incomeTotal)],
-      [progress.bills?.actual, billCents - unpaid + lineOver],
+      [progress.bills?.actual, billCents - unpaid - prepaid + lineOver],
       [progress.household?.actual, stackCents(view.budgetHold)],
     ].every(([actual, cents]) => actual?.completeness === 'complete'
       && (actual.trust === 'calculated' || actual.trust === 'estimated')
