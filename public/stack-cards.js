@@ -333,6 +333,12 @@
     var breakdown = adjusted ? explanation('Original plan', planned) + explanation('Over category limits', extra) : '';
     // CORE1-r4 R14 (B2a, owner ruling): the block shows only its heading and the category rows; the Budget deduction is the
     // Income list's Budget line.
+    // A row's two amounts turn to what is left or over at a tap, as the head's do (owner, Dale, 2026-12-30). Only where both print a
+    // figure; anywhere else on the row, and on a row with a dash, a tap opens its purchases as before.
+    function turns(key, html, c, known) {
+      return key && known && isNum(c.planned) && root.StackBlocks.headAmounts
+        ? root.StackBlocks.headAmounts(key, html, { name: c.label, part: isNum(c.spent) ? c.spent : 0, whole: c.planned, did: 'spent', over: true }) : html;
+    }
     var body = '<ul class="sc-list">' + cats.map(function (c) {
       var target = c.withheldReason !== 'ledger-budget-unavailable' && (planPublished || view.capturedClose?.source === 'period-history') ? c.planned : null;
       var s = pairMoney(noHistory && c.spent === 0 && !c.recon?.length && !c.pendingRecon?.length ? null : c.spent, target);
@@ -352,8 +358,8 @@
       // The mini bar is always drawn under the name; with no published plan it is an empty track, never a guessed fill.
       return '<li class="sc-row' + (tgt ? ' sc-go-row' : '') + '"' + sheetAttrs(tgt) + '><span><b class="sc-n">' + esc(c.label) + '</b>' +
         '<span class="sc-mini' + estCls(est.spent || est.planned) + '"><i style="width:' + (p == null ? 0 : fill(c.spent, c.planned)) + '%"></i></span></span>' +
-        (s == null && targetText == null ? '' : '<span class="sc-a">' + (s == null ? '' : dashNA ? DASH_NA : '<span' + estAttr(est.spent) + '>' + esc(s) + '</span>')
-          + (targetText == null ? '' : '<i' + estAttr(est.planned) + '> / ' + esc(targetText) + '</i>') + '</span>') + (tgt ? RCV : '') + '</li>';
+        (s == null && targetText == null ? '' : turns(tgt, '<span class="sc-a">' + (s == null ? '' : dashNA ? DASH_NA : '<span' + estAttr(est.spent) + '>' + esc(s) + '</span>')
+          + (targetText == null ? '' : '<i' + estAttr(est.planned) + '> / ' + esc(targetText) + '</i>') + '</span>', c, s != null && s !== DASH && (p ?? capturedTarget) != null)) + (tgt ? RCV : '') + '</li>';
     }).join('') + '</ul>';
     var head = money(spent);
     // Forecast's own difference (budgetProgress.household.delta) leaves out the unsorted debits this head counts, so it is not the head's.
