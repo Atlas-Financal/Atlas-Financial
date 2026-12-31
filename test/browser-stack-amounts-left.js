@@ -155,6 +155,36 @@ async function tapping(browser) {
   await page.close();
 }
 
+// The rows of the open Budget card (owner, Dale, 2026-12-30): a tap on a row's amounts says what is left or over; the rest of the row opens its purchases.
+async function budgetRows(browser) {
+  for (const width of [360, 390]) {
+    const { page, errors } = await open(browser, { width });
+    await page.evaluate(() => {
+      const recommend = Forecast.recommend, row = (id, spent, planned) => ({ id, label: 'Invented ' + id, spent, planned, trust: 'calculated', plannedTrust: 'calculated' });
+      Forecast.recommend = (...args) => { const result = recommend.apply(Forecast, args);
+        result.payPeriodViews.find(view => view.timelineRole === 'current').householdBudget = [row('groceries', 1408, 900), row('fuel', 240, 555)]; return result; };
+      App.rerender();
+    });
+    await page.evaluate(() => document.querySelector('[data-stack-slot="budget"] summary').click());
+    const line = id => page.locator(`[data-stack-sheet="budget:${id}"]`), shown = async id => (await line(id).locator('.sc-a').innerText()).replace(/\s+/g, ' ').trim();
+    const place = id => line(id).evaluate(el => { const r = el.getBoundingClientRect(), a = el.querySelector('.sc-cv').getBoundingClientRect(); return [r.top - el.closest('[data-stack-slot]').getBoundingClientRect().top, r.height, a.left].map(Math.round); });
+    const before = [await place('groceries'), await place('fuel')];
+    same([await shown('groceries'), await shown('fuel')], ['$1,408 / $900', '$240 / $555'], width + ': both amounts first');
+    await line('groceries').locator('[data-stack-turn]').tap(); await line('fuel').locator('[data-stack-turn]').tap();
+    same([await shown('groceries'), await shown('fuel')], ['$508 over', '$315 left'], width + ': a tap says over or left');
+    same(await page.locator('[role="dialog"][aria-modal="true"]').count(), 0, width + ': and opens nothing');
+    same([await place('groceries'), await place('fuel')], before, width + ': no row moves');
+    if (process.env.SHOT && width === 390) await page.locator('[data-stack-slot="budget"]').screenshot({ path: process.env.SHOT });
+    await line('groceries').locator('[data-stack-turn]').tap();
+    same(await shown('groceries'), '$1,408 / $900', width + ': a second tap brings them back');
+    await line('fuel').locator('.sc-n').tap();
+    await page.locator('[role="dialog"][aria-modal="true"]').waitFor();
+    checks++;
+    same(errors, [], 'no page error');
+    await page.close();
+  }
+}
+
 async function standing(browser) {
   const long = { bills: [100000, 200000], credit: [100000, 200000, 100000], budget: [200000, 100000], savings: [100000, 200000, 100000] };
   const small = { bills: [0, 5], credit: [0, 5, 5], budget: [0, 5], savings: [0, 5, 5] };
@@ -221,6 +251,6 @@ async function using(browser) {
 
 (async () => {
   const browser = await chromium.launch({ headless: true, executablePath: process.env.CHROME_PATH });
-  try { await Promise.all([tapping(browser), standing(browser), using(browser)]); } finally { await browser.close(); }
+  try { await Promise.all([budgetRows(browser), tapping(browser), standing(browser), using(browser)]); } finally { await browser.close(); }
   console.log(`PASS a tap on a card's amounts shows what is left (${checks} checks)`);
 })().catch(error => { console.error(error); process.exitCode = 1; });

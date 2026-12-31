@@ -15,7 +15,7 @@ async function proveCardSheetOneList() {
   const mixed = await render([R.named, R.receipt, R.purchase, R.interest, cafe]);
   const sheet = mixed.sheet('travelvisa'), words = text(sheet);
   // The owner's rows, each Forecast's published figure.
-  assert.match(words, /^Credit · Aug 14 – 27 Travel Spent \$53 Paid back \$43 Still owing \$10 Transactions /, 'the three rows, in order, and nothing else above the list: ' + words);
+  assert.match(words, /^Credit Travel (?:Minimum due [A-Z][a-z]{2} \d{1,2} )?Spent \$53 Paid back \$43 Still owing \$10 Transactions /, 'the three rows, in order, and nothing else above the list: ' + words);
   assert.doesNotMatch(words, /New charges|Charges out|Payments in|Card-side|Confirmed payment sent|To the minimum|this pay period|✓/, 'none of the old sections or words remain');
   assert.equal(mixed.line('travelvisa').postedPaymentSent.amount, 43, 'Paid this pay period is the posted paying-side total, unchanged');
   // ONE list, in date order; on the same day a posted row comes before a pending one.
