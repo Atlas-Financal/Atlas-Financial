@@ -5,7 +5,7 @@ const Path=require('node:path'),fs=require('node:fs'),Module=require('node:modul
 const {EventEmitter}=require('node:events'); const vm=require('node:vm');
 const keep={}; for(const k of ['PATH','HOME','TMPDIR'])if(process.env[k])keep[k]=process.env[k];
 for(const k of Object.keys(process.env))delete process.env[k]; Object.assign(process.env,keep);
-module.exports=function createDriver(root,{identity,coldProbe=false}){
+module.exports=function createDriver(root,{identity,displayProbe=false,coldProbe=false}){
   const banned=/(^|\/)(data\.json|snapshots(\/|$)|raw(\/|$)|derived(\/|$)|positions\.csv|\.env)/;
   const rd=fs.readFileSync, ex=fs.existsSync, rootS=root+Path.sep;
   fs.readFileSync=function(f,...a){ if(typeof f==='string'){const r=Path.resolve(f); if(r.startsWith(rootS)){const rel=r.slice(rootS.length).split(Path.sep).join('/');
@@ -68,7 +68,7 @@ module.exports=function createDriver(root,{identity,coldProbe=false}){
         const roFs=new Proxy(fs,{get:(t,k)=>k==='promises'?{...t.promises}:t[k],set:()=>true});
         load({'node:worker_threads':{isMainThread:false,parentPort:pp,workerData:wd},'node:fs':roFs});});}
     postMessage(m){this.pp.emit('message',m);} async terminate(){if(!this.dead){this.dead=true;this.emit('exit',0);}} }
-  const env=()=>({ATLAS_LIVE_OVERLAY:'live',ATLAS_PERIOD_HISTORY_CAPTURE:'on',ATLAS_PERIOD_HISTORY_DATABASE_URL:'invented-local-double',ATLAS_LUNCHMONEY_API_BASE:process.env.ATLAS_LUNCHMONEY_API_BASE,ATLAS_PROVIDER_ACCOUNT_MAP_JSON:process.env.ATLAS_PROVIDER_ACCOUNT_MAP_JSON});
+  const env=()=>({...(displayProbe?{ATLAS_LAST_DISPLAY_CACHE:'on'}:{}),ATLAS_LIVE_OVERLAY:'live',ATLAS_PERIOD_HISTORY_CAPTURE:'on',ATLAS_PERIOD_HISTORY_DATABASE_URL:'invented-local-double',ATLAS_LUNCHMONEY_API_BASE:process.env.ATLAS_LUNCHMONEY_API_BASE,ATLAS_PROVIDER_ACCOUNT_MAP_JSON:process.env.ATLAS_PROVIDER_ACCOUNT_MAP_JSON});
   // One household archive across restarts. Two sessions over one `shared` are two servers; `shared.down`: its picture cannot be read.
   function session(shared={rows:[],picture:null}){
     const rows=shared.rows,notes=[];let mem,ctrl,hread,capt=[],pend=[],savePending=[],saving=true;
@@ -99,12 +99,14 @@ module.exports=function createDriver(root,{identity,coldProbe=false}){
     async function history(data){const h=HRead.create({env:env(),openStore:open,clock:()=>now,log(){}});h.withHistory(data);for(let i=0;i<50;i++){await new Promise(r=>setImmediate(r));}
       return h.withHistory(data);}
     // The household presses Refresh, the background job runs, the page polls.
-    async function refresh(canonical,t,st,m='ok',capture=true){ now=RealDate.parse(t);state=st;mode=m;const e=env();let bg=false,check=null;
+    async function refresh(canonical,t,st,m='ok',capture=true,build='a'.repeat(40)){ now=RealDate.parse(t);state=st;mode=m;const e=env();let bg=false,check=null;
       process.env.ATLAS_LIVE_OVERLAY='live';process.env.ATLAS_PERIOD_HISTORY_CAPTURE='on';process.env.ATLAS_LIVE_OVERLAY_NOW=t;
-      logs.length=0;const first=ctrl.servePage(canonical,e,{forceRefresh:true,browserActor:'one',onBackgroundRefresh(){bg=true;}});
-      let data;for(;;){await new Promise(r=>setImmediate(r));let running=false;check=null;let adm=null;data=ctrl.servePage(canonical,e,{refreshStatusOnly:true,browserActor:'one',onCheck:c=>{check=c;},onBackgroundRefresh(){running=true;},onPageAdmission(a){adm=a;}});data=await data;if(!running){data.__adm=adm;break;}}
+      logs.length=0;const probeStart=performance.now();let firstProofMs=null;const probes=[],bind=at=>ctrl.lastDisplayBinding?.(canonical,e,{build,...(at?{at}:{})});
+      if(displayProbe)probes.push(bind());
+      const first=ctrl.servePage(canonical,e,{forceRefresh:true,browserActor:'one',onBackgroundRefresh(){bg=true;}});
+      let data;for(;;){await new Promise(r=>setImmediate(r));if(displayProbe){const b=bind();if(b&&!probes.some(p=>p&&p.fingerprint===b.fingerprint&&p.start===b.start)){probes.push(b);firstProofMs??=performance.now()-probeStart;}}let running=false;check=null;let adm=null;data=ctrl.servePage(canonical,e,{refreshStatusOnly:true,browserActor:'one',onCheck:c=>{check=c;},onBackgroundRefresh(){running=true;},onPageAdmission(a){adm=a;}});data=await data;if(!running){data.__adm=adm;break;}}
       const adm=data.__adm;delete data.__adm;const doCap=capture&&saving;const cap=doCap?await drainCapture():(capt.length=0,await Promise.all(savePending.splice(0)),[]);if(doCap){now+=700000;data=await history(data);now-=700000;}
-      return {data,check,cap,adm,logs:logs.slice(),...(coldProbe?{first:await first}:{})};}
+      return {data,check,cap,adm,logs:logs.slice(),...(displayProbe?{displayBinding:bind(data.liveOverlay?.fetchedAt),displayProbes:probes,firstProofMs}:{}),...(coldProbe?{first:await first}:{})};}
     // The timed save: its own reading in its own window, over what the server holds. Real rule, real reading, same archive.
     async function timed(canonical,t,st,period,m='ok'){ now=RealDate.parse(t);state=st;mode=m;process.env.ATLAS_LIVE_OVERLAY='live';process.env.ATLAS_LIVE_OVERLAY_NOW=t;
       const known=mem.closeKnown(ctrl.displayKey(canonical,env()),period.end);
@@ -112,8 +114,8 @@ module.exports=function createDriver(root,{identity,coldProbe=false}){
         openStore:shared.archive||(async()=>({...await open(),onLoss:()=>()=>{},claimWindow:async()=>true}))});
       // As the timer's owner does (period-history-auto-capture.js create): the open rows its reading saw go back to the server.
       if(said.openRows)mem.noteTimedOpen(said.openRows.scope,said.openRows.list); notes.push(said.note||null); return said.closing;}
-    return {refresh,timed,notes,set saving(on){saving=on;},restart:boot,rows,get mem(){return mem;},open};
+    return {refresh,timed,notes,set saving(on){saving=on;},restart:boot,rows,get mem(){return mem;},open, ...(displayProbe?{binding:(canonical,at)=>ctrl.lastDisplayBinding?.(canonical,env(),{at})}:{})};
   }
   function advise(data,opts={}){return F.recommend(data.plan,F.budgetAsOf(data),F.budgetRecommendInputs(data,{periods:{monthly:[]},...opts}));}
-  return {root,F,Live,Observer,Memory,session,advise,setNow(t){now=RealDate.parse(t);},ready:listening,close:()=>server.close(),setMap(m){process.env.ATLAS_PROVIDER_ACCOUNT_MAP_JSON=JSON.stringify(m);}};
+  return {root,F,Live,Observer,Memory,session,advise,setNow(t){now=RealDate.parse(t);},ready:listening,close:()=>server.close(),setMap(m){process.env.ATLAS_PROVIDER_ACCOUNT_MAP_JSON=JSON.stringify(m);},setIdentity(value){identity=value;}};
 };

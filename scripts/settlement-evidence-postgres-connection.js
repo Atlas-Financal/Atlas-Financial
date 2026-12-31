@@ -52,9 +52,11 @@ function record(value, allowed, required = allowed) {
   return Object.fromEntries(Object.entries(fields).map(([k,d]) => [k,d.value]));
 }
 function validate(options) {
-  const o = record(options, ['Client','config','schema','scope','timeouts','terminalHistory','profile'], ['Client','config','schema']);
+  const o = record(options, ['Client','config','schema','scope','timeouts','terminalHistory','profile','lastDisplay'], ['Client','config','schema']);
   const profile = o.profile === undefined ? 'settlement' : o.profile;
   check(PROFILES.includes(profile), 'config','invalid-config');
+  // The additive cache capability is opt-in, only on its own archive handle.
+  check(o.lastDisplay === undefined || profile === 'period-history' && o.lastDisplay === true, 'config','invalid-config');
   // Settlement keeps its required scope; the archive profile takes none.
   check(profile === 'settlement' ? Object.hasOwn(o,'scope')
     : o.scope === undefined && o.terminalHistory === undefined, 'config','invalid-config');
@@ -339,7 +341,8 @@ async function createSettlementEvidencePostgresConnection(options) {
       state='ready';
       return Object.freeze({periodHistory:Object.freeze({append:guarded(store.append),read:guarded(store.read),
         claimWindow:guarded(store.claimWindow)}),
-        retainedPicture:Object.freeze({read:guarded(store.readPicture),write:guarded(store.writePicture)}),retire,status,onLoss});
+        retainedPicture:Object.freeze({read:guarded(store.readPicture),write:guarded(store.writePicture)}),
+        ...(o.lastDisplay === true ? { lastDisplay:Object.freeze({read:guarded(store.readDisplay),write:guarded(store.writeDisplay)}) } : {}),retire,status,onLoss});
     }
     const adapter=createSettlementEvidencePostgresAdapter({client,schema:o.schema,scope:o.scope,
       ...(o.terminalHistory?{terminalHistory:o.terminalHistory}:{})});

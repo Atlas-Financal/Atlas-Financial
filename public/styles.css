@@ -1144,3 +1144,22 @@ footer strong { color:var(--text-secondary); font-weight:600; }
 .recorded-cash-scope { min-width: 15rem; max-width: 30rem; white-space: normal; overflow-wrap: anywhere; }
 .recorded-cash-scope summary { cursor: pointer; }
 .recorded-cash-scope ul { margin: .5rem 0; padding-left: 1.25rem; }
+
+/* Restart display: a dated read-only inset. The ordinary page remains inert. */
+/* A quiet status remains screen-reader text, but actual retained figures
+   belong in the page rather than the hidden 1px status or a full-page box. */
+[data-boot-notice][data-said-above][data-last-display-visible].note-box:not(.is-loading):not(.crit) {
+  position:relative; inset:auto; z-index:auto; width:auto; height:auto; min-height:0;
+  margin:0; padding:0; overflow:visible; clip-path:none; white-space:normal;
+  pointer-events:auto; background:none; font-size:0; gap:0;
+}
+
+.note-box[data-last-display-visible] .last-display-panel {
+  width:min(100%,27rem); max-height:calc(100dvh - 6rem); overflow:auto; box-sizing:border-box;
+  margin:1rem auto; padding:1rem; text-align:left; font-size:1rem; line-height:1.35;
+  background:var(--surface-1); color:var(--text-primary); border-radius:var(--radius-md);
+}
+.last-display-date { font-size:.875rem; text-align:center; margin:.25rem 0 .75rem; }
+.last-display-rows { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:.5rem 1rem; margin:0; }
+.last-display-rows dd { margin:0; text-align:right; font-variant-numeric:tabular-nums; }
+.last-display-surplus { border-top:1px solid currentColor; padding-top:.5rem; font-weight:700; }

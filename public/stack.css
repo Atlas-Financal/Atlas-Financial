@@ -50,6 +50,8 @@ html.stack-view .stack-amounts > [data-stack-turned] > * { grid-area: 1 / 1; min
 html.stack-view .stack-amounts > [data-stack-turned] > :first-child { justify-self: end; white-space: nowrap; }
 html.stack-view [open] > summary [data-stack-turned] > :first-child, html.stack-view .is-open > .stack-credit-head [data-stack-turned] > :first-child { place-self: start; }
 html.stack-view .stack-unseen { visibility: hidden; }
+html.stack-view .sc-row .stack-amounts { grid-area: auto; justify-self: end; }
+html.stack-view .sc-row .stack-amounts > [data-stack-turned] > :first-child { place-self: center end; }
 
 /* One line: the refresh icon (a 44px tap target) with its time, and at the right "Now". The page's title is for a screen
  * reader only. */
