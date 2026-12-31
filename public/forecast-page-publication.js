@@ -2383,7 +2383,11 @@
     const shopping = items.find(row => row?.id === 'shopping');
     if (!shopping || shopping.planned > 0) return null;
     const rest = items.filter(row => row !== shopping);
-    const amount = householdRowSpent(shopping);
+    // In a saved close, shopping's spent includes purchases already counted in an allowance (#1760), while its
+    // saved hold is what shopping itself counts (the archive does not store the cross-counted portion).
+    const rowSpent = row => (view.capturedClose && row?.id === 'shopping' && !(row.planned > 0)
+      && Number.isFinite(row.spent) && Number.isFinite(row.hold) ? row.hold : householdRowSpent(row));
+    const amount = rowSpent(shopping);
     if (amount === 0 && !shopping.recon?.length && !shopping.groupsToConfirm?.length) return rest;
     const other = rest.find(row => row?.id === 'other-spending');
     const sources = other ? [other, shopping] : [shopping];
@@ -2391,7 +2395,7 @@
     // A missing observation cannot create another household category.
     // Keep any supported spending visible without implying a complete sum.
     const observed = sources.filter(row => Number.isFinite(row.spent) && !row.withheldReason);
-    const subtotal = roundCent(observed.reduce((sum, row) => sum + householdRowSpent(row), 0));
+    const subtotal = roundCent(observed.reduce((sum, row) => sum + rowSpent(row), 0));
     const partial = !known && subtotal !== 0;
     const spent = known || partial ? subtotal : null;
     const planned = other?.planned ?? null;
@@ -2428,15 +2432,18 @@
     for (const [i, row] of source.entries()) {
       const actual = view.householdBudget[i];
       const unplanned = row?.planned === null && ['calculated', 'estimated', 'unavailable'].includes(row.trust);
+      const shoppingFolded = row?.id === 'shopping' && !(row.planned > 0);
+      const counted = shoppingFolded ? actual?.hold : actual?.spent;
       if (!row?.id || seen.has(row.id) || row.id !== actual?.id || row.projected || !Number.isFinite(row.spent)
-          || !Number.isFinite(actual.spent) || actual.hold !== actual.spent
+          || !Number.isFinite(actual.spent) || !Number.isFinite(actual.hold)
+          || (!shoppingFolded && actual.hold !== actual.spent)
           || !unplanned && (!Number.isFinite(row.planned) || row.planned < 0
             || !['calculated', 'estimated'].includes(row.trust)
             || !['calculated', 'estimated'].includes(row.plannedTrust ?? row.trust))) return null;
       seen.add(row.id);
       everyPlan &&= !unplanned;
       estimate ||= row.trust === 'estimated' || row.plannedTrust === 'estimated';
-      spent += Math.round(actual.spent * 100);
+      spent += Math.round(counted * 100);
       planned += Math.round(row.planned * 100);
     }
     if (!Number.isSafeInteger(planned) || !Number.isSafeInteger(spent) || Math.round(view.budgetHold * 100) !== spent) return null;
