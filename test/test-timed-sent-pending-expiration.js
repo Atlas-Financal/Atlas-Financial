@@ -1,0 +1,10 @@
+const assert=require('node:assert/strict');const M=require('../scripts/server-observation-memory');const period={start:'2026-12-04',end:'2026-12-17'}, scope={context:{synthetic:true},accountId:'424242'}, ref='invented-sent', account='chequing-a';
+function make(days=['20','21','22','23'], sent='sent', extra=[]){const p={end:period.end,at:'2026-12-23T20:00:00.000Z',posted:[[ref,account,null,...(sent?[sent]:[])],...extra]};return {period,scope,end:period.end,refs:[],purchaseCheck:p,openRows:{end:period.end,first:'2026-12-17T20:00:00.000Z',at:'2026-12-23T20:00:00.000Z',read:true,ends:{[account]:{seen:true}},rows:[{ref,account,date:'2026-12-15',amount:200,listed:'2026-12-17T20:00:00.000Z',gone:'2026-12-19T20:00:00.000Z',since:'2026-12-19',days:days.map(d=>'2026-12-'+d)}]}}}
+const current={start:'2026-12-18',asOf:'2026-12-24',checkedAt:'2026-12-24T20:00:00.000Z',windowStart:'2026-12-01',listStart:'2026-12-01',rows:[],posted:[],pending:new Set(),present:new Set(),external:new Set(),synced:new Map([[account,'2026-12-24']])};
+assert.equal(M.closeGap(make(),current,null),false,'fifth delivery releases exactly sent ref');console.log('PASS five exact sent');
+assert.equal(M.closeGap(make(['20','21','22']),current,null),'lost','four deliveries still wait');console.log('PASS fewer than five hold');
+assert.equal(M.closeGap(make(undefined,''),current,null),'lost','a genuinely posted row is not released');console.log('PASS genuine posted hold');
+assert.equal(M.closeGap(make(undefined,'sent',[['other-posted',account,null]]),current,null),'lost','unrelated posted gap still holds');console.log('PASS unrelated posted hold');
+assert.equal(M.closeGap(make(),{...current,windowStart:null},null),'lost','incomplete reading cannot release');console.log('PASS incomplete hold');
+const other=make();other.openRows.rows[0].ref='unrelated-open';assert.equal(M.closeGap(other,current,null),'lost','different ref cannot release marked sent');console.log('PASS mismatched ref hold');
+assert.equal(M.closeGap(make(),current,{unavailable:true}),'lost','unread shared picture blocks release');console.log('PASS unread shared hold');

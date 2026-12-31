@@ -32,7 +32,7 @@
   historicalUnconfirmedBillsPublication, householdBudgetDigest, householdBudgetGlance, householdBudgetSupportingRows, householdCashLocationId,
   incomeAlreadyInPaydayOpening, invalidAdjustedRows, isPaydayBoundaryOpening, isPossibleReplacementPending,
   isRevolvingCardAccount, isSavingsFundedPaydayBill, isSavingsFundedPaydayBillEvent, knowledgeHorizon,
-  lastUnbudgetedPrincipal, lookbackActualsCoverageState, lunchMoneyTargetCarried, manualCardBeyondMinimumCycle, nearDueBillCandidateHeld, notReliedUponKeySet,
+  lastUnbudgetedPrincipal, everydayExcessRef, lookbackActualsCoverageState, lunchMoneyTargetCarried, manualCardBeyondMinimumCycle, nearDueBillCandidateHeld, notReliedUponKeySet,
   occurrences, oneOffSupersedeRefused, operatingCashExplanation, operatingCashExplanationWindow, operatingEventAmount,
   operatingPayPeriodWindows, otherSpendPayPeriodTarget, otherSpendTargetUndated, otherSpendingEvidenceEligible,
   outflowDates, ownerTargetCategoryAt, ownerTargetMonthly, partlyPaidRemainderAbs, payPeriodTimelineBound,
@@ -56,6 +56,7 @@
   // its first call, then reused.
   const late = name => { let fn; return (...args) => (fn || (fn = lookup[name]))(...args); };
   const estimateUnconfirmedOpeningPeriod = late('estimateUnconfirmedOpeningPeriod');
+  const lateMinimumReserve = late('lateMinimumReserve');
   const paydayExtraDebtAbsorbable = late('paydayExtraDebtAbsorbable');
   const unpricedCashCardMinimum = late('unpricedCashCardMinimum');
   const paydayScheduleUnavailable = late('paydayScheduleUnavailable');
@@ -1571,6 +1572,7 @@
     return result;
   }
   function calendarPeriodWaterfalls(plan, asOf, alloc, plans, debts, opts) {
+    let lateMinimums;
     opts = opts || {};
     const windows = opts.periodWindows || operatingPayPeriodWindows(plan, asOf);
     if (!windows.length) return { calendarPeriods: [], activeCalendarPeriodId: null };
@@ -2468,6 +2470,39 @@
       // period keeps its published remainder (its card evidence is history the targets do not read).
       // A completed period still publishes its lines (the Credit tile reads them), without the adjustment.
       const beyondTerms = planUnavailable ? null : withEarlyPaid(cardTargetBeyondMinimum(cardCoverage, window, asOf), cardCoverage, window, plan, opts.periodHistory || opts.earlierCloses, asOf, opts);
+      // Prior unpaid card reserves already came off the old close. Keep
+      // the bank-date receipt whole, but use the existing earlier-minimum
+      // release and cash-excess terms for that old-reserve overlap.
+      const lateCarry = new Map(), lateOther = new Map(), carryApplied = new Map(), lateAppliedRefs = new Map();
+      const noteOther = (part, cents) => {
+        if (cents <= 0) return;
+        lateOther.set(part.card, (lateOther.get(part.card) || 0) + cents);
+      };
+      const incumbentEarly = new Map(Array.from(beyondTerms?.earlyPaid || [], ([id, rows]) => [id, rows.slice()]));
+      if (beyondTerms && role !== 'future') {
+        lateMinimums ||= lateMinimumReserve(plan, opts, asOf);
+        for (const [ref, parts] of lateMinimums) for (const part of parts) {
+          if (part.card === 'heloc' || part.date < window.start || part.date > window.end) continue;
+          // When the incumbent card ledger has already proved the same
+          // minimum overlap, do not give it back again.
+          if ((incumbentEarly.get(part.card) || []).some(row => row.due === part.due && row.counted > 0)) continue;
+          const carried = bills.filter(row => row.carriedRemainder?.obligationId === part.id
+            && row.carriedRemainder.from === part.due);
+          if (carried.length > 1) continue;
+          lateAppliedRefs.set(ref, (lateAppliedRefs.get(ref) || 0) + part.cents);
+          if (carried.length === 1) {
+            const key = part.card + '@' + part.id + '@' + part.due;
+            const cents = Math.min(part.cents, Math.max(0, (savingsCents(carried[0].planned, true) || 0) - (carryApplied.get(key) || 0)));
+            if (cents > 0) {
+              carryApplied.set(key, (carryApplied.get(key) || 0) + cents);
+              lateCarry.set(part.card, (lateCarry.get(part.card) || 0) + cents);
+              const early = beyondTerms.earlyPaid ||= new Map();
+              early.set(part.card, (early.get(part.card) || []).concat({ date: part.date, due: part.due, cents: 0, counted: cents }));
+            }
+            noteOther(part, part.cents - cents);
+          } else noteOther(part, part.cents);
+        }
+      }
       let cardCredit = !planUnavailable
         ? periodCardCredit(plan, debts, asOf, window, budgetOpts, billLoadParts && billLoadParts.cardMinimums, periodBillLoadTrust, beyondTerms, budget.otherCardCharges,
           cardCoverage.unconfirmedCards || [], displayMinimums) : null;
@@ -2481,17 +2516,126 @@
       let overlap = paidOverlap + [...earlyByCard.values()].reduce((sum, cents) => sum + cents, 0) - (lookback && cardCredit && billLoadParts?.cardMinimums
         ? closedCardInterest(cardCredit.credit?.lines, budget, { cardMinimums: billLoadParts.cardMinimums.map(row => ({ ...row,
           amount: row.amount - (earlyByCard.get(row.debtId) || 0) / 100 })) }, paidOverlap ? overlapByCard : new Map(), interestByCard) : 0);
+      // A ledger-named pending Bills debit to the line of credit is already
+      // in the paying-side publication (not in its posted minimum proof).
+      // Keep its exact unpaid confirmed minimum reserved, adding only the
+      // pending excess. The posted held-outflow owner still owns posted excess.
+      const locLine = cardCredit?.credit?.lines?.find(line => line.id === 'heloc');
+      const locRows = (billLoadParts?.cardMinimums || []).filter(row => row.debtId === 'heloc');
+      const locPayers = (cardCredit?.payerPublication?.cards || []).filter(row => row.id === 'heloc');
+      const locPayer = locPayers.length === 1 ? locPayers[0] : null;
+      const locPosted = savingsCents(locPayer?.payerPaid?.amount, true), locIncluding = savingsCents(locPayer?.payerPaidIncludingPending?.amount, true);
+      const locDue = savingsCents(locLine?.minimum?.amount, true), locPaid = savingsCents(locLine?.minimumPaid?.amount, true),
+        locRemainder = savingsCents(locLine?.minimumRemainder?.amount, true);
+      const locKnown = locRows.length === 1 && locDue > 0 && locDue === savingsCents(locRows[0].amount, true)
+        && locLine.minimum.trust === 'calculated' && locPosted != null && locIncluding != null && locIncluding > locPosted
+        && locPayer.payerPaidIncludingPending.reasons?.includes('includes-pending')
+        && [locPayer.payerPaid,locPayer.payerPaidIncludingPending,locLine.minimumPaid,locLine.minimumRemainder].every(f => ['calculated','estimated'].includes(f?.trust)
+          && !f.reasons?.includes('paid-unavailable-counted-as-zero'))
+        && locPaid === Math.min(locPosted, locDue) && locRemainder === locDue - locPaid;
+      const locPending = locKnown ? locIncluding - locPosted : 0;
+      const locPendingExcess = locKnown ? Math.max(0, locPending - locRemainder) : 0;
+      let finishedPendingPageCents = 0, finishedPendingProofCount = 0;
       if (cardAdjusts) {
         // A held card's line does not say which purchases Budget holds: its Budget rows do. A withheld deduction takes nothing here.
         const held = coreUnheldBudget || budget;
         const own = (id, key) => savingsCents(cardCredit.credit.lines.find(line => line.id === id)?.deduction?.[key] ?? 0, true);
         beyondMinimum = payDownCash(beyondMinimum, cardCoverage, budget.spendingCycle, asOf, id => own(id, 'amount') + own(id, 'beyondNetted')
-          + Math.max(own(id, 'alreadyCounted'), cardPurchaseCents({ items: (held.items || []).filter(row => !row.withheldReason && !row.pendingAllocation) }, id)),
+          + Math.max(own(id, 'alreadyCounted'), cardPurchaseCents({ items: (held.items || []).filter(row => !row.withheldReason && !row.pendingAllocation) }, id))
+          + (lateCarry.get(id) || 0),
         id => own(id, 'beyondNetted'));
+        if (role === 'active' && locPendingExcess > 0) {
+          const rows = new Map(beyondMinimum.rows.map(row => [row.account, row])), previous = rows.get('heloc');
+          rows.set('heloc', { count: 1, accountLabel: null, ...previous, account: 'heloc',
+            amount: (savingsCents(previous?.amount || 0, true) + locPendingExcess) / 100 });
+          beyondMinimum = { ...beyondMinimum, cents: beyondMinimum.cents + locPendingExcess,
+            rows: [...rows.values()].sort((a,b)=>a.account.localeCompare(b.account)) };
+        }
       } else if (lookback && billLoadParts?.cardMinimums && Number.isFinite(budget.hold)) {
-        beyondMinimum = payDownCash(beyondMinimum, cardCoverage, budget.spendingCycle, asOf, id => cardPurchaseCents(budget, id)
+        const taken = id => cardPurchaseCents(budget, id)
           + billLoadParts.cardMinimums.filter(row => row.debtId === id).reduce((sum, row) => sum + savingsCents(row.amount, true), 0)
-          - (paidOverlap ? offsetByCard.get(id) || 0 : 0) - (earlyByCard.get(id) || 0) + (interestByCard.get(id) || 0));
+          - (paidOverlap ? offsetByCard.get(id) || 0 : 0) - (earlyByCard.get(id) || 0) + (interestByCard.get(id) || 0) + (lateCarry.get(id) || 0);
+        beyondMinimum = payDownCash(beyondMinimum, cardCoverage, budget.spendingCycle, asOf, taken);
+        // Page only: use the same historical overlap calculation with a separate
+        // pending-inclusive card ledger, never change the canonical ledger.
+        if (opts.finishedPendingPage === true && !planUnavailable) {
+          const packet = currentPeriodActualsPacket(opts);
+          const pending = sumCategoryActuals(plan, window.end, window.start,
+            { ...opts, collectFinishedPendingPayments: true }).finishedPendingPayments || [];
+          const named = pending.filter(tx => {
+            const note = tx.cardPaymentNoteDestination, payer = payingSidePayment(tx);
+            // The collector already proves an own household-chequing payer. A card
+            // named by its ledger note stays named from Weekly too; it is not an
+            // unidentified extra payment. The existing Bills excess ledger below
+            // still decides what (if anything) a named payment adds to the page.
+            return note && (debts || []).some(debt => debt.id === note)
+              && isRevolvingCardAccount({ account: note }) && [payer?.cardId, payer?.byAmountCard].includes(note);
+          });
+          const namedSet = new Set(named);
+          const unnamed = pending.filter(tx => !namedSet.has(tx));
+          finishedPendingPageCents = unnamed.reduce((sum, tx) => sum + savingsCents(Number(tx.amount), true), 0);
+          finishedPendingProofCount = unnamed.length;
+          const locRowsPending = unnamed.filter(tx => tx.cardPaymentNoteDestination === 'heloc'
+            && householdCashLocationId(tx) === BILLS_ACCOUNT_ID && payingSidePayment(tx)?.cardId === 'heloc');
+          if (locKnown && locRowsPending.reduce((sum,tx)=>sum+savingsCents(Number(tx.amount),true),0) === locPending)
+            finishedPendingPageCents -= locPending - locPendingExcess;
+          if (named.length && packet) {
+            const displayCoverage = reconcileCardPurchases(packet.transactions, { plan, asOf, packet, debts,
+              observedCash: opts.observedCash, cardLiveOverlay: opts.cardLiveOverlay, finishedPendingDisplayPeriod: window.start,
+              finishedPendingDisplayRefs: new Set(named.map(tx => tx.coverageRef || tx.id)) }).publication;
+            const displayBeyond = payDownCash(manualCardBeyondMinimumCycle(displayCoverage, budget.spendingCycle, asOf),
+              displayCoverage, budget.spendingCycle, asOf, taken);
+            if (Number.isSafeInteger(displayBeyond?.cents) && Number.isSafeInteger(beyondMinimum?.cents)) {
+              finishedPendingPageCents += Math.max(0, displayBeyond.cents - beyondMinimum.cents);
+              finishedPendingProofCount += named.length;
+              // The waiting estimate may also hold a named Weekly debit.
+              // Its existing exact same-card Budget charge can overlap,
+              // but not where another payment could have consumed it.
+              // Do not extend the Bills excess matcher to Weekly (#2848).
+              if (opts.waitingEstimateEnds?.includes(window.end)) {
+                const weekly = named.filter(tx => householdCashLocationId(tx) !== BILLS_ACCOUNT_ID);
+                for (const card of new Set(weekly.map(tx => tx.cardPaymentNoteDestination))) {
+                  const group = weekly.filter(tx => tx.cardPaymentNoteDestination === card);
+                  const cash = group.reduce((sum, tx) => sum + savingsCents(Number(tx.amount), true), 0);
+                  const rival = (packet.transactions || []).some(tx => !group.includes(tx) && tx.date >= window.start && tx.date <= window.end
+                    && tx.amount > 0 && [payingSidePayment(tx)?.cardId, payingSidePayment(tx)?.byAmountCard].includes(card));
+                  if (rival || !(cash <= cardPurchaseCents(budget, card))) finishedPendingPageCents += cash;
+                }
+              }
+            }
+          }
+        }
+      }
+      if (lateOther.size && beyondMinimum) {
+        // The everyday spending-card excess is a subset of these very
+        // cash rows, separately used by the Stack publication. Reduce
+        // that subset only for the same allocated native payment refs.
+        const spendingRoom = new Map(lateAppliedRefs), onSpending = new Map(), onExact = new Map();
+        for (const row of cardCoverage.payDownBeyondMinimum || []) {
+          if (row.ahead || row.backOn || row.backRef || row.date < window.start || row.date > window.end) continue;
+          const ref = row.spendingCardExcess === true ? everydayExcessRef(row) : row.ref;
+          const cents = Math.min(spendingRoom.get(ref) || 0, savingsCents(row.amount, true) || 0);
+          if (cents > 0) {
+            spendingRoom.set(ref, (spendingRoom.get(ref) || 0) - cents);
+            onExact.set(row.account, (onExact.get(row.account) || 0) + cents);
+            if (row.spendingCardExcess === true) onSpending.set(row.account, (onSpending.get(row.account) || 0) + cents);
+          }
+        }
+        let totalReleased = 0, spendingReleased = 0;
+        const rows = beyondMinimum.rows.flatMap(row => {
+          if (!(lateOther.get(row.account) > 0)) return [row];
+          const cents = savingsCents(row.amount, true) || 0, released = Math.min(cents, lateOther.get(row.account) || 0, onExact.get(row.account) || 0);
+          onExact.set(row.account, (onExact.get(row.account) || 0) - released);
+          const spending = Math.min(released, onSpending.get(row.account) || 0);
+          onSpending.set(row.account, (onSpending.get(row.account) || 0) - spending); spendingReleased += spending;
+          lateOther.set(row.account, (lateOther.get(row.account) || 0) - released); totalReleased += released;
+          return cents > released ? [{ ...row, amount: (cents - released) / 100 }] : [];
+        });
+        if (Number.isSafeInteger(totalReleased) && totalReleased <= beyondMinimum.cents
+            && spendingReleased <= (beyondMinimum.spendingCardExcess || 0)) {
+          beyondMinimum = { ...beyondMinimum, cents: beyondMinimum.cents - totalReleased, rows,
+            ...(beyondMinimum.spendingCardExcess ? { spendingCardExcess: beyondMinimum.spendingCardExcess - spendingReleased } : {}) };
+        }
       }
       // SEAM1 (Amendment 3.1-1): under a scoped refresh whose affected cards are named, the Credit
       // deduction stays supported unless a held card's own deduction is unknown. Cash claims built on it
@@ -3277,6 +3421,8 @@
       const extraCents = lookback ? 0 : beyondMinimum?.spendingCardExcess || 0;
       if (cardCredit) periodCardCreditByPeriod.set(periods[periods.length - 1], { ...cardCredit, adjusts: cardAdjusts,
         ...(cardAdjusts && beyondMinimum?.rows.length && !cardCredit.ruled ? { extraRows: beyondMinimum.rows } : {}),
+        ...(finishedPendingPageCents > 0 ? { finishedPendingPageCents } : {}),
+        ...(opts.waitingEstimateEnds?.includes(window.end) && finishedPendingProofCount > 0 ? { finishedPendingProofCount } : {}),
         // In a finished period that extra is only what a card gave back and the bank has not: gone all the same (3.11).
         ...(beyondMinimum?.cents > extraCents && !cardCredit.ruled ? { payDownCents: beyondMinimum.cents - extraCents, payDownRows: beyondMinimum.rows } : {}), ...(overlap ? { closedMinimumOffset: overlap } : {}), ...(rule && lookback ? { displayClosedMinimumOffset } : {}), ...(justEnded ? { justEnded } : {}),
         ...(independentTerms ? { independentTerms } : {}),

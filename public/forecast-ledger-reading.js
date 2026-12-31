@@ -3,7 +3,7 @@
    transfer pairing and current-period classification. Moved from public/forecast.js unchanged; Forecast supplies
    the helpers they use through its registry. */
 (function (root, factory) {
-  factory.publicExports = ['pendingHoldReleases', 'provenPendingSavingsMoves', 'otherIncomeReceiptEligible', 'bankHoliday', 'householdBankHoliday', 'missingPayBusinessDaysAfter'];
+  factory.publicExports = ['pendingHoldReleases', 'provenPendingSavingsMoves', 'otherIncomeReceiptEligible', 'bankHoliday', 'householdBankHoliday', 'missingPayBusinessDaysAfter', 'provedPostedPaymentSuccessor', 'pendingInternalMovementLeg'];
   if (typeof module !== 'undefined' && module.exports && typeof require === 'function') module.exports = factory;
   else root.ForecastLedgerReading = factory;
 })(typeof window !== 'undefined' ? window : globalThis, function createForecastLedgerReading(lookup) {
@@ -30,6 +30,7 @@
   // readers when it loads). Each is looked up on its first call, then reused.
   const late = name => { let fn; return (...args) => (fn || (fn = lookup[name]))(...args); };
   const calendarBillSections = late('calendarBillSections');
+  const lateMinimumReserve = late('lateMinimumReserve');
   const savingsCents = late('savingsCents');
   const savingsDate = late('savingsDate');
   const savingsItemMember = late('savingsItemMember');
@@ -61,6 +62,60 @@
     return cents > 0 ? cents : null;
   }
 
+  // A loan payment no bill claims, or money taken back from income, has left the account while the bank still shows it as pending: Surplus
+  // takes it off from then on (#2781; OD-072), in full beside the Budget, as Balance After Deductions does. Only the classifier's own two
+  // held rows: a pending Transfer or Payment stays out (rank 18). One the ledger ties to a planned bill (pendingBillLink) is that bill's,
+  // which is taken off where it is due. A finished period is not saved while one is open (scripts/closing-pending-transfer.js).
+  // A normalized *payment* row may still be listed after its proved posted
+  // successor. This reads existing native identity (never matches two equal
+  // debits), on the same account/payee/cents for at most five calendar days.
+  // A bare possible-duplicate flag is not a native posting decision.
+  function provedPostedPaymentSuccessor(row, packet) {
+    const rows = Array.isArray(packet?.transactions) ? packet.transactions : [];
+    const paymentKind = tx => {
+      if (tx.cardPaymentIdentity === true || tx.tdCardPaymentIdentity === true || tx.cardPaymentNoteDestination
+          || tx.minimumCategoryDebt || tx.kindHint === 'card-payment') return 'card';
+      if (['mortgage', 'personal loan payment'].includes(normalizeCategoryLabel(tx.categoryLabel || ''))) return 'loan';
+      if (tx.pendingBillLink === true || tx.pendingBillCopy === true || tx.representedBill === true
+          || tx.kindHint === 'bill-payment') return 'bill';
+      return null;
+    };
+    const sound = tx => tx && tx.id != null && tx.accountRole === 'household-cash'
+      && tx.isGroup !== true && tx.parentId == null && typeof tx.currency === 'string' && tx.currency.toLowerCase() === 'cad'
+      && tx.pendingAmountEstimated !== true && tx.pendingPostedAmbiguous !== true && tx.contradictoryEvidence !== true && tx.coverageCurrencyConflict !== true
+      && savingsDate(tx.date) && savingsCents(tx.amount) > 0;
+    const kind = row && paymentKind(row);
+    if (!kind || !sound(row) || row.pending !== true || row.savingsPostingEvidence !== 'pending') return false;
+    const account = row.atlasAccountId || row.account;
+    if (!account || rows.filter(tx => tx?.id === row.id).length !== 1) return false;
+    const seal = tx => tx.originalDescriptionKnown === true && typeof tx.bankPayeeSeal === 'string'
+      && /^[0-9a-f]{64}$/.test(tx.bankPayeeSeal) ? tx.bankPayeeSeal : null;
+    const description = tx => tx.originalDescriptionKnown === true && typeof tx.originalMerchant === 'string'
+      ? tx.originalMerchant.trim().replace(/\s+/g, ' ').toUpperCase() : '';
+    const samePayee = post => seal(row) && seal(post) ? seal(row) === seal(post)
+      : !!description(row) && description(row) === description(post);
+    const identity = (hold, post) => (typeof hold.supersededByPostedId === 'string' && hold.supersededByPostedId === post.id
+      && post.supersedesPendingId === hold.id)
+      || (hold.pendingPostedDuplicate === true && post.pendingPostedDuplicate === true
+        && typeof hold.coverageRef === 'string' && !!hold.coverageRef && hold.coverageRef === post.coverageRef);
+    // Count every identity claim before qualifying the amounts and accounts:
+    // an additional conflicting row does not make one of them the unique mate.
+    const matches = rows.filter(post => post && post.pending === false && post.id !== row.id && identity(row, post));
+    if (matches.length !== 1 || rows.filter(tx => tx?.id === matches[0].id).length !== 1) return false;
+    const post = matches[0];
+    if (!sound(post) || post.savingsPostingEvidence !== 'posted' || (post.atlasAccountId || post.account) !== account
+        || savingsCents(post.amount) !== savingsCents(row.amount) || paymentKind(post) !== kind
+        || diffDays(row.date, post.date) < 0 || diffDays(row.date, post.date) > 5 || !samePayee(post)
+        || (row.cardPaymentNoteDestination && post.cardPaymentNoteDestination && row.cardPaymentNoteDestination !== post.cardPaymentNoteDestination)) return false;
+    return !rows.some(other => other && other !== row && other.pending === true
+      && (other.supersededByPostedId === post.id || identity(other, post)));
+  }
+  function pendingHeldDebit(tx, cls) {
+    return tx.pending === true && tx.savingsPostingEvidence === 'pending' && tx.currency?.toLowerCase() === 'cad'
+      && !tx.pendingBillLink && !tx.pendingPostedAmbiguous && !tx.contradictoryEvidence
+      && ['mortgage-labelled-debit', 'income-category-debit'].includes(cls.reason);
+  }
+
   function postedUnassignedCashIds(plan, packet, asOf) {
     return plan ? withPacketReads(plan, packet, () => unassignedCashIds(plan, packet, asOf)) : new Set();
   }
@@ -89,7 +144,7 @@
     for (const tx of packet.transactions) {
       if (!tx || !tx.date || tx.accountRole !== 'household-cash') continue;
       if (tx.date < cycle.start || tx.date > through || skipSplitParent(tx, packet)
-          || isPossibleReplacementPending(tx, duplicateIds)) continue;
+          || isPossibleReplacementPending(tx, duplicateIds) || provedPostedPaymentSuccessor(tx, packet)) continue;
       const cls = heldOf(tx);
       if (!cls || cls.kind !== 'held-outflow') continue;
       // SEAM1 (Amendment 3.1-3, pp. 8, 16-18): a debit Credit already counts as card cash sent
@@ -117,8 +172,8 @@
         out.unassignedPosted.set(tx, { cents, cls });
       }
       // The residual posted cash that stays held (an own-account transfer, or a transfer a card or line of credit
-      // pairs) is still deducted once by Stack, as before D6, and is never listed under Other spending.
-      else if (postedUnassignedCashCents(tx, cls, true) != null) {
+      // pairs) is still deducted once by Stack, as before D6, and is never listed under Other spending. So is a pending held debit.
+      else if (postedUnassignedCashCents(tx, cls, true) != null || pendingHeldDebit(tx, cls)) {
         out.unexplainedPostedCashCents += cents;
         out.unexplainedPosted.push({ id: tx.id ?? null, cents }); // CORE1-r4 R14 (B2b): shown as its own Other spending row
       }
@@ -531,6 +586,7 @@
     let accepted = null;
     const helocHoldsByPeriod = new Map();
     let helocCoverageReuse;
+    let lateReserves;
     const remainingHelocHold = tx => {
       if (householdCashLocationId(tx) !== BILLS_ACCOUNT_ID || payingSidePayment(tx)?.cardId !== 'heloc') return null;
       const observedAsOf = packet.observationAsOf;
@@ -578,6 +634,17 @@
             const counted = Math.min(debitCents, countedCents);
             holds.set(debit, (debitCents - counted) / 100);
             countedCents -= counted;
+          }
+        }
+        // With no minimum of its own in this bank-date period, a
+        // precisely allocated late named payment first uses the previous
+        // period's unpaid reserve. Keep the gross bank debit unchanged.
+        if (!minima.length) {
+          lateReserves ||= lateMinimumReserve(plan, classifyOpts, observedAsOf);
+          for (const debit of packet.transactions || []) {
+            if (debit.date < cycle.start || debit.date > cycle.end || payingSidePayment(debit)?.cardId !== 'heloc') continue;
+            const covered = (lateReserves.get(debit.coverageRef) || []).reduce((sum, part) => sum + part.cents, 0);
+            if (covered > 0 && covered <= cardMoneyCents(debit)) holds.set(debit, (cardMoneyCents(debit) - covered) / 100);
           }
         }
         helocHoldsByPeriod.set(cycle.start, holds);
@@ -1610,6 +1677,11 @@
       // held (#1388) or paid to its card (#1394) instead; it is never spending.
       if (state === 'pending' && pendingCardPaymentEncumbers(tx, cls, classifyOpts, asOf)) {
         out.pendingCash = roundCent(out.pendingCash + amt);
+        if (opts?.collectFinishedPendingPayments === true && !provedPostedPaymentSuccessor(tx, packet) && payingSidePayment(tx)
+            && tx.currency?.toLowerCase() === 'cad' && !tx.coverageCurrencyConflict && !tx.currencySettlementUnconfirmed
+            && tx.savingsPostingEvidence === 'pending') {
+          (out.finishedPendingPayments ||= []).push(tx);
+        }
       }
       if (cls.kind === 'transfer' || cls.kind === 'internal-movement') {
         out.excluded.transfers = roundCent(out.excluded.transfers + amt); continue;
@@ -2175,6 +2247,6 @@
   return {
     ownTransferName, unassignedDebitKind, otherIncomeReceiptEligible, heldOutflowCycleSpend, postedUnassignedCashIds, pendingPostedDuplicateIdSet, pendingHoldReleases, heldOutflowReader,
     budgetSupportingRowSink, classifyCurrentPeriodTransactionCore, sumCategoryActuals, pairHouseholdInternalMovements, repeatBillPaymentIds, householdRowSpent, ownerAllowanceListing, provenPendingSavingsMoves,
-    moneyBackShare, moneyBackExpected, filedAsPayment, MONEY_BACK_QUESTIONS, lineOfCreditPayments, paidFromPayCategory, bankHoliday, householdBankHoliday, missingPayBusinessDaysAfter,
+    moneyBackShare, moneyBackExpected, filedAsPayment, MONEY_BACK_QUESTIONS, lineOfCreditPayments, paidFromPayCategory, bankHoliday, householdBankHoliday, missingPayBusinessDaysAfter, provedPostedPaymentSuccessor, pendingInternalMovementLeg,
   };
 });

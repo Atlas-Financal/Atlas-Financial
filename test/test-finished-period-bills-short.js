@@ -66,7 +66,8 @@ async function live(rows, { period = DECEMBER, minimums = MINIMUMS, closing, lef
   const open = { 'chequing-a': Math.round((left + moved(rows.filter(r => r.date <= period.day), 'chequing-a')) * 100) / 100, 'chequing-b': 3000, savings: 3000 };
   const step = (day, hour) => [household(open, minimums, closing), at(day, hour).toISOString(), snapshot(rows, open, day, hour)];
   const [timed, pressed] = [driver.session(), driver.session()];
-  for (const s of [timed, pressed]) await s.refresh(...step(period.evening, 12), 'ok', false);
+  // Read on the period's last day too: a save waits for every account to show its end (scripts/period-open-rows.js).
+  for (const day of [...(period.evening > period.end ? [period.end] : []), period.evening]) for (const s of [timed, pressed]) await s.refresh(...step(day, 12), 'ok', false);
   await timed.timed(...step(period.day, 0), period);
   const { data } = await pressed.refresh(...step(period.day, 1)), advice = driver.advise(data);
   return { closes: [timed, pressed].flatMap(s => { const held = closes(s, period); return held.length ? held : ['waits']; }),
