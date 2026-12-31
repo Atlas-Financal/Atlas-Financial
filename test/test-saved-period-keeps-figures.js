@@ -10,17 +10,20 @@
  * What a card had been paid back is shown only where it is proved for the moment of the save: the same on the last evening and in the first
  * read after it. Otherwise a dash. Once shown it stays, whatever the ledger does later. Nothing here rewrites a record: it is read again.
  * `node test/test-saved-period-keeps-figures.js` */
-const { test, before, after } = require('node:test'), assert = require('node:assert/strict'), path = require('node:path');
+const { before, after } = require('node:test'), partTest = require('./lib/case-share').nodeTest(require('node:test')), assert = require('node:assert/strict'), path = require('node:path');
 const { H, at, rowsFor, identity } = require('./lib/refresh-household/scenario');
-const driver = require('./lib/refresh-household/driver')(path.join(__dirname, '..'), { identity });
+let driver, hasCases = false;
 const { loadStackPage, stripMarkup } = require('./lib/budget-page-harness');
-driver.setMap(H.accountMap);
-before(async () => {
+async function prepare() {
+  driver = require('./lib/refresh-household/driver')(path.join(__dirname, '..'), { identity, closeConnections: true });
+  driver.setMap(H.accountMap);
   await driver.ready;
   // A process's first refresh has no reading of the bank yet.
   await driver.session().refresh(H.canonical(), H.iso(at('2026-10-01', 9)), H.snapshot(rowsFor({ rows: () => [] }), at('2026-10-01', 8)), 'ok', false);
-});
-after(() => driver.close());
+}
+// The list operation registers names only. A real part owns its provider and the
+// same one-time warmup, and runs every assigned case with all of its original checks.
+const test = (...args) => { const registration = partTest(...args); if (registration) hasCases = true; return registration; };
 
 const P = '2026-09-18', END = '2026-10-01', EVE = ['2026-10-01', 20], SAVE = ['2026-10-02', 0.1], FIRST = ['2026-10-02', 7.5];
 const row = (acct, date, cents, more = {}) => ({ acct, date, cents, from: at(date, 8), ...more });
@@ -197,3 +200,8 @@ test('a bill saved as paid keeps its tick, and no other bill gets one', async ()
     assert.equal(JSON.stringify(data.periodHistory), before, name + ': archive bytes unchanged');
   }
 });
+
+if (hasCases) {
+  before(prepare);
+  after(() => driver?.close());
+}
