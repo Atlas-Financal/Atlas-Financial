@@ -2,7 +2,8 @@
 
 // What the page may show for a pay period that has ended, kept with the last clear picture (and saved with it):
 //   readings  the period's Surplus as last read while it was open, with the day of that reading, for a period with no saved close, and
-//             what it took off besides its Budget and bills (`beside`; `held` of it is in the household term), in cents;
+//             what it took off besides its Budget and bills (`beside`; `held` of it is in the household term), in cents. With money in it
+//             that can still post in the next period or vanish: also which (`open`), and the same figures without it (`decided`);
 //   reviews   the corrections to a saved close that were already proved (previous-budget-evidence.js);
 //   reads     what the whole bank reads showed of it since then, one reading per period, so that a purchase that came in late (amendment
 //             3.12) stays counted after a restart and when it drops out of the bank read. With what the cards had been paid back while a
@@ -12,6 +13,7 @@
 // itself, its figures no longer match a review's original and the page ignores the review.
 const { isDeepStrictEqual } = require('node:util');
 const Forecast = require('../public/forecast');
+const { openIn } = require('./period-open-rows');
 
 const KEPT_PERIODS = 12;
 const starting = rows => new Map((Array.isArray(rows) ? rows : []).map(row => [row.start, row]));
@@ -24,15 +26,24 @@ function lastReading(data, start) {
   try {
     const asOf = Forecast.budgetAsOf(data), period = Forecast.spendingCycle(data.plan, asOf);
     if (!period || period.start >= start) return null;
-    const view = Forecast.recommend(data.plan, asOf, Forecast.budgetRecommendInputs(data))
-      .payPeriodViews.find(row => row.role === 'active' && row.start === period.start), { surplus, credit } = view?.stackSummary || {};
-    const amount = surplus?.amount, budget = surplus?.terms?.household;
-    const cents = value => Math.round((value || 0) * 100), unnamed = cents(surplus?.unassignedPayments), held = cents(budget) - cents(view?.budgetHold);
+    const cents = value => Math.round((value || 0) * 100);
+    const read = from => {
+      const view = Forecast.recommend(from.plan, asOf, Forecast.budgetRecommendInputs(from))
+        .payPeriodViews.find(row => row.role === 'active' && row.start === period.start), { surplus, credit } = view?.stackSummary || {};
+      const amount = surplus?.amount, budget = surplus?.terms?.household;
+      const unnamed = cents(surplus?.unassignedPayments), held = cents(budget) - cents(view?.budgetHold);
+      return { credit, figures: Number.isFinite(amount) && Number.isFinite(budget) ? { amount, budget, unnamed,
+        ...(Number.isFinite(surplus.terms.credit) && Number.isFinite(view.budgetHold) && held >= 0 ? { beside: cents(surplus.terms.credit) + unnamed + held, held } : {}) } : null };
+    };
+    const { credit, figures } = read(data), packet = data.liveOverlay.currentPeriodActuals, rows = packet?.transactions || [];
+    // Money out only: what comes in later under a new row is not added to a kept reading.
+    const open = figures ? openIn(packet, period).filter(row => row.amount > 0 && typeof row.coverageRef === 'string') : [];
+    const decided = open.length ? read({ ...data, liveOverlay: { ...data.liveOverlay,
+      currentPeriodActuals: { ...packet, transactions: rows.filter(row => !open.includes(row)) } } }).figures : null;
     return { start: period.start, at: data.liveOverlay.fetchedAt, back: { paid: credit?.totals?.rowTotals?.paid ?? null,
       rows: (credit?.lines || []).filter(line => line?.creditRow).map(line => [line.id, line.creditRow.paid]) },
-    surplus: Number.isFinite(amount) && Number.isFinite(budget)
-      ? { start: period.start, end: period.end, amount, budget, asOf, unnamed,
-        ...(Number.isFinite(surplus.terms.credit) && Number.isFinite(view.budgetHold) && held >= 0 ? { beside: cents(surplus.terms.credit) + unnamed + held, held } : {}) } : null };
+    surplus: figures && { start: period.start, end: period.end, ...figures, asOf,
+      ...(decided ? { open: open.map(row => row.coverageRef), decided } : {}) } };
   } catch (_) { return null; }
 }
 

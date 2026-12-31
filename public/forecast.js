@@ -118,6 +118,7 @@
     get closeCardHold() { return reconcileCardPurchases.closeCardHold; },
     get unresolvedDisplayDebit() { return reconcileCardPurchases.unresolvedDisplayDebit; },
     get lastUnbudgetedPrincipal() { return reconcileCardPurchases.lastUnbudgetedPrincipal; },
+    get everydayExcessRef() { return reconcileCardPurchases.everydayExcessRef; },
     get coveringSpan() { return coveringSpan; },
     get currentPeriodActualsPacket() { return currentPeriodActualsPacket; },
     get currentPeriodInflows() { return currentPeriodInflows; },
@@ -13168,7 +13169,7 @@
     const creditCents = Math.round(deduction.amount * 100) + unlinedCents;
     const minimumByCard = new Map(minimums.map(card => [String(card.debtId), savingsCents(card.amount, true)]));
     // trust: the publication's own (the breakdown and its rows); remainderTrust: what it lends the remainder (option (c)).
-    return { credit, creditCents, minimumByCard, adjustmentCents: creditCents - minimumCents, trust: deduction.trust,
+    return { credit, creditCents, minimumByCard, payerPublication: publication, adjustmentCents: creditCents - minimumCents, trust: deduction.trust,
       remainderTrust: cardCreditTrust(credit, publication, debts) };
   }
 

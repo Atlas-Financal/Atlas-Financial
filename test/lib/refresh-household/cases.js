@@ -6,6 +6,8 @@ const due = (id, date) => e => e.econ && e.econ.id === id && e.econ.due === day(
 const big = at => ({ acct: 'chequing-b', date: '2026-10-10', cents: 100000, from: at('2026-10-11', 8) });
 const phone = (date, at, more) => ({ acct: 'chequing-a', date, cents: 7000, cat: 'Phone', payee: 'Invented Phone Co', from: at(date, 8), ...more });
 const groceries = (cents, date, at) => ({ acct: 'chequing-b', date, cents, from: at(date, 8) });
+// The day a row missed first on Oct 2 is let go, and the day before (scripts/period-open-rows.js).
+const LIMIT = require('../../../scripts/period-open-rows').LIMIT_DAYS, letGo = n => require('../../../public/forecast').addDays('2026-10-02', LIMIT + n);
 const hold50 = (at, posts) => [
   { id: 9101, acct: 'chequing-b', date: '2026-10-01', cents: 5000, pending: true, plaid: 'P1', from: at('2026-10-01', 8), until: at('2026-10-02', 5) },
   { id: 9102, acct: 'chequing-b', date: '2026-10-01', cents: 5000, plaid: 'S1', pplaid: 'P1', from: at(...posts) }];
@@ -66,7 +68,7 @@ module.exports = {
     reads: [['2026-10-01', 12], ['2026-10-01', 21], ['2026-10-02', 7.5], ['2026-10-02', 13], ['2026-10-03', 12]] },
   // The 50 was a hold the shop cancelled: it never comes back.
   goneForGood: { rows: at => [groceries(82000, '2026-09-25', at), hold50(at, ['2026-10-02', 12])[0]],
-    reads: [['2026-10-01', 12], ['2026-10-01', 21], ['2026-10-02', 7.5], ['2026-10-04', 12], ['2026-10-05', 12]] },
+    reads: [['2026-10-01', 12], ['2026-10-01', 21], ['2026-10-02', 7.5], ...Array.from({ length: LIMIT }, (_, n) => [letGo(n + 1 - LIMIT), 12])] }, // a day counts when it was read
   // A payment of the period that ended gets another name in the ledger on Oct 4: for a later statement, for the line of credit, or its first one.
   markedForLater: marked('card payment: Triangle Mastercard', 'minimum: Triangle Mastercard, 2026-10-20 statement', true),
   markedForCredit: marked('card payment: Triangle Mastercard', 'card payment: HELOC', false),

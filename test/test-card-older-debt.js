@@ -93,12 +93,15 @@ function pageSurplus(page, start) {
   const html = page.blockHtml('waterfall');
   const slab = html.match(/data-row="surplus"[^>]*>([\s\S]*?)<\/section>/)?.[1];
   assert.ok(slab, 'the selected period draws a Surplus row');
-  const amount = slab.match(/data-source="stackSummary\.surplus\.amount"[^>]*>([^<]*)</);
+  const amount = slab.match(/data-source="stackSummary\.(surplus|finishedPendingSurplus)\.amount"[^>]*>([^<]*)</);
   assert.ok(amount, 'the Surplus row has an amount cell');
-  if (amount[1] === '') return null;
+  if (amount[2] === '') return null;
   // The published amount, to the cent; the page prints it in whole dollars (Dale, 2026-12-29).
-  const published = page.context().recommendation.payPeriodViews.find(view => view.start === page.selectedKey()).stackSummary.surplus, figure = published.amount ?? published.planningEstimate.amount;
-  assert.equal(amount[1], inDollars(figure, true));
+  const view = page.context().recommendation.payPeriodViews.find(view => view.start === page.selectedKey());
+  const key = !view.capturedClose && view.stackSummary.finishedPendingSurplus ? 'finishedPendingSurplus' : 'surplus';
+  assert.equal(amount[1], key, 'the selected page prints its own published Surplus source');
+  const published = view.stackSummary[key], figure = published.amount ?? published.planningEstimate.amount;
+  assert.equal(amount[2], inDollars(figure, true));
   return figure;
 }
 
@@ -119,7 +122,8 @@ function archive() {
 async function figures(rows, options, { start = START, end = END, observed = '2027-01-04' } = {}) {
   const current = pageSurplus(await pageOf(observation(end, rows, options)), start);
   const input = observation(observed, options?.posted || rows, options);
-  const finished = pageSurplus(await pageOf(input), start);
+  const finishedPage = await pageOf(input), finished = pageSurplus(finishedPage, start);
+  const finishedSummary = finishedPage.context().recommendation.payPeriodViews.find(view => view.start === start).stackSummary;
   const refresh = archive(), timer = archive(), now = () => new Date(input.payload.fetchedAt);
   const refreshed = await Refresh.captureOnce({ input, store: refresh, now });
   const timed = await Auto.runOnce({ canonical: input.data, env: {}, period: { start, end },
@@ -128,7 +132,8 @@ async function figures(rows, options, { start = START, end = END, observed = '20
   const records = await Promise.all([refresh.records(), timer.records()]);
   const value = rows => rows.find(row => row.content.kind === 'closing' && row.content.period.start === start)
     ?.content.publication.closeStackSurplus.amount;
-  return { actual: [current, finished, value(records[0]) ?? refreshed.closing, value(records[1]) ?? timed.closing], records };
+  return { actual: [current, finished, value(records[0]) ?? refreshed.closing, value(records[1]) ?? timed.closing],
+    finishedCanonical: finishedSummary.surplus.amount, pendingReserve: finishedSummary.finishedPendingSurplus?.pendingCardPayments, records };
 }
 
 const a = [purchase(60), ...weekly(), ...bills()];
@@ -163,7 +168,11 @@ const worlds = [
     { direct: 120, budget: 120, income: 1250, minimum: 84.80, read: '2026-12-24' }],
   ['older', [row('2026-12-15', A, 60), ...weekly(), ...bills()], 750, { direct: 150 }],
   ['older Bills alone', [row('2026-12-15', A, 60), ...bills()], 810, { direct: 150 }],
-  ['pending', [purchase(60), ...bills(), ...pay(WEEKLY, 60, '2026-12-22', true)], 810],
+  // Pay 1,000, direct groceries 90 + card purchase 60, Bills paid 100:
+  // 60 repays the purchase and 40 is beyond it, so canonical 810. The separate
+  // 60 Weekly debit names its card as well. It isn't an unidentified extra:
+  // the finished page remains 810, neither saver settles the pending payment.
+  ['pending', [purchase(60), ...bills(), ...pay(WEEKLY, 60, '2026-12-22', true)], [810, 810, 'history-closing-incomplete', 'history-closing-incomplete']],
   ['posted January', [purchase(60), ...bills(), ...pay(WEEKLY, 60, '2026-12-22', true)], 810,
     { posted: [purchase(60), ...bills(), ...pay(WEEKLY, 60, '2027-01-02')] }],
   ['refund', [...group(9201, purchase(60), row('2026-12-29', A, -20)), ...weekly(), ...bills()], [750, 770, 770, 770]],
@@ -226,8 +235,12 @@ if (require.main === module) (async () => {
   const differences = [];
   for (const [name, rows, expected, options, period] of worlds) {
     if (process.argv[2] && !new RegExp(process.argv[2]).test(name)) continue;
-    const { actual, records } = await figures(rows, options, period);
+    const { actual, finishedCanonical, pendingReserve, records } = await figures(rows, options, period);
     console.log(name, JSON.stringify(actual));
+    if (name === 'pending') {
+      assert.deepEqual([finishedCanonical, pendingReserve], [810, undefined], 'named Weekly pending is not an extra unidentified payment');
+      assert.ok(records.every(list => list.every(record => record.content.kind !== 'closing' || record.content.closingState !== 'complete-at-capture')), 'neither saver finalizes while the debit is pending');
+    }
     const wanted = Array.isArray(expected) ? expected : Array(4).fill(expected);
     if (JSON.stringify(actual) !== JSON.stringify(wanted)) differences.push(name);
     if (name === 'A' || name === 'board find') {

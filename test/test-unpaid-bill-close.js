@@ -116,7 +116,6 @@ for (const [what, rows, amount, options, due = DUE] of [
   ['70, equal, sorted as a bill', [other(70, { category: 'Bills' })], 630],
   ['70, equal, unsorted', [other(70)], 630],
   ['70, equal, unsorted, from another account', [other(70, { account: 'weekly' })], 630],
-  ['70, equal, still pending', [other(70, PENDING)], 630],
   ['140, twice the bill', [other(140)], 560],
   ['70, a debit in an income category', [other(70, { category: 'Payroll' })], 630],
   ['70, sorted as Mortgage with no mortgage in the plan', [other(70, { category: 'Mortgage' })], 630],
@@ -217,6 +216,12 @@ for (const [what, rows, options] of [
   assert.deepEqual(answers, [WAITS, WAITS]);
   assert.deepEqual(stores.flatMap(store => store.rows.filter(saved => saved.content.kind === 'closing')), []);
   assert.equal(surplus(page(x, PERIOD.start)), null, 'nor does the page name a Surplus');
+});
+
+// Any pending row of the period waits for the bank (#2781): the page has the figure, the debit off once, 700 - 70. Posted, both save it (above).
+test('not saved: a debit of the same amount, still pending', async () => {
+  const x = household([other(70, PENDING)]), { answers } = await save(x);
+  assert.deepEqual([answers, surplus(page(x, PERIOD.start))], [[WAITS, WAITS], 630]);
 });
 
 // An incomplete reading never says a bill is unpaid.

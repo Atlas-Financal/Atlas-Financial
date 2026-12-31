@@ -470,6 +470,8 @@ if (!isMainThread) {
   function closeKnown(canonical, env, end) {
     try { return observations.closeKnown(displayKey(canonical, env), end); } catch (_) { return { end, refs: [], unseen: true }; }
   }
+  // The other way: what the timed save's reading saw of the rows the bank has not decided.
+  const noteOpenRows = (scope, list) => observations.noteTimedOpen(scope, list);
   function unresolvedIncomeHold(data) {
     return ObservationMemory.planWithheld(data)
       && Forecast.incomeReconciliationState(data.plan, data.meta?.asOf).issues.length > 0;
@@ -1819,6 +1821,6 @@ if (!isMainThread) {
       if (fresh) startJob(job, input, workerEnv);
     });
   }
-  module.exports = { serve, servePage, pageViews, displayKey, closeKnown, discardBrowserDisplay, readRetainedStatus, acquireSettlement, acquireSettlementWithWitness, withProviderWrite, LIVE_REFRESH_TIMEOUT_MS, MAX_ACTIVE_LIVE_REFRESHES,
+  module.exports = { serve, servePage, pageViews, displayKey, closeKnown, noteOpenRows, discardBrowserDisplay, readRetainedStatus, acquireSettlement, acquireSettlementWithWitness, withProviderWrite, LIVE_REFRESH_TIMEOUT_MS, MAX_ACTIVE_LIVE_REFRESHES,
     FAILED_CHECK_RETRY_GAP_MS, PAGE_SLOT_MILESTONES };
 }
