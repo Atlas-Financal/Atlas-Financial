@@ -11445,17 +11445,10 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
     billPieces: opts.billPieces,
     heldAnswers: opts.heldAnswers,
   }, linkedLocalIds, existingLocalId, representedActuals);
-  // A posted debit that matches one still-due bill by payee, account, amount and date window, but has no qualifying
-  // payment history, does not settle it (owner rule 2: a name alone never settles). It is that bill's candidate: held
-  // To confirm on the bill like any near-due candidate, so its dollars count once (the bill stays reserved) and never
-  // again as Other spending. Only a debit no other path already named; the bill is still due and unpaid.
-  for (const row of (report && report.nameOnlyBillPayments) || []) {
-    if (!row || !row.id || !row.date) continue;
-    const localId = existingLocalId(row.providerTransactionId);
-    if (!localId || linkedLocalIds.has(localId) || nearDueBills.has(localId)) continue;
-    nearDueBills.set(localId, { id: row.id, date: row.date, offsetDays: Forecast.diffDays(row.date, row.postingDate || row.date),
-      nameOnlyPayment: true });
-  }
+  // #2723: nameOnlyBillPayments describes a debit without qualifying evidence of payment. It guards
+  // the opening cash walk, but must not make the debit a held bill in the Budget reading: the bill
+  // stays due and the posted debit counts as spending in its own period. Existing history/link and
+  // pending-copy holds above keep their independent evidence; two competing bills still settle neither.
   // Held on the bill it is near, only because the history knows its payee: the copy keeps that answer and holds the payment too.
   const { stored, found } = opts.openAnswers || {}, near = [...nearDueBills].filter(([, held]) => Object.keys(held).length === 3);
   if (found && near.length && (opts.billHistoryTransactions || []).length) {

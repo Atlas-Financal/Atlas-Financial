@@ -1114,6 +1114,17 @@ const App = (() => {
     // off the page. A page without figures takes it (stack-shell.js then leaves the running Surplus out). In both cases the page asks again
     // while somebody is there, without starting a refresh, until a reading with the saved periods stands.
     const periodsMissing = data => typeof window !== 'undefined' && window.StackBlocks?.periodsMissing?.(data) === true;
+    // A provider-less cold shell also needs its independently saved periods.
+    // This is not a fresh bank reading: the shell still withholds every unsaved
+    // figure, and an existing live picture cannot be replaced by this route.
+    const coldShell = data => data?.liveOverlay?.applied === false && data.liveOverlay.operatingPlan === 'unavailable'
+      && !data.liveOverlay.observedAsOf && !data.liveOverlay.fetchedAt;
+    const coldPeriodsMissing = data => coldShell(data) && data.periodHistoryStatus?.status === 'unavailable'
+      && data.periodHistoryStatus.reason !== 'history-held' && !data.periodHistory;
+    const coldPeriodsArrived = (shown, data) => coldPeriodsMissing(shown) && coldShell(data)
+      && Array.isArray(data.periodHistory) && !data.periodHistoryStatus
+      && shown.liveOverlay.calendarAsOf === data.liveOverlay.calendarAsOf
+      && JSON.stringify(shown.plan) === JSON.stringify(data.plan);
     const readAt = data => Date.parse(data?.liveOverlay?.retainedRefresh?.observedAt || data?.liveOverlay?.fetchedAt);
     const mayReplace = (shown, data) => !periodsMissing(data) || shown?.liveOverlay?.applied !== true
       || (periodsMissing(shown) && readAt(data) > readAt(shown));
@@ -1122,7 +1133,7 @@ const App = (() => {
     function awaitPeriods() {
       clearTimeout(periodsTimer);
       periodsTimer = null;
-      if (!(periodsOwed || periodsMissing(DATA)) || publicationFailed) return;
+      if (!(periodsOwed || periodsMissing(DATA) || coldPeriodsMissing(DATA)) || publicationFailed) return;
       periodsTimer = setTimeout(async () => {
         if (!document.hidden) await comeBack();
         awaitPeriods();
@@ -1154,7 +1165,7 @@ const App = (() => {
         const running = response.headers?.get('X-Atlas-Refresh-State') === 'running';
         let data = await response.json();
         const overlay = data?.liveOverlay, kept = overlay?.retainedRefresh;
-        if (still() && overlay?.applied === true && overlay.operatingPlan !== 'unavailable' && !weaker(previous, data)
+        if (still() && (overlay?.applied === true && overlay.operatingPlan !== 'unavailable' || coldPeriodsArrived(previous, data)) && !weaker(previous, data)
           && !(data.meta?.asOf < previous.meta?.asOf) && (!kept || Number.isFinite(Date.parse(kept.observedAt)))
           && mayReplace(previous, data)
           && (!Number.isFinite(readAt(previous)) || Number.isFinite(readAt(data)) && readAt(data) >= readAt(previous))

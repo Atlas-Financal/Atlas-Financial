@@ -87,7 +87,7 @@ async function bench(run) {
     ask: () => get('/assistant/current', { authorization: 'Bearer ' + helpers.TOKEN }), gate,
     async assistant() { const { status, body } = await get('/assistant/current', { authorization: 'Bearer ' + helpers.TOKEN }); assert.equal(status, 200); return body; },
     // A save that was stopped once: it runs to its end now, and no refresh begins.
-    save() { gate.tryAcquire(() => {})(true); const release = gate.tryAcquire(() => {}); assert.ok(gate.finishingSave()); return release; } };
+    async save() { await gate.beforeSave(); gate.tryAcquire(() => {})(true); const release = gate.tryAcquire(() => {}); assert.ok(gate.finishingSave()); return release; } };
   try { await run(w); } finally { site.closeAllConnections(); await new Promise(resolve => site.close(resolve)); await bank.close(); }
 }
 const told = packet => { const { effectiveAsOf, freshness } = packet.metadata; return [effectiveAsOf, freshness.confidence, freshness.retainedRefresh?.asOf, freshness.retainedRefresh?.attempt.qualified]; };
@@ -98,7 +98,7 @@ const CASES = {
     await w.refresh(LATE, HELD);
     const live = await w.assistant();
     assert.deepEqual(told(live).slice(0, 2), [LATE, 'live'], 'its own reading, before the save');
-    const saved = memory.exportClear(), offers = offered, end = w.save(), asked = w.bank.calls.length;
+    const saved = memory.exportClear(), offers = offered, end = await w.save(), asked = w.bank.calls.length;
     const busy = await w.assistant();
     assert.deepEqual(told(busy), [LATE, 'dated-opening', LATE, false], 'dated, never as today\'s');
     assert.equal(busy.metadata.freshness.retainedRefresh.attempt.reason, 'live-refresh-busy', 'and why');
@@ -134,7 +134,7 @@ const CASES = {
     await w.refresh(EARLY, 900);
     await w.refresh(LATE, WHOLE);
     await w.assistant();
-    const end = w.save();
+    const end = await w.save();
     assert.deepEqual(told(await w.assistant()), [EARLY, 'dated-opening', EARLY, false]);
     assert.deepEqual(await w.page(), [900, EARLY, true]);
     end();
@@ -143,7 +143,7 @@ const CASES = {
     await w.refresh(EARLY, 900);
     await w.refresh(LATE, 800);
     await w.assistant();
-    const end = w.save();
+    const end = await w.save();
     assert.deepEqual(told(await w.assistant()), [LATE, 'dated-opening', LATE, false]);
     end();
   },
@@ -174,7 +174,11 @@ const CASES = {
     await w.refresh(LATE, 800);
     Object.assign(packets, { begun: 0, beside: 0 });
     let end = null;
-    packets.whenBegun = () => { end = w.gate.tryAcquire(() => {}); }; // at once: such a small packet is soon ready
+    packets.whenBegun = () => {
+      const waiting = w.gate.beforeSave();
+      assert.ok(waiting, 'the packet is still running when the saver asks');
+      void waiting.then(() => { end = w.gate.tryAcquire(() => {}); });
+    }; // the save takes priority, after the stopped packet has actually exited
     const asking = w.assistant();
     await helpers.until(() => !!end, 'the packet begins');
     await helpers.until(() => !packets.running, 'its worker ends');
