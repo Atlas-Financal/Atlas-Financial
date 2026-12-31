@@ -323,7 +323,7 @@ function wholeWithRevision(previous, next, there, kept, capture) {
   const now = wholeRead(previous, next, there);
   if (!now || now === previous) return now;
   if (!next.whole?.formula || !Array.isArray(next.facts))
-    return previous?.read?.revision ? { ...now, read: { ...now.read, revision: { ...previous.read.revision, facts: null, visible: null } } } : now;
+    return previous?.read?.revision ? { ...now, read: { ...now.read, revision: previous.read.revision } } : now;
   const rows = sumsOf(next.whole), formula = next.whole.formula, old = previous?.read?.revision;
   const raw = { rows: next.whole.rows.map(({id, label, spent}) => ({id, label, spent})), credit: completeCardTotals(next.whole, next.transactions), formula, contrib: contributions(next) };
   const first = { base: next.checkedAt, through: next.checkedAt, first: rows, firstTotal: formula.total,
@@ -345,11 +345,25 @@ function wholeWithRevision(previous, next, there, kept, capture) {
     if (old.through === previous.read.at) revision.through = next.checkedAt;
     return { ...now, read: { ...now.read, revision } };
   }
-  // A missing/reimported row or incomplete predecessor cannot prove a
-  // correction. A legacy close has no roster and cannot retroactively become
-  // a witness; keep the saved amount when no matching observation exists. In particular, never give back a purchase on this evidence.
-  const nextFacts = new Map(next.facts);
-  if (!Array.isArray(old.facts) || old.facts.some(([ref]) => !nextFacts.has(ref))) return { ...now, read: { ...now.read, revision } };
+  // Do not rebase the *proof* when a row is still undecided. Otherwise
+  // the next posting's difference would start at zero even though the
+  // saved display still holds that money. The incumbent whole ledger
+  // keeps the pending row until its wait expires or its posted copy
+  // appears; a posted row simply missing is never a cancellation proof.
+  if (!Array.isArray(old.facts)) return { ...now, read: { ...now.read, revision } };
+  const nextFacts = new Map(next.facts), missing = old.facts.filter(([ref]) => !nextFacts.has(ref));
+  if (missing.some(([ref]) => !previous.ledger.has(ref) || !previous.ledger.get(ref).hold || now.ledger.has(ref)))
+    return { ...now, read: { ...now.read, revision: old } };
+  // An unlinked same-shape posting can be the authorization kept in the
+  // figure. The existing purchase reader already coalesced the dropped
+  // hold. No new deduction is proved simply by a different reference.
+  // A later genuinely additional row is compared against this new list.
+  if (missing.some(([, [, signature]]) => next.facts.some(([ref, [, seen]]) =>
+      !old.facts.some(row => row[0] === ref) && signature === seen)))
+    return { ...now, read: { ...now.read, revision } };
+  // A hold the incumbent ledger removed after its own wait, without a
+  // successor, may now be compared against its still-retained prior raw
+  // contribution, never against the intervening missing reading.
   const before = kept?.data, overlay = before?.liveOverlay;
   let past = null;
   try { if (overlay && visibleFacts(overlay.currentPeriodActuals?.transactions, next) === old.visible) {
