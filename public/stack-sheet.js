@@ -41,11 +41,12 @@
   const est = (trust, v) => (window.StackBlocks.estClass ? window.StackBlocks.estClass(trust, v) : '');
 
   // The kicker names the kind and the selected pay period's range ("Bill · Nov 13 – 26"), the shell's one range label.
-  // A Savings item does not belong to one pay period: only its kind (Dale, December 30, 2026).
+  // A Savings item does not belong to one pay period: only its kind (Dale, December 30, 2026). The mortgage's and the cards' sheets need
+  // no dates there either (Dale, the same day), and a kind that only repeats the name below it is left out.
   function head(kicker, title, under = '') {
-    const v = view(), range = kicker !== 'Savings' && v && window.StackBlocks.rangeLabel ? window.StackBlocks.rangeLabel(v) : '';
+    const v = view(), range = !['Savings', 'Mortgage', 'Credit'].includes(kicker) && v && window.StackBlocks.rangeLabel ? window.StackBlocks.rangeLabel(v) : '';
     return '<div class="stack-sheet-grab" aria-hidden="true"></div><div class="stack-sheet-head"><div>'
-      + `<small class="stack-sheet-kicker">${esc(range ? `${kicker} \u00b7 ${range}` : kicker)}</small><h3 id="stack-sheet-title">${esc(title)}</h3>${under ? `<small class="stack-sheet-due">${esc(under)}</small>` : ''}</div>`
+      + (!range && kicker === title ? '' : `<small class="stack-sheet-kicker">${esc(range ? `${kicker} \u00b7 ${range}` : kicker)}</small>`) + `<h3 id="stack-sheet-title">${esc(title)}</h3>${under ? `<small class="stack-sheet-due">${esc(under)}</small>` : ''}</div>`
       + '<button class="stack-sheet-close" type="button" data-stack-sheet-close aria-label="Close">'
       + '<svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M3 3l8 8M11 3l-8 8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>'
       + '</button></div>';
@@ -71,6 +72,28 @@
   // and in its sheet. A finished or paid item has none, and an item without a date says nothing.
   const dueText = item => (item && !item.completed && !item.ownerPaid && !item.linkedPaid && /^\d{4}-\d{2}-\d{2}$/.test(item.dueOn || '')
     ? dueDay.format(new Date(`${item.dueOn}T12:00:00Z`)) : '');
+  // Beside a paid mortgage's check: the day of the next payment still to come, from the periods' own mortgage rows (Dale, December 30, 2026).
+  // Nothing where no later payment is published.
+  function nextMortgage(bill) {
+    const day = ctx?.data?.meta?.asOf, dates = (ctx?.recommendation?.payPeriodViews || []).flatMap(period => period?.bills || [])
+      .filter(row => row && row.id === bill.id && row.paidState !== 'paid' && row.status !== 'PAID' && typeof row.date === 'string' && row.date > bill.date
+        && (typeof day !== 'string' || row.date >= day)).map(row => row.date).sort();
+    return dates.length ? `<span class="stack-sheet-next stack-n">Next payment ${esc(date(dates[0]))}</span>` : '';
+  }
+  // Under a card's name: the day its minimum is due (Dale, December 30, 2026). The day of this period's minimum while something of it is still
+  // open, else the next one after it; a finished period has its own day alone. Only a row Forecast marks as this card's minimum names a day (a saved period's
+  // rows carry no mark: there the plan's own row does), by its scheduled day. An open minimum without a day of its own says nothing.
+  function minimumDue(line, v) {
+    const cards = new Map((ctx?.data?.plan?.obligations || []).filter(row => row && row.debtId).map(row => [row.id, row.debtId]));
+    const finished = v.role === 'lookback' || v.timelineRole === 'past' || !!v.capturedClose, dueOn = row => row.scheduledDate || row.date;
+    const isMinimum = row => (row.stackBillPart ? row.stackBillPart === 'cardMinimum' && row.stackBillDebtId === line.id : finished && cards.get(row.id) === line.id);
+    const days = period => (period?.bills || []).filter(row => row && isMinimum(row) && /^\d{4}-\d{2}-\d{2}$/.test(dueOn(row) || '')).map(dueOn).sort();
+    const asked = line.minimum?.amount, met = num(asked) && num(line.minimumPaid?.amount) && line.minimumPaid.amount >= asked;
+    const own = days(v)[0], open = num(asked) && asked > 0 && !met;
+    const next = finished || open ? null : (ctx?.recommendation?.payPeriodViews || []).filter(period => period.start > v.start).flatMap(days).sort()[0];
+    const day = own && (finished || !met) ? own : next;
+    return day ? 'Minimum due ' + date(day) : '';
+  }
   const plain = (value, cls = '') => (value ? `<p class="stack-sheet-plain${cls}">${esc(value)}</p>` : '');
   const DASH = '<span role="img" aria-label="not available">\u2014</span>';
   const CHECK = '<span class="stack-sheet-check" role="img" aria-label="Paid">\u2713</span>';
@@ -210,7 +233,7 @@
       + ''
       + (partial ? dates + plain(payer)
         : (savedMortgage ? paid && bill.savedBillPaymentProven === true
-          : paidAtFirstEvidence(bill) || (paid && (v.capturedClose || entry?.paidConfirmed === true))) ? CHECK
+          : paidAtFirstEvidence(bill) || (paid && (v.capturedClose || entry?.paidConfirmed === true))) ? CHECK + (kicker === 'Mortgage' ? nextMortgage(bill) : '')
         : paid ? '' : dates + plain(payer))
       + (paidAtFirstEvidence(bill) && !v.capturedClose && num(bill.actual) && bill.actual > 0
           && num(headAmount) && bill.actual !== headAmount
@@ -256,6 +279,9 @@
     // OD-062: Spent is the goal's tagged tally, the one figure its row and the assistant read too.
     const spendOf = row => F?.savingsLinkTarget?.displaySpend(row, asOf, overlay);
     const displayName = tx => {
+      // A listed refund already carries the observer's bounded, display-only
+      // shop name. If the name was withheld, do not guess from other text.
+      if (tx.amount < 0 && typeof tx.refundName === 'string' && tx.refundName.trim()) return esc(tx.refundName.trim());
       const payee = tx.displayedPayee || tx.originalMerchant || '';
       const label = window.DisplayName ? window.DisplayName.purchaseHtml(tx, payee, esc) : esc(payee);
       // OD-089: a sorted pending purchase is an ordinary line, never marked Pending.
@@ -419,7 +445,7 @@
   function cardHtml(line) {
     const credit = window.StackCredit;
     return credit && typeof credit.sheetHtml === 'function'
-      ? credit.sheetHtml(line, { head, row, money, txMoney, date, esc }, typeof credit.view === 'function' ? credit.view(ctx) : null) : '';
+      ? credit.sheetHtml(line, { head: (kicker, title) => head(kicker, title, view() ? minimumDue(line, view()) : ''), row, money, txMoney, date, esc }, typeof credit.view === 'function' ? credit.view(ctx) : null) : '';
   }
 
   function find(key) {
@@ -552,6 +578,7 @@
       if (!target || !target.closest) return;
       if (container && container.firstChild && (target.closest('[data-stack-sheet-close]')
         || target === container.querySelector('[data-stack-sheet-scrim]'))) { close(); return; }
+      if (target.closest('[data-stack-turn]')) return; // the amounts turn (stack-shell.js), the row stays closed
       const rowEl = target.closest('[data-stack-sheet]');
       const root = document.getElementById('stack-root');
       if (rowEl && root && root.contains(rowEl)) open(rowEl.getAttribute('data-stack-sheet'), rowEl);

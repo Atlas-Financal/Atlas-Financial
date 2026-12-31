@@ -74,11 +74,11 @@ async function open(browser, { reduce = false, width = 390 } = {}) {
         out.openAtOnce = isOpen();
         out.text = head().innerText;
         await holdAt(0); out.start = height(); out.figStart = figure();
-        await holdAt(100); out.mid = height(); out.figMid = figure(); out.midClass = card().className;
+        await holdAt(38); out.mid = height(); out.figMid = figure(); out.midClass = card().className; out.duration = Math.max(...card().getAnimations({subtree:true}).map(a => a.effect.getComputedTiming().duration));
         go(); await rest();
         out.opened = height(); out.figOpen = figure(); out.afterOpen = left(); out.textAfter = head().innerText;
         out.aria = head().getAttribute('aria-expanded');
-        press(); await holdAt(0); out.figBack = figure(); await holdAt(100); out.closing = height(); out.figClosing = figure(); out.closedAtOnce = !isOpen();
+        press(); await holdAt(0); out.figBack = figure(); await holdAt(38); out.closing = height(); out.figClosing = figure(); out.closedAtOnce = !isOpen();
         const list = card().querySelector('.sc-list, .stack-credit-list');
         out.rows = list.checkVisibility({ contentVisibilityAuto: true }) && list.parentElement.getBoundingClientRect().height > 0;
         // Pressed again in mid-movement: it turns round from where it is.
@@ -94,6 +94,7 @@ async function open(browser, { reduce = false, width = 390 } = {}) {
         return out;
       });
       const near = (a, b, by = 1) => Math.abs(a - b) <= by;
+      ok(r.duration > 0 && r.duration <= 200, 'all card movement is at most 200 ms', String(r.duration));
       ok(r.openAtOnce && r.closedAtOnce, 'the card itself opens and closes at the press, without waiting for the movement');
       ok(near(r.start, r.closed), 'the movement starts at the height that was on screen', JSON.stringify([r.closed, r.start]));
       ok(r.mid > r.closed + 40 && r.mid < r.opened - 5 && /is-sliding/.test(r.midClass), 'and passes through heights in between', JSON.stringify([r.closed, r.mid, r.opened]));
@@ -116,7 +117,7 @@ async function open(browser, { reduce = false, width = 390 } = {}) {
 
       const redraw = await page.evaluate(async () => {
         const out = {};
-        press(); await holdAt(100); go();
+        press(); await holdAt(38); go();
         const old = card();
         StackBlocks.register('probe', () => {}); // a redraw of the whole page, as a refresh does
         out.replaced = card() !== old; out.open = card().open; out.fresh = left(); out.height = height();
@@ -132,7 +133,7 @@ async function open(browser, { reduce = false, width = 390 } = {}) {
 
       await page.locator('.sc-budget > summary').focus();
       await page.keyboard.press('Enter');
-      const moving = await page.evaluate(async () => { await holdAt(100); const h = height(); go(); await rest(); return h; });
+      const moving = await page.evaluate(async () => { await holdAt(38); const h = height(); go(); await rest(); return h; });
       const key = await page.evaluate(() => ({ open: card().open, focus: document.activeElement === card().querySelector('summary'), height: height() }));
       ok(key.open && key.focus && moving < r.opened - 5 && near(key.height, r.opened), 'Enter opens it with the same movement and keeps the focus');
       await page.keyboard.press('Alt+ArrowUp');
@@ -188,8 +189,10 @@ async function open(browser, { reduce = false, width = 390 } = {}) {
       await read(page);
       const r = await page.evaluate(async ({ keys, truth }) => {
         const wrong = [];
-        let seen = 0, moved = 0;
-        const same = key => { seen++; if (figureText() !== truth[key]) wrong.push([key, figureText().slice(0, 200), truth[key].slice(0, 200)]); };
+        let seen = 0, moved = 0, deferredFigures = 0;
+        const same = key => { seen++; if (figureText() !== truth[key]) wrong.push([key, figureText().slice(0, 200), truth[key].slice(0, 200)]);
+          for (const node of document.querySelectorAll('.wf-line .n, .wf-slab .n, .sc-f, .stack-credit-figure, .stack-period-range'))
+            if (node.getAnimations().some(a => a.effect?.getKeyframes?.().some(k => k.opacity != null || k.translate != null))) deferredFigures++; };
         const watch = async (key, frames) => { same(key); for (let i = 0; i < frames; i++) { await frame(); same(key); moved = Math.max(moved, document.getAnimations().length); } };
         const now = document.querySelector('[aria-pressed="true"]').dataset.stackPeriod, at = keys.indexOf(now);
         for (const key of [keys[at + 1], keys[at - 1], keys[at + 2], now]) { pick(key); await watch(key, 30); }
@@ -201,11 +204,12 @@ async function open(browser, { reduce = false, width = 390 } = {}) {
         document.querySelector('[data-stack-now]').click(); await watch(now, 30);
         await rest();
         const row = document.querySelector('[data-stack-chips]').getBoundingClientRect(), chip = document.querySelector('[aria-pressed="true"]').getBoundingClientRect();
-        return { wrong, seen, moved, chip: chip.left >= row.left && chip.right <= row.right, left: document.querySelectorAll('.is-sliding, .is-centring').length };
+        return { wrong, seen, moved, deferredFigures, chip: chip.left >= row.left && chip.right <= row.right, left: document.querySelectorAll('.is-sliding, .is-centring').length };
       }, { keys, truth });
       ok(new Set(keys.map(key => truth[key].replace(/@.*/, ''))).size === keys.length, `${width}px: each period prints its own figures (${keys.length} periods)`);
       ok(r.wrong.length === 0, `${width}px: on ${r.seen} looks during the movement every figure was the chosen period's`, JSON.stringify(r.wrong[0]));
-      ok(r.moved > 0 && r.left === 0 && r.chip, '  the figures did move, nothing is left behind, and the chosen period is in view', JSON.stringify(r));
+      ok(r.deferredFigures === 0, '  the chosen figures stand at once without a fade or vertical slide', JSON.stringify(r));
+      ok(r.moved > 0 && r.left === 0 && r.chip, '  decorative movement remains, nothing is left behind, and the chosen period is in view', JSON.stringify(r));
       assert.deepEqual(errors, []);
       await page.close();
     }
