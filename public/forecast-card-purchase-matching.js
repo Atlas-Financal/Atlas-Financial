@@ -73,6 +73,9 @@
   // already reduced the cash being carried. Use the payer's day, which can
   // differ from the card credit's day. No extra transaction data is published.
   const lastUnbudgetedPrincipal = new WeakMap();
+  // Native identity of an ordinary everyday excess stays beside the
+  // public row, never in its display schema or a persisted receipt.
+  const everydayExcessRefs = new WeakMap();
   const independentCardPlans = new WeakMap();
   const pendingDisplayDebits = new WeakMap();
   const minimumPurchaseOffsets = new WeakMap();
@@ -2533,7 +2536,9 @@
                 if (!running && everyday) continue;
                 const debit = closeDebits.get(ref);
                 if (debit) debit.excess = excess;
-                payDownBeyond.push({ account, accountLabel: label(account), date, ...(everyday ? { spendingCardExcess: true } : { ref }), cents: excess - (everyday ? 0 : meet) });
+                const excessRow = { account, accountLabel: label(account), date, ...(everyday ? { spendingCardExcess: true } : { ref }), cents: excess - (everyday ? 0 : meet) };
+                if (everyday && ref) everydayExcessRefs.set(excessRow, ref);
+                payDownBeyond.push(excessRow);
               }
             }
           }
@@ -3365,7 +3370,11 @@
         : 'Confirm the card-coverage opening, transaction units and explicit purchase/payment links before using available cash.',
       ...(unresolvedArrears.size ? { unresolvedArrears: [...unresolvedArrears.values()] } : {}),
       ...(aggregate ? { rule: CARD_COVERAGE_AGGREGATE_RULE, periods: aggregatePeriods,
-        payDownBeyondMinimum: [...payDownBeyond, ...cashNotBack].map(({ cents, ...row }) => ({ ...row, amount: cents / 100 })),
+        payDownBeyondMinimum: [...payDownBeyond, ...cashNotBack].map(source => {
+          const { cents, ...row } = source, shown = { ...row, amount: cents / 100 };
+          if (everydayExcessRefs.has(source)) everydayExcessRefs.set(shown, everydayExcessRefs.get(source));
+          return shown;
+        }),
         ...(guessedDays.length ? { guessedDays } : {}),
         ...(payDownPaid.length ? { payDownPaid: payDownPaid.map(({ cents, ...row }) => ({ ...row, amount: cents / 100 })) } : {}),
         ...(returnedAway.length ? { returnedAway: returnedAway.map(({ cents, ...row }) => ({ ...row, amount: cents / 100 })) } : {}),
@@ -3735,6 +3744,7 @@
   reconcileCardPurchases.unresolvedDisplayDebit = (coverage, tx) =>
     pendingDisplayDebits.get(coverage)?.has(tx.coverageRef) === true;
   reconcileCardPurchases.lastUnbudgetedPrincipal = coverage => lastUnbudgetedPrincipal.get(coverage);
+  reconcileCardPurchases.everydayExcessRef = row => everydayExcessRefs.get(row);
   reconcileCardPurchases.clonePublication = (source, coverageRowTransactions) => {
     const copy = structuredClone(source);
     if (heldClosePeriods.has(source)) heldClosePeriods.set(copy, heldClosePeriods.get(source));
@@ -3742,6 +3752,9 @@
     if (pendingDisplayDebits.has(source)) pendingDisplayDebits.set(copy, pendingDisplayDebits.get(source));
     if (independentCardPlans.has(source)) independentCardPlans.set(copy, independentCardPlans.get(source));
     if (lastUnbudgetedPrincipal.has(source)) lastUnbudgetedPrincipal.set(copy, lastUnbudgetedPrincipal.get(source));
+    for (const [i, row] of (source.payDownBeyondMinimum || []).entries()) {
+      if (everydayExcessRefs.has(row)) everydayExcessRefs.set(copy.payDownBeyondMinimum[i], everydayExcessRefs.get(row));
+    }
     for (const key of ['payments', 'toConfirm']) {
       for (const [i, row] of (source[key] || []).entries()) {
         withCoverageCard(copy[key][i], coverageRowCards.get(row));

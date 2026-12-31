@@ -64,7 +64,7 @@ async function play(rows, { unpaid = false, restart = false, next = true, spent 
       out.currentUnchanged = JSON.stringify(actual) === JSON.stringify(withoutWaiting);
     }
     if (date === NEXT.start) Object.assign(out, { payday: page, savedOnPayday: [saved(timed, FIRST), saved(refreshed, FIRST)] });
-    if (date === KNOWN) out.known = page;
+    if (date === KNOWN) { out.known = page; out.knownSaved = [saved(timed, FIRST), saved(refreshed, FIRST)]; }
     out.end = page;
   }
   out.saved = [saved(timed, FIRST), saved(refreshed, FIRST)];
@@ -118,6 +118,7 @@ const both = value => [value, value], WAIT = both('waits');
       // Its vanished overlap with the old planned deductions is unknown: only that waiting Surplus is a dash.
       // The settled end and both saved values are still 1,718; today's period is independent.
       const expected = way === 'posts at 230, no link' && kind === 'loan' ? { ...want, known: null, currentUnchanged: true }
+        : way === 'posts on the last day, no link' && ['loan','income'].includes(kind) ? { ...want, knownSaved: WAIT, currentUnchanged: true }
         : kind === 'person' && way === 'posts at 230, no link' ? { ...want, known: 1518 } : want;
       await check(`${kind}: ${way}`, rows(KINDS[kind]), expected);
     }

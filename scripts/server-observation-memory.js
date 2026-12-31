@@ -613,8 +613,14 @@ function closeGap(known, current, stored) {
   current = withReplaced(current, current?.purchaseSeals, [known, ...pictures]);
   const gap = closeLacks(unread ? { ...known, unseen: true } : shownBefore(known, pictures), current);
   const posted = known.period && purchaseCheck(known.period, pictures, known.purchaseCheck);
-  if (postedLacks(known.period, posted, current)) return 'lost';
   const open = known.period && current ? openJudged(known, current, stored, known.scope) : null;
+  // A sent pending row also enters the purchase census. The timer advances
+  // only its canonical open list, not the page's first-miss purchase clock.
+  // After five delivered days, that exact absent pending ref is decided here;
+  // no genuinely posted row, unknown list, or still-waiting list is released.
+  const expired = open?.known && !open.waits && wholeForClose(known.period, current) ? new Set(open.without) : null;
+  const remaining = expired && Array.isArray(posted?.posted) ? { ...posted, posted: posted.posted.filter(([ref, , , sent]) => sent !== 'sent' || !expired.has(ref)) } : posted;
+  if (postedLacks(known.period, remaining, current)) return 'lost';
   if (open?.stillListed || open?.waitsForMissing) return 'lost';
   // An account that has not shown the period's end is waited for whatever the archive holds. Only where nobody ever read that period before, and
   // every account has delivered since, is there nothing to say what it had shown ('unseen').
@@ -689,10 +695,10 @@ function waitingCashFigures(data, lists, current, start) {
     // today's independent no-row equation to agree with the decided witness;
     // never use the retained Surplus as today's answer.
     const prior = data.liveOverlay.closedPeriods?.readings?.find(r => r.start === period.start && r.end === period.end);
-    const retainedBudgetOnly = row => {
+    const retainedBudgetOnly = (row, neutral = false) => {
       if (unresolved !== 1 || held.length !== 1 || prior?.open?.length !== 1 || prior.open[0] !== row.ref
           || !prior.decided || !(prior.asOf >= period.start && prior.asOf <= period.end)) return false;
-      const cent = v => Number.isFinite(v) ? Math.round(v * 100) : null, delta = cent(row.amount);
+      const cent = v => Number.isFinite(v) ? Math.round(v * 100) : null, delta = neutral ? 0 : cent(row.amount);
       const a = prior, b = prior.decided, currentHeld = cent(figure.terms.household) - cent(freshView.budgetHold);
       const currentBeside = cent(figure.terms.credit) + cent(figure.unassignedPayments || 0) + currentHeld;
       return Number.isFinite(a.amount) && Number.isFinite(b.amount) && cent(b.amount) - cent(a.amount) === delta
@@ -702,13 +708,84 @@ function waitingCashFigures(data, lists, current, start) {
         && Number.isFinite(freshView.budgetHold) && currentHeld === b.held
         && currentBeside === b.beside && cent(figure.unassignedPayments || 0) === b.unnamed;
     };
+    // The existing possible-candidate census may have one new posted
+    // debit on the exact old date. For an unplanned held mortgage/income
+    // debit or positively identified outgoing person transfer, prove that
+    // today's independent equation already deducts the whole former hold, once. This is NOT posting identity: the old
+    // reference stays undecided for the ordinary saver wait.
+    const sameDayHeldActual = row => {
+      if (unresolved !== 1 || held.length !== 1 || row.possible || row.successors?.length !== 1
+          || prior?.open?.length !== 1 || prior.open[0] !== row.ref || !prior.decided
+          || !current.listStart || current.listStart > period.start || !row.payeeSeal) return false;
+      const matches = (current.posted || []).filter(post => post.account === row.account
+        && post.date === row.date && post.payeeSeal === row.payeeSeal);
+      const post = matches.length === 1 ? matches[0] : null;
+      if (!post || post.ref !== row.successors[0] || post.amount !== row.amount || row.separate?.includes(post.ref)) return false;
+      const candidates = stripped.transactions.filter(tx => tx.coverageRef === post.ref);
+      const actual = candidates.length === 1 ? candidates[0] : null;
+      if (!actual || actual.pending !== false || actual.savingsPostingEvidence !== 'posted'
+          || actual.currency?.toLowerCase() !== 'cad' || actual.accountRole !== 'household-cash'
+          || actual.amount !== row.amount || actual.date !== row.date || actual.atlasAccountId !== row.account
+          || actual.pendingPostedAmbiguous || actual.contradictoryEvidence || actual.representedBill
+          || actual.pendingBillLink || actual.cardPaymentIdentity || actual.cardPaymentNoteDestination) return false;
+      const cls = Forecast.classifyCurrentPeriodTransaction(actual, data.plan, { packet, currentPeriodActuals: packet });
+      const heldType = cls?.kind === 'held-outflow' && ['mortgage-labelled-debit','income-category-debit'].includes(cls.reason)
+        && !cls.mortgageDueToConfirm;
+      const person = cls?.kind === 'transfer' && cls.reason === 'transfer-label'
+        && actual.outgoingETransferIdentity === true && actual.eTransferDescriptor === true && actual.internalTransferIdentity !== true;
+      if (!heldType && !person) return false;
+      const cent = n => Number.isFinite(n) ? Math.round(n * 100) : null, delta = cent(row.amount), a = prior, b = prior.decided;
+      if (!(a.asOf >= period.start && a.asOf <= period.end && delta > 0)
+          || cent(b.amount) - cent(a.amount) !== delta || cent(a.budget) - cent(b.budget) !== delta
+          || !['beside','held','unnamed'].every(k => Number.isSafeInteger(a[k]) && Number.isSafeInteger(b[k]))
+          || a.held - b.held !== (heldType ? delta : 0) || a.beside - b.beside !== (heldType ? delta : 0) || a.unnamed !== b.unnamed
+          || cent(figure.amount) !== cent(a.amount) || cent(figure.terms.household) !== cent(a.budget)) return false;
+      try {
+        const without = Forecast.recommend(data.plan, Forecast.budgetAsOf(data), { ...opts,
+          currentPeriodActuals: { ...stripped, transactions: stripped.transactions.filter(tx => tx !== actual) } })
+          .payPeriodViews.find(view => view.start === period.start && view.end === period.end)?.stackSummary?.surplus;
+        return !!without?.terms && !without.basis && cent(without.amount) === cent(b.amount)
+          && cent(without.amount) - cent(figure.amount) === delta && cent(without.terms.household) === cent(b.budget)
+          && cent(figure.terms.household) - cent(without.terms.household) === delta
+          && ['income','bills','mortgage','credit','savingsItemSpending'].every(k => (without.terms[k] ?? 0) === (figure.terms[k] ?? 0))
+          && (without.unassignedPayments || 0) === (figure.unassignedPayments || 0);
+      } catch (_) { return false; }
+    };
     const cardRows = [];
     let cents = 0;
     for (const row of held) {
       const debit = excluded.find(tx => tx.coverageRef === row.ref);
-      if (!debit) { if (overlapPossible && !retainedBudgetOnly(row)) return unavailable; cents += Math.round(row.amount * 100); continue; }
+      // The same still-listed native reference can be tracked by an older
+      // wait even after the bank moves its date into a later period. Its
+      // cash belongs only to the currently dated period. Keep the older
+      // wait intact and publish its fresh no-row formula (not a fallback to
+      // the last figure that held it). No proof, no release of a hold.
+      if (debit && debit.date > period.end && /^\d{4}-\d{2}-\d{2}$/.test(debit.date)
+          && debit.pending === true && debit.savingsPostingEvidence === 'pending' && debit.accountRole === 'household-cash'
+          && debit.atlasAccountId === row.account && !debit.pendingPostedAmbiguous && !debit.contradictoryEvidence
+          && !debit.pendingAmountEstimated && debit.currency?.toLowerCase() === 'cad'
+          && excluded.filter(tx => tx.coverageRef === row.ref).length === 1) {
+        const listed = current.rows.filter(item => item.ref === row.ref);
+        const destination = Forecast.spendingCycle(data.plan, debit.date);
+        if (listed.length === 1 && listed[0].date === debit.date && listed[0].account === row.account
+            && listed[0].amount === debit.amount && destination?.start > period.end) continue;
+      }
+      if (!debit) { if (sameDayHeldActual(row)) continue; if (overlapPossible && !retainedBudgetOnly(row)) return unavailable; cents += Math.round(row.amount * 100); continue; }
       const cls = Forecast.classifyCurrentPeriodTransaction(debit, data.plan, { packet, currentPeriodActuals: packet });
       if (cls?.kind === 'internal-movement' || Forecast.pendingInternalMovementLeg(debit, { currentPeriodActuals: packet }, Forecast.budgetAsOf(data))) continue;
+      // A positively identified own-account debit can also have just one
+      // visible leg. Its sole retained with/without witness must prove a
+      // zero effect, and today's independent equation must agree. A
+      // possible outside receiving leg or any payment purpose defeats this.
+      if (cls?.kind === 'transfer' && cls.reason === 'transfer-label' && debit.internalTransferIdentity === true
+          && debit.outgoingETransferIdentity !== true && !debit.cardPaymentIdentity && !debit.cardPaymentNoteDestination
+          && !debit.representedBill && !debit.pendingBillLink && !debit.pendingPostedAmbiguous && !debit.contradictoryEvidence
+          && !debit.pendingAmountEstimated && debit.savingsPostingEvidence === 'pending' && debit.currency?.toLowerCase() === 'cad'
+          && debit.accountRole === 'household-cash' && debit.atlasAccountId === row.account && debit.date === row.date && debit.amount === row.amount
+          && excluded.filter(tx => tx.coverageRef === row.ref).length === 1
+          && !rows.some(tx => tx.accountRole === 'household-external' && tx.amount === -row.amount
+            && tx.date >= Forecast.addDays(row.date, -5) && tx.date <= Forecast.addDays(row.date, 5))
+          && retainedBudgetOnly(row, true)) continue;
       if ((cls?.kind === 'card-payment' || cls?.kind === 'transfer' && ['transfer-label','kind-hint'].includes(cls.reason)) && debit.cardPaymentNoteDestination && ['chequing-a','chequing-b'].includes(row.account)
           && !debit.pendingPostedAmbiguous && !debit.contradictoryEvidence && !debit.pendingAmountEstimated) {
         cardRows.push(debit); continue;
@@ -794,7 +871,7 @@ function joinClosedPeriods(picture, earlier, timed = []) {
   if (sent.length) missing = { end: latest.end, ...missing, refs: [...new Set([...(missing?.refs || []), ...sent])].sort() };
   if (seals) picture.purchaseSeals = SplitPurchase.follow(seals, peersOf.map(entry => entry.purchaseSeals).filter(Boolean));
   picture.data.liveOverlay = { ...overlay, ...(missing || waitingPaymentFigures.length || purchaseChecks.length || lostPosted.size || Object.keys({ ...dated, ...lost }).length
-    ? { closedPeriods: { ...dated, lost, ...(missing ? { missing } : {}),
+    ? { closedPeriods: { ...dated, ...(Object.keys(lost).length ? { lost } : {}), ...(missing ? { missing } : {}),
       ...(waitingPaymentFigures.length ? { waitingPaymentFigures } : {}),
       ...(lostPosted.size ? { lostPosted: [...lostPosted.values()] } : {}), ...(purchaseChecks.length ? { purchaseChecks } : {}) } } : {}) };
   // Beside the data, not in it: only the two saves ask for it, so the page never gets it. What older periods were saved without stays too.
@@ -1516,7 +1593,7 @@ function create() {
             timedRows && sameScope(timedRows.scope, { context: retained.context, accountId: who }) ? timedRows.lists : []);
         } else {
           // No readable pay period: it says nothing of any row, and what was known stays known.
-          const known = [slot?.clearDisplay, slot?.display].find(entry => entry?.openRows && eligible(entry, retained.context, who));
+          const known = [slot?.clearDisplay, slot?.display].find(entry => entry?.openRows?.length && eligible(entry, retained.context, who));
           if (known) retained.openRows = structuredClone(known.openRows);
         }
         // The dated figures of ended periods stand beside those lists.

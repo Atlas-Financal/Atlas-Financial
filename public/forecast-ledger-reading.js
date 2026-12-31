@@ -30,6 +30,7 @@
   // readers when it loads). Each is looked up on its first call, then reused.
   const late = name => { let fn; return (...args) => (fn || (fn = lookup[name]))(...args); };
   const calendarBillSections = late('calendarBillSections');
+  const lateMinimumReserve = late('lateMinimumReserve');
   const savingsCents = late('savingsCents');
   const savingsDate = late('savingsDate');
   const savingsItemMember = late('savingsItemMember');
@@ -584,6 +585,7 @@
     const classifyOpts = Object.assign({}, opts || {}, { packet, currentPeriodActuals: packet });
     let accepted = null;
     const helocHoldsByPeriod = new Map();
+    let lateReserves;
     const remainingHelocHold = tx => {
       if (householdCashLocationId(tx) !== BILLS_ACCOUNT_ID || payingSidePayment(tx)?.cardId !== 'heloc') return null;
       const observedAsOf = packet.observationAsOf;
@@ -631,6 +633,17 @@
             const counted = Math.min(debitCents, countedCents);
             holds.set(debit, (debitCents - counted) / 100);
             countedCents -= counted;
+          }
+        }
+        // With no minimum of its own in this bank-date period, a
+        // precisely allocated late named payment first uses the previous
+        // period's unpaid reserve. Keep the gross bank debit unchanged.
+        if (!minima.length) {
+          lateReserves ||= lateMinimumReserve(plan, classifyOpts, observedAsOf);
+          for (const debit of packet.transactions || []) {
+            if (debit.date < cycle.start || debit.date > cycle.end || payingSidePayment(debit)?.cardId !== 'heloc') continue;
+            const covered = (lateReserves.get(debit.coverageRef) || []).reduce((sum, part) => sum + part.cents, 0);
+            if (covered > 0 && covered <= cardMoneyCents(debit)) holds.set(debit, (cardMoneyCents(debit) - covered) / 100);
           }
         }
         helocHoldsByPeriod.set(cycle.start, holds);
