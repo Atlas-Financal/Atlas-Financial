@@ -2590,10 +2590,44 @@
   // as the close was saved: a payment named since changes nothing. Where no read is that old: $0 if nothing is paid today, else a dash.
   // (The timer saves before anybody looks. closed-period-display.js then has the reading from before payday, where it proves this.)
   // Its minimums are what its own bill rows asked for, never today's plan, and a dash where they do not say.
+  // A swept close's Credit line is the scheduled cash minimums of that close, not a deduction calculated against
+  // the current plan. The record contains the bill rows, not a Credit publication. Use their existing classified
+  // amounts, and only if the record's household/bill split is qualified and every minimum can be named on one line.
+  // This copy is for the finished page alone; it is never read back by a capture or the active period.
+  function closedTransferCredit(credit, saved, plan) {
+    if (!Array.isArray(credit?.lines)) return credit;
+    const own = new Map(), lines = credit.lines, ids = new Set(lines.map(line => line?.id));
+    const split = saved && Array.isArray(saved.bills) && ['calculated', 'estimated'].includes(saved.periodBillLoadTrust)
+      ? savedHouseholdBills(saved, plan) : null;
+    const context = stackBillPartContext(plan), seen = new Set();
+    let complete = !!split;
+    for (const row of split ? saved.bills : []) {
+      if (!row?.id || typeof row.date !== 'string') { complete = false; continue; }
+      const key = row.id + '@' + row.date;
+      if (seen.has(key)) { complete = false; continue; }
+      seen.add(key);
+      // The existing saved-Bills classification names the card, but the amount is the archived planned minimum,
+      // not the actual debit (which may have been above it), its remaining balance, or a current-plan amount.
+      const id = String(row.id).split('#carried@')[0];
+      const part = stackBillPartOf({ ...row, id, cashMinimum: context.cashMinimumOf.has(id) }, context);
+      if (part?.part !== 'cardMinimum') continue;
+      if (!isStackFigure(row.planned) || row.planned < 0) { complete = false; continue; }
+      own.set(part.debtId, (own.get(part.debtId) || 0) + stackCents(row.planned));
+    }
+    const total = [...own.values()].reduce((sum, amount) => sum + amount, 0);
+    const qualified = complete && isStackFigure(split.total) && isStackFigure(split.mortgage)
+      && ids.size === lines.length && !ids.has(undefined) && !ids.has(null) && Number.isSafeInteger(total)
+      && [...own].every(([id, amount]) => ids.has(id) && Number.isSafeInteger(amount) && amount >= 0);
+    const figure = amount => qualified ? { amount: amount / 100, trust: saved.periodBillLoadTrust, reasons: [] }
+      : { amount: null, trust: 'unavailable', reasons: ['saved-minimums-unavailable'] };
+    return { ...credit, lines: lines.map(line => line && { ...line, deduction: figure(own.get(line.id) || 0) }),
+      totals: { ...credit.totals, deduction: figure(total) } };
+  }
   function closedCredit(view, live, opts, plan) {
     const own = new Map(), known = !!savedHouseholdBills(view, plan, own).listed && view.bills?.length > 0;
-    const credit = !Array.isArray(live?.lines) ? live : { ...live,
+    let credit = !Array.isArray(live?.lines) ? live : { ...live,
       lines: live.lines.map(line => line && closedMinimum(line, known ? own.get(line.id) || 0 : null, view.periodBillLoadTrust)) };
+    if (view.closeStackSurplus?.basis === 'posted-payday-transfer') credit = closedTransferCredit(credit, savedCloseOf(view, opts), plan);
     const reads = finishedReads(view, opts), sum = read => read.rows.reduce((total, row) => total + row[1], 0);
     if (!reads.length || !Array.isArray(credit?.lines)) return credit;
     const now = reads.reduce((kept, read) => (sum(read) < sum(kept) ? kept : read)).credit;
