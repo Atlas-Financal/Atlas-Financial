@@ -224,9 +224,15 @@ function work(workerData, recordReads) {
           // The parent checks the disk witness at publication. On a miss
           // continue with this very fetch. A hit ends the job.
           await new Promise((resolve, reject) => {
-            parentPort.once('message', message => { if (message?.compute) resolve(); else reject(unavailable('live-refresh-enough')); });
-            parentPort.postMessage({ type: 'unchanged', liveKey, fetchedAt: inputs.payload.fetchedAt,
-              lastFetch: inputs.payload.accounts.map(account => account.last_fetch) });
+            const tell = ready => {
+              parentPort.once('message', message => {
+                if (message?.rehearse) tell(require('./server-observation-memory').rehearse(message.data, message.rehearse));
+                else if (message?.compute) resolve(); else reject(unavailable('live-refresh-enough'));
+              });
+              parentPort.postMessage({ type: 'unchanged', liveKey, fetchedAt: inputs.payload.fetchedAt,
+                lastFetch: inputs.payload.accounts.map(account => account.last_fetch), ready });
+            };
+            tell(null);
           });
         },
         priorPostedBillReceipts: workerData.priorPostedBillReceipts,
@@ -307,8 +313,10 @@ function work(workerData, recordReads) {
           } catch (_) { liveKey = null; /* Do not reuse a failed projection. */ }
         }
       }
+      const ready = check.qualified && workerData.rehearse && StageTiming.sync('forecastMs',
+        () => require('./server-observation-memory').rehearse(data, workerData.rehearse));
       // Transfer a single-use proof only for the chosen fresh display.
-      return { data, cardActivity, savingsDisplay, transferPeriods, displayHoldDetail, peerDisplayOnly, admittedBillsHold,
+      return { data, ...(ready?.length ? { ready } : {}), cardActivity, savingsDisplay, transferPeriods, displayHoldDetail, peerDisplayOnly, admittedBillsHold,
         ...(!workerData.evidence && displayReading?.input === data && displayReading?.reading
           ? { displayReading: displayReading.reading } : {}) };
     },
@@ -333,6 +341,7 @@ if (!isMainThread) {
     else if (message?.documents) require('./page-answer').answer(message, parentPort, reads);
     else if (message?.picture) require('./retained-picture-store').answer(message.picture, parentPort, reads);
     else if (message?.figures) parentPort.postMessage({ figures: require('./server-observation-memory').figuresFor(message.figures), reads: reads() });
+    else if (message?.last) parentPort.postMessage({ ready: require('./server-observation-memory').rehearse(null, message), reads: reads() });
     else if (message?.abort) controller?.abort();
   });
   work(workerData, recordReads);
@@ -372,6 +381,29 @@ if (!isMainThread) {
     if (!waiting || figuresAsked) return;
     figuresAsked = engine.ask({ figures: waiting.question }, message => Object.hasOwn(message, 'figures'), LIVE_REFRESH_TIMEOUT_MS)
       .then(answer => { if (answer) waiting.settle(answer.figures); }).finally(() => { figuresAsked = null; });
+  }
+  // Around a payday the next publication wants the last reading of the period that ended (ready-answers.js). It is worked out when
+  // everything of this refresh is done, the page's answer too. A refresh or a save that begins meanwhile stops it.
+  let lastAsked = false;
+  function askLast() {
+    if (lastAsked || !engine.stays() || !observations.ending(financialDay())) return;
+    lastAsked = true;
+    // The page's answer takes its turn when this refresh is over, so this asks for one after it.
+    setImmediate(async () => {
+      let free = null;
+      try {
+        let picture;
+        do {
+          await saves.afterWork();
+          await figuresAsked;
+          await new Promise(resolve => setImmediate(resolve)); // whoever else waited goes first
+          picture = observations.ending(financialDay());
+          free = picture && saves.spare(() => engine.interrupt());
+        } while (picture && !free);
+        const answer = free && await engine.ask({ last: picture.data }, message => Object.hasOwn(message, 'ready'), LIVE_REFRESH_TIMEOUT_MS);
+        if (answer && observations.ending(financialDay()) === picture) observations.answered(answer.ready, picture);
+      } catch (_) { /* The next refresh works it out. */ } finally { free?.(); lastAsked = false; }
+    });
   }
   // A save that was stopped once runs to its end before any refresh begins (period-history-session-gate.js, at most
   // SAVE_LIMIT_MS). What is asked for meanwhile gets the last good picture, dated, and the refresh starts by itself then.
@@ -988,6 +1020,7 @@ if (!isMainThread) {
     job.ended();
     emitTiming(job);
     askFigures();
+    askLast();
     if (over) over(job.unchangedFrom ? { unchangedFrom: job.unchangedFrom, at: job.check.checkedAt } : {});
   }
   function invalidate() {
@@ -1049,6 +1082,8 @@ if (!isMainThread) {
         priorPostedBillReceipts: job.priorPostedBillReceipts,
         ...(job.provedPayerReceipts ? { provedPayerReceipts: job.provedPayerReceipts } : {}),
         acquire: job.acquire === true };
+      const rehearse = !job.acquire && engine.stays() && observations.rehearsal(financialDay());
+      if (rehearse) data.rehearse = rehearse;
       const settings = job.settings = JSON.stringify(Object.entries(env).sort(([a], [b]) => (a < b ? -1 : 1)));
       engine.interrupt();
       const loan = job.acquire ? null : engine.take(settings);
@@ -1091,13 +1126,19 @@ if (!isMainThread) {
           return;
         }
         if (result?.type === 'unchanged') {
-          const previous = job.previous;
-          job.previous = null;
-          const at = result.fetchedAt;
+          const previous = job.previous, at = result.fetchedAt;
+          if (result.ready) observations.answered(result.ready);
           if (previous && previous.liveKey === result.liveKey && job.householdAccountId === previous.check.householdAccountId
               && job.observationEpoch === observationEpoch && !activeWrites && !replayHeld
               && Forecast.financialDate(at) === job.day && Date.parse(at) >= Date.parse(previous.check.checkedAt)
               && readsCurrent(previous.liveReads)) {
+            // What publication will ask Forecast around a payday is worked out by the worker first. Then all of the above is asked again.
+            const rehearse = !result.ready && engine.stays() && observations.rehearsal(financialDay());
+            if (rehearse) {
+              const { data } = previous, moved = data.meta.asOf === job.day ? { fetchedAt: at, observedAt: at } : {};
+              return worker.postMessage({ rehearse, data: { ...data, liveOverlay: { ...data.liveOverlay, ...moved } } });
+            }
+            job.previous = null;
             previous.check.evidence.payload.accounts.forEach((account, index) => {
               if (Object.hasOwn(account, 'last_fetch')) account.last_fetch = result.lastFetch[index];
             });
@@ -1112,6 +1153,7 @@ if (!isMainThread) {
             if (previous.data.meta.asOf === job.day) previous.data.liveOverlay.fetchedAt = previous.data.liveOverlay.observedAt = at;
             return publishResult(job, canonical, env, previous);
           }
+          job.previous = null;
           worker.postMessage({ compute: true });
           return;
         }
@@ -1120,6 +1162,7 @@ if (!isMainThread) {
         job.reads = (job.evidence ? result?.reads : result?.liveReads) || null;
         const prepared = result?.displayReading;
         if (prepared) delete result.displayReading;
+        if (result?.ready) { observations.answered(result.ready); delete result.ready; }
         publishResult(job, canonical, env, result, prepared);
       });
       worker.on('error', () => {
