@@ -1133,7 +1133,7 @@ if (!isMainThread) {
               && Forecast.financialDate(at) === job.day && Date.parse(at) >= Date.parse(previous.check.checkedAt)
               && readsCurrent(previous.liveReads)) {
             // What publication will ask Forecast around a payday is worked out by the worker first. Then all of the above is asked again.
-            const rehearse = !result.ready && engine.stays() && observations.rehearsal(financialDay());
+            const rehearse = !result.ready && engine.stays() && observations.rehearsal(financialDay(), true);
             if (rehearse) {
               const { data } = previous, moved = data.meta.asOf === job.day ? { fetchedAt: at, observedAt: at } : {};
               return worker.postMessage({ rehearse, data: { ...data, liveOverlay: { ...data.liveOverlay, ...moved } } });

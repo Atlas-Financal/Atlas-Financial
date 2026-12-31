@@ -334,11 +334,12 @@ function displayWithheld(data) {
 // TL s22 ruling 4: evidence is ordered by the household's observation time only: evidence day, then check
 // instant, then bank instant. Plan, job and replay keys play no part. `rows` names the observed rows, so two
 // readings with the same check instant are either the same reading or a conflict.
-function evidenceStamp(data, checkedAt, cashEvidenceAt) {
+// `answered`: the two figures, where Forecast has already been asked for them.
+function evidenceStamp(data, checkedAt, cashEvidenceAt, answered = readingFigures) {
   const rows = (data?.liveOverlay?.currentPeriodActuals?.transactions || [])
     .map(row => [row?.coverageRef ?? null, row?.amount ?? null, row?.pending === true, row?.date ?? null]);
   let figures;
-  const read = () => figures || (figures = readingFigures(data));
+  const read = () => figures || (figures = answered(data));
   return { day: data?.meta?.asOf, checkedAt, cashEvidenceAt: cashEvidenceAt ?? null,
     rows: JSON.stringify(rows.map(row => JSON.stringify(row)).sort()),
     // Forecast's own Surplus and Budget spending for this reading, worked out once, only when a conflict needs them.
@@ -841,10 +842,15 @@ function waitingCashFigures(data, lists, current, start, recommend = Ready.asked
 
 // In a worker, before the server publishes `data` (ready-answers.js): the two figures around a payday, worked out as publication will.
 // `before`: what the server knows then (create, rehearsal). Where it turns out to know more, its question is another, and it asks Forecast.
-function rehearse(data, { last = null, lists = [], readings = [] }) {
+function rehearse(data, { last = null, lists = [], readings = [], refs = [] }) {
   const ready = Ready.writer();
   try {
-    const own = data && readingPeriod(data);
+    const own = data && periodPurchases(data);
+    // It lost a purchase: its two figures will be compared (lostPurchases).
+    if (own && refs.some(ref => !own.present.has(ref))) {
+      const { plan, asOf, options } = readingQuestion(data);
+      ready.recommend(plan, asOf, options);
+    }
     const ended = last && ClosedPeriods.lastReading(last, own ? (data.liveOverlay.paydayViewAsOf
       ? Forecast.spendingCycle(data.plan, data.liveOverlay.paydayViewAsOf) : own).start : '9999', ready.recommend);
     if (own && lists.length) {
@@ -1154,6 +1160,12 @@ function create() {
   let lastKnown = null;
   // What a worker answered for the next publication (ready-answers.js).
   const ready = Ready.create();
+  const readyFigures = data => {
+    try {
+      const { plan, asOf, options } = readingQuestion(data);
+      return activeFigures(ready.recommend(plan, asOf, options));
+    } catch (_) { return NO_ANSWER; }
+  };
   let lastAnswered = null; // the clear picture whose last reading is among it
   // The two figures of a held picture. A refresh that found nothing new keeps them and asks Forecast nothing.
   const figuresOf = new WeakMap();
@@ -1214,7 +1226,8 @@ function create() {
     const clear = eligible(slot?.clearDisplay, context, accountId) ? slot.clearDisplay : null;
     if (!display && !clear) return [];
     const served = display && (!displayWithheld(display.data) || scopedCardHold(display.data) || !clear) ? display : clear;
-    return [...[display, clear].filter(Boolean).map(entry => ({ stamp: evidenceStamp(entry.data, entry.checkedAt, entry.cashEvidenceAt),
+    return [...[display, clear].filter(Boolean).map(entry => ({ stamp: evidenceStamp(entry.data, entry.checkedAt, entry.cashEvidenceAt,
+      data => figuresOf.get(entry)?.figures || readyFigures(data)),
       purchases: periodPurchases(entry.data), period: readingPeriod(entry.data), picture: true, served: entry === served })),
       ...(accepted && same(accepted, context, accountId) ? [accepted] : [])];
   };
@@ -1258,12 +1271,15 @@ function create() {
       return picture && picture !== lastAnswered && ClosedPeriods.ending(picture.data, day) ? picture : null;
     },
     answered(list, picture = null) { ready.add(list); if (picture && list?.length) lastAnswered = picture; },
-    // For `rehearse`, or null when the next publication has nothing to ask.
-    rehearsal(day) {
+    recommend: ready.recommend,
+    // For `rehearse`, or null when the next publication has nothing to ask. `same`: that reading has the rows of the last one.
+    rehearsal(day, same = false) {
       const picture = this.ending(day), clear = slot?.clearDisplay, timed = timedRows?.lists || [];
       const lists = (slot?.display?.openRows || clear?.openRows || []).map(list => OpenRows.join(list, timed.find(row => row.end === list.end && OpenRows.readable(row))))
         .filter(list => list?.rows.some(row => !row.done));
-      return picture || lists.length ? { last: picture?.data || null, lists, readings: clear?.data.liveOverlay.closedPeriods?.readings || [] } : null;
+      const refs = same && !carried ? [] : [...new Set([slot?.display, clear].flatMap(entry => { try { return entry ? periodPurchases(entry.data)?.refs || [] : []; } catch (_) { return []; } })
+        .concat(carried?.refs || [], accepted?.purchases?.refs || []))];
+      return picture || lists.length || refs.length ? { refs, last: picture?.data || null, lists, readings: clear?.data.liveOverlay.closedPeriods?.readings || [] } : null;
     },
     waiting() {
       const next = owed.findLast(one => !one.held.figures)?.held;
@@ -1294,7 +1310,7 @@ function create() {
       if (!current || !held.length) return [];
       const refs = new Set([...held.flatMap(entry => entry.purchases?.start === current.start
         && entry.purchases.end === current.end ? entry.purchases.refs : []), ...carriedRefs(context, accountId, current)]);
-      const next = evidenceStamp(data, checkedAt, cashEvidenceAt);
+      const next = evidenceStamp(data, checkedAt, cashEvidenceAt, readyFigures);
       const lost = stillHeld(context, accountId, current, [...refs].filter(ref => !current.present.has(ref)).sort(), next, held);
       if (!lost.length) return lost;
       // LANE-B2/B3 (TL D1, H1 and H1b): a reading that lost a purchase but reads LOWER than the served picture cannot
@@ -1680,7 +1696,7 @@ function create() {
         ...(receipts ? { postedBillReceipts: receipts } : {}) }, postedBills,
         sourceHouseholdAccountId: retained?.credentialSource === 'env' ? retained.householdAccountId : null,
         display: nextDisplay, clearDisplay, cardActivity, savingsItemOpenings, previousBudget };
-      ready.clear();
+      ready.published();
       lastAnswered = null;
     },
   });

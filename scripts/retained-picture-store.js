@@ -189,7 +189,7 @@ function joined(record, before, observations) {
   try {
     const next = JSON.parse(record), saved = JSON.parse(before), earlier = saved?.picture;
     if (!earlier) return record;
-    ObservationMemory.joinClosedPeriods(next.picture, [earlier]);
+    ObservationMemory.joinClosedPeriods(next.picture, [earlier], [], observations.recommend);
     if (saved.schema === SCHEMA) {
       ClosedPeriods.keepKnown(next.picture, earlier, observations.keepKnown?.(earlier));
     }
