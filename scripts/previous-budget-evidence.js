@@ -356,8 +356,25 @@ function wholeWithRevision(previous, next, there, kept, capture) {
   // appears; a posted row simply missing is never a cancellation proof.
   if (!Array.isArray(old.facts)) return { ...now, read: { ...now.read, revision } };
   const nextFacts = new Map(next.facts), missing = old.facts.filter(([ref]) => !nextFacts.has(ref));
-  if (missing.some(([ref]) => !previous.ledger.has(ref) || !previous.ledger.get(ref).hold || now.ledger.has(ref)))
-    return { ...now, read: { ...now.read, revision: old } };
+  if (missing.some(([ref]) => {
+    const row = previous.ledger.get(ref);
+    // A missing posted debit is not a cancellation. But a complete whole
+    // read that no longer carries a distinct negative Budget contribution
+    // cannot still support that refund; the existing ledger drops it too.
+    return !row || !(row.hold || row.cents < 0) || now.ledger.has(ref);
+  })) return { ...now, read: { ...now.read, revision: old } };
+  const lostRefunds = missing.filter(([ref]) => previous.ledger.get(ref).cents < 0);
+  if (lostRefunds.length) {
+    // The negative-row exception is only the isolated removal or
+    // same-shape replacement of a refund. It must not authorize an
+    // unrelated change in the same observation.
+    const oldFacts = new Map(old.facts);
+    if (lostRefunds.length !== missing.length
+        || old.facts.some(([ref, fact]) => nextFacts.has(ref) && !isDeepStrictEqual(fact, nextFacts.get(ref)))
+        || next.facts.some(([ref, [, signature]]) => !oldFacts.has(ref)
+          && !lostRefunds.some(([, [, priorSignature]]) => signature === priorSignature)))
+      return { ...now, read: { ...now.read, revision: old } };
+  }
   // An unlinked same-shape posting can be the authorization kept in the
   // figure. The existing purchase reader already coalesced the dropped
   // hold. No new deduction is proved simply by a different reference.
@@ -383,6 +400,7 @@ function wholeWithRevision(previous, next, there, kept, capture) {
   if (!!formula.transfer !== !!past.formula.transfer || formula.transfer && !transfer) return { ...now, read: { ...now.read, revision } };
   const oldRows = sumsOf(past), changed = transfer ? 0 : formula.total - past.formula.total;
   const spending = sumOf(rows) - sumOf(oldRows);
+  if (lostRefunds.length && changed > 0) return { ...now, read: { ...now.read, revision: old } };
   const fixed = ['income', 'bills', 'mortgage', 'savings'];
   if (![changed, spending].every(Number.isSafeInteger) || fixed.some(key => formula[key] !== past.formula[key])
       || formula.household - past.formula.household !== spending) return { ...now, read: { ...now.read, revision } };

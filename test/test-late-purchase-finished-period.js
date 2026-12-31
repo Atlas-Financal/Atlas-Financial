@@ -20,6 +20,11 @@ const cents = value => (Number.isFinite(value) ? Math.round(value * 100) / 100 :
 // A read: [date, hour, provider mode, 'restart' or 'forget' (a restart that finds no kept picture)].
 async function play(sc) {
   const rows = rowsFor(sc), shared = { rows: [], picture: null }, session = driver.session(shared), out = [];
+  if (sc.timer) {
+    const end = at('2026-10-01', 20), t = at('2026-10-02', 0.1);
+    await session.refresh(H.canonical(), H.iso(end), H.snapshot(rows, end - 600000), 'ok');
+    assert.equal(await session.timed(H.canonical(), H.iso(t), H.snapshot(rows, t - 60000), { start: P, end: '2026-10-01' }), 'appended');
+  }
   for (const [date, hour, mode, restart] of sc.reads) {
     if (restart === 'forget') shared.picture = null;
     if (restart) session.restart();
@@ -55,11 +60,21 @@ for (const [name, acct] of [['from chequing', 'chequing-b'], ['on a card', 'trav
     assert.deepEqual([r[1].read.surplus, r[1].read.spent], [95, 0], 'none of it is in the new period');
     assert.equal(r.at(-1).saved.includes('1948'), true); assert.ok(r.at(-1).saved.startsWith(r[0].saved.slice(0, -1)), 'the saved record is as it was');
   };
-  tests[`the same ${name}, after a restart that finds no kept picture`] = async () => {
-    const r = await play(world([shop(8000, { acct })], [FIRST, SECOND, ['2026-10-05', 12, 'ok', 'forget'], ['2026-10-06', 12, 'down'], ['2026-10-07', 12, 'ok', 'restart'], ['2026-10-16', 12], ['2026-11-01', 12]]));
-    same(r, 1, [1868, 900]);
-    const late = await play(world([shop(8000, { acct })], [FIRST, ['2026-10-05', 12, 'ok', 'forget'], ['2026-10-06', 12, 'ok', 'forget']]));
-    same(late, 1, [1868, 900]);
+  for (const timer of [false, true]) tests[`the same ${name}, ${timer ? 'timer' : 'refresh'} save: restart keeps proof, loss does not`] = async () => {
+    const row = shop(8000, { acct }), corrected = [1868, 900], saved = [1948, 820];
+    const run = reads => play({ ...world([row], reads), timer });
+    const warm = await run([FIRST, SECOND, ['2026-10-05', 12, 'ok', 'restart'], ['2026-10-06', 12, 'down'], ['2026-10-07', 12, 'ok', 'restart'], ['2026-10-16', 12], ['2026-11-01', 12]]);
+    assert.deepEqual(old(warm[0]), saved);
+    same(warm, 1, corrected);
+    const r = await run([FIRST, SECOND, ['2026-10-05', 12, 'ok', 'forget'], ['2026-10-06', 12, 'down'], ['2026-10-07', 12, 'ok', 'restart'], ['2026-10-16', 12], ['2026-11-01', 12]]);
+    assert.deepEqual(old(r[1]), corrected);
+    // 'forget' deletes the persisted row roster, not merely process memory.
+    // The archive names totals, not which references were counted. The
+    // observed $80 is real but cannot be proved additional to the archive.
+    same(r, 2, saved);
+    const late = await run([FIRST, ['2026-10-05', 12, 'ok', 'forget'], ['2026-10-06', 12, 'ok', 'forget']]);
+    same(late, 0, saved);
+    for (const sample of [warm, r, late]) assert.ok(sample.at(-1).saved.startsWith(sample[0].saved.slice(0, -1)), 'immutable original close');
   };
 }
 Object.assign(tests, {
@@ -72,9 +87,10 @@ Object.assign(tests, {
     assert.deepEqual(old(alone[1]), [1883, 885]);
     const apart = await play(world([card, bank({ from: at('2026-10-04', 8) })], [FIRST, SECOND, ['2026-10-04', 12], ['2026-10-05', 12, 'ok', 'restart']]));
     assert.deepEqual(apart.map(x => old(x)), [[1948, 820], [1908, 860], [1843, 925], [1843, 925]]);
-    const two = await play(world([card, bank({ cat: 'Fuel' })], [FIRST, SECOND, ['2026-10-05', 12, 'ok', 'forget']]));
-    same(two, 1, [1843, 925]);
-    for (const x of two.slice(1)) assert.deepEqual([x.by('groceries'), x.by('fuel')], [860, 65], x.at);
+    const two = await play(world([card, bank({ cat: 'Fuel' })], [FIRST, SECOND, ['2026-10-05', 12, 'ok', 'restart'], ['2026-10-06', 12, 'ok', 'forget']]));
+    same(two.slice(0, -1), 1, [1843, 925]);
+    for (const x of two.slice(1, -1)) assert.deepEqual([x.by('groceries'), x.by('fuel')], [860, 65], x.at);
+    assert.deepEqual([old(two.at(-1)), two.at(-1).by('groceries'), two.at(-1).by('fuel')], [[1948, 820], 820, 0], 'no captured roster after erasure');
   },
   async 'a payment renamed for another card after the close leaves every card as it was'() {
     const r = await play(cases.markedForCredit), cards = x => ['triangle', 'mbna', 'heloc'].map(id => x.card(id)?.[0]).concat(x.card()?.[0]);
@@ -136,9 +152,15 @@ Object.assign(tests, {
   },
   async 'two purchases of 80 in the same shop on the same day are two'() {
     const one = shop(8000, { acct: 'travelvisa' }), two = shop(8000, { acct: 'travelvisa', from: at('2026-10-04', 8) });
-    const r = await play(world([one, two], [FIRST, SECOND, ['2026-10-05', 12], ['2026-10-06', 12, 'ok', 'forget']]));
-    assert.deepEqual(r.map(x => old(x)), [[1948, 820], [1868, 900], [1788, 980], [1788, 980]]);
-    assert.deepEqual(r.map(x => x.card('travelvisa')), [[0, 0], [0, 80], [0, 160], [0, 160]]);
+    const r = await play(world([one, two], [FIRST, SECOND, ['2026-10-05', 12], ['2026-10-06', 12, 'ok', 'restart'], ['2026-10-07', 12, 'ok', 'forget']]));
+    // Two concurrent, distinct provider references with the same shape are
+    // both money. Ordinary process restart keeps both. Total loss of the
+    // retained roster makes the immutable $820 the only proved Budget.
+    assert.deepEqual(r.map(x => old(x)), [[1948, 820], [1868, 900], [1788, 980], [1788, 980], [1948, 820]]);
+    // The independently observed card purchase total is not the archived
+    // waterfall deduction; it remains visible even on the last cold read.
+    assert.deepEqual(r.map(x => x.card('travelvisa')), [[0, 0], [0, 80], [0, 160], [0, 160], [0, 160]]);
+    assert.ok(r.at(-1).saved.startsWith(r[0].saved.slice(0, -1)), 'immutable original close');
     const both = await play(world([one, { ...two, from: one.from }], [FIRST, SECOND]));
     assert.deepEqual(old(both[1]), [1788, 980]);
   },
@@ -228,8 +250,8 @@ Object.assign(tests, {
   },
   async 'a late purchase whose amount changes counts at what it is now'() {
     const rows = [shop(8000, { id: 9101, until: at('2026-10-04', 8) }), shop(3000, { id: 9101, from: at('2026-10-04', 8) })];
-    const r = await play(world(rows, [FIRST, SECOND, ['2026-10-04', 12], ['2026-10-05', 12, 'ok', 'restart'], ['2026-10-06', 12, 'ok', 'forget'], ['2026-10-16', 12]]));
-    assert.deepEqual(r.map(x => old(x)), [[1948, 820], [1868, 900], ...Array(4).fill([1918, 850])]);
+    const r = await play(world(rows, [FIRST, SECOND, ['2026-10-04', 12], ['2026-10-05', 12, 'ok', 'restart'], ['2026-10-06', 12, 'ok', 'restart'], ['2026-10-07', 12, 'ok', 'forget'], ['2026-10-16', 12]]));
+    assert.deepEqual(r.map(x => old(x)), [[1948, 820], [1868, 900], ...Array(3).fill([1918, 850]), [1948, 820], [1948, 820]]);
   },
   async 'a late purchase that drops out of the bank read again stays counted'() {
     const r = await play(world([shop(8000, { acct: 'travelvisa', until: at('2026-10-04', 8) })], [FIRST, SECOND, ['2026-10-04', 12], ['2026-10-05', 12, 'ok', 'restart'], ['2026-10-16', 12]]));
@@ -241,13 +263,15 @@ Object.assign(tests, {
   },
   async 'a purchase filed under another category afterwards takes its money along, once'() {
     const late = to => shop(8000, { id: 9101, acct: 'travelvisa', ...to });
-    const r = await play(world([late({ until: at('2026-10-04', 8) }), late({ cat: 'Fuel', from: at('2026-10-04', 8) })], [FIRST, SECOND, ['2026-10-04', 12], ['2026-10-05', 12, 'ok', 'restart'], ['2026-10-06', 12, 'ok', 'forget']]));
-    same(r, 1, [1868, 900]);
-    for (const x of r.slice(2)) assert.deepEqual([x.by('groceries'), x.by('fuel'), x.card('travelvisa')], [820, 80, [0, 80]], x.at);
+    const r = await play(world([late({ until: at('2026-10-04', 8) }), late({ cat: 'Fuel', from: at('2026-10-04', 8) })], [FIRST, SECOND, ['2026-10-04', 12], ['2026-10-05', 12, 'ok', 'restart'], ['2026-10-06', 12, 'ok', 'restart'], ['2026-10-07', 12, 'ok', 'forget']]));
+    same(r.slice(0, -1), 1, [1868, 900]);
+    for (const x of r.slice(2, -1)) assert.deepEqual([x.by('groceries'), x.by('fuel'), x.card('travelvisa')], [820, 80, [0, 80]], x.at);
+    assert.deepEqual([old(r.at(-1)), r.at(-1).by('groceries'), r.at(-1).by('fuel')], [[1948, 820], 820, 0]);
     const own = [{ ...base, cents: 74000 }, { ...base, id: 9102, cents: 8000, until: at('2026-10-03', 8) }, { ...base, id: 9102, cents: 8000, cat: 'Fuel', from: at('2026-10-03', 8) }];
-    const s = await play({ rows: () => own, reads: [FIRST, SECOND, ['2026-10-05', 12, 'ok', 'forget']] });
+    const s = await play({ rows: () => own, reads: [FIRST, SECOND, ['2026-10-05', 12, 'ok', 'restart'], ['2026-10-06', 12, 'ok', 'forget']] });
     same(s, 0, [1948, 820]);
-    for (const x of s.slice(1)) assert.deepEqual([x.by('groceries'), x.by('fuel')], [740, 80], x.at);
+    for (const x of s.slice(1, -1)) assert.deepEqual([x.by('groceries'), x.by('fuel')], [740, 80], x.at);
+    assert.deepEqual([s.at(-1).by('groceries'), s.at(-1).by('fuel')], [820, 0]);
     // The only purchase of a category goes to another one, and 50 more comes in late: 820 + 50 = 870, 1,948 - 50 = 1,898.
     const only = to => ({ ...base, id: 9102, cents: 8000, ...to });
     const t = await play({ rows: () => [{ ...base, cents: 74000 }, only({ cat: 'Misc', until: at('2026-10-03', 8) }), only({ from: at('2026-10-03', 8) }), shop(5000)],
@@ -259,10 +283,11 @@ Object.assign(tests, {
     // 770 of groceries, 20 of other things and 30 of Shopping: 20 + 30 + 80 = 130. The Budget head says the same 900 where it had a figure.
     for (const [own, cat, hand] of [[[base], 'Misc', 80], [[base], 'Shopping', 80],
       [[{ ...base, cents: 77000 }, { ...base, cat: 'Misc', cents: 2000 }, { ...base, cat: 'Shopping', cents: 3000 }], 'Shopping', 130]]) {
-      const r = await play({ rows: () => [...own, shop(8000, { cat, acct: 'travelvisa' })], reads: [FIRST, SECOND, ['2026-10-05', 12, 'ok', 'forget'], ['2026-10-16', 12]] });
+      const r = await play({ rows: () => [...own, shop(8000, { cat, acct: 'travelvisa' })], reads: [FIRST, SECOND, ['2026-10-05', 12, 'ok', 'restart'], ['2026-10-06', 12, 'ok', 'forget'], ['2026-10-16', 12]] });
       assert.deepEqual(old(r[0]), [1948, 820]);
-      same(r, 1, [1868, 900]);
-      for (const x of r.slice(1)) assert.deepEqual([x.by('other-spending'), x.card('travelvisa'), x.head()], [hand, [0, 80], r[0].head() && 900], cat + ' ' + x.at);
+      same(r.slice(0, 3), 1, [1868, 900]);
+      same(r, 3, [1948, 820]);
+      for (const x of r.slice(1, 3)) assert.deepEqual([x.by('other-spending'), x.card('travelvisa'), x.head()], [hand, [0, 80], r[0].head() && 900], cat + ' ' + x.at);
     }
   },
   async 'a late card hold comes on top of the interest that card was charged'() {
