@@ -962,6 +962,7 @@
         }
       }
     }
+    publishSavingsAhead(result, plan, asOf, opts);
     return result;
   }
 
@@ -1357,8 +1358,9 @@
   // Stack Savings (owner rule, Dale 2026-11-20: "Savings is stupid simple. It
   // takes the grand total of what I have in my savings account and it funds
   // each savings item in order. That's all there is to it."). One balance and
-  // one ordered pour, current and next period only (the same balance today);
-  // no card on any other period.
+  // one ordered pour, current and next period (the same balance today), and
+  // every later period on the balance projected to its first day (amendment
+  // 3.31, publishSavingsAhead). A finished period has no card.
   //   balance  savingsFunding.stock.reportedStock: the provider-reported
   //            balances of both savings pool accounts, summed (the grand
   //            total), as reported. Owner ruling (Dale, 2026-11-21, relayed by
@@ -1471,10 +1473,47 @@
     return [...outflow.values()].every(cents => cents <= 0);
   }
 
-  function stackSavings(view, result, asOf, plan, opts, atBalance = false) {
+  // The payroll bonus is known by its canonical income id, or by an owner's one-off row that says it replaces that id: never by a label.
+  const isPayrollBonus = (row, plan) => row?.id === 'payrollBonus' || (plan?.income || []).some(stream =>
+    stream && stream.id === row?.id && stream.supersedesOccurrence?.id === 'payrollBonus');
+  // What one pay period leaves over, for the later periods' Savings: its published Surplus, the first day after it, and its bonus.
+  // `counted` is the part of the bonus inside that Surplus. A bonus already received went to savings on its date, so today's balance
+  // has it and it is not saved a second time.
+  function savingsPeriodAhead(view, plan) {
+    const surplus = view.stackSummary?.surplus, cents = value => Number.isFinite(value) ? stackCents(value) : null;
+    return { surplus: cents(surplus?.amount), after: addDays(view.end, 1),
+      bonuses: (Array.isArray(view.income) ? view.income : []).filter(row => isPayrollBonus(row, plan)).map(row => {
+        const received = incomeReceivedAmount(row);
+        return { date: row.date, saved: received !== null ? 0 : cents(row.amount),
+          counted: surplus?.incomeBasis === 'verified-only' ? cents(received ?? 0) : cents(calendarIncomeContribution(row)) };
+      }) };
+  }
+  // The Savings card of every pay period after the next one (owner, amendment 3.31): what Savings holds on its first day when every
+  // period until then ends as its own Surplus says. It runs after every period's Surplus is final and writes those cards only.
+  function publishSavingsAhead(result, plan, asOf, opts) {
+    const views = (result && Array.isArray(result.payPeriodViews) ? result.payPeriodViews : []).filter(view => view && typeof view === 'object');
+    const at = views.findIndex(view => view.timelineRole === 'current');
+    const funding = result?.savingsFunding && typeof result.savingsFunding === 'object' ? result.savingsFunding : null;
+    const rosters = new Map(), shared = {}, periods = [];
+    let unbroken = at >= 0;
+    for (let i = Math.max(at, 0); i < views.length; i++) {
+      const view = views[i];
+      if (view.timelineRole === 'future' && !view.capturedClose && view.stackSummary && savingsDate(view.start)) {
+        const ahead = { ...savingsLinkTarget.rosterAhead(plan, asOf, opts, funding, view.start, rosters), shared,
+          periods: unbroken ? periods : null };
+        const savings = stackSavings(view, result, asOf, plan, opts, false, ahead);
+        view.stackSummary.savings = savings?.totals.reasons.some(reason => SAVINGS_ORDER_UNKNOWN.includes(reason))
+          && stackSavings(view, result, asOf, plan, opts, true, ahead) || savings;
+      }
+      // A gap between two periods hides what it would have left over.
+      if (!savingsDate(view.start) || !savingsDate(view.end) || (periods.length && periods[periods.length - 1].after !== view.start)) unbroken = false;
+      else periods.push(savingsPeriodAhead(view, plan));
+    }
+  }
+  function stackSavings(view, result, asOf, plan, opts, atBalance = false, ahead = null) {
     const role = view.timelineRole;
-    if (role !== 'current' && role !== 'next') return null;
-    const funding = result && result.savingsFunding && typeof result.savingsFunding === 'object' ? result.savingsFunding : null;
+    if (role !== 'current' && role !== 'next' && !ahead) return null;
+    const funding = ahead ? ahead.funding : result && result.savingsFunding && typeof result.savingsFunding === 'object' ? result.savingsFunding : null;
     // When an item leaves the card (OD-062, Dale 2026-11-26; #1802): it stays
     // on the card, with its tally and list, through the tally's own cutoff
     // (savingsOccurrenceCutoff: its date plus 14 days inclusive), then leaves.
@@ -1516,7 +1555,9 @@
     const requirementUnresolved = item => !(isSavingsFigure(item?.needed) && item.needed >= 0 && Object.hasOwn(STACK_TRUST_RANK, item?.trust));
     const heldAcrossBoundary = item => item?.source === 'dated-reserve-planning' && !nativeClaimKnownZero(item)
       || item?.finished !== true && requirementUnresolved(item);
-    const gone = new Set(!bounded ? [] : allItems.filter(item => finishedKeys.has(item?.key)
+    // On a later period's card a goal whose last day has passed by its first day has been paid: it is in neither the pour nor the rows.
+    const paidBefore = item => finishedKeys.has(item?.key) || dated(item) && (item.finishDate || item.date) < shownOn;
+    const gone = new Set(!bounded ? [] : ahead ? allItems.filter(paidBefore).map(item => item.key) : allItems.filter(item => finishedKeys.has(item?.key)
       || dated(item) && (item.finishDate || item.date) < pourStart && !heldAcrossBoundary(item)).map(item => item.key));
     // SG2 owner rule: a finished goal leaves the card 14 days after its date UNLESS it carries a known
     // positive tagged tally, which stays shown (tally-only) against the completed goal regardless of age.
@@ -1524,23 +1565,44 @@
     const finishedWithTaggedSpend = item => role === 'current' && finishedKeys.has(item?.key)
       && item.commitmentCost?.taggedSpend?.status === 'known' && isSavingsFigure(item.commitmentCost.taggedSpend.amount)
       && item.commitmentCost.taggedSpend.amount > 0;
-    const offCard = new Set(!bounded ? [] : allItems.filter(item => dated(item) && !finishedWithTaggedSpend(item)
+    const offCard = new Set(!bounded ? [] : ahead ? gone : allItems.filter(item => dated(item) && !finishedWithTaggedSpend(item)
       && savingsOccurrenceCutoff(item.key, item.finishDate || item.date, savingsCommitmentId(plan, item.id)) < shownOn).map(item => item.key));
-    const cardReserves = savingsLinkTarget.cardReserves(plan, asOf, opts, funding?.stock?.reportedStock);
+    const readReserves = () => savingsLinkTarget.cardReserves(plan, asOf, opts, funding?.stock?.reportedStock);
+    const cardReserves = ahead ? ahead.shared.reserves ??= readReserves() : readReserves();
     // A finished goal holds no reserve of its own, but a proved Savings payment for its card purchase made after the balance date is
     // not in the reported stock, so it still leaves the pot once (unknown order holds): Codex P1 on #2395.
     const afterPaid = key => { const cents = cardReserves.get(key).afterCents; return cents === undefined ? 0 : Number.isFinite(cents) ? cents : null; };
     const reserveCents = key => !cardReserves.has(key) ? 0 : finishedKeys.has(key) ? afterPaid(key) : cardReserves.get(key).cents;
     // The row's old need leaves this pour, but a tagged card reservation is
     // still cash in the pot until the card's payment is reflected in stock.
-    const items = allItems.filter(item => !gone.has(item?.key) || reserveCents(item.key) !== 0);
+    const items = allItems.filter(item => !gone.has(item?.key) || !ahead && reserveCents(item.key) !== 0);
     const allRows = (funding && Array.isArray(funding.rows) ? funding.rows : [])
       .filter(row => row && typeof row.key === 'string' && row.paymentStatus !== 'paid')
       .map(row => paidKeys.size && Array.isArray(row.members)
         ? { ...row, members: row.members.filter(key => !paidKeys.has(key)) } : row);
-    const balance = !bounded ? { cents: null, pourCents: null, trust: 'unavailable', reason: 'period-bounds-unknown' } : stackSavingsBalance(funding, savingsLinkTarget.pendingItemOutflowCents(plan, opts));
+    const readBalance = () => stackSavingsBalance(funding, savingsLinkTarget.pendingItemOutflowCents(plan, opts));
+    const reported = !bounded ? { cents: null, pourCents: null, trust: 'unavailable', reason: 'period-bounds-unknown' }
+      : ahead ? ahead.shared.balance ??= readBalance() : readBalance();
+    const margin = atBalance ? datedBadgeMargin(funding?.stock?.reportedStock, asOf, opts) : null;
+    // A later period: the money this card pours today, walked to its first day (a withdrawal the bank's balance lacks is gone by then).
+    // When the order of that day's debits is unknown, the walk that has them all still to leave must end the same, or pay the same for every
+    // goal on the way; else the balance is not known.
+    const walk = funds => savingsLinkTarget.projectAhead({ funds, periods: ahead.periods, until: view.start, today: financialDate(asOf),
+      goals: allItems.map(item => ({ date: dated(item) ? item.date : null, lastDay: dated(item) ? item.finishDate || item.date : null,
+        need: isSavingsFigure(item?.needed) && item.needed >= 0 && Object.hasOwn(STACK_TRUST_RANK, item.trust) ? savingsFigureCents(item.needed) : null,
+        reserve: reserveCents(item?.key), opensOn: ahead.opensOn.get(item?.id) || null })) });
+    let balance = reported, lowFunds = margin === null ? null : Math.max(0, reported.cents - margin);
+    if (ahead) {
+      const walked = reported.cents === null ? null : walk(atBalance ? reported.cents : reported.pourCents);
+      const low = lowFunds === null ? null : walk(lowFunds);
+      const known = walked && (!atBalance || (low ? low.left === walked.left || low.paid === walked.paid : walked.paid === 0));
+      lowFunds = known && low ? low.left : null;
+      balance = { cents: known ? walked.left : null, pourCents: known ? walked.left : null,
+        trust: known ? 'estimated' : 'unavailable', reason: known ? 'balance-projected' : 'balance-projection-unavailable',
+        ...(reported.pourReason ? { pourReason: reported.pourReason } : {}) };
+    }
     const reasons = ['owner-rule:balance-poured-nearest-due-first', balance.reason,
-      ...(balance.pourReason ? [balance.pourReason] : []), ...(offCard.size ? ['items-two-weeks-after-date-left'] : [])];
+      ...(balance.pourReason ? [balance.pourReason] : []), ...(offCard.size && !ahead ? ['items-two-weeks-after-date-left'] : [])];
     // The unpaid rows must name every unpaid item exactly once. Check before
     // removing members by date, so a hidden mismatch still withholds figures.
     const members = allRows.flatMap(row => Array.isArray(row.members) ? row.members : [null]);
@@ -1566,11 +1628,10 @@
     const reserves = order.map(({ item }) => item ? reserveCents(item.key) : 0);
     const reservesHeld = left === null ? 0 : left - savingsLinkTarget.afterReserves(left, reserves);
     if (left !== null) left -= reservesHeld;
-    const margin = atBalance ? datedBadgeMargin(funding.stock.reportedStock, asOf, opts) : null;
     const backed = new Set();
     // The bank may or may not have taken that day's debits out yet. Pour a second time with all of them still to leave: a
     // share is shown only when both pours give it, a zero included. What a goal needs is the same either way.
-    let low = margin === null ? null : savingsLinkTarget.afterReserves(Math.max(0, balance.cents - margin), reserves);
+    let low = lowFunds === null ? null : savingsLinkTarget.afterReserves(lowFunds, reserves);
     // If a tagged tally fails, its own positive, confirmed goal can
     // still cap what that item needs. Reserve the whole cap and publish
     // only later shares fully covered even then. The total and spare
@@ -1635,7 +1696,7 @@
       || allItems.some(item => item && finishedKeys.has(item.key) && offCard.has(item.key));
     // When no row still in the pour is visible, unpaid members off the card
     // still participate in it. The head shows the reported balance itself.
-    const allDue = coherent && !pourOut.length && (offCardPouring || afterDate.size > 0);
+    const allDue = coherent && !pourOut.length && (offCardPouring || afterDate.size > 0 || !!ahead && offCard.size > 0);
     const complete = !boundedHold && (allDue ? left !== null : pourOut.length > 0 && pourOut.every(item => item.saved !== null));
     if (!out.length && !allDue) reasons.push('no-savings-items');
     // Next uses today's tagged evidence for its visible roster too. Only
@@ -1666,9 +1727,9 @@
       if (!cost?.taggedSpend && !memberDetails.length && (!visible || ownerPaid)) return [];
       const { taggedSpend, paid, originalCost, overspend, observedLinked, ownerConfirmation } = cost || {};
       const tallyOnly = role === 'current' && coherent && afterDate.has(row.key) && memberKeys.length === row.members?.length;
-      const itemFunding = taggedSpend && !ownerPaid ? savingsLinkTarget.itemFunding({ key: row.key, members: memberKeys, tallyOnly, goal: originalCost && { ...originalCost, trust: savingsLinkTarget.goalTrust(plan, memberKeys) }, unpooled: savingsLinkTarget.unpooled(plan, asOf, memberKeys) },
+      const itemFunding = taggedSpend && !ownerPaid ? savingsLinkTarget.itemFunding({ key: row.key, members: memberKeys, tallyOnly, goal: originalCost && { ...originalCost, trust: savingsLinkTarget.goalTrust(ahead ? ahead.plan : plan, memberKeys) }, unpooled: savingsLinkTarget.unpooled(ahead ? ahead.plan : plan, asOf, memberKeys) },
         taggedSpend, out.find(item => item.id === row.key), asOf, opts) : null;
-      if (role === 'next' && !itemFunding) return [];
+      if (role !== 'current' && !itemFunding) return [];
       const costCents = originalCost?.status === 'known' && isSavingsFigure(originalCost.amount)
         ? savingsFigureCents(originalCost.amount) : null;
       const fundedAmount = itemFunding?.fundedNet.amount;
@@ -1747,7 +1808,7 @@
       // The day the item has to be funded by (owner, December 30, 2026): its first date still open. A finished or closed one has none.
       const dueOn = ownerPaid || tallyOnly ? null : memberKeys.filter(key => !finishedKeys.has(key)).map(key => allItems.find(item => item?.key === key)?.date)
         .filter(savingsDate).sort()[0] || null;
-      if (role === 'next') return [{ key: row.key, members: memberKeys, ...(dueOn ? { dueOn } : {}), itemFunding: { funded: displayFunded }, ...goalOnly,
+      if (role !== 'current') return [{ key: row.key, members: memberKeys, ...(dueOn ? { dueOn } : {}), itemFunding: { funded: displayFunded }, ...goalOnly,
         ...(fundingBasis ? { fundingBasis } : {}),
         commitmentCost: { taggedSpend: { status: displaySpend.status, amount: displaySpend.amount,
           ...(displaySpend.retainedAsOf ? { retainedAsOf: displaySpend.retainedAsOf } : {}),
@@ -1877,8 +1938,8 @@
     })();
     return savingsLinkTarget.bindStackCardReserves({
       items: out,
-      ...(atBalance ? { balanceDates: [...new Set(balanceDates)].sort() } : {}),
-      ...(details.length ? role === 'next' ? { rowDetails: details } : { details } : {}),
+      ...(atBalance && !ahead ? { balanceDates: [...new Set(balanceDates)].sort() } : {}),
+      ...(details.length ? role !== 'current' ? { rowDetails: details } : { details } : {}),
       totals: {
         balance: coherent && balance.cents !== null ? balance.cents / 100 : null,
         ...(allDue || ownerClosedRoster ? { balanceHeadTrust: balance.trust } : {}),

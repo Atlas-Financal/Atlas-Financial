@@ -1,0 +1,215 @@
+'use strict';
+// The Savings card on every pay period after the next one (owner, amendment 3.31): what Savings holds on that period's first day if
+// every period until then ends as its own Surplus says. Every amount and name is invented; every expected figure is worked by hand.
+//
+// The invented household, read on Oct 14, 2026. Pay is 1,400 every two weeks and the budget is 400, so a period with no bill leaves
+// 1,000. One-off bills set each period's Surplus:
+//   A  Oct 9 to Oct 22 (current)   B  Oct 23 to Nov 5 (next)   C  Nov 6 to Nov 19   D  Nov 20 to Dec 3
+//   E  Dec 4 to Dec 17             F  Dec 18 to Dec 31
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const H = require('./acceptance/harness');
+const F = require('../public/forecast');
+const { loadStackPage } = require('./lib/budget-page-harness');
+
+const DAY = '2026-10-14';
+const START = { A: '2026-10-09', B: '2026-10-23', C: '2026-11-06', D: '2026-11-20', E: '2026-12-04', F: '2026-12-18' };
+const goal = (id, date, amount, more = {}) => ({ id, label: 'Invented ' + id, date, amount, confidence: 'confirmed', sinkingFund: true, ...more });
+const BOAT = goal('boat', '2027-07-01', 9000);
+
+function world({ bills = {}, goals = [BOAT], savings = 1000, bonus = null, patch = null } = {}) {
+  const w = H.baseWorld(DAY);
+  w.savingsPool = {};
+  w.accounts.find(a => a.id === 'savings').value = savings;
+  w.commitments = goals;
+  w.bills = Object.entries(bills).map(([period, amount]) => ({ id: 'bill-' + period.toLowerCase(), label: 'Invented bill ' + period,
+    frequency: 'once', date: F.addDays(START[period], 11), amount, confidence: amount === null ? 'unknown' : 'confirmed', class: 'essential' }));
+  if (bonus) w.income.push({ label: 'Invented extra pay', frequency: 'once', confidence: 'estimated', ...bonus });
+  w.transactions = [H.lm({ date: START.A, amount: -1400, category: 'Payroll', account: 'chequing-a', payee: 'Invented employer' })];
+  if (patch) patch(w);
+  return w;
+}
+function read(w) {
+  H.resetCaptures();
+  const { data, error } = H.dataOf(w);
+  assert.ifError(error);
+  const advice = F.recommend(data.plan, DAY, { ...data.plan.defaults, debts: data.debts || [], ...data.liveOverlay });
+  const at = key => advice.payPeriodViews.find(view => view.start === START[key]);
+  return { data, advice, at, card: key => at(key).stackSummary.savings, surplus: key => at(key).stackSummary.surplus.amount };
+}
+const rows = card => card.items.map(item => [item.id.split(':')[1], item.saved, item.needed]);
+const surpluses = r => ['A', 'B', 'C', 'D', 'E'].map(r.surplus);
+const balances = r => ['C', 'D', 'E', 'F'].map(key => r.card(key).totals.balance);
+
+test('a shortage, then two Surpluses: the shortage is paid first', () => {
+  // period  Surplus  shortage after  saved next payday  Savings on the next period's first day
+  //   A      -300         300               0              1,000  (B)
+  //   B       100         200               0              1,000  (C)
+  //   C       500           0             300              1,300  (D)   500 less the 200 still short
+  //   D     1,000           0           1,000              2,300  (E)
+  //   E     1,000           0           1,000              3,300  (F)
+  const r = read(world({ bills: { A: 1300, B: 900, C: 500 } }));
+  assert.deepEqual(surpluses(r), [-300, 100, 500, 1000, 1000]);
+  assert.deepEqual(balances(r), [1000, 1300, 2300, 3300]);
+  assert.deepEqual(rows(r.card('D')), [['boat', 1300, 9000]]);
+  const totals = r.card('D').totals;
+  assert.deepEqual([totals.saved, totals.needed, totals.goal, totals.stillToFund, totals.unallocated], [1300, 9000, 9000, 7700, 0]);
+  assert.equal(totals.trust, 'estimated', 'a projection is never tagged stronger than estimated');
+  assert.ok(r.card('D').items.every(item => item.trust === 'estimated'));
+});
+
+test('a Surplus right away is saved whole, and Savings never falls for a short period', () => {
+  // A 1,000 and B 1,000 are saved by C: 1,000 + 1,000 + 1,000 = 3,000. C is 200 short: D still holds 3,000.
+  // D leaves 1,000, pays the 200, saves 800: E holds 3,800.
+  const r = read(world({ bills: { C: 1200 } }));
+  assert.deepEqual(surpluses(r), [1000, 1000, -200, 1000, 1000]);
+  assert.deepEqual(balances(r), [3000, 3000, 3800, 4800]);
+});
+
+test('the bonus goes to Savings whole on its date, and never pays the shortage', () => {
+  // The bonus of 700 comes on Nov 10, in C.
+  //   A -600   shortage 600
+  //   B -200   shortage 800                                               C starts at 1,000
+  //   C  500 as shown; without the bonus -200: shortage 1,000; bonus 700  D starts at 1,700
+  //   D 1,000  pays the 1,000                                             E starts at 1,700
+  //   E 1,000  saved                                                      F starts at 2,700
+  const bills = { A: 1600, B: 1200, C: 1200 };
+  const r = read(world({ bills, bonus: { id: 'payrollBonus', date: '2026-11-10', amount: 700 } }));
+  assert.deepEqual(surpluses(r), [-600, -200, 500, 1000, 1000], 'the shown Surplus keeps the bonus');
+  assert.deepEqual(balances(r), [1000, 1700, 1700, 2700]);
+
+  // The owner's own row in place of the modelled bonus is the bonus too, whatever it is called.
+  const own = { id: 'own-figure', date: '2026-11-10', amount: 700, supersedesOccurrence: { id: 'payrollBonus', date: '2027-02-25' } };
+  assert.deepEqual(balances(read(world({ bills, bonus: own }))), [1000, 1700, 1700, 2700]);
+
+  // Any other extra pay is ordinary income, even one called a bonus: C's 500 pays the shortage down to 300, D saves 700.
+  const other = read(world({ bills, bonus: { id: 'extra-pay', label: 'Invented bonus', date: '2026-11-10', amount: 700 } }));
+  assert.deepEqual(surpluses(other), surpluses(r));
+  assert.deepEqual(balances(other), [1000, 1000, 1700, 2700]);
+});
+
+test('a goal that falls due on the way is paid with what it had, and leaves the card', () => {
+  // A and B leave 100 each: C starts at 1,200, kite 600 of 600 and lamp 600 of 900.
+  // Kite (Nov 10) takes 600 and lamp (Nov 12) the 600 it had, not its 900. C leaves 1,000: D starts at 1,000.
+  const goals = [goal('lamp', '2026-11-12', 900), goal('kite', '2026-11-10', 600), BOAT];
+  const r = read(world({ bills: { A: 900, B: 900 }, goals }));
+  assert.deepEqual(surpluses(r), [100, 100, 1000, 1000, 1000]);
+  assert.deepEqual(rows(r.card('C')), [['kite', 600, 600], ['lamp', 600, 900], ['boat', 0, 9000]]);
+  assert.deepEqual(rows(r.card('D')), [['boat', 1000, 9000]]);
+  assert.deepEqual(balances(r), [1200, 1000, 2000, 3000]);
+  assert.equal(r.card('D').totals.goal, 9000);
+
+  // Due on the last day of C it is paid before D. Due on D's first day it is still on D's card.
+  assert.deepEqual(rows(read(world({ goals: [goal('kite', '2026-11-19', 600), BOAT] })).card('D')), [['boat', 3400, 9000]]);
+  assert.deepEqual(rows(read(world({ goals: [goal('kite', '2026-11-20', 600), BOAT] })).card('D')), [['kite', 600, 600], ['boat', 3400, 9000]]);
+
+  // A bonus on the goal's own day is there for it. Savings 100, A and B leave nothing, bonus 400 on Nov 10:
+  // kite takes 500 of its 600 and Savings is empty. C's 1,400 less the bonus leaves 1,000: D starts at 1,000.
+  const sameDay = read(world({ savings: 100, bills: { A: 1000, B: 1000 }, goals: [goal('kite', '2026-11-10', 600), BOAT],
+    bonus: { id: 'payrollBonus', date: '2026-11-10', amount: 400 } }));
+  assert.deepEqual(surpluses(sameDay), [0, 0, 1400, 1000, 1000]);
+  assert.deepEqual(balances(sameDay), [100, 1000, 2000, 3000]);
+});
+
+test('when every goal has been paid the card still stands, with the balance', () => {
+  // C starts at 3,000; kite takes 600; C leaves 1,000: 3,400.
+  const card = read(world({ goals: [goal('kite', '2026-11-10', 600)] })).card('D');
+  assert.deepEqual(card.items, []);
+  assert.deepEqual([card.totals.balance, card.totals.unallocated, card.totals.balanceHeadTrust], [3400, 3400, 'estimated']);
+});
+
+test('a goal with a start day is on the card only from that day', () => {
+  // The sled opens on Dec 1 and is due Dec 10: not on D (from Nov 20), first on E (from Dec 4), paid before F.
+  // Balances: C 1,000 + 2,000 = 3,000; D 4,000; E 5,000; F 5,000 - 400 + 1,000 = 5,600.
+  const r = read(world({ goals: [BOAT, goal('sled', '2026-12-10', 400, { savingsFrom: '2026-12-01' })] }));
+  for (const key of ['A', 'B', 'C', 'D']) assert.deepEqual(rows(r.card(key)).map(row => row[0]), ['boat'], key);
+  assert.deepEqual(rows(r.card('E')), [['sled', 400, 400], ['boat', 4600, 9000]]);
+  assert.equal(r.card('E').totals.goal, 9400);
+  assert.deepEqual(rows(r.card('F')), [['boat', 5600, 9000]]);
+  assert.deepEqual(balances(r), [3000, 4000, 5000, 5600]);
+
+  // Two start days: each period reads the goals open by its own first day.
+  const two = read(world({ goals: [BOAT, goal('sled', '2027-02-01', 400, { savingsFrom: '2026-11-20' }),
+    goal('drum', '2027-01-15', 300, { savingsFrom: '2026-12-18' })] }));
+  assert.deepEqual(['C', 'D', 'E', 'F'].map(key => rows(two.card(key)).map(row => row[0])),
+    [['boat'], ['sled', 'boat'], ['sled', 'boat'], ['drum', 'sled', 'boat']]);
+});
+
+test('a yearly bill saved for is paid once, and then the plan\'s own next one stands on the card', () => {
+  // 300 on Nov 12. C starts at 3,000, D at 3,000 - 300 + 1,000 = 3,700.
+  const r = read(world({ patch: w => {
+    w.bills.push({ id: 'cover', label: 'Invented cover', frequency: 'yearly', month: 11, day: 12, amount: 300, confidence: 'confirmed', jointCash: false });
+    w.planPatch = plan => plan.savingsEarmarks.pools[0].goalRefs.push({ kind: 'yearly-bill', id: 'cover' });
+  } }));
+  assert.deepEqual(surpluses(r), [1000, 1000, 1000, 1000, 1000], 'it is not in any Surplus');
+  assert.deepEqual(rows(r.card('C')), [['cover', 300, 300], ['boat', 2700, 9000]]);
+  assert.deepEqual(rows(r.card('D')), [['boat', 3700, 9000], ['cover', 0, 300]]);
+  assert.deepEqual(balances(r), [3000, 3700, 4700, 5700]);
+});
+
+test('an unknown balance is a dash on every later card, and the card stands', () => {
+  const r = read(world({ patch: w => { w.accounts.find(a => a.id === 'savings').unobserved = true;
+    w.planPatch = plan => { plan.savingsPoolObservation.accounts[0].value = null; }; } }));
+  assert.equal(r.card('A').totals.balance, null);
+  for (const key of ['C', 'D', 'E', 'F']) {
+    assert.deepEqual(rows(r.card(key)), [['boat', null, null]], key);
+    for (const figure of ['balance', 'saved', 'needed', 'unallocated', 'stillToFund']) assert.equal(r.card(key).totals[figure], null, key + ' ' + figure);
+  }
+});
+
+test('an unknown Surplus in the middle is a dash from there on, never a zero', () => {
+  // C's bill has no known amount. C itself starts at 3,000; D, E and F are not known.
+  const r = read(world({ bills: { C: null } }));
+  assert.equal(r.surplus('C'), null);
+  assert.deepEqual(balances(r), [3000, null, null, null]);
+  assert.deepEqual(rows(r.card('E')), [['boat', null, null]]);
+
+  // The same for a goal on the way whose amount is not known: what it takes is not known either.
+  const dim = read(world({ goals: [goal('kite', '2026-11-10', null, { amountMin: 100, amountMax: 200 }), BOAT] }));
+  assert.deepEqual(balances(dim), [3000, null, null, null]);
+});
+
+test('the walk itself: a bonus already received is in today\'s balance and is not saved twice', () => {
+  const walk = F.savingsLinkTarget.projectAhead;
+  // Surplus 500 holds a 300 bonus received on the 10th: only 200 is added. 1,000 + 200 = 1,200.
+  const period = { surplus: 50000, after: '2026-10-23', bonuses: [{ date: '2026-10-10', saved: 0, counted: 30000 }] };
+  const input = { funds: 100000, goals: [], periods: [period], until: '2026-10-23', today: DAY };
+  assert.deepEqual(walk(input), { left: 120000, paid: 0 });
+  assert.equal(walk({ ...input, periods: [{ ...period, bonuses: [{ date: '2026-10-10', saved: null, counted: 30000 }] }] }), null);
+  assert.equal(walk({ ...input, periods: null }), null);
+});
+
+test('the current, next and finished periods are as they were', () => {
+  // Today's 1,000, nearest goal first, on both; no projection reaches them.
+  const goals = [goal('kite', '2026-10-28', 600), BOAT];
+  const r = read(world({ goals }));
+  for (const key of ['A', 'B']) {
+    assert.deepEqual(rows(r.card(key)), [['kite', 600, 600], ['boat', 400, 9000]], key);
+    assert.deepEqual(r.card(key).totals, { balance: 1000, saved: 1000, needed: 9600, fundedGross: 1000, goal: 9600, spent: 0,
+      stillToFund: 8600, unallocated: 0, trust: 'calculated', reasons: ['owner-rule:balance-poured-nearest-due-first', 'balance-current'] }, key);
+  }
+  const finished = r.advice.payPeriodViews.filter(view => view.timelineRole === 'past');
+  assert.ok(finished.length > 0);
+  assert.ok(finished.every(view => (view.stackSummary?.savings ?? null) === null));
+});
+
+test('the page prints it as it prints the next period\'s card', async () => {
+  const r = read(world({ bills: { A: 1300, B: 900, C: 500 }, goals: [goal('kite', '2026-11-25', 600), BOAT] }));
+  const page = await loadStackPage({ data: r.data });
+  assert.equal(page.status(), 'rendered');
+  const cardOf = key => {
+    page.selectPeriod(START[key] || key);
+    const html = page.blockHtml('cards');
+    return (html.match(/<details[^>]*data-stack-card="savings"[\s\S]*?<\/ul><\/details>/) || [''])[0];
+  };
+  const text = html => html.replace(/<svg[\s\S]*?<\/svg>/g, '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+  // D: 1,300, kite 600 of 600, boat 700 of 9,000.
+  assert.match(text(cardOf('D')), /^Savings \$1,300 \/ \$9,600 Invented kite \$600 of \$600 Invented boat \$700 of \$9,000$/);
+  assert.match(text(cardOf('B')), /^Savings \$1,000 \/ \$9,600 Invented kite \$600 of \$600 Invented boat \$400 of \$9,000$/);
+  assert.ok(!cardOf('D').includes('data-stack-sheet='), 'a later goal row opens nothing, as on the next period');
+  assert.ok(!cardOf('B').includes('data-stack-sheet='));
+  const later = page.periodKeys().filter(key => key >= START.C);
+  assert.ok(later.length >= 4);
+  assert.ok(later.every(key => cardOf(key).includes('Invented boat')), 'no later period the page offers is without the card');
+  assert.equal(page.errors.length, 0);
+});
