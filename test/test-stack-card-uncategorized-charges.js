@@ -199,11 +199,27 @@ function withOldChargeWithhold(swap = ['if (row.chargeCategoryUnconfirmed) {', '
   const refund = await render([candidate(null), ['card', -12, null, 'refund', { kind: 'refund' }]]);
   assert.equal(refund.line.spent.amount, null);
   assert.ok(refund.line.spent.reasons.includes('card-credit-purpose-unconfirmed'));
-  // The purchases are still known: 25 paid of 80 + 37 = 117, and the unidentified 12 is ignored (amendment 3.3, decision 2). Surplus 850.
-  assertChargesWithheld(refund, '$117');
-  assertPair(refund, '$25 / $117');
-  assertSheet(refund, { 'Paid back': '$25', 'Still owing': '$92' });
+  // Canonical same-card return: 12 is proved for the 80 grocery purchase, not the separate uncategorized 37.
+  // Budget groceries 68, known display 68 + 37 = 105, paid 25, still owing 80. The incumbent financial target remains unknown.
+  const returned = refund.transactions.find(row => row.amount === -12);
+  const original = refund.transactions.find(row => row.amount === 80);
+  assert.deepEqual(returned.moneyBackFrom, [String(original.id)], 'the canonical observer names this purchase alone');
+  assert.equal(refund.householdBudget.find(row => row.id === 'groceries').spent, 68);
+  assert.equal(refund.line.activity.displayRefunds.length, 1);
+  assert.equal(refund.line.activity.displayRefunds[0].amount, -12);
+  assert.ok(refund.line.activity.charges.some(row => row.amount === 37), 'unrelated uncategorized charge remains counted');
+  assertChargesWithheld(refund, '$105');
+  assert.equal(refund.line.target.newCharges, null);
+  assertPair(refund, '$25 / $105');
+  assertSheet(refund, { 'Paid back': '$25', 'Still owing': '$80' });
   assert.equal(refund.summary.surplus.amount, 850);
+  // Different shop: same category and amount are not a proved purchase match. Keep the whole known 117 and 92 owing.
+  const unproved = await render([candidate(null), ['card', -12, null, 'refund', { kind: 'refund', payee: 'Invented different shop' }]]);
+  assert.ok(!unproved.line.activity.displayRefunds?.length);
+  assertChargesWithheld(unproved, '$117');
+  assertPair(unproved, '$25 / $117');
+  assertSheet(unproved, { 'Paid back': '$25', 'Still owing': '$92' });
+  assert.equal(unproved.summary.surplus.amount, 850);
   // The 25 paid equals the lower bound of 25, which does not prove nothing is left.
   assert.equal(refund.line.stillToPayBack.amount, null);
   assert.ok(refund.line.stillToPayBack.reasons.includes('new-charges-unavailable'));

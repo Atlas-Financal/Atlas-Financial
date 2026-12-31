@@ -135,8 +135,17 @@ ok(byId['linden-birthday'] && byId['linden-birthday'].amount === 500
     && !Object.prototype.hasOwnProperty.call(byId['linden-birthday'], 'payingAccount'),
   'Linden birthday is a $500 ordinary commitment on 2026-12-09 with no payingAccount');
 ok(rows.filter(r => r.id === 'linden-birthday').length === 1
-    && rows.filter(r => /linden birthday/i.test(`${r.id} ${r.label}`)).length === 1,
-  'exactly one Linden birthday commitment row');
+    && rows.filter(r => /linden birthday/i.test(`${r.id} ${r.label}`) && r.date < '2027').length === 1,
+  'exactly one Linden birthday commitment row in 2026');
+// Next fall's items (owner, 2026-12-30): out of sight until June 1, 2027. Eight, by hand 4,500 + 895 + 405.75 + 340 + 1,500 + 1,500 + 650 + 5,500 = 15,290.75.
+const nextFall = rows.filter(r => r.savingsFrom);
+const NEXT_FALL = ['fusion-season-2027|2027-09-10|4500', 'warriors-2027|2027-09-23|895', 'burrards-logan-team-fee-2027|2027-10-16|405.75',
+  'burrards-linden-team-fee-2027|2027-10-20|340', 'seattle-nov-2027|2027-11-15|1500', 'seattle-dec-2027|2027-12-04|1500',
+  'linden-birthday-2027|2027-12-09|650', 'christmas-2027|2027-12-25|5500'];
+ok(nextFall.map(r => [r.id, r.date, r.amount].join('|')).sort().join() === NEXT_FALL.slice().sort().join()
+    && nextFall.every(r => r.savingsFrom === '2027-06-01' && r.sinkingFund === true)
+    && Math.round(nextFall.reduce((sum, r) => sum + r.amount * 100, 0)) === 1529075,
+  'next fall: each of the eight items with its own day and amount, $15,290.75, all first shown on June 1, 2027');
 ok(byId['seattle-dec'] && byId['linden-birthday']
     && byId['seattle-dec'].id !== byId['linden-birthday'].id
     && byId['seattle-dec'].amount !== byId['linden-birthday'].amount,
@@ -226,15 +235,20 @@ for (const key of keys) {
 }
 cashDeltas.sort();
 const expectedDeltas = [
+  // The three 2027 summer tournaments: owner-requested savings items (Dale, 2026-12-30).
   'box-lacrosse-registration-2027@2027-01-25|null->-750.9',
   'box-lacrosse-team-fees-2027@2027-05-01|null->-800',
   'burrards-linden-team-fee@2026-10-20|null->-340',
   'burrards-logan-team-fee-nov@2026-11-01|null->-202.87',
   'burrards-logan-team-fee-oct@2026-10-16|null->-202.88',
   'burrards-team-fees@2026-09-15|-700->null',
+  'cascade-summer-shootout-2027@2027-07-26|null->-1500',
   'christmas-2026@2026-12-25|-3500->-4300',
   'fusion-west-spring-2027@2027-04-06|null->-3600',
+  'legends-fast-break-2027@2027-06-14|null->-3500',
   'linden-birthday@2026-12-09|null->-500',
+  'logan-birthday-2027@2027-07-09|null->-650',
+  'northwest-summer-open-2027@2027-06-19|null->-1500',
   'san-diego@2027-01-09|null->-3000',
   'seattle-dec@2026-12-04|null->-1500',
   'seattle-dec@2026-12-09|-1200->null',

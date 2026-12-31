@@ -417,8 +417,8 @@ console.log('5e. producer to sheet: a statement-moved occurrence beside a saved 
     Forecast: { cardPeriodMovements: () => ({}) } }, key);
   const saved = sheet(savedView, 'bill:triangle@2026-10-07'), current = sheet(currentView, 'bill:triangle@2026-10-10');
   const headline = h => h.split('stack-sheet-big')[1].split('</div>')[0];
-  ok(/aria-label="not available">—/.test(headline(saved)) && !/\$4[37](?![\d.,])|47\.39|43\.21/.test(saved) && /Oct 7/.test(saved),
-    "the saved Oct 7 copy: a dash, never the statement's 47.39 beside Oct 7 (a pair neither period publishes)", headline(saved));
+  ok(/\$43$/.test(headline(saved)) && !/\$47(?![\d.,])|47\.39|✓/.test(saved) && /Oct 7/.test(saved),
+    "the saved Oct 7 copy: its own 43.21, never the statement's 47.39 beside Oct 7", headline(saved));
   ok(/\$47$/.test(headline(current)) && /Oct 10/.test(current), 'control: the current Oct 10 copy shows its own 47.39', headline(current));
 }
 
@@ -494,7 +494,8 @@ console.log('6. no words, no underline');
 console.log('7. one rule, read by every block');
 {
   const shell = read('public/stack-shell.js');
-  ok(/StackBlocks\.estClass\(surplus && surplus\.trust, view\)/.test(shell), "the shell's chips read the surplus's published trust through the rule");
+  ok(/const trust = view\.stackSummary\?\.finishedPendingSurplus\?\.trust \|\| surplus\?\.trust;/.test(shell)
+    && /StackBlocks\.estClass\(trust, view\)/.test(shell), "the shell's chips read the finished-pending or ordinary surplus's published trust through the same rule");
   ok(/estClass\(\) \{ return ''; \}/.test(shell), 'the one treatment is empty (owner decision, Dale, 2026-11-23)');
   for (const f of ['waterfall', 'cards', 'credit', 'sheet']) {
     const src = read(`public/stack-${f}.js`).replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');

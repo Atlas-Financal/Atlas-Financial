@@ -182,6 +182,7 @@ ok(past.paydayCarryoverKnown === true && past.paydayCarryover === 777, 'the kept
 const BILL_ROW_DISPLAY = new Set(['informational', 'note']);
 const BILL_ROW_DERIVED = {
   paidState: 'Paid / Not paid, derived last by Forecast.billPaidState from the saved row\'s own status and settlement',
+  savedBillPaymentProven: 'the same payment proof as the saved history entry, from the selected saved row alone',
 };
 // Pre-existing (main): the display amount and its tag, which savedBillDisplay derives from the saved row on replay.
 const BILL_ROW_FROM_SAVED = {
@@ -197,6 +198,10 @@ for (const [i, row] of past.bills.entries()) {
   ok([...Object.keys(BILL_ROW_DERIVED), ...Object.keys(BILL_ROW_FROM_SAVED)].every(k => extra.includes(k)),
     `saved bill row ${row.id}: every classified key is really present (no dead entries)`);
   ok(row.paidState === F.billPaidState(saved.bills[i]), `saved bill row ${row.id}: its word is re-derived from the saved row (${row.paidState})`);
+  const source = saved.bills[i];
+  if (!source || source.status !== 'PAID' || source.settlement !== 'represented' || !Number.isFinite(source.actual)) {
+    ok(row.savedBillPaymentProven === false, `saved bill row ${row.id}: absence of its own posted payment never gains a proof`);
+  }
 }
 for (const stored of [closing.content.publication, saved]) {
   for (const row of stored.bills || []) {

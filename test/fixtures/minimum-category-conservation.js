@@ -1,5 +1,6 @@
 'use strict';
 const assert = require('node:assert/strict');
+const { createHash } = require('node:crypto');
 
 // These salary-only ledgers have no category IDs. Extend the immutable
 // pre-protocol expected report with exactly the declared schema additions;
@@ -57,15 +58,21 @@ module.exports = function minimumCategoryExpectation(report, input, historicalOb
   const described = new Map();
   for (const row of input.payload.transactions || []) {
     const key = JSON.stringify([String(row.date).slice(0, 10), Math.round(Number(row.amount) * 100), row.is_pending === true]);
-    const has = typeof row.original_name === 'string' && row.original_name.trim() !== '';
-    assert.ok(!described.has(key) || described.get(key) === has, 'raw rows sharing a key agree on the description');
-    described.set(key, has);
+    const description = row.original_name || row.originalName || null;
+    const known = typeof description === 'string' && description.trim() !== '' ? description : null;
+    assert.ok(!described.has(key) || described.get(key) === known, 'raw rows sharing a key agree on the description');
+    described.set(key, known);
   }
   for (const tx of packet.transactions) {
     assert.ok(!Object.hasOwn(tx, 'originalDescriptionKnown'), 'historical packet row predates the description flag');
     const key = JSON.stringify([String(tx.date).slice(0, 10), Math.round(Number(tx.amount) * 100), tx.pending === true]);
     assert.ok(described.has(key), 'every served row has its raw invented row');
-    if (described.get(key)) tx.originalDescriptionKnown = true;
+    if (described.get(key)) {
+      tx.originalDescriptionKnown = true;
+      // #2841 private open-row identity evidence, independently derived from the invented source row.
+      // It is never part of served page output; keep every incumbent financial field in the comparison.
+      tx.bankPayeeSeal = createHash('sha256').update('atlas-open-row-bank-payee/v1:' + described.get(key)).digest('hex');
+    }
   }
   const w = expected.transactionWindow || {};
   packet.transactionWindow = {
@@ -258,4 +265,12 @@ module.exports = function minimumCategoryExpectation(report, input, historicalOb
     ].sort();
   }
   return expected;
+};
+
+// Money that comes back (#2488): a served credit names the ids of the earlier purchases at its shop, or says that no shop gave it back. Row marks
+// newer than the immutable base, no figure of it. They are taken out of a copy; every other field is still compared in full.
+module.exports.withoutMoneyBackMarks = report => {
+  const copy = JSON.parse(JSON.stringify(report));
+  for (const row of copy.currentPeriodActuals?.transactions || []) { delete row.moneyBackFrom; delete row.moneyBackNever; }
+  return copy;
 };

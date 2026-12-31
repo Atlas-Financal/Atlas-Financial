@@ -64,7 +64,7 @@ function observation(asOf, rows, { income, budget, spent, minimum, payDownOnly =
   };
   H.productionOpening(w);
   const payload = H.rawPayload(w);
-  for (const tx of payload.transactions.filter(t => /PAYMENT|TFR-TO/.test(t.payee))) {
+  for (const tx of payload.transactions.filter(t => /PAYMENT|TFR-TO C\/C/.test(t.payee))) {
     Object.assign(tx, { category_id: null, category_name: 'Credit Card Payment' });
   }
   for (const account of payload.plaid_accounts) {
@@ -118,6 +118,9 @@ const CASES = [
     originalOptions, 0, [1550, 1800, 1800, 1800]],
   // 1,000 - 150 Budget (50 of it on the card, 100 more from Weekly in the next period) and 100 from Bills after payday, 50 of which repay October's 50.
   ['a gift repaid before payday, Bills after it', [food('2026-10-19'), ...acrossPayday], { income: 1000, budget: 150, spent: 100 }, 1, [800, 850, 850, 850]],
+  // The same with 120 from Savings: 100 for the gift, and the 20 on top repay nothing of October's 50. Bills repays them whole, 50 go beyond.
+  ['a gift repaid with 20 on top before payday, Bills after it', [food('2026-10-19'), gift('2026-10-20', 100), ...sent('2026-10-21', 120, SAVINGS), ...sent('2026-10-24', 100, BILLS)],
+    { income: 1000, budget: 150, spent: 100 }, 1, [800, 850, 850, 850]],
   ['two gifts and two Savings payments across payday', [food('2026-10-19'), gift('2026-10-20', 110), gift('2026-10-23', 90), ...sent('2026-10-24', 120, SAVINGS), ...sent('2026-10-25', 100, SAVINGS),
     ...sent('2026-10-26', 200, BILLS)], originalOptions, 1, [1550, 1850, 1850, 1850]],
   // 30 repay part of the 50 first; Savings then finds the whole gift open; 20 of the 200 repay the rest of the 50.
@@ -128,6 +131,58 @@ const CASES = [
   ['no payment from Bills: nothing comes off', [food('2026-10-11'), gift('2026-10-12', 200), ...sent('2026-10-13', 220, SAVINGS)], originalOptions, 0, [1700, 1950, 1950, 1950]],
 ];
 
+// #2520: earlier tagged gifts were never part of the prior Budget hold. With no other prior purchases, the whole Bills transfer
+// of 100 (including the named 40 minimum) comes off: 1,000 - 150 - 100 = 750, whether Savings had paid all, a part, or none.
+// Direct payment from Savings to the card is not money received back in Bills. A plain internal transfer supplies no such goal proof.
+// Control: the genuine earlier ordinary 50 was already counted, so only 50 of the 100 is new cost: 1,000 - 150 - 50 = 800.
+const beforeGoal = gift('2026-10-20', 60);
+const beforeFood = food('2026-10-19', 50);
+const thisMinimum = { ...acrossOptions, minimum: { date: '2026-11-01', amount: 40 } };
+const namedMinimum = 'card payment: Travel Visa minimum';
+const nextBills = sent('2026-10-28', 100, BILLS, CARD, namedMinimum);
+const paidOn = (date, amount) => sent(date, amount, SAVINGS);
+const four = amount => [amount, amount, amount, amount];
+
+CASES.push(
+  ['prior goal, fully repaid by Savings before payday', [beforeGoal, ...paidOn('2026-10-21', 60), ...nextBills], thisMinimum, 1, four(750)],
+  ['prior goal, partly repaid by Savings before payday', [beforeGoal, ...paidOn('2026-10-21', 30), ...nextBills], thisMinimum, 1, four(750)],
+  ['prior goal, fully repaid by Savings in the new period', [beforeGoal, ...paidOn('2026-10-25', 60), ...nextBills], thisMinimum, 1, four(750)],
+  ['prior goal, partly repaid by Savings in the new period', [beforeGoal, ...paidOn('2026-10-25', 30), ...nextBills], thisMinimum, 1, four(750)],
+  ['prior goal, Savings pays after Bills but in the same period', [beforeGoal, ...nextBills, ...paidOn('2026-10-30', 60)], thisMinimum, 1, four(750)],
+  ['prior goal, Bills pays it and Savings does not', [beforeGoal, ...nextBills], thisMinimum, 1, four(750)],
+  ['prior goal, Bills payment explicitly names the dated statement', [beforeGoal, ...sent('2026-10-28', 100, BILLS, CARD,
+    'card payment: Travel Visa\nminimum: TD Travel Visa, 2026-10-09 statement')], thisMinimum, 1, four(750)],
+
+  ['prior goal, Savings only pays after the next payday', [beforeGoal, ...nextBills, ...paidOn('2026-11-07', 60)], thisMinimum, 1, four(750)],
+  ['prior goal, only the Savings debit exists', [beforeGoal, paidOn('2026-10-25', 60)[0], ...nextBills], thisMinimum, 1, four(750)],
+  ['prior goal, only the issuer credit exists', [beforeGoal, paidOn('2026-10-25', 60)[1], ...nextBills], thisMinimum, 1, four(750)],
+  ['prior ordinary purchase alone stays an earlier deduction', [food('2026-10-20', 60), ...nextBills], thisMinimum, 1, four(810)],
+  ['prior ordinary purchase and prior goal, both unpaid', [beforeFood, beforeGoal, ...nextBills], thisMinimum, 1, four(800)],
+  ['prior ordinary purchase and prior goal, the latter partly repaid in the same period', [beforeFood, beforeGoal, ...paidOn('2026-10-21', 30), ...nextBills], thisMinimum, 1, four(800)],
+  ['prior ordinary purchase and prior goal, the latter fully repaid in the new period', [beforeFood, beforeGoal, ...paidOn('2026-10-25', 60), ...nextBills], thisMinimum, 1, four(800)],
+  ['prior ordinary purchase and prior goal, the latter partly repaid in the new period', [beforeFood, beforeGoal, ...paidOn('2026-10-25', 30), ...nextBills], thisMinimum, 1, four(800)],
+  ['prior goal, only the 40 minimum is sent from Bills', [beforeGoal, ...sent('2026-10-28', 40, BILLS, CARD, namedMinimum)], thisMinimum, 1, four(810)],
+  ['prior goal, two Bills transfers (40 named and 60 general)', [beforeGoal, ...sent('2026-10-28', 40, BILLS, CARD, namedMinimum), ...sent('2026-10-30', 60, BILLS)], thisMinimum, 1, four(750)],
+  ['two equal prior goals, one Savings transfer unable to choose either', [beforeGoal, gift('2026-10-21', 60), ...paidOn('2026-10-25', 60), ...nextBills], thisMinimum, 1, four(750)],
+  ['prior goal on a pay-down card, already counts what left Bills', [beforeGoal, ...nextBills], { ...thisMinimum, payDownOnly: [CARD] }, 1, four(750)],
+);
+
+// A matched internal transfer to Bills proves an account move, not that it repaid this particular older card purchase.
+const toBills = [
+  row('2026-10-30', SAVINGS, 60, 'AA101 TFR-TO FAKE-BILLS-1063'),
+  row('2026-10-30', BILLS, -60, 'AA101 TFR-FR FAKE-SAV-2001'),
+];
+if (require.main === module) test('no goal relief from an independent Savings-to-Bills transfer', async () => {
+  const F = require('../public/forecast');
+  for (const [moves, proved] of [[toBills, 1], [toBills.slice(0, 1), 0], [toBills.map(tx => ({ ...tx, tagIds: [TAG] })), 1]]) {
+    // The pair, when present, is really proved by the existing account-movement authority.
+    const rows = [beforeGoal, ...nextBills, ...moves], input = observation(CLOSED[1], rows, thisMinimum);
+    const { data } = Live.fromObservation(structuredClone(input));
+    const movements = F.householdInternalMovements(data.plan, { currentPeriodActuals: data.liveOverlay.currentPeriodActuals });
+    assert.equal(movements.filter(m => m.sourceAccountId === SAVINGS && m.destinationAccountId === BILLS && m.destinationTransactionId).length, proved);
+    assert.deepEqual(await figures(rows, thisMinimum, 1), four(750), 'no identity linking the move to this goal, no increase');
+  }
+});
 if (require.main === module) for (const [what, rows, options, period, right] of CASES) test(what, async () => {
   assert.deepEqual(await figures(rows, options, period), right, 'running page, finished page, refresh save, timer save');
 });

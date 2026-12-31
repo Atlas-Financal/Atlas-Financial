@@ -26,7 +26,7 @@ const ok = (x, label) => { assert.ok(x, label); checks++; };
 function incumbent(x) {
   if (Array.isArray(x)) return x.map(incumbent);
   if (!x || typeof x !== 'object') return x;
-  return Object.fromEntries(Object.entries(x).filter(([k]) => !['salaryMatcherDiagnostic', 'observationReceipt', 'otherIncomeReceipts'].includes(k))
+  return Object.fromEntries(Object.entries(x).filter(([k]) => !['salaryMatcherDiagnostic', 'observationReceipt', 'otherIncomeReceipts', 'moneyBackFrom', 'moneyBackNever'].includes(k))
     .map(([k, v]) => [k, incumbent(v)]));
 }
 // `otherIncomeReceipts` is the receipt-only display projection (an addition after the immutable base; it is not part of any
@@ -74,7 +74,7 @@ for (const mode of modes) {
   ok(!Object.hasOwn(after, 'incomeReconciliation'), mode + ': no added uncertainty packet');
   const packet = after.observationReceipt.salaryMatcherDiagnostic;
   ok(packet && D.project(packet), mode + ': valid bounded diagnostic');
-  eq(reportWithoutDiagnostic(after), withoutReceiptList(before), mode + ': entire incumbent observer result conserved');
+  eq(minimumCategoryExpectation.withoutMoneyBackMarks(reportWithoutDiagnostic(after)), minimumCategoryExpectation.withoutMoneyBackMarks(withoutReceiptList(before)), mode + ': entire incumbent observer result conserved');
   eq(reportWithoutDiagnostic(after), withoutReceiptList(disabled), mode + ': enabling diagnostic cannot change observation/identity/actuals');
   eq(JSON.stringify(x), untouched, mode + ': input remains immutable');
   const dataBefore = served(before, x.data), dataAfter = served(after, x.data);
@@ -84,6 +84,10 @@ for (const mode of modes) {
     mode + ': full Forecast output unchanged');
   const options = { periods: null, questionsMarkdown: '', now: 'invented-fixed-clock', env: {} };
   const assistant = Assistant.buildPacket({ data: dataAfter, ...options });
+  const internalSeals = after.currentPeriodActuals.transactions.map(row => row.bankPayeeSeal).filter(Boolean);
+  const published = JSON.stringify(assistant);
+  ok(!published.includes('bankPayeeSeal') && internalSeals.every(seal => !published.includes(seal)),
+    mode + ': private bank seals remain absent from the Assistant packet');
   eq(incumbent(assistant), incumbent(Assistant.buildPacket({ data: dataBefore, ...options })), mode + ': incumbent assistant output conserved');
   eq(dataAfter.liveOverlay.observationReceipt.salaryMatcherDiagnostic, packet, mode + ': served existing receipt projection');
   eq(assistant.metadata.observationReceipt.salaryMatcherDiagnostic, packet, mode + ': assistant copies the same receipt');

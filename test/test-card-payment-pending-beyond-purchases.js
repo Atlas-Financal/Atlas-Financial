@@ -4,8 +4,7 @@
  * pending and the posted copy stand side by side (Amendments 3.3, 3.11). Until it posts it pays no minimum (OD-088), so one card keeps one
  * hold (Amendment 3.8). It counts only while its period is still running: a finished one is read and saved from what has posted.
  * Known and accepted: two real equal payments, one still pending, count as one until the second posts, and so does an
- * equal posted Bills payment that names no card; a reading kept from a period's last
- * day can stay low until the period is saved; a payment dated in a finished period that posts after its save is not in that save.
+ * equal posted Bills payment that names no card; the ended period's fresh equation holds proved still-listed cash, and a vanished ambiguous card payment has a dash until the save; a payment dated in a finished period that posts after its save is not in that save.
  * Invented household: income 1,000, groceries 150, Bills 500, card minimum 25. Card purchases are groceries inside the 150. By hand:
  *   105 sent, 80 bought: 1,000 - 150 - (105 - 80) = 825. 80 sent, 80 bought: 1,000 - 150 = 850. Gone again: 850.
  *   60 posted and 45 pending: 105 in all, 825. 30 sent, nothing bought: 1,000 - 150 - 25 for the minimum - 5 beyond it = 820.
@@ -94,10 +93,13 @@ function read(rows, opts = {}) {
     // name, saver, the minimum's own payment left out, rows, the period on Oct 1, 2 and 3, the next one on Oct 3, saved, by
     ['minimum open, posts with its old date', 'refresh', unpaid, [waiting(), posts()], [1920, 1920, 1920], 95, 1920, '2026-10-03'],
     ['minimum open, both copies a day apart without a link', 'refresh', unpaid, [waiting({ date: '2026-09-30', from: at('2026-09-30', 8), until: ends }),
-      payment({ id: 9202, plaid: 'S9', from: at('2026-10-01', 8) })], [1920, 1920, 1920], 95, 1920, LET_GO],
-    ['minimum paid, posts in the next period', 'refresh', undefined, [waiting(), posts({ date: '2026-10-02' })], [1908, 1948, 1948], 95 - 40, 1948, '2026-10-03'],
-    ['minimum paid, posts in the next period', 'timed', undefined, [waiting(), posts({ date: '2026-10-02' })], [1908, 1948, 1948], 95 - 40, 1948, '2026-10-03'],
-    ['minimum paid, gone again', 'timed', undefined, [waiting()], [1908, 1948, 1948], 95, 1948, LET_GO],
+      payment({ id: 9202, plaid: 'S9', from: at('2026-10-01', 8) })], [1920, 1920, null], 95, 1920, LET_GO],
+    ['minimum paid, posts in the next period', 'refresh', undefined, [waiting(), posts({ date: '2026-10-02' })], [1908, 1908, 1948], 95 - 40, 1948, '2026-10-03'],
+    ['minimum paid, posts in the next period', 'timed', undefined, [waiting(), posts({ date: '2026-10-02' })], [1908, 1908, 1948], 95 - 40, 1948, '2026-10-03'],
+    ['minimum paid, unnamed old posted debit alongside', 'refresh', undefined, [waiting(), posts({ date: '2026-10-02' }),
+      payment({id:9320,date:'2026-09-26',cents:3000,notes:undefined,from:at('2026-09-26',8),payee:'TR999 TFR-TO C/C',cat:'Credit Card Payment'})],
+      [1878,1878,1918],95-40,1918,'2026-10-03'],
+    ['minimum paid, gone again', 'timed', undefined, [waiting()], [1908, 1908, null], 95, 1948, LET_GO],
   ];
   for (const [name, saver, drop, added, hands, next, close, by] of over) {
     const rows = rowsFor({ drop, rows: () => [groceries, ...added] }), shared = { rows: [], picture: null }, session = driver.session(shared);
@@ -107,9 +109,49 @@ function read(rows, opts = {}) {
       ...(by > '2026-10-03' ? Array.from({ length: LIMIT }, (_, n) => [addDays('2026-10-04', n), 12, hands[2]]) : [])]) {
       const snapshot = H.snapshot(rows, at(date, hour) - 600000), label = `${name}, ${saver} saver, ${date}`;
       const result = await session.refresh(H.canonical(), H.iso(at(date, hour)), snapshot, 'ok');
-      if (hand === null) continue;
+      if (date === '2026-09-29') continue;
       const page = reading(result.data, driver.advise(result.data));
-      assert.equal(page.period(PERIOD.start).surplus, hand, label + ': the period it left in');
+      assert.equal(page.period(PERIOD.start).surplus, date >= by ? close : hand, label + ': the period it left in');
+      if (date === '2026-10-02' && saver === 'refresh' && name === 'minimum open, posts with its old date') {
+        // Fresh old equation is 3,100−250−820−110=1,920; the
+        // independently published old minimum subtotal 82 is stale.
+        const old = driver.advise(result.data).payPeriodViews.find(v=>v.start===PERIOD.start).stackSummary.surplus;
+        assert.equal(old.terms.credit,110); assert.equal(old.deductions,undefined);
+        const rendered=await require('./lib/budget-page-harness').loadStackPage({data:result.data,periods:{monthly:[]}});await rendered.selectPeriod(PERIOD.start);
+        const html=rendered.blockHtml('waterfall');
+        assert.match(html,/data-source="stackSummary\.surplus\.terms\.credit">\$110/);
+        assert.doesNotMatch(html,/data-source="stackSummary\.surplus\.deductions\.credit">\$82/);
+      }
+      if(date==='2026-10-02' && name==='minimum paid, unnamed old posted debit alongside'){
+        const old=driver.advise(result.data).payPeriodViews.find(v=>v.start===PERIOD.start).stackSummary;
+        assert.equal(old.surplus.amount,1878);assert.equal(old.surplus.terms.credit,122);
+        assert.equal(old.surplus.unassignedPayments,30);assert.equal(old.surplusCredit.amount,152);
+        const rendered=await require('./lib/budget-page-harness').loadStackPage({data:result.data,periods:{monthly:[]}});await rendered.selectPeriod(PERIOD.start);
+        assert.match(rendered.blockHtml('waterfall'),/data-source="stackSummary\.surplusCredit\.amount">\$152/);
+      }
+      if (date === '2026-10-02' && saver === 'refresh' && name === 'minimum paid, posts in the next period') {
+        // A normalized exact reciprocal successor may still coexist with
+        // its old authorization. No generic pending-card overlay for it.
+        const packet=result.data.liveOverlay.currentPeriodActuals,F=driver.F;
+        const hold=structuredClone(packet.transactions.find(row=>row.pending===true&&row.date==='2026-10-01'&&row.amount===40));
+        const post={...hold,id:'invented-post',coverageRef:'invented-post-ref',date:'2026-10-02',pending:false,
+          savingsPostingEvidence:'posted',pendingTreatment:'confirmed-settled',supersedesPendingId:hold.id,pendingPostedDuplicate:false};
+        hold.supersededByPostedId=post.id;hold.pendingPostedDuplicate=false;
+        delete hold.cardPaymentNoteDestination;delete post.cardPaymentNoteDestination;
+        const others=packet.transactions.filter(tx=>tx.id!==hold.id);
+        for(const [kind,rows] of [['posted-only',[...others,post]],['both',[...others,hold,post]],
+          ['unlinked',[...others,{...hold,supersededByPostedId:undefined},{...post,supersedesPendingId:undefined}]]]){
+          const p={...packet,transactions:rows};
+          assert.equal(F.provedPostedPaymentSuccessor(hold,p),kind==='both');
+          const advice=F.recommend(result.data.plan,F.budgetAsOf(result.data),{...F.budgetRecommendInputs(result.data),
+            currentPeriodActuals:p,closedPeriods:null,periodHistory:null,periodHistoryStatus:null,finishedPendingPage:true});
+          const old=advice.payPeriodViews.find(v=>v.start===PERIOD.start),current=advice.payPeriodViews.find(v=>v.role==='active');
+          assert.equal(old.stackSummary.surplus.amount,1948);
+          assert.equal(current.stackSummary.surplus.amount,55);
+          assert.equal(old.stackSummary.finishedPendingSurplus?.amount,kind==='unlinked'?1908:undefined);
+          assert.equal(old.stackSummary.finishedPendingSurplus?.pendingCardPayments,kind==='unlinked'?40:undefined);
+        }
+      }
       if (date === '2026-10-03') assert.equal(page.surplus, next, label + ': the next period');
       if (saver === 'timed') await session.timed(H.canonical(), H.iso(at(date, hour) + 60000), snapshot, PERIOD);
       assert.deepEqual(closes().map(content => content.publication.closeStackSurplus.amount), date >= by ? [close] : [], label + ': the saved close');

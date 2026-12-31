@@ -107,4 +107,85 @@ async function run(kind){
   console.log('PASS',kind,day,expected,star,JSON.stringify(expectSaved));
  }
 }
-(async()=>{await driver.ready;await driver.session().refresh(canonical(),at('2026-12-18',10).toISOString(),make('2026-12-18',10,'fresh'),'ok',false);for(const k of process.argv.slice(2).length?process.argv.slice(2):['fresh','hidden','no-hidden','weekend','short'])await run(k);driver.close();})().catch(e=>{console.error(e);driver.close();process.exitCode=1;});
+
+// An actual provider-wide refusal is not a mere shared quiet day. All
+// previously proved bank-backed cards get the same mark, with no arithmetic
+// change. A retained picture without that provider-failure proof does not.
+async function wholeBankFailure(){
+ const press=driver.session(),timer=driver.session();
+ const go=(s,day,hour,mode,cap)=>s.refresh(canonical(),at(day,hour).toISOString(),make(day,hour,'fresh'),mode,cap);
+ const render=async(d,p)=>{
+  const before=JSON.stringify(d), advice=JSON.stringify(driver.advise(d));
+  const pg=await require('./lib/budget-page-harness').loadStackPage({data:d,periods:{monthly:[]}});
+  assert.equal(pg.status(),'rendered');
+  if(p)assert.equal(pg.selectPeriod(p.start),p.start);
+  const html=pg.blockHtml('credit');
+  const marked=[...html.matchAll(/data-stack-sheet="card:([^"]+)">[\s\S]*?<\/li>/g)]
+    .filter(match=>match[0].includes('data-card-activity-stale')).map(match=>match[1]).sort();
+  assert.equal(JSON.stringify(d),before,'display must not edit observation');
+  assert.equal(JSON.stringify(driver.advise(d)),advice,'display must not edit financial advice');
+  return {html,marked};
+ };
+ const byMarker=html=>html.replace(/<span data-card-activity-stale role="img" aria-label="card activity delayed">\s*\*<\/span>/g,'');
+ for(const s of [press,timer]){
+  await go(s,'2026-12-18',12,'ok',false);
+  await go(s,'2026-12-31',12,'ok',false);
+ }
+ const baseline=await go(press,'2026-12-31',13,'ok',false);
+ const initial=await render(baseline.data,P);
+ assert.deepEqual(initial.marked,[],'all fresh');
+ assert.equal(page(baseline.data,P).stackSummary.surplus.amount,751);
+ assert.equal(page(baseline.data,JAN).stackSummary.surplus.amount,850);
+ const failed=await go(press,'2026-12-31',14,'down',false);
+ const data=failed.data, retained=data.liveOverlay.retainedRefresh;
+ assert.equal(retained.attempt.source,'provider','failed provider actually ran');
+ assert.equal(retained.attempt.qualified,false);
+ assert.equal(retained.attempt.reason,'provider-unavailable');
+ assert.equal(page(data,P).stackSummary.surplus.amount,751);
+ assert.equal(page(data,JAN).stackSummary.surplus.amount,850);
+ const marked=await render(data,P);
+ assert.deepEqual(marked.marked,['cashback','travelvisa'],'whole bank failed: both cards marked');
+ for(const reason of ['provider-request-timeout','live-refresh-timeout']){
+  const copy=structuredClone(data);copy.liveOverlay.retainedRefresh.attempt.reason=reason;
+  assert.deepEqual((await render(copy,P)).marked,['cashback','travelvisa'],reason);
+ }
+ for(const [name,change] of [
+  ['request not yet sent',a=>{a.source=null;}],
+  ['plan withheld after completed provider read',a=>{a.reason='current-plan-withheld';}],
+  ['bad attempt clock',a=>{a.attemptedAt=retained.observedAt;}]
+ ]){
+  const copy=structuredClone(data);change(copy.liveOverlay.retainedRefresh.attempt);
+  const control=await render(copy,P);
+  assert.deepEqual(control.marked,[],name);
+  assert.equal(byMarker(marked.html),control.html,name+': same amounts and row text apart from marker');
+ }
+ const noFeed=structuredClone(data);
+ const peer=noFeed.liveOverlay.currentPeriodActuals.syncEvidence.find(r=>r.id==='cashback');
+ peer.syncEvidence='unknown';peer.reason='account-transaction-evidence-unavailable';
+ assert.deepEqual((await render(noFeed,P)).marked,['travelvisa'],'no mark for unproved feed');
+ assert.deepEqual(closes(press),[],'failed current reading writes no close');
+ const failureAcross=await go(press,'2027-01-01',12,'down',true);
+ await go(timer,'2027-01-01',12,'down',false);
+ await timer.timed(canonical(),at('2027-01-01',13).toISOString(),make('2027-01-01',13,'fresh'),P,'down');
+ assert.deepEqual(closes(press),[],'refresh waits across payday');
+ assert.deepEqual(closes(timer),[],'timer waits across payday');
+ assert.deepEqual((await render(failureAcross.data,P)).marked,[],'saved/finished view gets no live bank marker');
+ assert.deepEqual((await render(failureAcross.data,JAN)).marked,['cashback','travelvisa'],'active view keeps the whole-bank marker after payday');
+ assert.equal(page(failureAcross.data,P).stackSummary.surplus.amount,751);
+ assert.equal(page(failureAcross.data,JAN).stackSummary.surplus.amount,850);
+ const recovered=await go(press,'2027-01-03',12,'ok',true);
+ await go(timer,'2027-01-03',12,'ok',false);
+ await timer.timed(canonical(),at('2027-01-03',13).toISOString(),make('2027-01-03',13,'fresh'),P);
+ const savedBytes=JSON.stringify([press.rows,timer.rows]);
+ assert.deepEqual((await render(recovered.data,JAN)).marked,[],'new complete reading clears marks');
+ assert.deepEqual((await render(recovered.data,P)).marked,[],'finished/saved never marked');
+ assert.equal(JSON.stringify([press.rows,timer.rows]),savedBytes,'render does not alter either archive byte');
+ const closeBytes=s=>s.rows.filter(r=>{const c=JSON.parse(r.record).content;return c.kind==='closing'&&c.period.start===P.start;}).map(r=>r.record);
+ console.log('SAVED DISPLAY CONTROL',require('node:crypto').createHash('sha256').update(JSON.stringify(closeBytes(press))).digest('hex'),require('node:crypto').createHash('sha256').update(JSON.stringify(closeBytes(timer))).digest('hex'));
+ assert.equal(page(recovered.data,P).stackSummary.surplus.amount,751);
+ assert.equal(page(recovered.data,JAN).stackSummary.surplus.amount,850);
+ assert.deepEqual(closes(press),[['complete-at-capture',751]],'refresh stores original hand figure once');
+ assert.deepEqual(closes(timer),[['complete-at-capture',751]],'timer stores original hand figure once');
+ console.log('PASS whole provider failure, unchanged figures, fresh/invalid-provenance/unproved-feed controls, both savers');
+}
+(async()=>{await driver.ready;await driver.session().refresh(canonical(),at('2026-12-18',10).toISOString(),make('2026-12-18',10,'fresh'),'ok',false);for(const k of process.argv.slice(2).length?process.argv.slice(2):['fresh','hidden','no-hidden','weekend','short','bank-failure'])await (k==='bank-failure'?wholeBankFailure():run(k));driver.close();})().catch(e=>{console.error(e);driver.close();process.exitCode=1;});

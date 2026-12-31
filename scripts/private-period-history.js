@@ -270,6 +270,19 @@ function isCapturedEngineCommit(candidate, commit) {
 function billsPaidByPeriodEnd(publication, period, packet) {
   const sum = rows => rows.reduce((total, tx) => total + Math.round(tx?.amount * 100), 0);
   for (const row of Array.isArray(publication.bills) ? publication.bills : []) {
+    const late = publication.budgetProgress?.bills?.actual?.evidence?.filter(proof => proof.kind === 'minimum-cash-sent-after-period'
+      && proof.id === row?.id && proof.date === row.date && proof.unpaid === row.planned && proof.actual === 0);
+    if (row?.status === 'PAID' && late?.length === 1 && finite(row.planned)) {
+      // Exact dated receipt belongs to the later period. This archive's
+      // planned reserve stays and its minimum is unpaid at the cutoff.
+      for (const [key, change] of [['paidBills', -row.planned], ['unconfirmedBills', row.planned]])
+        if (Number.isFinite(publication[key])) publication[key] = Math.round((publication[key] + change) * 100) / 100;
+      for (const key of ['cashPaymentStatus','householdPaymentStatus','issuerMinimumStatus','cashInclusionStatus',
+        'cashSentOn','cashPaid','minimumConfirmationSource','householdPaymentEvidence','additionalCashRequired','minimumCoverage']) delete row[key];
+      Object.assign(row, { actual: null, remaining: row.planned, movement: -row.planned,
+        settlement: 'unverified', status: 'planned', glanceKind: 'still-due' });
+      continue;
+    }
     if (row?.status !== 'PAID' || row.minimumCoverage) continue;
     // A pending piece counts as its posted one does (OD-089); its entry stands beside that of the posted pieces.
     const pieces = (packet?.representedActuals || []).filter(entry => entry?.id === row.id && [row.date, row.scheduledDate].includes(entry.date))
@@ -488,7 +501,10 @@ function sourceCompletenessFor({ period, fetchedAt, transactionWindow, pendingCo
   }
   const packet = report && report.currentPeriodActuals;
   if (!packet || typeof packet !== 'object') add('evidence:current-period-actuals-unavailable');
-  else if (Array.isArray(packet.transactions) && packet.transactions.some(tx => tx && tx.accountRole === 'unmapped')) {
+  // A return grouped with its purchase on another card: the group over two accounts has none of its own. Its members stand beside it, each with its own
+  // account, and only they count. A group without money coming back, or with a member missing, is unmapped as before.
+  else if (Array.isArray(packet.transactions) && packet.transactions.some(tx => tx && tx.accountRole === 'unmapped'
+      && !(tx.isLedgerGroup === true && tx.groupMembersIncomplete !== true && packet.transactions.some(row => row && row !== tx && row.amount < 0 && row.parentId != null && row.parentId === tx.id)))) {
     add('evidence:unmapped-transaction-account');
   }
   const recon = report && report.obligationReconciliationReceipt;
@@ -576,7 +592,7 @@ function periodsSourceValid(periods) {
 
 // `ended`: captureClosing's period, from the calendar alone. The one reading below then also says whether that is the period to save;
 // if it names another one the answer is null, and nothing is captured.
-function capture(input, { now = () => new Date() } = {}, ended = null) {
+function capture(input, { now = () => new Date(), unpaidAfterWaitEnds = [] } = {}, ended = null) {
   // Caller supplies already-read evidence; never accept a credential/environment.
   const clean = safeJson(input);
   if (clean && Object.hasOwn(clean, 'capturedAt')) fail('history-capture-clock-owned');
@@ -629,6 +645,10 @@ function capture(input, { now = () => new Date() } = {}, ended = null) {
     forecastOptions.periods = clean.periods;
     // Only for what an earlier period already took off; a capture never reprints a saved figure (so not periodHistory).
     if (clean.earlierCloses) forecastOptions.earlierCloses = clean.earlierCloses;
+    // The already-judged wait proof names only this exact ended period.
+    // Existing captured forecastOptions retain it for deterministic replay.
+    if (kind === 'closing' && closingCycle && Array.isArray(unpaidAfterWaitEnds)
+        && unpaidAfterWaitEnds.includes(closingCycle.end)) forecastOptions.unpaidAfterWaitEnd = closingCycle.end;
     step = 'forecast';
     advice = Forecast.recommend(refreshed.data.plan, asOf, forecastOptions);
   } catch (error) { captureFailed(kind, step, error); }
@@ -777,7 +797,7 @@ function keepsEverySavedFigure(older, later) {
   if (!older || typeof older !== 'object') return older === later;
   return !!later && typeof later === 'object' && Object.keys(older).every(key => READING_KEYS.has(key) || keepsEverySavedFigure(older[key], later[key]));
 }
-function captureClosing(input, { now = () => new Date() } = {}) {
+function captureClosing(input, { now = () => new Date(), unpaidAfterWaitEnds = [] } = {}) {
   // Rollover seam (issue #818 slice 1): given an already-read private
   // observation, capture the latest closed period as a `closing` record.
   // The seam owns the closing selection — a caller-named kind or period
@@ -793,8 +813,8 @@ function captureClosing(input, { now = () => new Date() } = {}) {
   // One reading does both, naming the period and saving it (#2530): a reading dated after the ended period lies in the period it was
   // fetched in, so the calendar already names the only period it can close. Should it ever name another one, that one is captured.
   const ended = endedBeforeRead(clean);
-  const candidate = ended && capture({ ...clean, kind: 'closing', periodStart: ended.start }, { now }, ended);
-  return candidate || capture({ ...clean, kind: 'closing', periodStart: latestClosedPeriod(clean, ended).start }, { now });
+  const candidate = ended && capture({ ...clean, kind: 'closing', periodStart: ended.start }, { now, unpaidAfterWaitEnds }, ended);
+  return candidate || capture({ ...clean, kind: 'closing', periodStart: latestClosedPeriod(clean, ended).start }, { now, unpaidAfterWaitEnds });
 }
 function appendClosing({ destination, enabled = false, input, now } = {}) {
   // Idempotent rollover append: a trigger may observe the same rollover

@@ -397,20 +397,22 @@ function sqlState(error) {
 }
 function verify(result) {
   if (!result || result.command !== 'SELECT' || !Array.isArray(result.rows)) fail('history-io-failed');
-  const rows = [];
+  const rows = [], baselines = new Map();
   for (const stored of result.rows) {
     let row;
     if (!stored || typeof stored.record !== 'string') fail('history-integrity-failed');
     try { row = JSON.parse(stored.record); } catch { fail('history-integrity-failed'); }
     recordShape(row);
     const { revisionId, ...body } = row;
-    const baseline = rows.find(prior => periodKey(prior.content.period) === periodKey(row.content.period) && BASELINES.includes(prior.content.kind));
+    // Keep the first verified baseline for each exact period, as the previous first-match read did.
+    const key = periodKey(row.content.period), baseline = baselines.get(key);
     // Byte-exact canonical text, recomputed hash, and an unbroken chain.
     if (canonical(row) !== stored.record || digest(body) !== revisionId || stored.revision_id !== revisionId
         || Number(stored.sequence) !== row.sequence || row.sequence !== rows.length + 1
         || row.previousRevision !== (rows.at(-1)?.revisionId || null)
         || row.baselineRevision !== (baseline?.revisionId || null)) fail('history-integrity-failed');
     rows.push(row);
+    if (BASELINES.includes(row.content.kind) && !baselines.has(key)) baselines.set(key, row);
   }
   return rows;
 }

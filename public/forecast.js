@@ -118,6 +118,7 @@
     get closeCardHold() { return reconcileCardPurchases.closeCardHold; },
     get unresolvedDisplayDebit() { return reconcileCardPurchases.unresolvedDisplayDebit; },
     get lastUnbudgetedPrincipal() { return reconcileCardPurchases.lastUnbudgetedPrincipal; },
+    get everydayExcessRef() { return reconcileCardPurchases.everydayExcessRef; },
     get coveringSpan() { return coveringSpan; },
     get currentPeriodActualsPacket() { return currentPeriodActualsPacket; },
     get currentPeriodInflows() { return currentPeriodInflows; },
@@ -603,6 +604,7 @@
       // The one qualified TD rewards redemption (Grok Bot ruling, rule 17, 2026-11-17; #1839): a known non-payment credit,
       // read by the card publication for a posted card-side row only, exactly as card purchase coverage reads it.
       tdRewardsRedemptionCredit: isTdRewardsRedemptionCredit,
+      moneyBackShare, // the Budget's canonical return proof, for display only
       ...reconcileCardPurchases.payerEvidence(plan, opts, debts, reconciliation),
       // Stack credit balance snapshot: Forecast's statement-cycle verdict on
       // the snapshot's own published date, never re-derived in the module.
@@ -619,10 +621,6 @@
       otherChargeCounted: tx => opts.otherCardCharges?.has(tx) === true,
       classify: (tx, selectedPlan) => classifyCurrentPeriodTransaction(tx, selectedPlan,
         Object.assign({}, opts, { currentPeriodActuals: packet, useActuals: true })),
-      // CORE1-r4 R41 (TL rulings D1-D4): the household budget's own rows for the current spending cycle (each transaction with the
-      // row it is held on, its category refunds netted there): the card Credit reads which card purchases a row still holds.
-      householdRows: () => { const c = savingsDate(asOf) && packet && Array.isArray(packet.transactions) ? spendingCycle(plan, asOf) : null;
-        return c ? householdBudgetSupportingRows(plan, packet, c.start, asOf, Object.assign({}, opts, { categoryRefunds: true })) : []; },
     });
   }
 
@@ -3148,6 +3146,7 @@
   }
 
   function knowledgeHorizon(plan, asOf, opts) {
+    plan = savingsPlanAt(plan, asOf, opts);
     opts = opts || {};
     const disabled = new Set(opts.disabled || []);
     let lastDated = 0;
@@ -3664,6 +3663,7 @@
   // skip). Malformed statement-contract entries are strictly refused per
   // occurrence and surfaced here so unrelated cash and obligations advance.
   function scheduledAmountState(plan, start, end, opts) {
+    plan = savingsPlanAt(plan, plan?.opening?.asOf < start ? plan.opening.asOf : start, opts);
     const unknowns = scheduledAmountUnknowns(plan, start, end, opts);
     if (!unknowns.length) {
       return { status: 'ready', start, end, source: 'Forecast.scheduledAmountState',
@@ -4625,6 +4625,7 @@
   // The debt walk's amount-free trace stays private; every public caller
   // still uses the same four-argument schedule authority above.
   function expandEventsInternal(plan, start, end, opts, debtTrace) {
+    plan = savingsPlanAt(plan, plan?.opening?.asOf < start ? plan.opening.asOf : start, opts);
     // The options exactly as the caller passed them. resolveDalePayrollWalk
     // returns a new object with a new occurrence-adjustment closure on every
     // call, so only these can be recognised again by a payday search's
@@ -5620,6 +5621,7 @@
   }
 
   function fundingSequence(plan, asOf, opts) {
+    plan = savingsPlanAt(plan, asOf, opts);
     opts = opts || {};
     const disabled = new Set(opts.disabled || []);
     const groupMeta = commitmentGroupMeta(plan);
@@ -10390,8 +10392,7 @@
   // business days have passed since its date: its amount stays the planned figure, tagged estimated
   // (never calculated or received), and it goes back to calculated when the posted deposit is seen.
   // A pending credit near it never changes that: it only adds the hint "Possible pending deposit". Business days are
-  // Monday to Friday by the household's America/Vancouver date: the repository holds no BC holiday
-  // calendar, so a statutory holiday counts as a business day here (the earlier the hold, the more cautious).
+  // weekdays in the household's America/Vancouver date, excluding the verified 2027 household bank closures.
   const MISSING_DEPOSIT_BUSINESS_DAYS = 2;
   function businessDaysAfter(date, asOf, newYearOff) {
     if (!date || !asOf || asOf <= date) return 0;
@@ -10440,7 +10441,7 @@
     if (incomeClassForEvent(plan, event) === 'other') return {};
     const cycle = spendingCycle(plan, asOf);
     if (!cycle || !cycle.start || event.date < cycle.start) return {};
-    const late = businessDaysAfter(event.date, asOf);
+    const late = missingPayBusinessDaysAfter(event.date, asOf);
     return {
       ...(late >= MISSING_DEPOSIT_BUSINESS_DAYS ? { depositStatus: 'to-confirm', businessDaysLate: late } : {}),
       ...(pendingIncomeHint(plan, event, asOf, opts, cycle) ? { pendingDepositHint: true } : {}),
@@ -11575,6 +11576,7 @@
   // The exported recommend(): opens the scope above around one recommend()
   // call and drops it when the outermost call returns or throws.
   function recommendWithIncomeTxFacts(plan, asOf, opts) {
+    plan = savingsPlanAt(plan, asOf, opts);
     const estimatedDisplay = (opts = withLateBillRest(plan, opts))?.retainedFigureTrust === 'estimated';
     if (estimatedDisplay) {
       opts = { ...opts };
@@ -12632,7 +12634,7 @@
     // target absorbs it.
     const calendarWithoutRow = id => !!id && CALENDAR_PERIOD_BUDGET_IDS.indexOf(id) >= 0
       && !visibleCategories.has(id);
-    const result = [], creditShares = new Map();
+    const result = [];
     const { unposted: unpostedGroupRows, add: addSupportingRow } = budgetSupportingRowSink(packet, opts, result);
     for (const tx of packet.transactions) {
       if (!tx || !tx.date || tx.date < windowStart || (through && tx.date > through)
@@ -12645,21 +12647,12 @@
       // as a negative amount; every other refund stays out.
       if (opts && opts.categoryRefunds === true && cls.kind === 'refund'
           && (transactionPendingState(tx) === 'posted' || unpostedGroupRows.has(tx))) {
-        const share = groupedRefundShare(tx, packet, plan, classifyOpts), shown = share ? -share.matched : amount, linked = linkedCategoryRefund(tx, cls, plan, classifyOpts), refundCat = share && share.matched <= 0 ? null : linked; if (linked && share && share.excess > 0) opts.recordBudgetGroupToConfirm?.(share.parent, visibleCategories.has(linked) ? { atlasRow: linked } : confirmationResult('no-row-category-refund'), tx, false); // unmatched part: existing To confirm
-        // CORE1-r4 R23 (M1): an unlinked posted merchant credit of one named category joins it, up to its posted spend, as a
-        // ledger-linked refund does. Any excess stays out (listed on its own by the waterfall).
-        const ownerCredit = !linked && !share ? ownerCategoryCreditShare(tx, packet, plan, opts, windowStart, through, creditShares) : null;
-        if (ownerCredit && ownerCredit.matched > 0) {
-          addSupportingRow(tx, visibleCategories.has(ownerCredit.category)
-            ? Object.assign(spendResult(ownerCredit.category, 'category-refund'), { direction: 'refund' })
-            : confirmationResult('no-row-category-refund'), -ownerCredit.matched);
-        } else if (refundCat && visibleCategories.has(refundCat)) {
-          addSupportingRow(tx, Object.assign(spendResult(refundCat, 'category-refund'), { direction: 'refund' }), shown);
-        } else if (refundCat) {
-          // A refund inherits its original bucket: here, the Other residual
-          // (a calendar category with no row, or a named non-calendar one).
-          addSupportingRow(tx, confirmationResult('no-row-category-refund'), shown);
-        }
+        // The one rule for money that comes back (moneyBackReading) says on which line how much of it counts; the rest stays out (listed on its own by the
+        // waterfall). The part an earlier period took off is a row of its own. A credit whose group has not posted counts nothing and is named To confirm.
+        const share = moneyBackShare(tx, packet, plan, opts, windowStart, through), linked = linkedCategoryRefund(tx, cls, plan, classifyOpts);
+        if (linked && share?.parent && share.excess > 0) opts.recordBudgetGroupToConfirm?.(share.parent, visibleCategories.has(linked) ? { atlasRow: linked } : confirmationResult('no-row-category-refund'), tx, false); // unmatched part: existing To confirm
+        for (const part of linked && unpostedGroupRows.has(tx) ? [{ category: linked, late: false, amount: -amount }] : share?.parts || []) addSupportingRow(tx, Object.assign(visibleCategories.has(part.category)
+          ? spendResult(part.category, 'category-refund') : confirmationResult('no-row-category-refund'), { direction: 'refund', lateReturn: part.late }), -part.amount);
         continue;
       }
       if (!householdBudgetSupportingSpendEligible(cls)) {
@@ -13171,7 +13164,7 @@
     const creditCents = Math.round(deduction.amount * 100) + unlinedCents;
     const minimumByCard = new Map(minimums.map(card => [String(card.debtId), savingsCents(card.amount, true)]));
     // trust: the publication's own (the breakdown and its rows); remainderTrust: what it lends the remainder (option (c)).
-    return { credit, creditCents, minimumByCard, adjustmentCents: creditCents - minimumCents, trust: deduction.trust,
+    return { credit, creditCents, minimumByCard, payerPublication: publication, adjustmentCents: creditCents - minimumCents, trust: deduction.trust,
       remainderTrust: cardCreditTrust(credit, publication, debts) };
   }
 
@@ -14131,11 +14124,11 @@
   // purchase matching modules, which look two of its readers up when they load.
   const {
     heldOutflowCycleSpend, postedUnassignedCashIds, pendingPostedDuplicateIdSet, pendingHoldReleases, heldOutflowReader,
-    budgetSupportingRowSink, classifyCurrentPeriodTransactionCore, sumCategoryActuals, groupedRefundShare, pairHouseholdInternalMovements, householdRowSpent, ownerAllowanceListing, provenPendingSavingsMoves,
-    ownerCategoryCreditShare, lineOfCreditPayments, paidFromPayCategory, ownTransferName,
+    budgetSupportingRowSink, classifyCurrentPeriodTransactionCore, sumCategoryActuals, pairHouseholdInternalMovements, householdRowSpent, ownerAllowanceListing, provenPendingSavingsMoves,
+    moneyBackShare, moneyBackExpected, filedAsPayment, MONEY_BACK_QUESTIONS, lineOfCreditPayments, paidFromPayCategory, ownTransferName, missingPayBusinessDaysAfter,
   } = registry.useModule(typeof module !== 'undefined' && module.exports && typeof require === 'function'
     ? require('./forecast-ledger-reading') : root.ForecastLedgerReading);
-  Object.assign(classifyCurrentPeriodTransaction, { postedUnassignedCashIds, lineOfCreditPayments });
+  Object.assign(classifyCurrentPeriodTransaction, { postedUnassignedCashIds, lineOfCreditPayments, MONEY_BACK_QUESTIONS, moneyBackExpected, filedAsPayment });
 
   const {
     OWNER_PAID_SOURCE, SAVINGS_LEDGER_SOURCE, budgetSavingsCashSeed, savingsCents,
@@ -14147,7 +14140,7 @@
     savingsLedgerOnlyIndexes, savingsLinkTarget, savingsPlannedRequirements, savingsPolicyBacking,
     savingsProjectedTopUp, savingsReliefIndex, savingsScheduleAgreesWithTopUp, savingsScheduleWithheld,
     savingsCommitmentId, savingsOccurrenceCutoff,
-    savingsStillToFund, savingsTaggedSpendFact, savingsTaggedTalliesFor,
+    savingsStillToFund, savingsTaggedSpendFact, savingsTaggedTalliesFor, savingsPlanAt,
   } = registry.useModule(typeof module !== 'undefined' && module.exports && typeof require === 'function'
     ? require('./forecast-savings') : root.ForecastSavings);
 
@@ -15377,9 +15370,10 @@
       return;
     }
     const BASELINE_KINDS = ['original', 'first-observed', 'reconstructed', 'plan-amendment'], byCapture = (a, b) => String(a.capturedAt).localeCompare(String(b.capturedAt));
+    const byPeriod = indexSavedPeriods(records);
     for (const view of views) {
       if (!view || !(view.timelineRole === 'past' || view.lookback === true)) continue;
-      const same = records.filter(record => record.content.period.start === view.start && record.content.period.end === view.end);
+      const same = byPeriod.get(view.start)?.get(view.end) || [];
       // A close first saved after the next period had ended too waits until nothing can rebuild this one: a finished period keeps what it showed.
       const closing = same.filter(({ content }) => content.kind === 'closing' && !(Array.isArray(view.bills) && views.some(next => next?.start > view.end && next.end < content.asOf))).sort(byCapture)[0];
       if (!closing) { markUnavailable(view); if (!unavailable) recordPeriodSnapshot(view, same, [...BASELINE_KINDS, 'closing']); continue; }
@@ -15485,8 +15479,7 @@
       if (!periods.has(start + '|' + end)) periods.set(start + '|' + end, { start, end });
     }
     const ordered = [...periods.values()].sort((a, b) => a.start.localeCompare(b.start) || a.end.localeCompare(b.end));
-    const kept = ordered.filter((period, i) => !ordered.some((other, j) => j !== i
-      && other.start <= period.end && period.start <= other.end));
+    const kept = nonOverlappingSavedPeriods(ordered);
     if (!kept.length) return;
     const extra = kept.map(period => {
       const rangeLabel = formatSpendingCycleRange(period.start, period.end);
@@ -16241,6 +16234,7 @@
   // gross (owner target, current-regime, or historical). Without that the
   // plan pays Shaw twice: once on the calendar and once inside the category.
   function budgetBreakdown(plan, periods, opts) {
+    plan = savingsPlanAt(plan, opts?.asOf || opts?.start || periods?.asOf || plan?.opening?.asOf, opts);
     opts = opts || {};
     const budget = plan.budget;
     if (!budget || !periods) return null;
@@ -19095,7 +19089,7 @@
 
   const {
     billPaidState, cardDisplaySnapshot, heldCardLineCoversPayerGap, publishBillHistory, publishBillPaidStates, publishUnconfirmedBillPayments, recordPeriodSnapshot,
-    publishReconMatchesSpent, publishStackSummary, stackCreditBreakdown,
+    publishReconMatchesSpent, publishStackSummary, stackCreditBreakdown, indexSavedPeriods, nonOverlappingSavedPeriods,
   } = registry.useModule(typeof module !== 'undefined' && module.exports && typeof require === 'function'
     ? require('./forecast-page-publication') : root.ForecastPagePublication);
 

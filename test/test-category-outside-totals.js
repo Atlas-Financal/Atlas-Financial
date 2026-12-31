@@ -83,14 +83,15 @@ const CASES = { // rows, by hand
   between: [moved2('chequing-a', 'chequing-b'), 1665], tosavings: [moved2('chequing-a', 'savings'), 1665],
   // Still pending, it left all the same, as in any category; and what came back into a category inside the totals.
   pend: [[wait(club('chequing-a', 200, day('15')))], 1465], pendw: [[wait(club('chequing-b', 200, day('15')))], 1465], pendin: [[wait(club('chequing-a', 200, day('15')))], 1465],
-  backpend: [[club('chequing-a', 200), wait(club('chequing-a', -200, day('15')))], 1465],
+  // The pending credit releases nothing in the running/finished display. The same dated refund has posted before either saver can close.
+  backpend: [[club('chequing-a', 200), wait(club('chequing-a', -200, day('15')))], [1465, 1465, 1665, 1665]],
   // Money back that has posted lowers a category with its own row in the plan, outside the totals as inside.
   rowback: [[row('chequing-a', day('09'), 200, 'Invented Grocer', FOOD), row('chequing-a', day('12'), -200, 'Invented Grocer', FOOD)], 1665], rowin: [[row('chequing-a', day('09'), 200, 'Invented Grocer', FOOD), row('chequing-a', day('12'), -200, 'Invented Grocer', FOOD)], 1665],
   hydro: [[], 1665], card: [[club('travelvisa', 200)], 1465],
-  // A category without a row there: by hand 1,665, but money back is not taken off its spending yet, outside the totals or inside (backin). Low, never high.
-  backin: [[club('chequing-a', 200), club('chequing-a', -200, day('12'))], 1465],
-  back: [[club('chequing-a', 200), club('chequing-a', -200, day('12'))], 1465],
-  cardback: [[club('travelvisa', 200), club('travelvisa', -200, day('12'))], 1465],
+  // A category without a row there, outside the totals or inside (backin). RE-POINT (#2591): by hand 1,665, the 200 came back. It read 1,465.
+  backin: [[club('chequing-a', 200), club('chequing-a', -200, day('12'))], 1665],
+  back: [[club('chequing-a', 200), club('chequing-a', -200, day('12'))], 1665],
+  cardback: [[club('travelvisa', 200), club('travelvisa', -200, day('12'))], 1665],
   cardpay: [[bought('travelvisa', day('09'), 60), ...filed(sent('travelvisa', day('11'), 60))], 1605],
 };
 (async () => {
@@ -100,7 +101,8 @@ const CASES = { // rows, by hand
   for (const name of names) {
     const [rows, want] = CASES[name], hydro = EVERY.find(r => r.date === day('11') && r.payee === 'Invented Hydro Co');
     leftOut = !['counted', 'pendin', 'backin', 'rowin'].includes(name); hydro.cat = name === 'hydro' ? CLUB : 'Utilities';
-    const got = await read(rows), ok = JSON.stringify(got) === JSON.stringify([want, want, want, want]);
+    const expected = Array.isArray(want) ? want : [want, want, want, want];
+    const got = await read(rows), ok = JSON.stringify(got) === JSON.stringify(expected);
     if (!ok) failed++;
     console.log(`  ${ok ? 'PASS' : 'FAIL'}  ${name}: running, finished, saved by the timer, saved by a refresh: ${got.map(x => x ?? 'a dash').join(', ')}; expected ${want}`);
   }

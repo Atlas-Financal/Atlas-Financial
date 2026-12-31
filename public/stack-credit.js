@@ -52,15 +52,26 @@
   // behind a proved peer, not the age of the page or the card's balance.
   // All accounts quiet together get no mark. The close guard is independent.
   function staleCardIds(view, data) {
-    const packet = data?.liveOverlay?.currentPeriodActuals, day = packet?.observationAsOf;
-    if (view?.role !== 'active' || view.capturedClose || !day || day < view.start || day > view.end
-        || !Array.isArray(packet.syncEvidence)) return new Set();
+    const overlay = data?.liveOverlay, packet = overlay?.currentPeriodActuals, day = packet?.observationAsOf;
+    if (view?.role !== 'active' || view.capturedClose || !day || !Array.isArray(packet.syncEvidence)) return new Set();
+    // A retained complete reading after an explicitly failed provider request
+    // has not advanced any bank-backed card's activity, even when its peers are
+    // equally stale. A pending request, a local/UI failure, or a completed
+    // reading withheld for a plan reason is not proof that its bank sync failed.
+    const retained = overlay.retainedRefresh, attempt = retained?.attempt;
+    const iso = value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(value) && Number.isFinite(Date.parse(value));
+    const bankFailed = overlay.applied === true && retained?.schema === 'atlas-latest-complete-refresh/v1'
+      && retained.asOf === data.meta?.asOf && attempt?.source === 'provider' && attempt.qualified === false
+      && ['provider-unavailable', 'provider-request-timeout', 'live-refresh-timeout'].includes(attempt.reason)
+      && iso(retained.observedAt) && iso(attempt.attemptedAt)
+      && Date.parse(attempt.attemptedAt) > Date.parse(retained.observedAt);
+    if (!bankFailed && (day < view.start || day > view.end)) return new Set();
     const rows = packet.syncEvidence.filter(row => row?.syncEvidence === 'proven' && !row.reason
       && typeof row.id === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(row.transactionSyncDay || '')
       && row.transactionSyncDay <= day && packet.syncEvidence.filter(other => other?.id === row.id).length === 1);
     const latest = rows.reduce((a, row) => Math.max(a, Date.parse(row.transactionSyncDay)), -Infinity);
     return new Set(rows.filter(row => row.role === 'revolving-credit'
-      && latest - Date.parse(row.transactionSyncDay) >= 2 * 86400000).map(row => row.id));
+      && (bankFailed || latest - Date.parse(row.transactionSyncDay) >= 2 * 86400000)).map(row => row.id));
   }
   function read(ctx) {
     if (!ctx || typeof ctx !== 'object') return null;
@@ -460,6 +471,8 @@
     const entries = [];
     const add = (rows, payer, group) => Array.isArray(rows) && rows.forEach(row => entries.push({ row, payer, group }));
     add(activity.charges, false, 0);
+    if (!line.cardActivityHold && line.creditDisplay?.spent === 'displaySpent')
+      add(activity.displayRefunds, false, 0); // canonical same-card display only, never a payment
     // A return is neither a purchase nor another outgoing payment.
     add(activity.cardSide?.filter(row => row.kind === 'payment-return')
       .map(row => ({ ...row, name: 'Payment returned' })), false, 1);
@@ -494,6 +507,19 @@
   // unavailable, even when another part of the card is known.
   function sheetHtml(line, h, view) {
     const { esc: escape, date: formatDate, head } = h;
+    // #2806: a saved period's row can be proved from its own retained
+    // readings although today's charge and repayment fields are withheld.
+    // Read that exact pair, not a newer allocation. It does not prove the
+    // full debt still owing, or the missing transaction list.
+    if (view?.capturedClose && line.creditRow && ['spent', 'minimum'].includes(line.closedSheet)) {
+      const row = line.creditRow;
+      const item = (label, value) => `<div><dt>${escape(label)}</dt><dd class="stack-n">${num(value) ? escape(progressMoney(value, true)) : dash}</dd></div>`;
+      return head('Credit', line.label || '') + '<dl>'
+        + item(line.closedSheet === 'minimum' ? 'Minimum' : 'Spent', row.total)
+        + item('Paid back', row.paid) + item('Still owing', line.id === 'heloc' && line.closedSheet === 'minimum' && num(row.total) && num(row.paid)
+          ? Math.max(0, Math.round(row.total * 100) - Math.round(row.paid * 100)) / 100 : null) + '</dl>'
+        + (line.id === 'heloc' ? '' : cardTransactionsHtml(line, Array.isArray(line.transactions) ? line.transactions : [], h));
+    }
     // A repayment that Forecast counted as zero only because it was unavailable is a dash here too, never $0 (the row's rule).
     const unnamedReturn = line.id !== 'heloc' && ['payment-direction-unresolved', 'card-payment-destination-unconfirmed'].every(why => line.minimumCovered?.reasons?.includes(why)); // a return that names no card: a dash, never a guess
     const repaidFigure = figure => (unnamedReturn || paidAmount(figure) == null ? { amount: null } : figure);
