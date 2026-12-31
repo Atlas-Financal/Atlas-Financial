@@ -72,7 +72,7 @@ async function proveSavingsRowMatchesSheet() {
   assert.deepEqual(sheet(cold), ['$39.99', '$39.99', '$0'], 'a cold read shows Funded (gross), Spent and Remaining');
   assert.doesNotMatch(cold.text, /could not be confirmed|Remaining needs confirmed/, 'a withheld figure is a dash, with no sentence');
   assert.equal(cold.terms.get('Goal'), '$251.85', 'the Goal is the published planned cost');
-  assert.equal(rowLine(cold), 'Due Dec 11, 2026 | $39.99 | of $251.85', 'the row shows the same Funded, one format, no spent line');
+  assert.equal(rowLine(cold), 'Dec 11, 2026 | $39.99 | of $251.85', 'the row shows the same Funded, one format, no spent line');
   assert.ok(!/width:/.test(cold.rowHtml), 'no bar on the row');
 
   // (2) The opening was recorded: same hand as (1): Funded 39.99 on both; Spent 39.99 on both; Remaining max(39.99 - 39.99, 0) = 0.
@@ -84,7 +84,7 @@ async function proveSavingsRowMatchesSheet() {
   // #2248 (N1, 2026-12-07): funded is not yet reached, so the row reads "$funded of $planned cost", no badge. Both figures are on
   // one basis, Forecast's published fundingBasis: Funded 39.99 of the item's planned cost 251.85 (not of the 211.86 it
   // still needs once 39.99 is spent, which is a different basis).
-  assert.equal(rowLine(warm), 'Due Dec 11, 2026 | $39.99 | of $251.85');
+  assert.equal(rowLine(warm), 'Dec 11, 2026 | $39.99 | of $251.85');
   assert.equal(warm.terms.get('Goal'), '$251.85', 'the sheet\'s Goal is the published planned cost');
   assert.ok(!/sc-badge/.test(warm.rowHtml), 'an item not yet funded has no badge');
   // #2248 (N1, mock-up): no bar on the row; the label alone carries the opening share.
@@ -94,7 +94,7 @@ async function proveSavingsRowMatchesSheet() {
   // Spent 28.99 on the row and on the sheet.
   const paired = await read(twin({ pendingWhen: 2, postedWhen: 3 }), { cold: true });
   assert.equal(paired.terms.get('Spent'), '$28.99');
-  assert.equal(rowLine(paired), 'Due Dec 11, 2026 | $38.15 | of $251.85', 'the current share, once');
+  assert.equal(rowLine(paired), 'Dec 11, 2026 | $38.15 | of $251.85', 'the current share, once');
 
   // (4) #2248 and Dot (#2307 7566070356): with $600.00 in the pool the earlier goal takes 251.85, leaving 348.15; less the 39.99 reserve = 308.16,
   // which exceeds the loom's whole claim 251.85 - 39.99 = 211.86, so the net share is the claim 211.86 (the badge below).
@@ -103,7 +103,7 @@ async function proveSavingsRowMatchesSheet() {
   const rich = await read(posted, { cold: false, balance: 60000 });
   assert.deepEqual(sheet(rich), ['$251.85', '$39.99', '$211.86']);
   // Funded to what it still needs on Forecast's published claim: the dark badge, and Spent of the GOAL (never of Funded) beneath it.
-  assert.equal(rowLine(rich), 'Due Dec 11, 2026 | ✓ | Funded | $39.99 spent of $251.85');
+  assert.equal(rowLine(rich), 'Dec 11, 2026 | ✓ | Funded | $39.99 spent of $251.85');
   assert.ok(/sc-badge/.test(rich.rowHtml) && !/width:/.test(rich.rowHtml), 'a goal funded to its remaining need shows the badge, no bar');
 
   // (5) The badge is Forecast's published funded flag (#2249 fundingBasis), compared to the cent against the PUBLISHED POSITIVE claim
@@ -115,15 +115,15 @@ async function proveSavingsRowMatchesSheet() {
   // RE-POINT: the exact-claim case was badged "Funded"; with the tagged-card reserve it is not. Remaining added to the sheet checks.
   const between = await read(posted, { cold: false, balance: 45185 });
   assert.deepEqual(sheet(between), ['$200', '$39.99', '$160.01']);
-  assert.equal(rowLine(between), 'Due Dec 11, 2026 | $200 | of $251.85');
+  assert.equal(rowLine(between), 'Dec 11, 2026 | $200 | of $251.85');
   assert.ok(!/sc-badge/.test(between.rowHtml), 'Funded short of the claim is not funded');
   const oneShort = await read(posted, { cold: false, balance: 46370 });
   assert.deepEqual(sheet(oneShort), ['$211.85', '$39.99', '$171.86']);
-  assert.equal(rowLine(oneShort), 'Due Dec 11, 2026 | $211.85 | of $251.85');
+  assert.equal(rowLine(oneShort), 'Dec 11, 2026 | $211.85 | of $251.85');
   assert.ok(!/sc-badge/.test(oneShort.rowHtml), 'gross funding one cent short of the claim has no badge');
   const exact = await read(posted, { cold: false, balance: 46371 });
   assert.deepEqual(sheet(exact), ['$211.86', '$39.99', '$171.87']);
-  assert.equal(rowLine(exact), 'Due Dec 11, 2026 | $211.86 | of $251.85', 'the claim is reached only in gross, the reserve is uncovered: no badge, funded of goal');
+  assert.equal(rowLine(exact), 'Dec 11, 2026 | $211.86 | of $251.85', 'the claim is reached only in gross, the reserve is uncovered: no badge, funded of goal');
   assert.ok(!/sc-badge/.test(exact.rowHtml), 'the net share 171.87 is short of the claim 211.86: not funded');
   // Amendment 3.5 (AMENDMENTS-EXPORT.md:238) reserves the two tagged charges.
   // In cents, the positive net claim is 25185 - 3999 = 21186. The badge starts at
@@ -132,16 +132,16 @@ async function proveSavingsRowMatchesSheet() {
   await update(boundaryMemory, posted, 0, 50369);
   const belowThreshold = await opened(await update(boundaryMemory, posted, 3, 50369));
   assert.doesNotMatch(belowThreshold.rowHtml, /sc-badge/, 'one cent below the net funding boundary has no badge');
-  assert.equal(rowLine(belowThreshold), 'Due Dec 11, 2026 | $251.84 | of $251.85');
+  assert.equal(rowLine(belowThreshold), 'Dec 11, 2026 | $251.84 | of $251.85');
   assert.deepEqual(sheet(belowThreshold), ['$251.84', '$39.99', '$211.85']);
 
   const atThreshold = await opened(await update(boundaryMemory, posted, 4, 50370));
   assert.match(atThreshold.rowHtml, /sc-badge/, 'the exact net funding boundary shows the badge');
-  assert.equal(rowLine(atThreshold), 'Due Dec 11, 2026 | ✓ | Funded | $39.99 spent of $251.85');
+  assert.equal(rowLine(atThreshold), 'Dec 11, 2026 | ✓ | Funded | $39.99 spent of $251.85');
   assert.deepEqual(sheet(atThreshold), ['$251.85', '$39.99', '$211.86']);
 
   const dropped = await opened(await update(boundaryMemory, posted, 5, 50369));
-  assert.equal(rowLine(dropped), 'Due Dec 11, 2026 | $251.84 | of $251.85', 'a one-cent drop on the next reading removes the badge');
+  assert.equal(rowLine(dropped), 'Dec 11, 2026 | $251.84 | of $251.85', 'a one-cent drop on the next reading removes the badge');
   assert.doesNotMatch(dropped.rowHtml, /sc-badge/);
   assert.deepEqual(sheet(dropped), ['$251.84', '$39.99', '$211.85']);
 
@@ -153,7 +153,7 @@ async function proveSavingsRowMatchesSheet() {
   const over = merge(purchase(1, 26000));
   const overspent = await read(over, { cold: false, balance: 60000 });
   assert.deepEqual(sheet(overspent), ['$251.85', '$260', '$0']);
-  assert.equal(rowLine(overspent), 'Due Dec 11, 2026 | Over goal | $260 spent of $251.85');
+  assert.equal(rowLine(overspent), 'Dec 11, 2026 | Over goal | $260 spent of $251.85');
   assert.ok(!/sc-badge/.test(overspent.rowHtml), 'an open goal spent over its goal reads Over goal and is never badged Funded');
 
   // Next reads the same present-day Savings evidence, without offering a

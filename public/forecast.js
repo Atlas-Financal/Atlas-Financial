@@ -118,6 +118,7 @@
     get closeCardHold() { return reconcileCardPurchases.closeCardHold; },
     get unresolvedDisplayDebit() { return reconcileCardPurchases.unresolvedDisplayDebit; },
     get lastUnbudgetedPrincipal() { return reconcileCardPurchases.lastUnbudgetedPrincipal; },
+    get everydayExcessRef() { return reconcileCardPurchases.everydayExcessRef; },
     get coveringSpan() { return coveringSpan; },
     get currentPeriodActualsPacket() { return currentPeriodActualsPacket; },
     get currentPeriodInflows() { return currentPeriodInflows; },
@@ -13104,7 +13105,7 @@
       // Reuse the payer walk's exact transaction identity. The same decision
       // feeds Credit and Budget, even when Budget-derived card offsets need
       // a second presentation of the card movements.
-      if (publication?.role === 'current' && publication.unconfirmedPayments?.length) {
+      if ((publication?.role === 'current' || publication?.role === 'past') && publication.unconfirmedPayments?.length) {
         const byKey = new Map();
         for (const tx of currentPeriodActualsPacket(opts)?.transactions || []) {
           if (tx?.pending !== false || tx.savingsPostingEvidence !== 'posted') continue;
@@ -13112,16 +13113,18 @@
             if (typeof key === 'string' && key.trim()) byKey.set(key, byKey.has(key) ? null : tx);
           }
         }
-        const cardDebits = new Set();
+        const cardDebits = new Set(), isCurrent = publication.role === 'current';
         publication.unconfirmedPayments = publication.unconfirmedPayments.filter(payment => {
           if (!(payment.amount > 0)) return true;
           const tx = byKey.get(CardPeriodMovement.payerCoverageRefOf(payment));
           if (!tx || tx.amount <= 0) return true;
+          if (!isCurrent) return !(tx.accountRole === 'household-reserve' && tx.outgoingETransferIdentity === true
+            && tx.eTransferDescriptor === true && !competingTransferCardEvidence(tx));
           if (!competingTransferCardEvidence(tx)) return false;
           cardDebits.add(tx);
           return true;
         });
-        if (opts.readBudgetPayerEvidence) return { publication, cardDebits };
+        if (isCurrent && opts.readBudgetPayerEvidence) return { publication, cardDebits };
       }
     }
     if (opts.readBudgetPayerEvidence) return { publication, cardDebits: new Set() };
@@ -13163,7 +13166,7 @@
     const creditCents = Math.round(deduction.amount * 100) + unlinedCents;
     const minimumByCard = new Map(minimums.map(card => [String(card.debtId), savingsCents(card.amount, true)]));
     // trust: the publication's own (the breakdown and its rows); remainderTrust: what it lends the remainder (option (c)).
-    return { credit, creditCents, minimumByCard, adjustmentCents: creditCents - minimumCents, trust: deduction.trust,
+    return { credit, creditCents, minimumByCard, payerPublication: publication, adjustmentCents: creditCents - minimumCents, trust: deduction.trust,
       remainderTrust: cardCreditTrust(credit, publication, debts) };
   }
 

@@ -74,18 +74,44 @@ const viewOf = (data, start) => driver.advise(data).payPeriodViews.find(v => v.s
 const surplus = (data, start) => viewOf(data, start)?.stackSummary?.surplus?.amount ?? null;
 async function play(rows, o = {}) {
   const all = [...PAYS, ...FOOD, ...rows], step = (day, hour) => [household(o), at(day, hour).toISOString(), snapshot(all, day, hour, o)];
+  if (o.holdBeyond) all.push(...['2027-01-29', '2027-02-12'].map(date => ({ acct: BILLS, date, amount: -1000, payee: 'Invented Employer', cat: 'Payroll' })),
+    ...['2027-01-18', '2027-02-01'].map(date => ({ acct: WEEKLY, date, amount: 200, payee: 'Invented Grocer', cat: 'Groceries' })));
   const [timed, pressed] = [driver.session(), driver.session()];
   const one = list => list.every(figure => figure === list[0]) ? list[0] : list;
+  if (o.holdBeyond) for (const [start, end, payday] of [['2026-11-06','2026-11-19','2026-11-20'], ['2026-11-20','2026-12-03','2026-12-04']]) {
+    for (const s of [timed, pressed]) await s.refresh(...step(end, 12), 'ok', false);
+    await timed.timed(...step(payday, 2), { start, end }); await pressed.refresh(...step(payday, 3));
+  }
   for (const s of [timed, pressed]) await s.refresh(...step('2026-12-17', 12), 'ok', false);
   await timed.timed(...step('2026-12-18', 0), BEFORE); await pressed.refresh(...step('2026-12-18', 1));
   const running = [];
   for (const s of [timed, pressed]) running.push(surplus((await s.refresh(...step('2026-12-31', 12), 'ok', false)).data, PERIOD.start));
   if (o.restart) for (const s of [timed, pressed]) s.restart();
   await timed.timed(...step('2027-01-01', 0), PERIOD);
-  const page = surplus((await pressed.refresh(...step('2027-01-01', 1))).data, PERIOD.start), last = (await pressed.refresh(...step('2027-01-14', 12))).data;
+  const page = surplus((await pressed.refresh(...step('2027-01-01', 1))).data, PERIOD.start);
+  if (o.waitUntil) {
+    const waiting = () => { for (const s of [timed, pressed]) assert.deepEqual(closes(s, PERIOD), ['not saved'], 'the bank has not decided the pending row'); };
+    waiting();
+    for (const date of o.waitUntil.days) {
+      await timed.timed(...step(date, 12), PERIOD);
+      await pressed.refresh(...step(date, 13));
+      if (date !== o.waitUntil.days.at(-1)) waiting();
+    }
+    for (const s of [timed, pressed]) assert.deepEqual(closes(s, PERIOD), [o.waitUntil.amount], 'each saver closes once after the bank decision or five delivered days');
+  }
+  const last = (await pressed.refresh(...step('2027-01-14', 12))).data;
   await timed.refresh(...step('2027-01-14', 12), 'ok', false);
   await timed.timed(...step('2027-01-15', 0), NEXT);
   const end = (await pressed.refresh(...step('2027-01-15', 1))).data;
+  if (o.holdBeyond) {
+    for (const [start, end, payday] of [['2027-01-15','2027-01-28','2027-01-29'], ['2027-01-29','2027-02-11','2027-02-12']]) {
+      for (const s of [timed, pressed]) await s.refresh(...step(end, 12), 'ok', false);
+      await timed.timed(...step(payday, 2), { start, end });
+      const laterRead = await pressed.refresh(...step(payday, 3));
+      assert.ok(laterRead.data.liveOverlay?.currentPeriodActuals?.transactions?.some(tx => tx.pending === true && tx.date === '2026-12-30' && tx.amount === -50), 'the old bank row is genuinely still listed');
+      for (const s of [timed, pressed]) assert.deepEqual(closes(s, PERIOD), ['not saved'], 'no older provisional or final close at any payday while the row is still listed');
+    }
+  }
   const goal = Packet.buildPacket({ data: last, periods: null, env: {}, questionsMarkdown: '' }).forecast.savingsItems.items.find(item => item.id === 'commitment:trip');
   return { before: one([...closes(timed, BEFORE), ...closes(pressed, BEFORE), surplus(last, BEFORE.start) ?? closes(timed, BEFORE)[0]]), running: one(running),
     finished: one([page, ...closes(timed, PERIOD), ...closes(pressed, PERIOD), surplus(last, PERIOD.start)]), next: surplus(last, NEXT.start),

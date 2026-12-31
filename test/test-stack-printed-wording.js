@@ -80,7 +80,7 @@ test('Credit dropdown and stack rows keep plain paid / total on a held, estimate
   await creditProof();
   const waterfall = '${due}</span></span></li>`';
   const stack = '${esc(spentName(r))}</i>`';
-  const name = '<b>${esc(line.label)}</b></span>';
+  const name = '<b>${esc(line.label)}${star}</b></span>';
   for (const [mutation, message] of [
     [['stack-waterfall.js', waterfall, waterfall.replace('</span>', ' calculated</span>')], /only the name and paid \/ total/],
     [['stack-credit.js', stack, stack.replace('</i>', ' to confirm</i>')], /only the name and paid \/ total/],

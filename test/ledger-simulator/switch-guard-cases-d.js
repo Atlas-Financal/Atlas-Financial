@@ -43,7 +43,7 @@ async function proveSavingsRowAgreesWithItem() {
   const r = await read(merge(purchase(1, 1550), purchase(2, 425)));
   const [funded, spent] = sheet(r);
   assert.deepEqual([funded, spent, r.terms.get('Goal')], ['$38.15', '$19.75', '$251.85'], 'the opened item');
-  assert.equal(rowLine(r), 'Due Dec 11, 2026 | $38.15 | of $251.85', 'the row prints the same Funded, of the same goal');
+  assert.equal(rowLine(r), 'Dec 11, 2026 | $38.15 | of $251.85', 'the row prints the same Funded, of the same goal');
 }
 async function proveSavingsPourOrder() {
   // The earlier item is poured first, in full (251.85); the loom takes only what is left of the pool.
@@ -80,7 +80,7 @@ async function proveSavingsProvedWithdrawal() {
     await update(memory, cardPurchase(), 0, 29000);
     const r = await opened(await update(memory, cardPurchase(), day, 29000));
     assert.equal(r.terms.get('Spent'), '$28.99', 'day ' + day + ': Spent once');
-    assert.deepEqual(rowLine(r).split(' | ').slice(0, 2), ['Due Dec 11, 2026', r.terms.get('Funded')], 'day ' + day + ': row and sheet agree on Funded');
+    assert.deepEqual(rowLine(r).split(' | ').slice(0, 2), ['Dec 11, 2026', r.terms.get('Funded')], 'day ' + day + ': row and sheet agree on Funded');
   }
 }
 

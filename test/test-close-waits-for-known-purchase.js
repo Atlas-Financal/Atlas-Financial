@@ -15,6 +15,9 @@ const SHORT = [2148, 620, 'complete-at-capture'];
 // 910 and not 885: the note names only the card, so the 25 repay the 120 of Sep 27 that are already counted (#2656, case 46).
 const NEXT_WHOLE = [910, 0, 'complete-at-capture'];
 const WAITS = 'history-closing-incomplete';
+// A row that was pending and is gone: waited for until its account has synced this many days after the first reading without it.
+const { addDays } = require('../public/forecast'), LIMIT = require('../scripts/period-open-rows').LIMIT_DAYS;
+const letGo = missed => addDays(missed, LIMIT), dayBefore = missed => addDays(missed, LIMIT - 1);
 const purchase = (id, acct, date, amount, extras) => ({
   id, acct, date, cents: amount * 100, from: at(date, 8), payee: 'Invented purchase', ...extras,
 });
@@ -66,6 +69,11 @@ function household(rows = base) {
         row.publication.householdBudget.reduce((sum, item) => sum + (item.spent || 0), 0), row.closingState]);
   }
   return { save, refresh, saved, restart: () => session.restart() };
+}
+
+// The days between the first reading without a row and the one that lets it go, each read once: only such days count.
+async function pass(s, missed) {
+  for (let n = 1; n < LIMIT; n++) await s.refresh(addDays(missed, n), 9, [], false);
 }
 
 async function opening(rows) {
@@ -144,12 +152,15 @@ const cases = {
       await recover(s, writer, '2026-10-05', 12.1, absent, SHORT);
     }
   },
-  async 'G1f a cancelled hold clears under the existing three-day rule'() {
+  async 'G1f a cancelled hold clears at the limit'() {
     for (const writer of writers) {
       const s = await opening([...base, purchase(9104, 'chequing-b', '2026-10-01', 80, {
         pending: true, plaid: 'H1', until: at('2026-10-02', 5),
       })]);
-      await recover(s, writer, '2026-10-05', 12.1);
+      await wait(s, 'refresh', '2026-10-02', 12.1, []);
+      await pass(s, '2026-10-02');
+      await wait(s, writer, dayBefore('2026-10-02'), 12.1, []);
+      await recover(s, writer, letGo('2026-10-02'), 12.1);
     }
   },
   async 'G1g a reference back as a payment clears its first miss'() {
@@ -220,10 +231,12 @@ const cases = {
       await s.refresh('2026-10-04', 12, [9204], false);
       s.restart();
       await wait(s, writer, '2026-10-05', 12.1, [9204]);
-      // The transfer never posted: gone since Oct 5, it too waits a day from the first reading that notes it.
+      // The transfer never posted: gone since Oct 5, it is waited for to the limit.
       await s.refresh('2026-10-05', 12.2, [9204], false);
       await wait(s, writer, '2026-10-05', 16.1, []);
-      await recover(s, writer, '2026-10-06', 12.3, [], [1115, 1653, 'complete-at-capture']);
+      await pass(s, '2026-10-05');
+      await wait(s, writer, dayBefore('2026-10-05'), 12.3, []);
+      await recover(s, writer, letGo('2026-10-05'), 12.3, [], [1115, 1653, 'complete-at-capture']);
     }
   },
   async 'pending transfer missing from the bank list waits for its posting'() {
@@ -239,13 +252,14 @@ const cases = {
       await recover(s, writer, '2026-10-04', 12.1, [], [840, 1928, 'complete-at-capture']);
     }
   },
-  async 'pending transfer that never comes back is let go after three days'() {
+  async 'pending transfer that never comes back is let go at the limit'() {
     for (const writer of writers) {
       const s = await opening([...sentBase, sentRow(at('2026-10-02', 8))]);
       await wait(s, 'refresh', '2026-10-02', 12.1, []); // a refresh notes the first miss; the timed save only asks
       s.restart();
-      await wait(s, writer, '2026-10-04', 12.1, []);
-      await recover(s, writer, '2026-10-05', 12.1, [], [940, 1828, 'complete-at-capture']);
+      await pass(s, '2026-10-02');
+      await wait(s, writer, dayBefore('2026-10-02'), 12.1, []);
+      await recover(s, writer, letGo('2026-10-02'), 12.1, [], [940, 1828, 'complete-at-capture']);
     }
   },
   async 'pending transfer is not let go on one reading or the same sync'() {
@@ -253,30 +267,32 @@ const cases = {
       const s = await opening([...sentBase, sentRow(at('2026-10-05', 7))]);
       await wait(s, 'refresh', '2026-10-05', 8, []);
       s.restart();
-      await wait(s, writer, '2026-10-06', 8.1, [], { 'chequing-a': ['2026-10-05', 7.8] });
-      await recover(s, writer, '2026-10-06', 12.1, [], [940, 1828, 'complete-at-capture']);
+      await pass(s, '2026-10-05');
+      await wait(s, writer, letGo('2026-10-05'), 8.1, [], { 'chequing-a': [dayBefore('2026-10-05'), 7.8] });
+      await recover(s, writer, letGo('2026-10-05'), 12.1, [], [940, 1828, 'complete-at-capture']);
     }
   },
-  async 'a timed reading under another household account waits three days for what it cannot know'() {
+  async 'a timed reading under another household account never saves what it cannot know'() {
     // 940 by hand without the 200 sent on the last day, 740 with it; the other account's first reading lacks it.
     const sent = { ...sentRow(at('2026-10-02', 8)), cents: 20000, cat: 'Groceries' };
     const posted = { ...sent, id: 9502, from: at('2026-10-04', 8), until: undefined, pending: false, plaid: 'S6', pplaid: 'H6' };
-    for (const [rows, want] of [[[sent, posted], [740, 2028]], [[sent], [940, 1828]]]) {
+    for (const rows of [[sent, posted], [sent]]) {
       const s = household([...sentBase, ...rows]);
       await s.refresh('2026-09-30', 12);
       await s.refresh('2026-10-01', 21);
       assert.equal(await s.save('timer', '2026-10-02', 12.1, [], undefined, 999999), WAITS);
       assert.deepEqual(s.saved(), []);
-      assert.equal(await s.save('timer', '2026-10-05', 12.1, [], undefined, 999999), 'appended');
-      assert.deepEqual(s.saved(), [[...want, 'complete-at-capture']]);
+      for (let n = 1; n <= LIMIT; n++) assert.equal(await s.save('timer', addDays('2026-10-02', n), 12.1, [], undefined, 999999), WAITS);
+      assert.deepEqual(s.saved(), []);
     }
   },
   async 'a sent transfer gone from the list is waited for in any category'() {
     for (const filed of [{ cat: 'Groceries' }, { cat: undefined, raw: { category_id: 521 } }, { cat: undefined, raw: { category_id: 520 } },
       { cat: undefined, raw: { category_id: 522 } }]) {
       const sent = { ...sentRow(at('2026-10-02', 8)), cents: 20000, ...filed };
-      // Back two days later, seven days later (let go on Oct 5 by the existing rule: a named limit), never.
-      for (const [back, want] of [['2026-10-03', [740, 2028]], ['2026-10-08', [940, 1828]], [null, [940, 1828]]]) {
+      // Back the next day, the day after it was let go (what the limit cannot catch), never.
+      const late = addDays(letGo('2026-10-02'), 1);
+      for (const [back, want] of [['2026-10-03', [740, 2028]], [late, [940, 1828]], [null, [940, 1828]]]) {
         const posted = back && { ...sent, id: 9502, from: at(back, 8), until: undefined, pending: false, plaid: 'S6', pplaid: 'H6' };
         // Not asserted: a posted debit in a left-out "Payment, Transfer" category comes off twice (540), as on live; another fault.
         if (filed.raw?.category_id === 522 && back === '2026-10-03') continue;
@@ -287,27 +303,34 @@ const cases = {
           s.restart();
           if (back === '2026-10-03') await recover(s, writer, back, 12.1, [], [...want, 'complete-at-capture']);
           else {
-            await wait(s, writer, '2026-10-04', 12.1, []);
-            await recover(s, writer, '2026-10-05', 12.1, [], [...want, 'complete-at-capture']);
-            await s.refresh('2026-10-08', 12.1);
+            await pass(s, '2026-10-02');
+            await wait(s, writer, dayBefore('2026-10-02'), 12.1, []);
+            await recover(s, writer, letGo('2026-10-02'), 12.1, [], [...want, 'complete-at-capture']);
+            await s.refresh(late, 12.1);
             assert.deepEqual(s.saved(), [[...want, 'complete-at-capture']]);
           }
         }
       }
     }
   },
-  async 'no sent transfer, no wait: a fee, an own move, a card payment, the next period, an ordinary purchase'() {
-    const pending = (cents, extra) => purchase(9503, 'chequing-a', '2026-10-01', cents / 100, { pending: true, plaid: 'H7', ...extra });
-    for (const [name, row, want] of [
-      ['fee', pending(150, { cat: 'Groceries', payee: 'SEND E-TFR FEE' }), [938.5, 1829.5]],
-      ['own account', pending(20000, { cat: undefined, raw: { category_id: 522 }, payee: 'AB987 TFR-TO ACCT' }), [940, 1828]],
-      ['card on the other side', pending(20000, { cat: undefined, raw: { category_id: 520 }, payee: 'SEND E-TFR ***A1b', notes: 'card payment: Travel Visa' }), [940, 1828]],
-      ['next period', pending(20000, { date: '2026-10-02', from: at('2026-10-02', 8), cat: 'Groceries', payee: 'SEND E-TFR ***A1b' }), [940, 1828]],
-      ['ordinary purchase', pending(20000, { cat: 'Groceries' }), [740, 2028]]]) {
+  async 'every pending row of the period is waited for: a fee, an own move, a card payment, an ordinary purchase; one of the next period is not'() {
+    // Each vanishes on Oct 3 and stays away: 940 by hand, saved at the limit.
+    const pending = (cents, extra) => purchase(9503, 'chequing-a', '2026-10-01', cents / 100, { pending: true, plaid: 'H7', until: at('2026-10-03', 8), ...extra });
+    for (const [name, row] of [
+      ['fee', pending(150, { cat: 'Groceries', payee: 'SEND E-TFR FEE' })],
+      ['own account', pending(20000, { cat: undefined, raw: { category_id: 522 }, payee: 'AB987 TFR-TO ACCT' })],
+      ['card on the other side', pending(20000, { cat: undefined, raw: { category_id: 520 }, payee: 'SEND E-TFR ***A1b', notes: 'card payment: Travel Visa' })],
+      ['next period', pending(20000, { date: '2026-10-02', from: at('2026-10-02', 8), cat: 'Groceries', payee: 'SEND E-TFR ***A1b' })],
+      ['ordinary purchase', pending(20000, { cat: 'Groceries' })]]) {
       for (const writer of writers) {
         const s = await opening([...sentBase, row]);
-        assert.equal(await s.save(writer, '2026-10-02', 12.1, []), 'appended', name);
-        assert.deepEqual(s.saved(), [[...want, 'complete-at-capture']], name);
+        if (name !== 'next period') {
+          await wait(s, writer, '2026-10-02', 12.1, []);
+          await wait(s, 'refresh', '2026-10-03', 12.1, []);
+          await pass(s, '2026-10-03');
+          await wait(s, writer, dayBefore('2026-10-03'), 12.1, []);
+        }
+        await recover(s, writer, name === 'next period' ? '2026-10-02' : letGo('2026-10-03'), 12.1, [], [940, 1828, 'complete-at-capture']);
       }
     }
   },

@@ -59,7 +59,7 @@ test('only the goal whose share depends on the order is blank, and it keeps what
     assert.deepEqual(heads(p.totals), [5000, null, 11200, 11200, null, null]);
     assert.equal(p.totals.fundedGross, null);
     assert.match(p.card, /\$5,000 \/ \$11,200/);
-    assert.match(p.card, /Invented goal 3 Due Oct 24, 2026 Goal \$3,100 Invented goal 4 Due Oct 27, 2026 \$0 of \$3,600 Invented goal 5 Due Oct 30, 2026 \$0 of \$800/);
+    assert.match(p.card, /Invented goal 3 Oct 24, 2026 Goal \$3,100 Invented goal 4 Oct 27, 2026 \$0 of \$3,600 Invented goal 5 Oct 30, 2026 \$0 of \$800/);
     assert.doesNotMatch(p.card, /Unallocated/);
   }
   assert.match(both.current.sheet, /Goal \$3,100 Funded —/);
