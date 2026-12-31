@@ -5185,7 +5185,13 @@ function addClearLinkedCashBillHits(input, rules, billIds, postedIdCount, eventH
         .some(event => event.kind === 'bill' && event.id === rule.eventId) && scheduledEventsOnRange(plan, window.startDate, tx.date)
         .filter(event => event.kind === 'bill' && event.id === rule.eventId);
       const due = nearby[0] || (distant?.length === 1 ? distant[0] : null);
-      if (!due || (!otherChequing && due.date === tx.date) || tx.date > window.endDate
+      // The incumbent linked-payment path owns the short window, including
+      // a debit from either household chequing account. Extend across
+      // accounts only beyond that window; leave the older same-account
+      // off-due admission unchanged.
+      if (!due || due.date === tx.date
+        || (otherChequing && Math.abs(Forecast.diffDays(tx.date, due.date)) <= LINKED_BILL_DAYS)
+        || tx.date > window.endDate
         || window.startDate > Forecast.addDays(due.date, -days)
         || !(due.amount < 0) || !billDebitWithinRange(rule, amount, due.amount)
         // Paid after payday with more than the plan: the excess belongs to the period it left in, which the existing path keeps.
