@@ -61,14 +61,20 @@ const posted = data => data.liveOverlay.currentPeriodActuals.transactions
 // Keep the seal solely on the internal normalized reading and private wait
 // list. The page does not need it; never change the retained picture in place.
 function withoutPayeeSeals(data) {
-  const packet = data?.liveOverlay?.currentPeriodActuals;
-  if (!Array.isArray(packet?.transactions) || !packet.transactions.some(tx => tx && Object.hasOwn(tx, 'bankPayeeSeal'))) return data;
-  return { ...data, liveOverlay: { ...data.liveOverlay, currentPeriodActuals: { ...packet,
-    transactions: packet.transactions.map(tx => {
-      if (!tx || !Object.hasOwn(tx, 'bankPayeeSeal')) return tx;
-      const { bankPayeeSeal, ...row } = tx;
-      return row;
-    }) } } };
+  const overlay = data?.liveOverlay, packet = overlay?.currentPeriodActuals, history = overlay?.closedPeriods;
+  const hasSeals = Array.isArray(packet?.transactions) && packet.transactions.some(tx => tx && Object.hasOwn(tx, 'bankPayeeSeal'));
+  const hasProofs = Array.isArray(history?.reads) && history.reads.some(row => row.list?.some(read => read.revision?.facts || read.revision?.raw));
+  if (!hasSeals && !hasProofs) return data;
+  return { ...data, liveOverlay: { ...overlay, ...(hasSeals ? { currentPeriodActuals: { ...packet, transactions: packet.transactions.map(tx => {
+    if (!tx || !Object.hasOwn(tx, 'bankPayeeSeal')) return tx;
+    const { bankPayeeSeal, ...row } = tx;
+    return row;
+  }) } } : {}), ...(hasProofs ? { closedPeriods: { ...history, reads: history.reads.map(row => ({ ...row,
+    list: row.list.map(read => {
+      if (!read.revision) return read;
+      const { facts, visible, raw, engine, policy, ...revision } = read.revision;
+      return { ...read, revision };
+    }) })) } } : {}) } };
 }
 
 // Every row the bank still lists as pending, whatever its date or amount: none of these has posted.

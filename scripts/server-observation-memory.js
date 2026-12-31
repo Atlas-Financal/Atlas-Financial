@@ -1097,7 +1097,7 @@ function finishedOpeningState(picture, state) {
 function create() {
   let slot = null;
   // The open rows as the timed save's own readings left them (noteTimedOpen).
-  let timedRows = null;
+  let timedRows = null, timedCaptureProofs = null;
   const sameScope = (a, b) => isDeepStrictEqual(a.context, b.context) && (a.accountId == null || b.accountId == null || a.accountId === b.accountId);
   const timedOpen = (scope, period) => (timedRows && sameScope(timedRows.scope, scope) && timedRows.lists.find(row => row.end === period.end)) || null;
   // Independent of the display: a qualified incomplete cohort can reach
@@ -1199,7 +1199,7 @@ function create() {
   const shownHere = (delivered, end) => ({ end, refs: delivered?.purchases?.end === end ? delivered.purchases.refs : [],
     ...(firstReadAt && Forecast.financialDate(firstReadAt) <= end ? {} : { unseen: true }) });
   return Object.freeze({
-    clear() { slot = null; pending = null; accepted = null; carried = null; missing = null; lastKnown = null; firstReadAt = null; captureTimes.clear(); },
+    clear() { slot = null; pending = null; accepted = null; carried = null; missing = null; lastKnown = null; firstReadAt = null; timedCaptureProofs = null; captureTimes.clear(); },
     // Ruling 4 order against every held entry (both pictures and the session-only delivery); a same-instant conflict
     // with any of them is decided once, against the served picture (LANE-B3), never against an unserved entry.
     // LANE-B5 (TL ruling 4: no lane serves a figure above BASE): only a held picture refuses an older reading. A
@@ -1289,6 +1289,12 @@ function create() {
     noteTimedOpen(scope, list) {
       if (!scope || typeof list?.end !== 'string' || !Array.isArray(list.rows)) return;
       const kept = timedRows && sameScope(timedRows.scope, scope) ? timedRows.lists.filter(row => row.end !== list.end) : [];
+      const { captureProof, ...openList } = list;
+      if (captureProof) {
+        const prior = timedCaptureProofs && sameScope(timedCaptureProofs.scope, scope) ? timedCaptureProofs.list.filter(row => row.end !== captureProof.end) : [];
+        timedCaptureProofs = { scope: structuredClone(scope), list: [...prior, structuredClone(captureProof)].slice(-3) };
+      }
+      list = openList;
       timedRows = { scope: structuredClone(scope), lists: [...kept, structuredClone(OpenRows.join(timedOpen(scope, list), list))].slice(-3) };
     },
     finishCloseChecks(scope, ends) {
@@ -1555,7 +1561,9 @@ function create() {
       if (retained && clearDisplay === retained) {
         try {
           previousBudget = PreviousBudget.advance(previousBudget, retained, activity, evidence.payload,
-            kept?.householdAccountId === retained.householdAccountId ? kept : null);
+            kept?.householdAccountId === retained.householdAccountId ? kept : null,
+            timedCaptureProofs && sameScope(timedCaptureProofs.scope, { context: retained.context, accountId: retained.householdAccountId })
+              ? timedCaptureProofs.list.find(row => row.end === activity?.previousBudget?.end) : null);
         } catch (_) { previousBudget = null; } // A historical gap cannot block the live display.
         try { ended = ClosedPeriods.carry(kept?.householdAccountId === retained.householdAccountId ? kept : null, retained.data, previousBudget); }
         catch (_) { /* As above. */ }

@@ -65,7 +65,8 @@ function read(data, activity, payload) {
   const balances = new Map((activity.balances || []).map(row => [row.id, row.balance]));
   return { start: period.start, end: period.end, budget, balances, byRef, transactions, whole: period.whole,
     older: (period.older || []).filter(row => window.startDate <= row.start),
-    transfer: transferEvidence(period.transfer, byId, byRef),
+    transfer: transferEvidence(period.transfer, byId, byRef), facts: bankFacts(payload, period), visible: visibleFacts(transactions, period),
+    engine: engineStamp(), policy: rulePolicy(payload, period),
     asOf: packet.observationAsOf, checkedAt: payload.fetchedAt };
 }
 
@@ -226,6 +227,170 @@ function wholeRead(previous, next, there) {
     credit: { paid: next.whole.credit.paid, rows: next.whole.credit.rows.map(([id, paid, total, , early]) => [id, paid, Math.max(total, cards.get(id) / 100, (own.get(id) || 0) / 100), early]) } } };
 }
 
+// Independent bank-row facts, rather than today's allocation. Only hashes
+// of the witnessed facts travel with the retained purchase read. The
+// second digest proves that a replay really uses the previous listed rows.
+const digest = value => require('node:crypto').hash('sha256', JSON.stringify(value));
+const factKeys = ['date', 'amount', 'currency', 'providerAccountId', 'categoryId', 'isIncome', 'excludeFromTotals',
+  'excludeFromBudget', 'pending', 'notes', 'originalName', 'payee', 'tags', 'recurringId', 'isGroup', 'groupId', 'groupParentId', 'splitParentId', 'plaidTransactionId', 'plaidPendingTransactionId'];
+function bankFacts(payload, period) {
+  const Observer = require('./provider-observe');
+  if (!Array.isArray(payload?.transactions)) return null;
+  const facts = new Map();
+  for (const tx of Observer.normalizeLunchMoneyPayload(payload).transactions) {
+    if (tx.date < period.start || tx.date > period.end) continue;
+    const ref = Observer.cardCoverageReference(tx);
+    if (!ref) return null;
+    const row = digest(factKeys.map(key => tx[key] ?? null));
+    if (facts.has(ref) && facts.get(ref)[0] !== row) return null;
+    facts.set(ref, [row, digest([tx.providerAccountId, tx.date, tx.amount, tx.currency, tx.originalName || tx.payee])]);
+  }
+  return [...facts].sort(([a], [b]) => a.localeCompare(b));
+}
+// Request clocks and the day's match/coverage receipts are evidence, not
+// configuration. Only the recurring definitions and dated targets spanning
+// this period can identify the settings of a same-build replay.
+function rulePolicy(payload, period) {
+  const recurring = payload.recurringItems, budgets = payload.lunchMoneyBudgets;
+  const rules = recurring?.read?.items?.map(({ providerId, status, unavailableFields, criteria, overrides }) =>
+    ({ providerId, status, unavailableFields, criteria, overrides }));
+  const targets = budgets?.summary?.categories?.map(({ category_id, occurrences }) => ({ category_id,
+    occurrences: occurrences?.filter(row => row.start_date <= period.end && row.end_date >= period.start) }));
+  return digest([payload.categories, payload.tags, recurring?.status, rules, budgets?.status, budgets?.settings, targets]);
+}
+function contributions(next) {
+  const refs = new Map(next.transactions.map(row => [row.id, row.coverageRef]));
+  const out = new Map();
+  for (const row of next.whole.rows) {
+    let rest = Math.round(row.spent * 100);
+    for (const entry of row.entries) {
+      const ref = refs.get(entry.id);
+      if (!ref) continue;
+      rest -= Math.round(entry.amount * 100);
+      const parts = out.get(ref) || [];
+      parts.push([row.id, Math.round(entry.amount * 100)]);
+      out.set(ref, parts);
+    }
+    if (rest) out.set('unwitnessed:' + row.id, [[row.id, rest]]);
+  }
+  return [...out].sort(([a], [b]) => a.localeCompare(b));
+}
+// As the existing whole reader does, include the period's qualified Budget
+// purchase rows on the card even when its lookback card-line list omits
+// them. Compare under the same rule on each side of the correction.
+function completeCardTotals(whole, transactions) {
+  const byId = new Map(transactions.map(tx => [tx.id, tx])), seen = new Set(), sums = new Map();
+  for (const row of whole.rows) for (const entry of row.entries || []) {
+    const tx = byId.get(entry.id);
+    if (!tx?.coverageRef || seen.has(tx.coverageRef)) continue;
+    seen.add(tx.coverageRef);
+    sums.set(tx.atlasAccountId, (sums.get(tx.atlasAccountId) || 0) + Math.round(entry.amount * 100));
+  }
+  return { ...whole.credit, rows: whole.credit.rows.map(([id, paid, total, bought, early]) =>
+    [id, paid, Math.max(total, bought / 100, (sums.get(id) || 0) / 100), early]) };
+}
+function sameBuildDifference(old, raw, facts) {
+  if (!old?.raw?.contrib || !Array.isArray(old.facts)) return false;
+  const was = new Map(old.facts), is = new Map(facts), before = new Map(old.raw.contrib), after = new Map(raw.contrib);
+  for (const ref of new Set([...before.keys(), ...after.keys()])) {
+    if (isDeepStrictEqual(before.get(ref), after.get(ref))) continue;
+    if (ref.startsWith('unwitnessed:') || isDeepStrictEqual(was.get(ref), is.get(ref))) return false;
+  }
+  return true;
+}
+function visibleFacts(transactions, period) {
+  const keys = ['coverageRef','date','amount','currency','atlasAccountId','categoryLabel','pending','savingsPostingEvidence',
+    'isIncome','excludeFromTotals','excludeFromBudget','displayedNote','originalMerchant','displayedPayee'];
+  return digest((transactions || []).filter(tx => tx.date >= period.start && tx.date <= period.end)
+    .map(tx => JSON.stringify(keys.map(key => tx[key] ?? null))).sort());
+}
+// The hosted process names its exact deployed build. No unversioned local
+// process gets this shortcut; it must replay the prior qualified picture.
+const engineStamp = () => process.env.RENDER === 'true' && /^[a-f0-9]{40}$/.test(process.env.RENDER_GIT_COMMIT || '')
+  ? process.env.RENDER_GIT_COMMIT : null;
+function captureProof(candidate) { try {
+  const content = candidate?.content, period = content?.period;
+  if (content?.kind !== 'closing' || !period || content.sourceCompleteness?.status !== 'complete') return null;
+  const facts = bankFacts(content.evidence?.input?.payload, period), total = content.publication?.closeStackSurplus?.amount;
+  if (!facts || !Number.isFinite(total)) return null;
+  return { start: period.start, end: period.end, at: content.provenance.fetchedAt, facts,
+    total: Math.round(total * 100) };
+} catch (_) { return null; } }
+const sameFacts = (a, b) => Array.isArray(a) && Array.isArray(b) && isDeepStrictEqual(a, b);
+const sumsOf = whole => whole.rows.map(row => [row.id, Math.round(row.spent * 100), row.label || row.id]);
+const sumOf = rows => rows.reduce((sum, [, cents]) => sum + cents, 0);
+function wholeWithRevision(previous, next, there, kept, capture) {
+  const now = wholeRead(previous, next, there);
+  if (!now || now === previous) return now;
+  if (!next.whole?.formula || !Array.isArray(next.facts))
+    return previous?.read?.revision ? { ...now, read: { ...now.read, revision: { ...previous.read.revision, facts: null, visible: null } } } : now;
+  const rows = sumsOf(next.whole), formula = next.whole.formula, old = previous?.read?.revision;
+  const raw = { rows: next.whole.rows.map(({id, label, spent}) => ({id, label, spent})), credit: completeCardTotals(next.whole, next.transactions), formula, contrib: contributions(next) };
+  const first = { base: next.checkedAt, through: next.checkedAt, first: rows, firstTotal: formula.total,
+    rows, delta: 0, creditDelta: 0, credit: now.read.credit };
+  if (!old) {
+    const captured = capture?.start === next.start && capture?.end === next.end && capture.total === first.firstTotal
+      && sameFacts(capture.facts, next.facts) ? capture.at : null;
+    return { ...now, read: { ...now.read, revision: { ...first, ...(captured ? { captureAt: captured } : {}),
+      facts: next.facts, visible: next.visible, raw, engine: next.engine, policy: next.policy } } };
+  }
+  const unchanged = sameFacts(old.facts, next.facts);
+  const captured = capture?.start === next.start && capture?.end === next.end
+    && capture.total === old.firstTotal && old.through === previous.read.at && sameFacts(capture.facts, old.facts) ? capture.at : null;
+  const revision = { ...old, ...(captured ? { captureAt: captured } : {}), facts: next.facts, visible: next.visible,
+    raw, engine: next.engine, policy: next.policy };
+  if (unchanged) {
+    // A change of engine with no changed bank facts cannot move the kept
+    // contribution, even if the clear picture is newer than this read.
+    if (old.through === previous.read.at) revision.through = next.checkedAt;
+    return { ...now, read: { ...now.read, revision } };
+  }
+  // A missing/reimported row or incomplete predecessor cannot prove a
+  // correction. A legacy close has no roster and cannot retroactively become
+  // a witness; keep the saved amount when no matching observation exists. In particular, never give back a purchase on this evidence.
+  const nextFacts = new Map(next.facts);
+  if (!Array.isArray(old.facts) || old.facts.some(([ref]) => !nextFacts.has(ref))) return { ...now, read: { ...now.read, revision } };
+  const before = kept?.data, overlay = before?.liveOverlay;
+  let past = null;
+  try { if (overlay && visibleFacts(overlay.currentPeriodActuals?.transactions, next) === old.visible) {
+    const { closedPeriods, ...liveOverlay } = overlay;
+    const data = { ...before, liveOverlay };
+    const prior = require('../public/forecast').cardActivityForDisplay(data)?.previousBudget;
+    if (prior?.start === next.start && prior.end === next.end && prior.whole)
+      past = { ...prior.whole, credit: completeCardTotals(prior.whole, overlay.currentPeriodActuals?.transactions || []) };
+  } } catch (_) { /* No replay proof. */ }
+  if (!past?.formula && old.engine && old.engine === next.engine && old.policy && old.policy === next.policy && sameBuildDifference(old, raw, next.facts)) past = old.raw;
+  if (!past?.formula) return { ...now, read: { ...now.read, revision } };
+  const transfer = formula.transfer === true && past.formula.transfer === true && formula.total === past.formula.total;
+  if (!!formula.transfer !== !!past.formula.transfer || formula.transfer && !transfer) return { ...now, read: { ...now.read, revision } };
+  const oldRows = sumsOf(past), changed = transfer ? 0 : formula.total - past.formula.total;
+  const spending = sumOf(rows) - sumOf(oldRows);
+  const fixed = ['income', 'bills', 'mortgage', 'savings'];
+  if (![changed, spending].every(Number.isSafeInteger) || fixed.some(key => formula[key] !== past.formula[key])
+      || formula.household - past.formula.household !== spending) return { ...now, read: { ...now.read, revision } };
+  const beforeRows = new Map(oldRows.map(([id, cents]) => [id, cents]));
+  const afterRows = new Map(rows.map(([id, cents]) => [id, cents]));
+  const corrected = new Map(old.rows.map(([id, cents, label]) => [id, [cents, label]]));
+  for (const id of new Set([...beforeRows.keys(), ...afterRows.keys()])) {
+    const [cents, label] = corrected.get(id) || [0, rows.find(row => row[0] === id)?.[2] || id];
+    corrected.set(id, [cents + (afterRows.get(id) || 0) - (beforeRows.get(id) || 0), label]);
+  }
+  if ([...corrected.values()].some(([cents]) => !Number.isSafeInteger(cents) || cents < 0)) return { ...now, read: { ...now.read, revision } };
+  const creditDelta = transfer ? 0 : -changed - spending;
+  if (!transfer && creditDelta !== formula.credit + formula.unnamed - past.formula.credit - past.formula.unnamed)
+    return { ...now, read: { ...now.read, revision } };
+  const previousCards = new Map(past.credit.rows.map(row => [row[0], row]));
+  const currentCards = new Map(raw.credit.rows.map(row => [row[0], row]));
+  // Card totals are carried as differences under the same rule, with the
+  // old payment read retained separately by the already existing paid proof.
+  const credit = { ...old.credit, rows: old.credit.rows.map(row => {
+    const was = previousCards.get(row[0]), is = currentCards.get(row[0]);
+    if (!was || !is) return row;
+    return [row[0], row[1], Math.max(0, row[2] + is[2] - was[2]), row[3]];
+  }) };
+  return { ...now, read: { ...now.read, revision: { ...revision, rows: [...corrected].map(([id, [cents,label]]) => [id,cents,label]),
+    delta: old.delta + changed, creditDelta: old.creditDelta + creditDelta, credit } } };
+}
 // The purchases of the same period in the clear picture before this read (`kept`): after a restart their list goes on.
 function followed(kept, { start, end }) {
   const read = kept?.data.liveOverlay?.closedPeriods?.reads?.find(row => row.start === start && row.end === end)?.list.at(-1);
@@ -233,9 +398,9 @@ function followed(kept, { start, end }) {
 }
 
 // What wholeRead takes from a bank read, and no more. A server that began without the saved picture holds it until it meets that one.
-function wholeInputs({ whole, transactions, byRef, checkedAt, asOf }) {
+function wholeInputs({ start, end, whole, transactions, byRef, checkedAt, asOf, facts, visible, engine, policy }) {
   const used = new Set((whole?.rows || []).flatMap(row => row.entries.map(entry => entry.id)));
-  return { whole, checkedAt, asOf, byRef: new Set(byRef.keys()), transactions: transactions.filter(tx => used.has(tx.id))
+  return { start, end, whole, checkedAt, asOf, facts, visible, engine, policy, byRef: new Set(byRef.keys()), transactions: transactions.filter(tx => used.has(tx.id))
     .map(({ id, coverageRef, atlasAccountId, date, originalMerchant, amount, savingsPostingEvidence }) =>
       ({ id, coverageRef, atlasAccountId, date, originalMerchant, amount, savingsPostingEvidence })) };
 }
@@ -245,23 +410,24 @@ function follow(budget, saved) {
   if (!budget.latest || saved?.householdAccountId !== budget.householdAccountId || !isDeepStrictEqual(saved.context, budget.context)) return null;
   const theirs = followed(saved, budget);
   return theirs && theirs.read.base !== budget.whole?.read.base
-    ? wholeRead(theirs, budget.latest, SplitPurchase.replaced(budget.latest.purchaseSeals, [saved.purchaseSeals].filter(Boolean))) : null;
+    ? wholeWithRevision(theirs, budget.latest, SplitPurchase.replaced(budget.latest.purchaseSeals, [saved.purchaseSeals].filter(Boolean)), saved) : null;
 }
 
-function advance(previous, display, activity, payload, kept) {
+function advance(previous, display, activity, payload, kept, capture) {
   const { data, checkedAt, householdAccountId, context } = display;
   if (!householdAccountId || display.credentialSource !== 'env' || display.lastBudgetAccountId !== householdAccountId
       || data.liveOverlay?.fetchedAt !== checkedAt || checkedAt !== payload.fetchedAt) return null;
   const same = previous?.householdAccountId === householdAccountId && isDeepStrictEqual(previous.context, context);
   const next = read(data, activity, payload);
   if (!next) return same ? previous : null;
+  next.policy = typeof display.planFingerprint === 'string' ? digest([display.planFingerprint, next.policy]) : null;
   const there = SplitPurchase.replaced(display.purchaseSeals, [kept?.purchaseSeals].filter(Boolean));
   const inputs = () => ({ ...wholeInputs(next), ...(display.purchaseSeals ? { purchaseSeals: display.purchaseSeals } : {}) });
   if (!same || previous.start !== next.start || previous.end !== next.end) {
     const { start, end, budget, balances, asOf } = next, known = followed(kept, next);
     return { context, householdAccountId, start, end, checkedAt,
       base: { start, end, budget, balances, asOf, checkedAt, transfer: next.transfer, proof: pendingProof(budget, payload, start) },
-      seen: new Set(next.byRef.keys()), purchases: purchaseKeys(next), verified: new Map(), whole: wholeRead(known, next, there), latest: known ? null : inputs(),
+      seen: new Set(next.byRef.keys()), purchases: purchaseKeys(next), verified: new Map(), whole: wholeWithRevision(known, next, there, kept, capture), latest: known ? null : inputs(),
       older: next.older.map(row => ({ start: row.start, end: row.end, read: wholeRead(null, { ...next, whole: row.whole }).read })) };
   }
   if (!(Date.parse(checkedAt) > Date.parse(previous.checkedAt))) return previous;
@@ -339,7 +505,7 @@ function advance(previous, display, activity, payload, kept) {
   const seen = new Set(previous.seen);
   for (const ref of next.byRef.keys()) if (!lateHolds.has(ref)) seen.add(ref);
   return { ...previous, seen, purchases: purchaseKeys(next, previous.purchases, lateHolds), verified, review, checkedAt,
-    whole: wholeRead(previous.whole, next, there), latest: previous.latest ? inputs() : null };
+    whole: wholeWithRevision(previous.whole, next, there, kept, capture), latest: previous.latest ? inputs() : null };
 }
 
-module.exports = { advance, follow };
+module.exports = { advance, follow, captureProof };

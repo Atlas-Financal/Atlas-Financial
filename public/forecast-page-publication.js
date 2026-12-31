@@ -222,8 +222,19 @@
         && Number.isFinite(item.spent))) return null;
       const drawn = CardPeriodMovement.creditDisplayView(view)?.stackSummary?.credit;
       const beside = besideByPeriod.get(view);
+      const surplus = view.stackSummary?.surplus, terms = surplus?.terms;
+      // A historical correction is a difference between two complete equations,
+      // not between today's category totals and yesterday's saved totals.
+      const formula = terms && Number.isFinite(surplus.amount) && (!surplus.basis || surplus.basis === 'period-formula')
+        ? { total: stackCents(surplus.amount), income: stackCents(terms.income),
+          bills: stackCents(terms.bills), mortgage: stackCents(terms.mortgage),
+          household: stackCents(terms.household), credit: stackCents(terms.credit),
+          savings: stackCents(terms.savingsItemSpending || 0),
+          unnamed: stackCents(surplus.unassignedPayments || 0) }
+        : surplus?.basis === 'posted-payday-transfer' && Number.isFinite(surplus.amount) && Number.isFinite(view.budgetHold)
+          ? { transfer: true, total: stackCents(surplus.amount), household: stackCents(view.budgetHold) } : null;
       const ownMoves = (drawn?.unconfirmedPayments || []).reduce((sum, row) => sum + (row?.ownMove === true && !row.fromSavings && row.amount > 0 ? stackCents(row.amount) : 0), 0);
-      return { unnamed: unidentifiedPaymentCents(drawn), ...(ownMoves > 0 ? { ownMoves } : {}), ...(Number.isSafeInteger(beside) ? { beside } : {}),
+      return { ...(formula ? { formula } : {}), unnamed: unidentifiedPaymentCents(drawn), ...(ownMoves > 0 ? { ownMoves } : {}), ...(Number.isSafeInteger(beside) ? { beside } : {}),
         rows: spentRows.map(({ id, label, spent, recon }) => ({ id, label, spent, entries: (recon || []).filter(reconRowCounted).map(({ id, amount }) => ({ id, amount })) })),
         credit: { paid: drawn?.totals?.rowTotals?.paid ?? null, rows: (drawn?.lines || []).filter(line => line?.creditRow).map(line => [line.id, line.creditRow.paid, line.creditRow.total > (line.minimum?.amount || 0) ? line.creditRow.total : line.spent?.amount || 0, bought(line),
           line.id !== 'heloc' && line.minimumPaidBefore || 0]) } };
@@ -624,7 +635,7 @@
         ? planTermsUnderHold.get(view) || null : null;
       keepBesideBudget(view, bills, credit, result?.cardPurchaseCoverage, opts);
       const saved = actual || closedLessUnidentified(view, lastDaySurplus(view, stackSurplus(view, bills, planTerms || heldPlanTerms, payDownExtraCents(view, credit, result?.cardPurchaseCoverage), opts?.waitingEstimateEnds?.includes(view.end)), opts), credit, opts);
-      const surplus = revisedBudget(view, saved, opts, asOf) || saved;
+      const surplus = revisedBudget(view, saved, opts, asOf, plan) || saved;
       // #1980: a card purchase Forecast cannot match holds the whole operating
       // answer. The page reaches this view only when no earlier reliable picture
       // replaced it, so the surplus is withheld, never a figure that a pay-down
@@ -957,7 +968,7 @@
         const { held, credit: cents, savingsItem } = savedLinesTaken(savedCloseOf(view, opts), plan);
         if (held > 0 && isStackFigure(view.budgetHold)) view.stackSummary.surplusBudget = { amount: (stackCents(view.budgetHold) + held) / 100 };
         if (cents !== null) {
-          view.stackSummary.surplusCredit = { amount: cents / 100 };
+          view.stackSummary.surplusCredit = { amount: (cents + (revisedCreditByPeriod.get(view) || 0)) / 100 };
           if (savingsItem > 0) view.stackSummary.surplusSavingsItem = { amount: savingsItem / 100, trust: taken.trust };
         }
       }
@@ -2596,7 +2607,8 @@
       lines: live.lines.map(line => line && closedMinimum(line, known ? own.get(line.id) || 0 : null, view.periodBillLoadTrust)) };
     const reads = finishedReads(view, opts), sum = read => read.rows.reduce((total, row) => total + row[1], 0);
     if (!reads.length || !Array.isArray(credit?.lines)) return credit;
-    const now = reads.reduce((kept, read) => (sum(read) < sum(kept) ? kept : read)).credit;
+    const revision = provedHistoryRevisionByPeriod.get(view) || historyRevision(view, reads, view.closeStackSurplus);
+    const now = revision?.credit || reads.reduce((kept, read) => (sum(read) < sum(kept) ? kept : read)).credit;
     const then = reads.flatMap(read => read.paid || []).filter(row => Date.parse(row.at) <= Date.parse(view.capturedClose.capturedAt)).pop()?.back;
     const today = new Map(now.rows.map(row => [row[0], row])), saved = new Map(then?.rows);
     // `early`: what an earlier period had already paid of the minimum. A read from before that was kept has the minimum in its total.
@@ -2622,9 +2634,58 @@
     return { ...line, minimum: figure(cents || null), minimumPaid: figure(paid), minimumRemainder: figure(paid === null ? null : cents - paid),
       minimumCovered: { ...figure(paid), value: paid === null ? 'unknown' : paid === cents } };
   }
+  // The retained reader remembers the first evidence it actually saw and
+  // only the difference that changed bank facts prove. The capture is inside
+  // that reading itself, or the timer's separately witnessed capture, and must
+  // agree both in its complete category roster and its own saved equation.
+  function historyRevision(view, reads, saved) {
+    const record = new Map((view.householdBudget || []).filter(row => row && !row.informational)
+      .map(row => [row.id, Number.isFinite(row.spent) ? stackCents(row.spent) : null]));
+    const at = Date.parse(view.budgetCloseReadAt ?? view.paydayTransferReadAt);
+    const revision = reads.at(-1)?.revision;
+    if (!revision || !Array.isArray(revision.first) || !Array.isArray(revision.rows)
+        || !(Date.parse(revision.base) === at || Date.parse(revision.captureAt) === at)
+        || !isStackFigure(saved?.amount) || stackCents(saved.amount) !== revision.firstTotal
+        || revision.first.some(([id, cents]) => (record.get(id) ?? 0) !== cents)
+        || [...record].some(([id, cents]) => cents !== 0 && !revision.first.some(row => row[0] === id && row[1] === cents))) return null;
+    return revision;
+  }
+  function revisedByFacts(view, saved, reads, asOf, opts, plan) {
+    const revision = historyRevision(view, reads, saved);
+    if (!revision || !Number.isSafeInteger(revision.delta) || !Number.isSafeInteger(revision.creditDelta)
+        || !Array.isArray(view.householdBudget) || !Number.isFinite(view.budgetHold)) return null;
+    const old = new Map(view.householdBudget.filter(row => row && !row.informational).map(row => [row.id, row]));
+    const rows = [], extra = [], values = new Map();
+    let delta = 0;
+    for (const [id, cents, label] of revision.rows) {
+      const item = old.get(id);
+      if (item && (!Number.isFinite(item.spent) || item.spent !== item.hold || item.projected) || !Number.isSafeInteger(cents) || cents < 0) return null;
+      const before = item ? stackCents(item.spent) : 0;
+      if (before === cents) continue;
+      values.set(id, cents / 100); delta += cents - before;
+      rows.push({ label: item?.label || label || id, original: before / 100 });
+      if (!item) extra.push({ id, label: label || id, planned: null, trust: 'unavailable', spent: 0, hold: 0 });
+    }
+    if (saved.basis === 'period-formula') {
+      if (delta + revision.creditDelta !== -revision.delta) return null;
+      const cents = savedLinesTaken(savedCloseOf(view, opts), plan).credit;
+      if (revision.creditDelta && (!Number.isSafeInteger(cents) || cents + revision.creditDelta < 0)) return null;
+    }
+    const budget = stackCents(view.budgetHold) + delta;
+    if (!Number.isSafeInteger(budget) || budget < 0) return null;
+    provedHistoryRevisionByPeriod.set(view, revision);
+    if (!rows.length && !revision.delta) return saved;
+    view.budgetRevision = { originalBudget: view.budgetHold, rows, asOf, ...(extra.length ? { added: extra.length } : {}) };
+    view.householdBudget = view.householdBudget.concat(extra).map(row => values.has(row.id)
+      ? { ...row, spent: values.get(row.id), hold: values.get(row.id) } : row);
+    view.budgetHold = budget / 100;
+    if (saved.basis === 'period-formula' && revision.creditDelta) revisedCreditByPeriod.set(view, revision.creditDelta);
+    return saved.basis === 'period-formula' ? { ...saved, amount: (stackCents(saved.amount) + revision.delta) / 100, asOf } : saved;
+  }
+  const revisedCreditByPeriod = new WeakMap(), provedHistoryRevisionByPeriod = new WeakMap();
   // Apply a proved difference only to this read of the closed Budget.
   // The archive, bank balances, live period and cash walk remain unchanged.
-  function revisedBudget(view, saved, opts, asOf) {
+  function revisedBudget(view, saved, opts, asOf, plan) {
     const own = row => row?.start === view.start && row.end === view.end;
     const fresh = own(opts?.previousBudgetReview) ? opts.previousBudgetReview : null;
     const proof = fresh || (opts?.closedPeriods?.reviews || []).find(own), reads = finishedReads(view, opts);
@@ -2634,6 +2695,13 @@
     if (!view.capturedClose || !(proved || reads.length) || opts.periodHistoryStatus?.status === 'unavailable'
         || !Array.isArray(view.householdBudget) || !Number.isFinite(view.budgetHold)
         || !Number.isFinite(saved?.amount) || !['period-formula', 'posted-payday-transfer', 'last-recorded-snapshot'].includes(saved.basis)) return null;
+    if (!['period-formula', 'posted-payday-transfer'].includes(saved.basis)) return null;
+    const corrected = revisedByFacts(view, saved, reads.filter(read => read.asOf <= asOf), asOf, opts, plan);
+    if (corrected) return corrected;
+    // Without a witnessed capture span, today's total cannot distinguish a
+    // changed rule from a changed row. Only the existing explicit row-level
+    // proof can correct it; all aggregate-only corrections are refused.
+    if (!proved) return null;
     const rows = [], changes = new Map();
     let delta = 0, latest = '';
     for (const item of proved ? proof.rows : []) {
@@ -2648,36 +2716,10 @@
       rows.push({ label: old.label || old.id, original: old.spent });
       if (item.asOf > latest) latest = item.asOf;
     }
-    // Amendment 3.12: the whole read kept since the period ended, compared with the record itself.
-    const counted = view.householdBudget.filter(row => row && !row.informational), late = [];
-    const before = new Map(counted.filter(row => Number.isFinite(row.spent) && row.spent === row.hold && !row.projected)
-      .map(row => [row.id, Math.round((changes.get(row.id) ?? row.spent) * 100)]));
-    const record = new Map(counted.filter(row => Number.isFinite(row.spent)).map(row => [row.id, Math.round(row.spent * 100)]));
-    // The rest of bills of earlier periods, paid in this one, as far as the read does not count it: a payment above the plan it knows itself
-    // (`beyond`), and one that only got its bill's name after the close is still in it.
-    const still = new Set(reads.flatMap(read => read.still || []));
-    const rest = Math.max(0, (currentPeriodActualsPacket(opts)?.transactions || []).filter(tx => tx?.beyondLateBill && tx.date >= view.start && tx.date <= view.end && !still.has(tx.coverageRef))
-      .reduce((sum, tx) => sum + stackCents(tx.amount), 0) - (reads.at(-1)?.beyond || 0));
-    // All of a category the record has no row for is late: too much at most, where the record's Budget held some of it without a row.
-    const labels = new Map(reads.flatMap(read => read.rows.map(([id, , label]) => [id, label || id])));
-    // #2787: the first read after a timer's save may be the only reading of an intermediate category.
-    for (const read of reads) for (const [id] of read.then || []) if (!labels.has(id)) labels.set(id, id === 'other-spending' ? 'Other spending' : id);
-    if (rest && !labels.has('other-spending')) labels.set('other-spending', 'Other spending');
-    for (const id of labels.keys()) if (!counted.some(row => row.id === id)) { before.set(id, 0); record.set(id, 0); }
-    const whole = reads.filter(read => read.asOf <= asOf);
-    for (const [id, cents] of whole.reduce((rows, read) => laterSpending(rows, read, record, read.base === closeReadAt, rest), before)) {
-      if (cents === before.get(id)) continue;
-      const old = counted.find(row => row.id === id) || { id, label: labels.get(id), planned: null, trust: 'unavailable', spent: 0, hold: 0 };
-      if (!counted.includes(old)) late.push(old);
-      if (!changes.has(id)) rows.push({ label: old.label || old.id, original: old.spent });
-      changes.set(id, cents / 100);
-      delta += cents - before.get(id);
-      latest = whole.at(-1).asOf;
-    }
     const budget = Math.round(view.budgetHold * 100) + delta;
     if (!rows.length || !Number.isSafeInteger(budget) || budget < 0) return null;
-    view.budgetRevision = { originalBudget: view.budgetHold, rows, asOf: latest, ...(late.length ? { added: late.length } : {}) };
-    view.householdBudget = view.householdBudget.concat(late).map(row => changes.has(row?.id)
+    view.budgetRevision = { originalBudget: view.budgetHold, rows, asOf: latest };
+    view.householdBudget = view.householdBudget.map(row => changes.has(row?.id)
       ? { ...row, spent: changes.get(row.id), hold: changes.get(row.id) } : row);
     view.budgetHold = budget / 100;
     if (saved.basis !== 'period-formula') return saved;

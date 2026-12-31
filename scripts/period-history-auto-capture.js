@@ -171,7 +171,7 @@ async function runOnce({ canonical, env, period, windowStart, known, readShared,
       knowledge = { ...local, period, ...(known.scope ? { scope: { ...known.scope, accountId } } : {}) };
       try { reading = check.data ? Memory.closeReading(check.data, check.purchaseSeals) : null; open = reading && Memory.openJudged(knowledge, reading, shared, knowledge.scope); } catch (_) { open = null; }
     }
-    const answer = (closing, saved = false) => ({ closing, provider: true, ...(open?.list && knowledge.scope ? { openRows: { scope: knowledge.scope, list: saved ? OpenRows.finish(open.list) : open.list } } : {}),
+    const answer = (closing, saved = false) => ({ closing, provider: true, ...(open?.list && knowledge.scope ? { openRows: { scope: knowledge.scope, list: saved ? { ...OpenRows.finish(open.list), captureProof: require('./previous-budget-evidence').captureProof(candidate) } : open.list } } : {}),
       ...(open?.overdue ? { note: OpenRows.NOTES.overdue } : saved && open?.without.length ? { note: OpenRows.NOTES.without } : {}) });
     let candidate;
     try {
