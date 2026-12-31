@@ -2,7 +2,8 @@
 /* The Credit line of the top card prints the one amount Surplus takes off for Credit (owner decision, 2026-12-29): income less the printed
  * lines is the printed Surplus, to the cent, in the running period, a coming one, a finished one and a saved one (#2806), also beside a card
  * payment no card is known for. A running period that publishes no such amount has a dash there, never the pair. A saved close whose record
- * does not say, and a finished period whose Surplus is the payday transfer, keep the pair "paid / total". The pair also stays on the Credit card and
+ * does not say keeps the pair "paid / total". A finished period whose Surplus is the payday transfer shows what its saved minimums took off
+ * (test-finished-page-credit-line.js), and a dash until it is saved, never the pair (3.13). The pair also stays on the Credit card and
  * in the rows under the line, which hold nothing else.
  *
  * The real refresh and the real page, in an invented household (test/lib/refresh-household). `node test/test-credit-line-is-taken-off.js` */
@@ -76,8 +77,9 @@ function adds(page, start, name) {
   adds(await pages([], ['2026-10-07', '2026-10-20']), RUN, 'finished');
   const swept = check(await pages(sweep, ['2026-10-07', '2026-10-20']), RUN, 'finished with its transfer', true);
   assert.equal(swept.view.stackSummary.surplus.basis, 'posted-payday-transfer');
-  assert.match(swept.lines.credit, /^\$[\d,.]+ \/ \$[\d,.]+$/, 'the pair stays: ' + swept.lines.credit);
-  assert.ok(swept.heading.includes(swept.lines.credit), 'the same pair as the Credit card: ' + swept.heading);
+  assert.equal(swept.view.capturedClose, undefined, 'not saved yet');
+  assert.equal(swept.lines.credit, '\u2014', 'not saved yet: a dash, never the pair');
+  assert.match(swept.heading, /\$[\d,.]+ \/ \$[\d,.]+/, 'the pair stays on the Credit card: ' + swept.heading);
   console.log('PASS finished periods');
 
   // Saved: the same amount as before the save, from the record's own minimums and what the cards were paid beyond them. By hand: minimums of 25, 20
