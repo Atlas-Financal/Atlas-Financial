@@ -1399,7 +1399,52 @@
         if (at >= 0) late.splice(at, 1);
       }
       const amount = late.reduce((cents, tx) => cents + savingsCents(tx.amount, true), 0);
-      if (!(open > 0) || !(amount > 0)) return total;
+      if (!(amount > 0)) return total;
+      // A late Bills payment may be assigned to a minimum that the saved
+      // period had already settled from Savings. It changes the *effective*
+      // cost of that minimum, not the beyond-minimum term. Retain the
+      // old admission and require the exact paid occurrence and both payer legs.
+      if (!(open > 0)) {
+        const tx = late.length === 1 && late[0];
+        const card = tx && payingSidePayment(tx);
+        const terms = pub.predictedEndingBalanceTerms, nowTerms = now.predictedEndingBalanceTerms;
+        const same = ['periodIncome', 'assignedBills', 'householdBudgetHold', 'savingsItemSpending',
+          'heldOutflowSpending', 'manualCardPaymentBeyondMinimum', 'cardRepaymentAdjustment'].every(key =>
+          Number(terms?.[key] || 0) === Number(nowTerms?.[key] || 0));
+        const posted = row => row?.pending === false && row.savingsPostingEvidence === 'posted'
+          && !!row.coverageRef && !row.contradictoryEvidence && !row.pendingPostedAmbiguous
+          && !row.pendingPostedDuplicate && !row.isGroup && row.parentId == null && row.currency === 'cad';
+        if (tx && posted(tx) && householdCashLocationId(tx) === BILLS_ACCOUNT_ID
+          && card?.cardId && card.trust === 'calculated' && !card.reason && coverage.status === 'ready'
+          && sentOn == null && surplus === pub.balanceAfterDeductions && terms && nowTerms && same
+          && ['periodIncome', 'assignedBills', 'householdBudgetHold'].every(key => Number.isFinite(terms[key]))
+          && Math.round((pub.balanceAfterDeductions - now.balanceAfterDeductions) * 100) === amount) {
+          const nominal = sum(pub, 'periodIncome') - sum(pub, 'assignedBills', 'householdBudgetHold',
+            'savingsItemSpending', 'heldOutflowSpending', 'manualCardPaymentBeyondMinimum', 'cardRepaymentAdjustment');
+          const offset = savingsCents(pub.balanceAfterDeductions, true) - nominal;
+          const matches = (coverage.payments || []).filter(payment => payment.status === 'reconciled' && !payment.reversed
+            && (payment.sentOn || payment.date) === tx.date && savingsCents(payment.amount) === amount
+            && payment.minimumOccurrences?.length === 1 && savingsCents(payment.minimumOccurrences[0].amount) === amount);
+          const part = matches.length === 1 && matches[0].minimumOccurrences[0];
+          const obligation = part && (plan.obligations || []).find(row => row.id === part.obligationId && row.debtId === card.cardId);
+          const bill = obligation && (pub.bills || []).filter(row => row.id === part.obligationId
+            && (row.scheduledDate || row.date) === part.scheduledDate && row.status === 'PAID' && row.settlement === 'represented'
+            && savingsCents(row.actual) === savingsCents(row.planned) && savingsCents(row.actual) === offset);
+          if (bill?.length === 1 && offset >= amount) {
+            const allocation = reconcileCardPurchases(packet.transactions, { plan, asOf, packet, debts: opts.debts, paymentDiagnostics: true })?.paymentAllocations;
+            const paired = payer => packet.transactions.filter(row => posted(row) && row.amount < 0
+              && String(row.atlasAccountId || row.account) === card.cardId && savingsCents(-row.amount) === savingsCents(payer.amount)
+              && allocation?.get(row.coverageRef)?.status === 'reconciled' && allocation?.get(row.coverageRef)?.kind === 'payment'
+              && allocation.payerRefFor?.(row.coverageRef) === payer.coverageRef);
+            const old = packet.transactions.filter(row => posted(row) && row.accountRole === 'household-reserve'
+              && row.date >= period.start && row.date <= tx.date && payingSidePayment(row)?.cardId === card.cardId && payingSidePayment(row)?.trust === 'calculated'
+              && (!row.firstListedAt || Date.parse(row.firstListedAt) <= readAt) && savingsCents(row.amount) === offset
+              && paired(row).length === 1 && (!paired(row)[0].firstListedAt || Date.parse(paired(row)[0].firstListedAt) <= readAt));
+            if (old.length === 1 && paired(tx).length === 1) return { cents: total.cents + amount, rows: total.rows.concat(late) };
+          }
+        }
+        return total;
+      }
       const without = ended(period, { ...opts, cardCoverageReuse: undefined, currentPeriodActuals: { ...packet, transactions: packet.transactions.filter(tx => !late.includes(tx)) } });
       const cents = Math.max(0, Math.min(open, amount, all - taken(without)));
       return cents > 0 ? { cents: total.cents + cents, rows: total.rows.concat(late) } : total;
