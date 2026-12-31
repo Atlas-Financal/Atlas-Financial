@@ -45,7 +45,7 @@ function decode(text){try{
   const {hash,...payload}=o;return digest(payload)===hash?o:null;
 }catch(_){return null;}}
 function matches(record,binding){return record&&validBinding(binding)&&record.binding.household===binding.household&&record.binding.fingerprint===binding.fingerprint&&record.binding.start===binding.start&&record.binding.end===binding.end;}
-function create({env,gate=Gate.shared,open=()=>require('./private-period-history-postgres').openLastDisplayPostgres({env})}={}){
+function create({env,gate=Gate.shared,now=Date.now,open=()=>require('./private-period-history-postgres').openLastDisplayPostgres({env})}={}){
   let current=null,latestAt=null,retired=false,loadStarted=false,pending=null,writing=false,waiting=false;
   const on=enabled(env);
   async function loadOnce(){
@@ -80,7 +80,7 @@ function create({env,gate=Gate.shared,open=()=>require('./private-period-history
     // cache is never consulted to admit another financial reading.
     latestAt=record.display.at;pending=record;schedule();return true;
   }
-  function read(binding){return on&&matches(current,binding)?structuredClone(current.display):null;}
+  function read(binding){return on&&matches(current,binding)&&Date.parse(current.display.at)<=now()?structuredClone(current.display):null;}
   function retireDisplay(){retired=true;current=null;}
   return Object.freeze({loadOnce,offer,read,retireDisplay});
 }

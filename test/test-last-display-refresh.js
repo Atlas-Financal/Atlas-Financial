@@ -40,6 +40,8 @@ const env={ATLAS_LAST_DISPLAY_CACHE:'on',ATLAS_PERIOD_HISTORY_DATABASE_URL:'inve
  D.setIdentity(S.identity);
  const changedPlan=H.canonical();changedPlan.plan.income[0].amount+=1;
  await noCache('changed plan',changedPlan,t+4*3600000);
+ const changedDebt=H.canonical();changedDebt.debts[0].statementCloseDay+=1;
+ await noCache('changed debt settings only',changedDebt,t+4.5*3600000);
  const wrongHousehold=H.snapshot(rows,t+5*3600000-600000);wrongHousehold.me={id:2,account_id:999999};
  await noCache('changed household',H.canonical(),t+5*3600000,wrongHousehold);
  const changedMap=structuredClone(H.accountMap);[changedMap.mappings[0].providerAccountId,changedMap.mappings[1].providerAccountId]=[changedMap.mappings[1].providerAccountId,changedMap.mappings[0].providerAccountId];
@@ -50,5 +52,5 @@ const env={ATLAS_LAST_DISPLAY_CACHE:'on',ATLAS_PERIOD_HISTORY_DATABASE_URL:'inve
  assert.equal(next.displayProbes[0],null);
  for(const p of next.displayProbes.filter(Boolean))assert.equal(cold.read(p),null,'a different period never reads old figures');
  assert.equal(cold.read(next.displayBinding),null);
- console.log('Last display real refresh: no identity before /me; same-period attestation across builds and exact figures; changed household, plan, map, identity, unavailable identity and next period refused. Loopback identity proof '+Math.round(same.firstProofMs)+' ms (not host timing).');
+ console.log('Last display real refresh: no identity before /me; same-period attestation across builds and exact figures; changed household, plan, debt settings, map, identity, unavailable identity and next period refused. Loopback identity proof '+Math.round(same.firstProofMs)+' ms (not host timing).');
 })().catch(e=>{console.error(e);process.exitCode=1;}).finally(()=>D.close());

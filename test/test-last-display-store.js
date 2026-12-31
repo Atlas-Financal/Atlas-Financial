@@ -24,6 +24,11 @@ const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
  const disabled=A.create({env:{...env,ATLAS_LAST_DISPLAY_CACHE:'off'},gate,open});await disabled.loadOnce();assert.equal(disabled.offer(binding,display),false);assert.equal(disabled.read(binding),null);assert.equal(reads,0);
  const s=A.create({env,gate,open});const stop=gate.saveStarted();assert.ok(s.offer(binding,display));await wait(15);assert.equal(writes,0);stop();await wait(30);assert.equal(writes,1);assert.equal(s.read(binding),null,'only the boot-loaded record is displayed');assert.equal(s.offer(binding,display),false);assert.equal(s.offer(binding,{...display,at:'2026-10-04T18:00:00Z'}),false);
  const cold=A.create({env,gate,open});await cold.loadOnce();await cold.loadOnce();assert.equal(reads,1);assert.deepEqual(cold.read(binding),display);
+ // Same period, but the wall clock moved backwards after a restart.
+ const future=A.create({env,gate,open,now:()=>Date.parse(at)-1});await future.loadOnce();
+ assert.equal(future.read(binding),null,'future-dated stored display must never be shown');
+ const instant=A.create({env,gate,open,now:()=>Date.parse(at)});await instant.loadOnce();
+ assert.deepEqual(instant.read(binding),display,'exact present instant remains readable');
  for(const b of [{...binding,household:'d'.repeat(64)},{...binding,fingerprint:'c'.repeat(64)},{...binding,start:'2026-10-16',end:'2026-10-29'},null])assert.equal(cold.read(b),null);
  cold.retireDisplay();assert.equal(cold.read(binding),null);
  // Exact adapter SQL with a fake client. Existing revisions are never

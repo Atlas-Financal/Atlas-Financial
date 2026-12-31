@@ -671,6 +671,11 @@ if (!isMainThread) {
   function planFingerprint(canonical) {
     return crypto.createHash('sha256').update(JSON.stringify(canonical.plan ?? null)).digest('hex');
   }
+  // Display-only cross-build compatibility includes the configured debt inputs.
+  // Keep the existing observation and purchase-seal plan fingerprint unchanged.
+  function displayPlanFingerprint(canonical) {
+    return crypto.createHash('sha256').update(JSON.stringify(contextValue([canonical.plan ?? null, canonical.debts ?? null]))).digest('hex');
+  }
   // TL s22 ruling 4: one ordering rule for every result (Memory olderThanAccepted): evidence day, then check
   // instant, then bank instant, independent of plan, job and replay keys. A refusal happens before publication
   // and history offers, and only where a compatible picture is held to serve in its place.
@@ -1019,7 +1024,7 @@ if (!isMainThread) {
               if (env.ATLAS_LAST_DISPLAY_CACHE === 'on' && current()) {
                 const identity = displayIdentityDigest();
                 if (identity) job.lastDisplayProof = lastDisplayIdentity = {
-                  account: result.accountId, context: displayKey(canonical, env), plan: planFingerprint(canonical), identity, current,
+                  account: result.accountId, context: displayKey(canonical, env), plan: displayPlanFingerprint(canonical), identity, current,
                 };
               }
               retainedPictures.attestRestore(displayKey(canonical, env), result.accountId, current); }
@@ -1725,7 +1730,7 @@ if (!isMainThread) {
     try {
       if (env.ATLAS_LAST_DISPLAY_CACHE !== 'on' || activeWrites || !Credentials.envToken(env)
         || require('./live-plan').overlayModeFromEnv(env) !== 'live') return null;
-      const context = displayKey(canonical, env), plan = planFingerprint(canonical), identity = displayIdentityDigest();
+      const context = displayKey(canonical, env), plan = displayPlanFingerprint(canonical), identity = displayIdentityDigest();
       if (!identity) return null;
       const period = Forecast.spendingCycle(canonical.plan, financialDay());
       if (!period || !period.start || !period.end) return null;
@@ -1733,7 +1738,7 @@ if (!isMainThread) {
       if (at) {
         const clear = observations.readClearDisplay(context);
         if (!clear || clear.credentialSource !== 'env' || clear.checkedAt !== at || clear.lastBudgetAccountId !== clear.householdAccountId
-          || clear.planFingerprint !== plan || clear.data?.liveOverlay?.fetchedAt !== at
+          || clear.planFingerprint !== planFingerprint(canonical) || clear.data?.liveOverlay?.fetchedAt !== at
           || ObservationMemory.displayWithheld(clear.data) || clear.data?.liveOverlay?.retainedRefresh
           || clear.data?.liveOverlay?.scopedCardRefresh) return null;
         const proof = lastDisplayAdmitted;
@@ -1747,7 +1752,7 @@ if (!isMainThread) {
       }
       if (typeof who !== 'string' || !who) return null;
       const hash = value => crypto.createHash('sha256').update(JSON.stringify(contextValue(value))).digest('hex');
-      return { household: hash(['last-page/v1', who]), fingerprint: hash(['last-page-binding/v2', plan, context, identity]),
+      return { household: hash(['last-page/v1', who]), fingerprint: hash(['last-page-binding/v3', plan, context, identity]),
         start: period.start, end: period.end };
     } catch (_) { return null; }
   }
