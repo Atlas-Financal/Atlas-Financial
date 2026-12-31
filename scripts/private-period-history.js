@@ -210,6 +210,16 @@ function fingerprintFiles(files) {
   return files.map(file => ({ path: file,
     sha256: crypto.createHash('sha256').update(fs.readFileSync(path.join(ROOT, file))).digest('hex') }));
 }
+// Historical display may use a raw comparison only under the same exact
+// engine. Reuse the capture's existing public-source attestation, not a
+// new unverified environment claim or a scan of any household records.
+function qualifiedEngineCommit() {
+  try {
+    const files = engineFiles(), names = new Set(files.map(file => file.path));
+    if (!names.has('scripts/previous-budget-evidence.js')) files.push(...fingerprintFiles(['scripts/previous-budget-evidence.js']));
+    return engineCommit(files);
+  } catch (_) { return null; }
+}
 // Contents are compared, not the executable bit: the host sets that on two helper scripts, and it is no part of the engine (#2610).
 function runGit(args) {
   return execFileSync('git', ['-c', 'core.fileMode=false', ...args], { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
@@ -1108,6 +1118,6 @@ function replayPublication(row) {
   return actual;
 }
 module.exports = { PAYDAY_TRANSFER_CORRECTION, paydayTransferAmount, paydayCorrection, paydayTransferProved, closeNotFinal, surplusMissing, earlierEndedPeriods, SCHEMA, LEGACY_SCHEMA, REASONS, KINDS, capture, captureClosing, append, appendClosing,
-  read, metadata, completeness, sourceCompletenessFor, closingStateFor, replayPublication, isCapturedEngineCommit,
+  read, metadata, completeness, sourceCompletenessFor, closingStateFor, replayPublication, isCapturedEngineCommit, qualifiedEngineCommit,
   // Record-contract helpers for other storage backends; no file access.
   contract: Object.freeze({ canonical, digest, safeJson, validateCandidate, planAppend, periodKey, validBankBalances, periodBankBalancesFor, exactCents }) };

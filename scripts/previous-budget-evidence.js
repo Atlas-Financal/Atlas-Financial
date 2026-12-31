@@ -304,10 +304,13 @@ function visibleFacts(transactions, period) {
   return digest((transactions || []).filter(tx => tx.date >= period.start && tx.date <= period.end)
     .map(tx => JSON.stringify(keys.map(key => tx[key] ?? null))).sort());
 }
-// The hosted process names its exact deployed build. No unversioned local
-// process gets this shortcut; it must replay the prior qualified picture.
-const engineStamp = () => process.env.RENDER === 'true' && /^[a-f0-9]{40}$/.test(process.env.RENDER_GIT_COMMIT || '')
-  ? process.env.RENDER_GIT_COMMIT : null;
+// Use the same exact-build attestation as the history writer, once per
+// process. An unidentified engine cannot take the raw-difference shortcut.
+let exactEngine;
+function engineStamp() {
+  if (exactEngine === undefined) exactEngine = require('./private-period-history').qualifiedEngineCommit();
+  return exactEngine;
+}
 function captureProof(candidate) { try {
   const content = candidate?.content, period = content?.period;
   if (content?.kind !== 'closing' || !period || content.sourceCompleteness?.status !== 'complete') return null;
