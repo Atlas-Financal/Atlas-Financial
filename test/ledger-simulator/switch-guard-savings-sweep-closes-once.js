@@ -29,7 +29,7 @@ async function proveSavingsSweepClosesOnce() {
     const page = await loadStackPage({ data: doc });
     assert.equal(page.status(), 'rendered');
     const card = text(page.blockHtml('cards'));
-    const shares = ['first', 'second'].map(name => money(card.match(new RegExp('Invented ' + name + ' goal Due [A-Z][a-z]{2} \\d{1,2}, \\d{4} (\\S+)'))?.[1]));
+    const shares = ['first', 'second'].map(name => money(card.match(new RegExp('Invented ' + name + ' goal [A-Z][a-z]{2} \\d{1,2}, \\d{4} (\\S+)'))?.[1]));
     assert.deepEqual(shares, expected, 'dated shares at close ' + settledOn + ', undated=' + undated);
     if (settledOn) assert.ok(!card.includes('Invented first goal'), 'closed goal retired');
   }
@@ -47,7 +47,7 @@ async function proveSavingsSweepClosesOnce() {
     const page = await loadStackPage({ data: doc });
     assert.equal(page.status(), 'rendered');
     const card = text(page.blockHtml('cards'));
-    const shares = ['first', 'second'].map(name => money(card.match(new RegExp('Invented ' + name + ' goal Due [A-Z][a-z]{2} \\d{1,2}, \\d{4} (\\S+)'))?.[1]));
+    const shares = ['first', 'second'].map(name => money(card.match(new RegExp('Invented ' + name + ' goal [A-Z][a-z]{2} \\d{1,2}, \\d{4} (\\S+)'))?.[1]));
     assert.deepEqual(shares, [40, 70], 'dated shares at close 2026-10-08, after observation');
   }
   for (const [closed, third, variant] of [
