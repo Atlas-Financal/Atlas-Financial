@@ -77,7 +77,8 @@ async function proveStackUnprovedPostedCash() {
   assert.equal(authorized.amounts.cash, baseline.amounts.cash, 'an authorization moves no posted cash');
   assert.deepEqual(entriesFor(authorized.heldRows, outflow.id), [[outflow.cents, 'mortgage-labelled-debit']]);
   assert.equal(authorized.amounts.bad, expected, 'Classic still reserves the pending debit');
-  assert.equal(authorized.amounts.surplus, initialDeficit, 'the posted deduction excludes the authorization');
+  // #2781 (OD-072): a loan payment no bill claims has left from its first day, so Stack reserves it too: the same deficit on both.
+  assert.equal(authorized.amounts.surplus, expected, 'Stack takes the pending loan payment off once, as Classic does');
 
   // The scheduled minimum already has its own deduction. Only the excess of
   // the one journal transfer belongs to this held row on the same pay period. A transfer to the household's own

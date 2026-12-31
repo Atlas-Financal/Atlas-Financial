@@ -71,12 +71,13 @@ module.exports=function createDriver(root,{identity,displayProbe=false,coldProbe
   const env=()=>({...(displayProbe?{ATLAS_LAST_DISPLAY_CACHE:'on'}:{}),ATLAS_LIVE_OVERLAY:'live',ATLAS_PERIOD_HISTORY_CAPTURE:'on',ATLAS_PERIOD_HISTORY_DATABASE_URL:'invented-local-double',ATLAS_LUNCHMONEY_API_BASE:process.env.ATLAS_LUNCHMONEY_API_BASE,ATLAS_PROVIDER_ACCOUNT_MAP_JSON:process.env.ATLAS_PROVIDER_ACCOUNT_MAP_JSON});
   // One household archive across restarts. Two sessions over one `shared` are two servers; `shared.down`: its picture cannot be read.
   function session(shared={rows:[],picture:null}){
-    const rows=shared.rows;let mem,ctrl,hread,capt=[],pend=[],savePending=[],saving=true;
+    const rows=shared.rows,notes=[];let mem,ctrl,hread,capt=[],pend=[],savePending=[],saving=true;
     const client={async query(sql,v=[]){ if(['BEGIN','ROLLBACK','COMMIT'].includes(sql))return{command:sql,rows:[]};
       if(sql.includes('advisory_xact_lock'))return{command:'SELECT',rows:[{locked:true}]};
       if(sql.startsWith('SELECT sequence'))return{command:'SELECT',rows:structuredClone(rows)};
       if(sql.startsWith('INSERT INTO ')&&sql.includes('.revisions')){rows.push({sequence:v[0],revision_id:v[1],record:v[2]});return{command:'INSERT',rowCount:1,rows:[]};} throw Error('sql '+sql);}};
-    const open=async()=>{const s=Pg.createPeriodHistoryPostgresStore({client});return {read:(...a)=>s.read(...a),append:(...a)=>s.append(...a),retire:async()=>{}};};
+    // `shared.archive`: opens an archive of the test's own, through whatever connection it wants to show.
+    const open=shared.archive||(async()=>{const s=Pg.createPeriodHistoryPostgresStore({client});return {read:(...a)=>s.read(...a),append:(...a)=>s.append(...a),retire:async()=>{}};});
     const pic=async()=>{if(shared.down)throw Error('unavailable');return{readPicture:async()=>shared.picture&&shared.picture.record,
       writePicture:async p=>{if(shared.picture&&shared.picture.checkedAt>=p.checkedAt)return 'kept-newer';shared.picture=p;return 'written';},retire:async()=>{}};};
     const readShared=e=>Store.readShared(e,pic);
@@ -91,7 +92,9 @@ module.exports=function createDriver(root,{identity,displayProbe=false,coldProbe
       if(shared.picture)mem.restoreClear(JSON.parse(shared.picture.record).picture); }
     boot();
     async function drainCapture(){ const out=[];for(const c of capt.splice(0)){ // production throttle is per day; run the last offer of each reading
-        out.push(await Capture.runWorker({canonical:c.canonical,payload:c.evidence.payload,priorPostedBillReceipts:c.evidence.postedBillReceipts,transferPeriods:c.transferPeriods,closeWaits:c.closeWaits,env:env(),now:()=>new Date(now+60000),open,readShared}));}
+        const said=await Capture.runWorker({canonical:c.canonical,payload:c.evidence.payload,priorPostedBillReceipts:c.evidence.postedBillReceipts,transferPeriods:c.transferPeriods,closeWaits:c.closeWaits,env:env(),now:()=>new Date(now+60000),open,readShared});out.push(said);
+        // As the server does (server-live-refresh.js onFinalCloses).
+        if(c.closeWaits?.known?.scope&&Array.isArray(said.finalCloseEnds))mem.finishCloseChecks(c.closeWaits.known.scope,said.finalCloseEnds);}
       await Promise.all(savePending.splice(0));return out;}
     async function history(data){const h=HRead.create({env:env(),openStore:open,clock:()=>now,log(){}});h.withHistory(data);for(let i=0;i<50;i++){await new Promise(r=>setImmediate(r));}
       return h.withHistory(data);}
@@ -107,9 +110,11 @@ module.exports=function createDriver(root,{identity,displayProbe=false,coldProbe
     // The timed save: its own reading in its own window, over what the server holds. Real rule, real reading, same archive.
     async function timed(canonical,t,st,period,m='ok'){ now=RealDate.parse(t);state=st;mode=m;process.env.ATLAS_LIVE_OVERLAY='live';process.env.ATLAS_LIVE_OVERLAY_NOW=t;
       const known=mem.closeKnown(ctrl.displayKey(canonical,env()),period.end);
-      return (await Auto.runOnce({canonical,env:{...env(),ATLAS_LIVE_OVERLAY_NOW:t},period,windowStart:t,known,readShared,now:()=>new Date(now+60000),
-        openStore:async()=>({...await open(),onLoss:()=>()=>{},claimWindow:async()=>true})})).closing;}
-    return {refresh,timed,set saving(on){saving=on;},restart:boot,rows,get mem(){return mem;},open, ...(displayProbe?{binding:(canonical,at)=>ctrl.lastDisplayBinding?.(canonical,env(),{at})}:{})};
+      const said=await Auto.runOnce({canonical,env:{...env(),ATLAS_LIVE_OVERLAY_NOW:t},period,windowStart:t,known,readShared,now:()=>new Date(now+60000),
+        openStore:shared.archive||(async()=>({...await open(),onLoss:()=>()=>{},claimWindow:async()=>true}))});
+      // As the timer's owner does (period-history-auto-capture.js create): the open rows its reading saw go back to the server.
+      if(said.openRows)mem.noteTimedOpen(said.openRows.scope,said.openRows.list); notes.push(said.note||null); return said.closing;}
+    return {refresh,timed,notes,set saving(on){saving=on;},restart:boot,rows,get mem(){return mem;},open, ...(displayProbe?{binding:(canonical,at)=>ctrl.lastDisplayBinding?.(canonical,env(),{at})}:{})};
   }
   function advise(data,opts={}){return F.recommend(data.plan,F.budgetAsOf(data),F.budgetRecommendInputs(data,{periods:{monthly:[]},...opts}));}
   return {root,F,Live,Observer,Memory,session,advise,setNow(t){now=RealDate.parse(t);},ready:listening,close:()=>server.close(),setMap(m){process.env.ATLAS_PROVIDER_ACCOUNT_MAP_JSON=JSON.stringify(m);},setIdentity(value){identity=value;}};

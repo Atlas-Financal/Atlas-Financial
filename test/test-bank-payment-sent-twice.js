@@ -148,7 +148,8 @@ CASES.push(
   ['not proved: one number, another note', [grocery, again(grocery, { notes: 'invented note' })], all(400)],
   ['not proved: one number, another account', [grocery, again(grocery, { plaid_account_id: 1002 })],
     [900, null, null, 'history-closing-incomplete', 'history-closing-incomplete', 1000, null]],
-  ['a pending payment sent twice', [waiting, again(waiting)], all(900)],
+  // Neither save has it before the bank has decided (#2781).
+  ['a pending payment sent twice', [waiting, again(waiting)], [900, 900, 900, 'history-closing-incomplete', 'history-closing-incomplete', 1000, null]],
   ['pending twice, then posted once', [waiting, again(waiting), settled(78105)], all(900), { paid: [settled(78105)] }],
   ['pending, then posted twice', [waiting, settled(78105), settled(78106)], all(900), { paid: [settled(78105)] }],
   ['pay sent twice', [grocery], all(900), { payTwice: true }],

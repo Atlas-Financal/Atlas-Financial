@@ -86,6 +86,13 @@
   // A saved close whose rows today's plan can still sort: household bills and mortgage each have their own line.
   const savedSplit = view => isAmount(view.stackSummary?.bills?.atClose?.total) && isAmount(view.stackSummary.bills.atClose.mortgage);
   const lineSource = (view, key) => {
+    if (!view.capturedClose && view.stackSummary?.finishedPendingSurplus) {
+      if (key === 'surplus') return 'stackSummary.finishedPendingSurplus.amount';
+      if (key === 'pendingCardPayments') return 'stackSummary.finishedPendingSurplus.pendingCardPayments';
+      if (key === 'credit' && isAmount(view.stackSummary.finishedPendingSurplus.creditDeduction)) return 'stackSummary.finishedPendingSurplus.creditDeduction';
+      if (key === 'budget' && isAmount(view.stackSummary.finishedPendingSurplus.terms?.household)) return 'stackSummary.finishedPendingSurplus.terms.household';
+      if (key === 'savingsItem' && isAmount(view.stackSummary.finishedPendingSurplus.terms?.savingsItemSpending)) return 'stackSummary.finishedPendingSurplus.terms.savingsItemSpending';
+    }
     if (view.role === 'active' && !view.capturedClose && view.stackSummary?.surplus?.planningEstimate) {
       if (key === 'surplus') return 'stackSummary.surplus.planningEstimate.amount';
       if (key === 'credit') return 'stackSummary.surplus.planningEstimate.credit';
@@ -158,6 +165,8 @@
   // Deductions' own, never stronger than the hold's); read from the folded reserve or the
   // hold itself it keeps the hold's.
   function trustSource(view, key) {
+    if (!view.capturedClose && view.stackSummary?.finishedPendingSurplus && ['surplus', 'pendingCardPayments', 'credit', 'budget', 'savingsItem'].includes(key))
+      return 'stackSummary.finishedPendingSurplus.trust';
     const minimumGap = minimumGapSource(view, key);
     if (key === 'total' && !view.capturedClose && view.stackSummary?.surplus?.incomeBasis === 'verified-only'
       && isAmount(view.stackSummary.surplus.terms?.income)) return 'stackSummary.surplus.trust';
@@ -387,7 +396,7 @@
     if (ctx?.settlementFacts) return settlementFactsHtml(ctx.settlementFacts);
     const selected = selectedView(ctx);
     if (!selected) return '<section class="stack-waterfall" data-block="waterfall" data-unpublished="true"></section>';
-    const surplus = selected.stackSummary && selected.stackSummary.surplus;
+    const surplus = selected.stackSummary && (selected.stackSummary.finishedPendingSurplus || selected.stackSummary.surplus);
     const estimate = selected.role === 'active' && !selected.capturedClose && surplus?.planningEstimate;
     const amount = estimate && isAmount(estimate.amount) ? estimate.amount
       : surplus && isAmount(surplus.amount) ? surplus.amount : null;
@@ -469,6 +478,8 @@
       ? `<span class="wf-asof" data-source="stackSummary.surplus.asOf">As of ${escape(dueFormat.format(new Date(surplus.asOf + 'T12:00:00Z')))}</span>` : '';
     // Surplus subtracts linked savings-item spending, so the rows show it: its own line, the published term as is, only when
     // Forecast published it and it is not zero. A zero or absent term adds nothing, so the markup is exactly what it was.
+    const pendingCardPayments = !view.capturedClose && view.stackSummary?.finishedPendingSurplus?.pendingCardPayments > 0
+      ? line('−', 'Pending card payments', amountCell(view, 'pendingCardPayments'), '', 'pending-card-payments') : '';
     const itemTerm = readPath(view, lineSource(view, 'savingsItem'));
     const savingsItem = isAmount(itemTerm) && itemTerm !== 0
       ? `\n    ${line('−', 'Savings items', amountCell(view, 'savingsItem'), '', 'savings-item')}` : '';
@@ -491,7 +502,7 @@
     ${line('=', 'Total income', cell('total'), 'tot', 'total')}
     ${line('−', savedLoad ? 'Bills and debt payments' : 'Bills', cell('bills'), '', 'bills')}
     ${line(planned && !estimatedBudget ? '' : '−', 'Budget', budgetCell, '', 'budget')}
-    ${savedLoad ? '' : mortgage + credit}${savingsItem}
+    ${savedLoad ? '' : mortgage + credit}${savingsItem}${pendingCardPayments}
   </ul>
   <div class="wf-slab${deficit ? ' neg' : ''}" data-row="surplus"><div class="sl">${swept ? '' : '<span aria-hidden="true">=</span> '}${word}</div>${amountCell(view, 'surplus', { signed: true })}${dash}${asOf}${statusNote}</div>${priorBalance}${originalClose(view)}
 </section>`;
