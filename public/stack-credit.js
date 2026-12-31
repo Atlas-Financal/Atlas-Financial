@@ -48,30 +48,47 @@
   const readings = new WeakMap();
   // Forecast's creditDisplayView adds the {paid, total} pairs to a finished or upcoming period, whose published record has none.
   const drawn = v => (typeof ForecastCardPeriod !== 'undefined' && ForecastCardPeriod.creditDisplayView ? ForecastCardPeriod.creditDisplayView(v) : v);
-  // #2492: mark the card whose own transaction feed is at least two days
-  // behind a proved peer, not the age of the page or the card's balance.
+  // #2492: mark the credit feed whose own connection failed, or is at
+  // least two days behind a proved peer. HELOC uses the same display rule.
   // All accounts quiet together get no mark. The close guard is independent.
   function staleCardIds(view, data) {
     const overlay = data?.liveOverlay, packet = overlay?.currentPeriodActuals, day = packet?.observationAsOf;
-    if (view?.role !== 'active' || view.capturedClose || !day || !Array.isArray(packet.syncEvidence)) return new Set();
-    // A retained complete reading after an explicitly failed provider request
-    // has not advanced any bank-backed card's activity, even when its peers are
-    // equally stale. A pending request, a local/UI failure, or a completed
-    // reading withheld for a plan reason is not proof that its bank sync failed.
-    const retained = overlay.retainedRefresh, attempt = retained?.attempt;
+    if (view?.role !== 'active' || view.capturedClose) return new Set();
+    const retained = overlay?.retainedRefresh, attempt = retained?.attempt;
     const iso = value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(value) && Number.isFinite(Date.parse(value));
-    const bankFailed = overlay.applied === true && retained?.schema === 'atlas-latest-complete-refresh/v1'
+    const credit = row => ['revolving-credit', 'heloc'].includes(row.role);
+    const ids = values => Array.isArray(values) ? values.filter(id => typeof id === 'string'
+      && /^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/.test(id) && values.filter(other => other === id).length === 1) : [];
+    const currentDay = value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)
+      && value >= view.start && value <= view.end;
+    // A retained complete picture must not take a held attempt's balances,
+    // rows or coverage. Its proof of a failed provider connection is useful
+    // only as an adornment, newer than the pictured observation.
+    const freshRefusal = overlay?.applied === true && retained?.schema === 'atlas-latest-complete-refresh/v1'
       && retained.asOf === data.meta?.asOf && attempt?.source === 'provider' && attempt.qualified === false
-      && ['provider-unavailable', 'provider-request-timeout', 'live-refresh-timeout'].includes(attempt.reason)
       && iso(retained.observedAt) && iso(attempt.attemptedAt)
       && Date.parse(attempt.attemptedAt) > Date.parse(retained.observedAt);
-    if (!bankFailed && (day < view.start || day > view.end)) return new Set();
-    const rows = packet.syncEvidence.filter(row => row?.syncEvidence === 'proven' && !row.reason
-      && typeof row.id === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(row.transactionSyncDay || '')
-      && row.transactionSyncDay <= day && packet.syncEvidence.filter(other => other?.id === row.id).length === 1);
+    const bankFailed = freshRefusal && ['provider-unavailable', 'provider-request-timeout', 'live-refresh-timeout'].includes(attempt.reason);
+    const failed = new Set(freshRefusal && iso(attempt.checkedAt)
+      && Date.parse(attempt.checkedAt) > Date.parse(retained.observedAt)
+      && Date.parse(attempt.checkedAt) <= Date.parse(attempt.attemptedAt) ? ids(attempt.failedCreditConnections) : []);
+    // No complete picture? A dated failed observation may still carry just
+    // its own connection IDs, without making the financial packet current.
+    if (!retained && overlay?.applied === false && overlay.source === 'provider-observe:lunchmoney'
+        && iso(overlay.fetchedAt) && currentDay(overlay.observedAsOf)) {
+      for (const id of ids(overlay.failedCreditConnections)) failed.add(id);
+    }
+    if ((!bankFailed && !currentDay(day)) || !Array.isArray(packet?.syncEvidence)) return failed;
+    const uniqueRows = packet.syncEvidence.filter(row => row && typeof row.id === 'string'
+      && packet.syncEvidence.filter(other => other?.id === row.id).length === 1);
+    if (!retained) for (const row of uniqueRows) {
+      if (credit(row) && row.syncEvidence === 'failed' && row.reason === 'sync-status-failure' && row.fields?.status === true) failed.add(row.id);
+    }
+    const rows = uniqueRows.filter(row => row.syncEvidence === 'proven' && !row.reason
+      && /^\d{4}-\d{2}-\d{2}$/.test(row.transactionSyncDay || '') && row.transactionSyncDay <= day);
     const latest = rows.reduce((a, row) => Math.max(a, Date.parse(row.transactionSyncDay)), -Infinity);
-    return new Set(rows.filter(row => row.role === 'revolving-credit'
-      && (bankFailed || latest - Date.parse(row.transactionSyncDay) >= 2 * 86400000)).map(row => row.id));
+    for (const row of rows) if (credit(row) && (bankFailed || latest - Date.parse(row.transactionSyncDay) >= 2 * 86400000)) failed.add(row.id);
+    return failed;
   }
   function read(ctx) {
     if (!ctx || typeof ctx !== 'object') return null;
