@@ -71,6 +71,24 @@ const check = (value, wanted, what) => { assert.deepEqual(value, wanted, what); 
     check([await answer, all.worker.ended, all.engine.take('A')], [null, true, null], what + ': no answer, and it is gone');
   }
   check(await setUp().engine.ask({}, () => true, 10), null, 'nobody to ask');
+  { // a question worth a worker of its own: one starts only when none waits, and stays like any other
+    const own = () => { const worker = new Worker(); return { begun: 0, settings: 'A', made: worker, worker() { this.begun++; return worker; } }; };
+    const { engine, worker } = setUp(), begin = own();
+    const asked = engine.ask({ last: 1 }, () => true, 1000, begin);
+    begin.made.emit('message', { ready: [], reads: READS });
+    check((await asked).ready, [], 'the new worker answers');
+    check(engine.take('A').worker === begin.made, true, 'and waits for the next refresh');
+    engine.keep(worker, 'A', READS);
+    const second = own(), again = engine.ask({ last: 1 }, () => true, 1000, second);
+    worker.emit('message', { ready: [], reads: READS });
+    await again;
+    check([second.begun, worker.asked.length], [0, 1], 'with one waiting no other starts');
+    const saving = setUp(), third = own();
+    saving.now.saving = true;
+    check(await saving.engine.ask({}, () => true, 10, third), null, 'none starts beside an archive save');
+    const off = setUp(false);
+    check(await off.engine.ask({}, () => true, 10, third), null, 'none starts when the calculator does not stay');
+    check(third.begun, 0, 'neither was begun'); }
   // An archive save starts its worker only when this one has ended, also when it is being asked something as the save begins.
   { const { engine, worker, now } = setUp(), exit = Promise.withResolvers();
     worker.terminate = () => { worker.ended = true; return exit.promise; };

@@ -344,7 +344,7 @@ if (!isMainThread) {
     else if (message?.last) parentPort.postMessage({ ready: require('./server-observation-memory').rehearse(null, message), reads: reads() });
     else if (message?.abort) controller?.abort();
   });
-  work(workerData, recordReads);
+  if (!workerData.waits) work(workerData, recordReads);
 } else {
   const crypto = require('node:crypto');
   const { isDeepStrictEqual } = require('node:util');
@@ -383,26 +383,30 @@ if (!isMainThread) {
       .then(answer => { if (answer) waiting.settle(answer.figures); }).finally(() => { figuresAsked = null; });
   }
   // Around a payday the next publication wants the last reading of the period that ended (ready-answers.js). It is worked out when
-  // everything of this refresh is done, the page's answer too. A refresh or a save that begins meanwhile stops it.
-  let lastAsked = false;
+  // everything of this refresh is done, the page's answer too. A refresh or a save that begins meanwhile stops it, and it is asked again
+  // after that. On these days every refresh ends with a save to the archive, which ends the worker: then another one starts for this.
+  let lastAsked = false, lastWorker = null;
   function askLast() {
     if (lastAsked || !engine.stays() || !observations.ending(financialDay())) return;
     lastAsked = true;
     // The page's answer takes its turn when this refresh is over, so this asks for one after it.
     setImmediate(async () => {
-      let free = null;
       try {
-        let picture;
-        do {
+        for (let tries = 0; tries < 5;) {
           await saves.afterWork();
           await figuresAsked;
           await new Promise(resolve => setImmediate(resolve)); // whoever else waited goes first
-          picture = observations.ending(financialDay());
-          free = picture && saves.spare(() => engine.interrupt());
-        } while (picture && !free);
-        const answer = free && await engine.ask({ last: picture.data }, message => Object.hasOwn(message, 'ready'), LIVE_REFRESH_TIMEOUT_MS);
-        if (answer && observations.ending(financialDay()) === picture) observations.answered(answer.ready, picture);
-      } catch (_) { /* The next refresh works it out. */ } finally { free?.(); lastAsked = false; }
+          const picture = observations.ending(financialDay());
+          if (!picture) return;
+          const free = saves.spare(() => engine.interrupt());
+          if (!free) continue;
+          tries++;
+          try {
+            const answer = await engine.ask({ last: picture.data }, message => Object.hasOwn(message, 'ready'), LIVE_REFRESH_TIMEOUT_MS, lastWorker);
+            if (answer && observations.ending(financialDay()) === picture) return observations.answered(answer.ready, picture);
+          } finally { free(); }
+        }
+      } catch (_) { /* The next refresh works it out. */ } finally { lastAsked = false; }
     });
   }
   // A save that was stopped once runs to its end before any refresh begins (period-history-session-gate.js, at most
@@ -1085,6 +1089,7 @@ if (!isMainThread) {
       const rehearse = !job.acquire && engine.stays() && observations.rehearsal(financialDay());
       if (rehearse) data.rehearse = rehearse;
       const settings = job.settings = JSON.stringify(Object.entries(env).sort(([a], [b]) => (a < b ? -1 : 1)));
+      if (!job.acquire) lastWorker = { settings, worker: () => new Worker(__filename, { workerData: { waits: true }, env }) };
       engine.interrupt();
       const loan = job.acquire ? null : engine.take(settings);
       engine.end(); // never two that wait, and none beside a private acquisition

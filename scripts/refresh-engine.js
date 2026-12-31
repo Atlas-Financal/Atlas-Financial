@@ -51,16 +51,19 @@ function create({ gate, current, stays = () => process.env.ATLAS_CALCULATOR_STAY
       stop(had.worker);
       return null;
     }
-    quiet(had.worker);
+    return loanOf(had.worker, had.settings);
+  }
+  function loanOf(worker, settings) {
+    quiet(worker);
     let over = false;
     const once = act => (...given) => { if (!over) { over = true; if (lent === loan) lent = null; act(...given); } };
-    const loan = { worker: had.worker, settings: had.settings,
-      giveBack: once(reads => keep(had.worker, had.settings, reads)), stop: once(() => stop(had.worker)) };
+    const loan = { worker, settings, giveBack: once(reads => keep(worker, settings, reads)), stop: once(() => stop(worker)) };
     return loan;
   }
   // Asks the waiting worker one thing and waits for `done(message)` to name its answer. Null when there is none to ask, or it failed.
-  function ask(message, done, limitMs) {
-    const loan = take();
+  // `begin`: { settings, worker() }, for a question worth a worker of its own when none waits. That one stays then, like any other.
+  function ask(message, done, limitMs, begin = null) {
+    const loan = take() || (begin && stays() && !leaving.size && !coming.size && !gate.archiveSaving() ? loanOf(begin.worker(), begin.settings) : null);
     if (!loan) return Promise.resolve(null);
     lent = loan;
     const { promise: over, resolve } = Promise.withResolvers();
