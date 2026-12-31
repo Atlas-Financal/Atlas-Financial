@@ -1,0 +1,59 @@
+'use strict';
+// Four invented Sunny shapes, requested in mailbox. Each is played through
+// the refresh and timer savers and reopened, not the arithmetic-only oracle.
+// Hand and old-main snapshots remain distinct: a known old-main gap is not
+// declared right merely because the candidate preserved it.
+const assert=require('node:assert/strict'), h=require('./household.js');
+const {D,C,NOTE_D}=h.cards;
+const figures=text=>text.split(' / ').map(Number), BILL='chequing-a', SAVINGS='savings';
+const buy=(acct,date,amount,payee='Invented Market',cat='Groceries')=>({acct,date,amount,payee,cat});
+const paid=(account,date,amount,notes=NOTE_D,receipt=true)=>[
+  {acct:account,date,amount,payee:'TV123 TFR-TO C/C',cat:'Transfer',...(notes?{notes}:{})},
+  ...(receipt?[{acct:D,date,amount:-amount,payee:'PAYMENT - THANK YOU',cat:'Transfer'}]:[])];
+const opts=(extra={})=>({plan:[200,0],...extra});
+const scheduledBill=amount=>({id:'stream',label:'Invented Streaming',payee:'Invented Streaming',day:19,frequency:'monthly',confidence:'confirmed',payingAccount:D,amount});
+const cases=[];
+const add=(shape,name,rows,options,hand,main,expected=hand,incumbentGap=false)=>cases.push({shape,name,rows,options,hand,main,expected,incumbentGap});
+// 1. An expected card bill never appeared. Its own period reserves it;
+// that expectation must not become actual principal on a later card list.
+for(const amount of [40,18])add(1,'unposted expected bill '+amount,paid(BILL,'2026-12-28',40),opts({minimums:[[D,30,40]],bills:[scheduledBill(amount)]}),
+  figures('800 / 760 / 760 / 800 / 800'),figures(amount===40?'800 / 720 / 720 / 800 / 800':'800 / 742 / 742 / 800 / 800'));
+add(1,'posted exact bill control',[buy(D,'2026-12-19',40,'Invented Streaming','Phone'),...paid(BILL,'2026-12-28',40)],opts({minimums:[[D,30,40]],bills:[scheduledBill(40)]}),
+  figures('800 / 760 / 760 / 800 / 800'),figures('800 / 760 / 720 / 800 / 800'));
+// 2. The same earlier purchase with and without a qualified earlier close.
+const old=buy(D,'2026-12-10',80),oldPay=paid(BILL,'2026-12-20',80);
+oldPay[0].payee='TV321 TFR-TO C/C';
+add(2,'exact earlier close',[old,...oldPay],opts(),figures('720 / 800 / 800 / 800 / 800'),figures('720 / 800 / 800 / 800 / 800'));
+const heldPrior=['not saved','no figure',680];
+for(const [name,prior,options] of [['unpaid other card blocks prior',old,opts({minimums:[[C,15,40]]})],['later listed prior purchase',{...old,from:'2026-12-20'},opts({minimums:[[C,15,40]]})]])
+  add(2,name,[prior,...oldPay],options,[heldPrior,720,720,800,800],[heldPrior,800,800,800,800],[heldPrior,800,800,800,800],true);
+// 3. Equal debits and a single receipt, due three or four days later.
+const ambiguous=[...paid(BILL,'2026-12-27',50,NOTE_D+' (by amount)',false),...paid(BILL,'2026-12-27',50,null,true)];
+for(const due of [30,31])add(3,'one receipt, minimum due Dec '+due,ambiguous,opts({minimums:[[D,due,50]]}),
+  [800,650,700,750,800],[800,700,[750,'not saved','no figure',750],800,800],
+  [800,650,[750,'not saved','no figure',750],800,800],true);
+// 4. A proved later minimum against the same card's already-counted debt.
+// The Savings payment precedes the actual statement cutoff and does not
+// take its forthcoming minimum off. Named Bills after it still may.
+const statement=opts({minimums:[[D,5,40]],statementCloseDay:24});
+const before=[...paid(BILL,'2026-12-07',40),buy(D,'2026-12-19',60),...paid(SAVINGS,'2026-12-22',60)];
+add(4,'paired generic Bills after statement',[...before,...paid(BILL,'2026-12-29',60)],statement,figures('760 / 740 / 740 / 800 / 800'),figures('760 / 740 / 740 / 800 / 800'));
+add(4,'no later Bills proof',before,statement,[760,740,740,760,[760,'not saved','not saved']],[760,740,740,760,[760,'not saved','not saved']]);
+add(4,'explicit later statement purpose',[...before,...paid(BILL,'2026-12-29',60,NOTE_D+'\nminimum: '+NOTE_D.slice(14)+', 2026-12-24 statement')],statement,
+  figures('760 / 700 / 700 / 800 / 800'),figures('760 / 700 / 700 / 800 / 800'));
+add(4,'unnamed without issuer proof',[...before,...paid(BILL,'2026-12-29',60,null,false)],statement,
+  [760,680,680,760,[760,'not saved','not saved']],[760,680,680,760,[760,'not saved','not saved']]);
+module.exports=cases;
+if(require.main===module)(async()=>{
+  await h.driver.ready;
+  const only=process.argv[2],diffs=[];
+  for(const c of cases){if(only&&!String(c.shape).includes(only))continue;
+    const v=await h.play(c.rows,c.options),got=[v.before,v.running,v.finished,v.next,v.later];
+    console.log(JSON.stringify({shape:c.shape,name:c.name,hand:c.hand,main:c.main,shown:got,incumbentGap:c.incumbentGap}));
+    try{assert.deepEqual(got,c.expected);}catch(error){diffs.push(c.name);}
+  }
+  h.driver.close();
+  assert.deepEqual(diffs,[],'Replayed both saver paths changed from the recorded comparison');
+  console.log('Sunny reproduction: both saver paths and incumbent gaps reported, not a correctness assertion for incumbent gaps');
+  process.exit(0);
+})().catch(error=>{console.error(error);h.driver.close();process.exit(1)});

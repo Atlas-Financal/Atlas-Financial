@@ -1,7 +1,7 @@
 'use strict';
 /* A card minimum paid in ONE payment that the household sorted as "Minimum payment - <card>" is known: the finished pay period is saved.
- * It never makes the saved Surplus too high: a period takes off what left Bills in it, what was sent beyond the minimum too (Amendment 3.11).
- * What of a minimum was not sent, or came back, goes on into the next period, once (OD-055, #2719), so the period does not wait for it.
+ * It never makes the saved Surplus too high: less than the minimum, or a payment that came back, still takes the minimum off; what was
+ * sent beyond the minimum is taken off too (Amendment 3.11).
  * Through the real refresh path, by both saves: the one after a refresh and the timed one, each into its own archive.
  * Invented household (test/lib/refresh-household), Triangle and Amazon as cards that are only paid down. By hand, Sep 18 to Oct 1:
  *   pay 2,400 + 700 = 3,100. Bills 110 + 95 + 45 = 250. Minimums: Triangle 12 + Amazon 10 + line of credit 60 = 82. Groceries 820.
@@ -121,12 +121,11 @@ const tests = {
     await saved([sent(EARLY, 1200), got(EARLY, 1200), sent('2026-09-30', 1200), got('2026-09-30', 1200)], 1936);
   },
   async 'only a part of the minimum never makes it too high'() {
-    // 7 of the 12 left: 1,948 + 5.
-    await never([sent(EARLY, 700), got(EARLY, 700)], 1953);
+    await never([sent(EARLY, 700), got(EARLY, 700)], 1948);
   },
   async 'a payment that came back in the period settles nothing; one that comes back after the save changes no record'() {
-    const r = await never([sent(EARLY, 1200), got(EARLY, 1200), ...back('2026-09-30', 1200)], 1960);
-    assert.deepEqual(r.closes, [[1960], [1960]], 'nothing of the 12 left for good: 1,948 + 12');
+    const r = await never([sent(EARLY, 1200), got(EARLY, 1200), ...back('2026-09-30', 1200)], 1948);
+    assert.deepEqual(r.closes, [[], []], 'the minimum is unpaid again: not known as paid');
     const later = await live([sent(EARLY, 1200), got(EARLY, 1200), ...back('2026-10-06', 1200)], { days: ['2026-10-02', '2026-10-07'] });
     assert.deepEqual([later.closes, later.pages], [[[1948], [1948]], [1948, 1948]]);
   },
@@ -134,8 +133,7 @@ const tests = {
     // 40 of groceries more: 1,948 - 40 = 1,908.
     const bought = { acct: 'chequing-b', date: '2026-09-23', cents: 4000, cat: SORTED.triangle, payee: 'Invented Grocer', from: at('2026-09-23', 8) };
     await never([sent(EARLY, 1200), got(EARLY, 1200), bought], 1908);
-    // Without the real payment the 12 did not leave: 1,908 + 12.
-    assert.deepEqual((await never([bought], 1920)).closes, [[1920], [1920]]);
+    assert.deepEqual((await never([bought], 1908)).closes, [[], []]);
   },
   async 'a later period, the payment made on its first day'() {
     await saved(october('2026-10-16'), 2153, OCTOBER, 45);
@@ -148,13 +146,13 @@ const tests = {
     await saved(dayBefore(...paid), 2153, EMERALD, 60);
     await saved(dayBefore(...paid, ...trouble), 2153, TROUBLE, -9105);
   },
-  async 'the same trouble, and no payment paired on the card, or only one of two: the money left the period before'() {
+  async 'the same trouble, and no payment paired on the card, or only one of two: the period stays open'() {
     const alone = await never(dayBefore(emeraldSorted(1500, 2), ...trouble), 2153, TROUBLE);
     const oneOfTwo = await never(dayBefore(emeraldSorted(800, 2), emeraldGot('2026-10-15', 800), emeraldSorted(700, 3), ...trouble), 2153, TROUBLE);
-    assert.deepEqual([alone.closes, oneOfTwo.closes], [[[2153], [2153]], [[2153], [2153]]]);
+    assert.deepEqual([alone.closes, oneOfTwo.closes], [[[], []], [[], []]]);
   },
-  async 'the same trouble, and only 8 of the 15 paid: the 7 still owed goes on into the next period'() {
-    await never(dayBefore(emeraldSent('2026-10-15', 800, 2), emeraldGot('2026-10-15', 800), ...trouble), 2153, TROUBLE);
+  async 'the same trouble, and only 8 of the 15 paid: the 7 still owed comes off'() {
+    await never(dayBefore(emeraldSent('2026-10-15', 800, 2), emeraldGot('2026-10-15', 800), ...trouble), 2146, TROUBLE);
   },
 };
 (async () => {

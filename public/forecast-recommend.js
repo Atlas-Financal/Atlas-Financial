@@ -2455,9 +2455,11 @@
     };
     // The main's close qualifier runs first. A missing card occurrence may be
     // completed only by the rule's exact posted payer AND posted issuer proof.
+    let ruleMinimumBooks, ruleMinimumRead=false;
     const provedRuleMinimum = (obligation,row,scheduledDate) => {
       if(!obligation?.debtId || !past || !complete || addDays(period.end,1)!==spendingCycle(plan,asOf)?.start || row.notReliedUpon===true || row.paymentPending===true || row.settlement==='not-relied-upon') return null;
-      const id=String(obligation.debtId), books=cardRuleBooks(plan,asOf,opts.debts,opts)||[], book=books.find(one=>one.start===period.start&&one.ended);
+      if(!ruleMinimumRead){ruleMinimumBooks=cardRuleBooks(plan,asOf,opts.debts,opts)||[];ruleMinimumRead=true;}
+      const id=String(obligation.debtId), book=ruleMinimumBooks.find(one=>one.start===period.start&&one.ended);
       if(!book || book.crossPeriodReturns.has(id))return null;
       const facts=book.minimumFacts.filter(fact=>fact.card===id&&fact.obligationId===obligation.id&&fact.due===row.date&&fact.scheduled===(scheduledDate||row.scheduledDate||row.date)&&fact.cents===savingsCents(row.planned));
       if(facts.length!==1)return null;

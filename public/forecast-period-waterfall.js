@@ -181,7 +181,7 @@
     return !!asCharge && asCharge.reason === 'no-category' && asCharge.categoryId === 'uncategorised';
   }
 
-  function calendarHouseholdBudget(plan, asOf, start, end, role, opts) {
+  function calendarHouseholdBudget(plan, asOf, start, end, role, opts, exactCardAnswer) {
     opts = opts || {};
     const lookback = role === 'lookback';
     // Missing/malformed Seaspan must not invent a payday window or assign
@@ -257,8 +257,10 @@
     const duplicateIds = pendingPostedDuplicateIdSet(packet, pendingEstimateIds);
     // Resolve coverage against the complete ledger, before selecting a category
     // or cycle. Older/ambiguous liabilities still govern the trust of each row.
+    const sameCardAnswer=exactCardAnswer&&exactCardAnswer.plan===plan&&exactCardAnswer.asOf===asOf&&exactCardAnswer.packet===packet
+      &&exactCardAnswer.debts===opts.debts&&exactCardAnswer.observedCash===opts.observedCash&&exactCardAnswer.cardLiveOverlay===opts.cardLiveOverlay;
     const cardCoverage = useActuals && packet
-      ? reconcileCardPurchases(packet.transactions, { plan, asOf, packet, debts: opts.debts, observedCash: opts?.observedCash, cardLiveOverlay: opts?.cardLiveOverlay }) : null;
+      ? sameCardAnswer ? exactCardAnswer.answer : reconcileCardPurchases(packet.transactions, { plan, asOf, packet, debts: opts.debts, observedCash: opts?.observedCash, cardLiveOverlay: opts?.cardLiveOverlay }) : null;
     // The period that just ended reads its purchases as the ledger left them, whatever Bills holds today (Amendment 3.1-2).
     const finished = lookback && cardCoverage ? coverageRowCard.finishedCoverage(cardCoverage.publication, windowStart) : null;
     const reconById = new Map();
@@ -1575,6 +1577,11 @@
     const nextMinimumWindow = windows.find(window => window.role === 'future');
     const cardCoverageReuse = cardCoverageHolderFor(plan, asOf, opts);
     const calendarOpts = Object.assign({}, opts, { periodWindows: windows, cardCoverageReuse });
+    // All windows in this synchronous publication ask the same immutable
+    // observation for the one card book. The answer (including null) lives
+    // only in this invocation, never across observations or overrides.
+    let oneCardBook, cardBookRead=false;
+    const cardBook=()=>{if(!cardBookRead){oneCardBook=lookup.cardRuleBooks(plan,asOf,debts,opts);cardBookRead=true;}return oneCardBook;};
     let activeBillsReading;
     const cardCoverage = probeCardCoverage(plan, asOf, calendarOpts);
     const scopedRefresh = calendarOpts.cardLiveOverlay?.scopedCardRefresh === true
@@ -2496,7 +2503,7 @@
         : cardAdjusts ? cardCredit.adjustmentCents : overlap ? -overlap : 0;
       // The one card rule (forecast-card-rule.js) says what the cards and the line of credit take off this period, and what is still held.
       const rule = billLoadParts?.cardMinimums && beyondMinimum && cardAdjustmentCents !== null && (role === 'active' || role === 'future' || lookback)
-        ? lookup.cardRuleTerm(lookup.cardRuleBooks(plan, asOf, debts, opts), window.start,
+        ? lookup.cardRuleTerm(cardBook(), window.start,
           billLoadParts.cardMinimums.reduce((sum, card) => sum + savingsCents(card.amount, true), 0), heldSpend?.unexplainedPosted, budget) : null;
       const lateForWindow = () => {
         const lateBy = calendarOpts.lateBy ||= { cents: new Map(), views: new Map() };
@@ -2540,7 +2547,7 @@
         const late = new Map(), lateFacts = role === 'future' ? null : lateForWindow();
         if (lateFacts?.cents > 0) {
           const gross = lateFacts.rows.reduce((sum, tx) => sum + (savingsCents(tx.amount, true) || 0), 0);
-          const books = lookup.cardRuleBooks(plan, asOf, debts, opts);
+          const books = cardBook();
           if (gross !== lateFacts.cents) late.set('', lateFacts.cents); // a partial aggregate does not name any one card
           else for (const tx of lateFacts.rows) {
             const own = books?.find(book => book.start <= tx.date && book.end >= tx.date);
@@ -2550,7 +2557,7 @@
         }
         // A close of an older build may not have taken an early payment of a minimum due here: then the minimum still stands. Its card term says so.
         const listedLate = new Set((currentPeriodActualsPacket(opts)?.transactions || []).filter(tx => tx.firstListedAt).map(tx => tx.coverageRef));
-        const books = lookup.cardRuleBooks(plan, asOf, debts, opts), lacks = new Map();
+        const books = cardBook(), lacks = new Map();
         for (const [id, rows] of role !== 'future' && beyondTerms?.earlyPaid || []) for (const row of rows) if (row.untaken > 0 && !listedLate.has(row.ref)) {
           if (!lacks.has(row.start)) { const past = books.find(one => one.start === row.start); lacks.set(row.start, past ? Math.max(0, past.off - past.dueHere - row.took) : 0); }
           const part = Math.min(row.untaken, lacks.get(row.start));
@@ -2564,7 +2571,8 @@
           const cents = rule.byCard.get(String(line.id)) || 0, beyond = rule.beyondByCard.get(String(line.id)) || 0;
           // Its parts still add up: what is asked, less what is counted above, plus what was sent beyond it.
           const target = Math.max(savingsCents(line.deduction.target || 0, true), cents - beyond);
-          return { ...line, deduction: { ...line.deduction, amount: cents / 100, target: target / 100, countedOffset: (target + beyond - cents) / 100, beyondNetted: 0, ...(beyond > 0 ? { paidBeyond: beyond / 100 } : {}) } };
+          const offset=target+beyond-cents, netted=Math.min(offset,beyond,Math.max(0,savingsCents(line.deduction.beyondNetted||0,true)));
+          return { ...line, deduction: { ...line.deduction, amount: cents / 100, target: target / 100, countedOffset: (offset-netted) / 100, beyondNetted: netted / 100, ...(beyond > 0 ? { paidBeyond: beyond / 100 } : {}) } };
         });
         if (cardCredit?.credit) cardCredit = { ...cardCredit, credit: { ...cardCredit.credit, lines, totals: { ...cardCredit.credit.totals,
           ...(Number.isFinite(cardCredit.credit.totals?.deduction?.amount) ? { deduction: { ...cardCredit.credit.totals.deduction, amount: rule.cents / 100 } } : {}) } } };
@@ -2577,7 +2585,7 @@
           cardAdjustmentCents = beside;
           cardCredit = { ...cardCredit, adjustmentCents: beside, creditCents: rule.cents, ruled: true };
         }
-        if (cardCredit) cardCredit = { ...cardCredit, namedRefs: rule.namedRefs, unidentifiedCents: rule.unidentifiedCents };
+        if (cardCredit) cardCredit = { ...cardCredit, namedRefs: rule.namedRefs, unidentifiedCents: rule.unidentifiedCents, ...(!lookback&&rule.reorderedFacts?.length?{reorderedFacts:rule.reorderedFacts}:{}) };
       }
       const remainderWith = adjustment => afterBills != null && itemSpend != null && heldSpend != null && beyondMinimum != null
         && budget.hold != null && adjustment != null

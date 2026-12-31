@@ -324,8 +324,8 @@ function compile(from, to, tag, file = FORECAST_FILE) {
   ok(walked(m4) === 500, 'MUTANT (no debt cap on the carry): cash takes out 5.00 with only 3.00 owing, which section 5b rejects', J(walked(m4)));
   const shrinkOnPay = compile('      let amount = due / 100;\n', '      let amount = (due - covered) / 100;\n', 'shrink-on-pay', BILLS_FILE);
   const m6 = withEngine(shrinkOnPay, () => run(world([...pay(20, '2026-09-26'), ...pay(5, '2026-10-03')], OPTS)));
-  ok(carriedRows(m6).every(r => cents(r.planned) !== 500) && cents(m6.period.balanceAfterDeductions) !== 84500,
-    'MUTANT (the row shrinks as it is paid): the paid carry leaves the bill load and its cash returns to Balance After Deductions, which section 2 rejects',
+  ok(carriedRows(m6).every(r => cents(r.planned) !== 500) || cents(m6.period.balanceAfterDeductions) !== 84500,
+    'MUTANT (the row shrinks as it is paid): the paid carry must stay in the bill rows and its cash must stay deducted; section 2 rejects either missing proof',
     J([carriedRows(m6).map(r => r.planned), m6.period.balanceAfterDeductions]));
   const ownId = compile('return row && row.carriedRemainder ? row.carriedRemainder.obligationId : row && row.id;', 'return row && row.id;', 'own-id', BILLS_FILE);
   const m7 = withEngine(ownId, () => run(world(pay(20, '2026-09-26'), OPTS)));

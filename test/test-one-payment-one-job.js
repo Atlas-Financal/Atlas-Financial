@@ -80,9 +80,9 @@ CASES.push(
   dec('a note naming the statement before: 929.91, then 894.50 - 55.00', [92991, { travel: 2500 }], [83950, { travel: 2500 }],
     [...without(T, C), pay('2026-11-30', 2500, 'travel', '2026-10-20')], { records: stated() }),
   // Emerald's 55.00 of Nov 9 was paid 15.00, so 40.00 is carried into the period from Nov 20.
-  // A payment before Dec 9 counts for Dec 9: 55.00 of the 60.00, and the other 5.00 for the carried 40.00, which leaves 35.00 of it.
-  // Oldest first would be 40.00 and 20.00: 869.91 and 859.50. Both evenings and paydays add up to 1,729.41: each cent has one job either way.
-  dec('60.00 with 40.00 carried and 55.00 next: 929.91 - 60.00 - 35.00, then 894.50', [83491, { emerald: 0 }], [89450, { emerald: 0 }],
+  // Oldest first (lead's settled order): 40.00 of the 60.00 finishes the carried minimum and 20.00 pays the next 55.00.
+  // The next card asks 35.00 once; both days add to 1,729.41 (each cent has one job).
+  dec('60.00 with 40.00 carried and 55.00 next: 929.91 - 60.00, then 894.50 - 35.00', [86991, { emerald: 3500 }], [85950, { emerald: 3500 }],
     [...without('2026-11-03 emerald', T, C), pay('2026-11-09', 1500, 'emerald'), pay('2026-11-30', 6000, 'emerald')], { records: stated(), total: 86991 + 85950 }),
   dec('40.00 with 40.00 carried and 55.00 next, too little for the 55.00: 929.91 - 40.00, then 894.50 - 55.00', [88991, { emerald: 5500 }], [83950, { emerald: 5500 }],
     [...without('2026-11-03 emerald', T, C), pay('2026-11-09', 1500, 'emerald'), pay('2026-11-30', 4000, 'emerald')], { records: stated() }),

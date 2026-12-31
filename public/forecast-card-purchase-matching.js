@@ -3667,12 +3667,21 @@
     paymentAllocations.payerRefFor = ref => payerRefs.get(ref);
     const minimumPartsByPayer = new Map();
     paymentAllocations.minimumPartsFor = ref => minimumPartsByPayer.get(ref);
+    // The already accepted payer's exact purchase parts, kept private just
+    // like its minimum parts. Weekly paid a prior purchase even where the
+    // matcher does not assign a minimum to that payment.
+    const purchasePartsByPayer=new Map();
+    paymentAllocations.purchasePartsFor=ref=>purchasePartsByPayer.get(ref);
+
     paymentAllocations.olderGoalDueFor = (card,start) => olderGoalDues.get(card + "@" + start) || 0;
     for (const [ref, link] of paymentLinks) {
       if (paymentAllocations.get(ref)?.status === 'reconciled' && typeof link.refs[0] === 'string') {
         acceptedCashRefs.add(link.refs[0]);
         if (link.refs[0] !== ref) payerRefs.set(ref, link.refs[0]);
-        const row = publishedPayments[link.index];
+        const row = publishedPayments[link.index], raw=payments[link.index];
+        if(link.refs[0]!==ref&&raw?.purchases?.length&&!purchasePartsByPayer.has(link.refs[0]))
+          purchasePartsByPayer.set(link.refs[0],raw.purchases.filter(part=>typeof part.ref==='string'&&savingsCents(part.amount)>0)
+            .map(part=>({ref:part.ref,date:part.date,cents:savingsCents(part.amount)})));
         if (link.refs[0] !== ref && Array.isArray(row.minimumOccurrences) && row.minimumOccurrences.length && !minimumPartsByPayer.has(link.refs[0])) {
           minimumPartsByPayer.set(link.refs[0], row.minimumOccurrences);
         }

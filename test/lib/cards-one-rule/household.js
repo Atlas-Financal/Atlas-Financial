@@ -28,8 +28,8 @@ const accountMap = { schema: 'atlas-provider-account-map/v1', provider: 'lunchmo
 driver.setMap(accountMap);
 const OPEN = { [KEPT]: 700, [BILLS]: 5000, [WEEKLY]: 3000, [SAVINGS]: 3000 };
 const category = (id, label, plannedPayday) => ({ id, label, class: 'essential', plannedPayday, confidence: 'confirmed', from: [label] });
-const household = ({ minimums = [], income = [], bills = [], plan = [200, 60], external = false } = {}) => ({ meta: { asOf: START, title: 'Invented household' }, accounts: [], revolvingExtra: [],
-  debts: Object.keys({ ...CARDS, ...LOAN }).map(id => ({ id, label: id === LOC ? 'HELOC' : 'Invented ' + id, structure: id === LOC ? 'Interest-only revolving' : 'Revolving', secured: id === LOC, balance: 500, pending: 0, rate: 0, limit: 8000, statementCloseDay: 8, evidenceDate: START })),
+const household = ({ minimums = [], income = [], bills = [], plan = [200, 60], external = false, statementCloseDay = 8 } = {}) => ({ meta: { asOf: START, title: 'Invented household' }, accounts: [], revolvingExtra: [],
+  debts: Object.keys({ ...CARDS, ...LOAN }).map(id => ({ id, label: id === LOC ? 'HELOC' : 'Invented ' + id, structure: id === LOC ? 'Interest-only revolving' : 'Revolving', secured: id === LOC, balance: 500, pending: 0, rate: 0, limit: 8000, statementCloseDay, evidenceDate: START })),
   plan: { opening: { asOf: START, representedEvents: [] }, windowDays: 28, defaults: { targetBuffer: 0, extraDebtMonthly: 0 },
     startingCash: { breakdown: Object.keys(CASH).filter(id => id !== KEPT).map(id => ({ id, label: 'Invented ' + id, value: OPEN[id], evidenceDate: START, confidence: 'confirmed' })), heldElsewhere: [{ id: KEPT, value: OPEN[KEPT], class: 'purpose-reserve' }] },
     income: [{ id: 'payroll', label: 'Invented salary', frequency: 'biweekly', anchor: START, amount: 1000, confidence: 'confirmed' }, ...income], bills: bills.map(bill => ({ firstDue: BEFORE.start, ...bill })),

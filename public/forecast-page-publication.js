@@ -372,6 +372,32 @@
     }
     for (const view of (result && Array.isArray(result.payPeriodViews) ? result.payPeriodViews : [])) {
       if (!view || typeof view !== 'object') continue;
+      // Exact oldest-first reallocation changes the two live occurrence
+      // disclosures, not the amount the waterfall took or any saved close.
+      // The row marks retain their original object identity and assigned cost.
+      const reordered = !view.capturedClose&&!view.lookback&&['active','future'].includes(view.role)
+        ? periodCardCreditByPeriod.get(view)?.reorderedFacts||[] : [];
+      const reorderedDisplay=new Map();
+      for(const row of reordered.length?(view.bills||[]):[]) {
+        const carried=row.carriedRemainder, matches=reordered.filter(fact=>carried
+          ? fact.reorderedAt===view.start&&fact.obligationId===carried.obligationId&&fact.due===carried.from&&fact.scheduled===carried.scheduledDate
+          : row.id===fact.obligationId&&row.date===fact.due&&(row.scheduledDate||row.date)===fact.scheduled);
+        if(matches.length!==1)continue;
+        const fact=matches[0],due=stackCents(carried?.due??row.planned),left=Math.min(due,fact.left),covered=due-left;
+        const sends=fact.provedSends.filter(send=>!carried||send.date>=view.start&&send.date<=view.end);
+        if(!(due>0)||covered<=0||sends.reduce((sum,send)=>sum+send.cents,0)<covered)continue;
+        const before=carried?0:Math.min(covered,sends.filter(send=>send.date<view.start).reduce((sum,send)=>sum+send.cents,0));
+        const previous=row.status==='PAID'?0:isStackFigure(row.remaining)?stackCents(row.remaining):null;
+        if(previous!==null&&isStackFigure(view.remainingBills))view.remainingBills=roundCent(view.remainingBills+(left-previous)/100);
+        Object.assign(row,{actual:covered/100,remaining:left/100,status:left?'still due':'PAID',settlement:left?'upcoming':'represented',
+          glanceKind:left?'still-due':'paid',householdPaymentStatus:left?'partial':'paid',issuerMinimumStatus:left?'unconfirmed':'satisfied',
+          cashPaid:covered/100,cashSentDates:[...new Set(sends.map(send=>send.date))].sort(),cashInclusionStatus:'included',additionalCashRequired:left/100});
+        if(left)delete row.cashPaymentStatus;
+        if(row.minimumCoverage)row.minimumCoverage={...row.minimumCoverage,covered:covered/100,due:due/100,status:left?'partial':'covered-by-payment'};
+        if(carried)row.carriedRemainder={...carried,covered:covered/100,left:left/100};
+        const items=reorderedDisplay.get(fact.card)||[];items.push({due,left,before});reorderedDisplay.set(fact.card,items);
+      }
+      if(reorderedDisplay.size)view.paidBills=lookup.periodPaidBillDisclosure(view.bills);
       const bills = stackBills(view, asOf, opts);
       publishStackBillParts(view, bills, asOf, opts);
       stackBillsPaid(view, bills);
@@ -385,6 +411,17 @@
         if (own) periodCardCreditByPeriod.set(view, { credit: own.credit, displayOnly: true });
       }
       let cardCredit = periodCardCreditByPeriod.get(view) || null;
+      if(cardCredit?.credit&&reorderedDisplay.size){
+        const lines=cardCredit.credit.lines.map(line=>{
+          const pieces=reorderedDisplay.get(String(line.id));if(pieces?.length!==1)return line;
+          const {due,left,before}=pieces[0];
+          const next={...line,minimum:{...line.minimum,amount:due/100},minimumPaidBefore:before/100,minimumSettledBeforePeriod:before===due,
+            minimumRemainder:{...line.minimumRemainder,amount:left/100,trust:line.minimumRemainder?.trust||'estimated',reasons:line.minimumRemainder?.reasons||[]}};
+          if(next.deduction?.potFundedOffset!=null)next.deduction={...next.deduction,potFundedOffset:Math.min(next.deduction.potFundedOffset,before/100)};
+          return next;
+        });
+        cardCredit={...cardCredit,credit:{...cardCredit.credit,lines}};periodCardCreditByPeriod.set(view,cardCredit);
+      }
       // A later period estimated because today's cash is unconfirmed (estimateUnconfirmedOpeningPeriod, OD-022): its card
       // publication is capped the same way, so no figure in it reads more certain than the period allows.
       if (cardCredit && view.currentCashUnconfirmed && view.currentCashUnconfirmed.status === 'estimated') {

@@ -12,8 +12,8 @@ const PERIOD = { start: '2026-09-18', end: '2026-10-01' };
 const NEXT = { start: '2026-10-02', end: '2026-10-15' };
 const WHOLE = [1948, 820, 'complete-at-capture'];
 const SHORT = [2148, 620, 'complete-at-capture'];
-// A42 minimum first: the 25 goes to the due minimum before the older counted 120; the current close is 885.
-const NEXT_WHOLE = [885, 0, 'complete-at-capture'];
+// The generic 25 repays the previously counted 120 and meets the minimum with the same cash.
+const NEXT_WHOLE = [910, 0, 'complete-at-capture'];
 const WAITS = 'history-closing-incomplete';
 const purchase = (id, acct, date, amount, extras) => ({
   id, acct, date, cents: amount * 100, from: at(date, 8), payee: 'Invented purchase', ...extras,
