@@ -177,7 +177,7 @@ async function savings() {
   const nextDetail = (next.stackSummary.savings.rowDetails || []).find(row => row.key === LOOM);
   same(Object.keys(nextDetail.itemFunding), ['funded'], 'next period: Forecast publishes funded only');
   below.page.selectPeriod(next.start);
-  const nextCard = (rowText(below.page, LOOM) || walk(below.page.blockHtml('cards')).text).match(/Invented loom \| (\$[\d.,]+) \| of/);
+  const nextCard = (rowText(below.page, LOOM) || walk(below.page.blockHtml('cards')).text).match(/Invented loom \| Due [A-Z][a-z]{2} \d{1,2}, 2026 \| (\$[\d.,]+) \| of/);
   same(!!nextCard && states(nextCard[1], nextDetail.itemFunding.funded.amount), true, 'next period: the card prints that figure');
   same(item(below.packet, LOOM).fundedAmount, 38.15, 'next period selected: the packet still states the current row');
 

@@ -402,20 +402,24 @@
     var fundedGross = pairMoney(t.fundedGross, t.goal), goalTotal = pairMoney(t.goal, t.fundedGross);
     var headGrossKnown = fundedGross != null || goalTotal != null;
     var headEst = (headGrossKnown ? fundedGross != null : known) && isEst(t.trust);
-    var row = function (label, f, n, trust, width, target, isPaid, plainText, sep) {
+    var dueLine = function (detail) {
+      var text = root.StackSheet?.dueText ? root.StackSheet.dueText(detail) : '';
+      return text ? '<small class="sc-due">' + esc(text) + '</small>' : '';
+    };
+    var row = function (label, f, n, trust, width, target, isPaid, plainText, sep, due) {
       var est = estCls(isEst(trust));
       var right = plainText ? '<span class="sc-a' + est + '">' + esc(plainText) + '</span>' : f == null ? '<span class="sc-a">' + DASH + '</span>'
         : '<span class="sc-a' + est + '">' + esc(f) + (n == null ? '' : '<i>' + (sep || ' / ') + esc(n) + '</i>') + '</span>';
       var open = target ? ' sc-go-row' : '';
-      var control = sheetAttrs(target) + '><span><b class="sc-n">' + esc(label) + '</b></span>' + right + (target ? RCV : '');
+      var control = sheetAttrs(target) + '><span><b class="sc-n">' + esc(label) + '</b>' + (due || '') + '</span>' + right + (target ? RCV : '');
       return '<li class="sc-row' + open + (isPaid ? ' sc-paid' : '') + '"' + control + '</li>';
     };
-    var fundedRow = function (label, trust, under, target, word) {
+    var fundedRow = function (label, trust, under, target, word, due) {
       var est = estCls(isEst(trust));
       var right = '<span class="sc-a sc-fd' + est + '"><b class="sc-badge"><span aria-hidden="true">\u2713</span> ' + (word || 'Funded') + '</b>' +
         (under == null ? '' : '<small class="sc-fd-under">' + esc(under) + '</small>') + '</span>';
       return '<li class="sc-row' + (target ? ' sc-go-row' : '') + '"' + sheetAttrs(target) + '><span><b class="sc-n">' + esc(label) +
-        '</b></span>' + right + (target ? RCV : '') + '</li>';
+        '</b>' + (due || '') + '</span>' + right + (target ? RCV : '') + '</li>';
     };
     function completedCaption(detail) {
       var facts = itemFacts(detail);
@@ -452,7 +456,7 @@
       // #1808 (Dale, #821 7263574345): the row is always funded / needed with its bar on funding, tagged purchases
       // or not. Spent and what remains are in the opened item.
       var sheetDetail = details.get(i.id), target = sheetDetail ? 'savings:' + i.id : null;
-      var detail = sheetDetail || rowDetails.get(i.id);
+      var detail = sheetDetail || rowDetails.get(i.id), due = dueLine(detail || i);
       // One format on every item (lead brief, Savings blitz S2, 2026-12-09): '$funded of $goal'. Funded is the opened sheet's Funded
       // (the item's own funding when tagged spending is linked, else the pour's share); the goal is Forecast's published planned
       // cost (fundingBasis, #2249), or, with nothing tagged, the goal the row itself carries. Both are read as published, never computed. A figure
@@ -482,7 +486,7 @@
         var spentLine = '<span class="sc-a sc-fd"><b>' + esc(spentState) + '</b><small class="sc-fd-under">'
           + esc(caption) + '</small></span>';
         return '<li class="sc-row' + (target ? ' sc-go-row' : '') + '"' + sheetAttrs(target)
-          + '><span><b class="sc-n">' + esc(i.label) + '</b></span>' + spentLine + (target ? RCV : '') + '</li>';
+          + '><span><b class="sc-n">' + esc(i.label) + '</b>' + due + '</span>' + spentLine + (target ? RCV : '') + '</li>';
       }
       if (funded == null) {
         // The sheet may publish Spent and a same-roster Goal even when Funded is withheld, and it does for a goal wholly spent earlier.
@@ -490,7 +494,7 @@
         var spentOfGoal = sheetDetail && !facts?.mixedRoster && facts?.spentText != null && sheetGoal != null
           ? facts.spentText + ' spent of ' + sheetGoal : null;
         return row(i.label, null, null, null, null, target, false,
-          goal != null && i.saved === null && i.needed != null ? 'Goal ' + goal : spentOfGoal);
+          goal != null && i.saved === null && i.needed != null ? 'Goal ' + goal : spentOfGoal, null, due);
       }
       // Fully funded on Forecast's published claim (fundingBasis.funded, read as published, never recomputed here): the dark Funded
       // badge with Spent of Goal beneath. No published Spent: no amount line at all, no zero and no new word. Never sticky: the next reading's flag decides (Dot, #2307 7565006251).
@@ -499,14 +503,14 @@
           : facts.retainedLine ? funded + ' funded \u00b7 ' + facts.retainedLine : null;
         // #2409: the open Goal and the whole-group Spent are different rosters: never print them as one pair (Dot, #2307 7594598005).
         if (facts.mixedRoster && facts.spentText != null) under = null;
-        return fundedRow(i.label, i.trust, under, target);
+        return fundedRow(i.label, i.trust, under, target, null, due);
       }
       // The last reported balance can cover the claim even if today's
       // funding is unresolved. Date the badge and omit the current tick.
       if (dated && facts?.basisFunded === true && !facts.mixedRoster && facts.spentText != null && goal != null) {
         var at = dated.balanceDates.length === 1 ? 'Funded · ' + day(dated.balanceDates[0]) : 'Funded at last balance';
         return '<li class="sc-row' + (target ? ' sc-go-row' : '') + '"' + sheetAttrs(target)
-          + '><span><b class="sc-n">' + esc(i.label) + '</b></span>'
+          + '><span><b class="sc-n">' + esc(i.label) + '</b>' + due + '</span>'
           + '<span class="sc-a sc-fd"><b class="sc-badge" data-saved-funding>' + esc(at) + '</b><small class="sc-fd-under">'
           + esc(facts.spentText + ' spent of ' + goal) + '</small></span>' + (target ? RCV : '') + '</li>';
       }
@@ -514,14 +518,14 @@
       if (sheetDetail && sheetDetail.showSpentOfGoal === true && facts && !facts.mixedRoster && facts.spentText != null && goal != null) {
         if (facts.exceedsGoal) {
           return '<li class="sc-row' + (target ? ' sc-go-row' : '') + '"' + sheetAttrs(target)
-            + '><span><b class="sc-n">' + esc(i.label) + '</b></span>'
+            + '><span><b class="sc-n">' + esc(i.label) + '</b>' + due + '</span>'
             + '<span class="sc-a sc-fd"><b class="sc-badge">Over goal</b><small class="sc-fd-under">'
             + esc(facts.spentText + ' spent of ' + goal) + '</small></span>' + (target ? RCV : '') + '</li>';
         }
-        return row(i.label, null, null, i.trust, null, target, false, facts.spentText + ' spent of ' + goal);
+        return row(i.label, null, null, i.trust, null, target, false, facts.spentText + ' spent of ' + goal, null, due);
       }
       // A known funded figure with an unpublished goal keeps the grammar, with the goal slot dashed: never the remaining need.
-      return row(i.label, funded, goal == null ? '\u2014' : goal, i.trust, null, target, false, null, ' of ');
+      return row(i.label, funded, goal == null ? '\u2014' : goal, i.trust, null, target, false, null, ' of ', due);
     }).join('');
     var completedRows = finishedGoals.concat(closedGoals).join('');
     var completedGroup = completedRows ? '<li class="sc-row"><details class="sc-completed"><summary><b>COMPLETED</b></summary>' +

@@ -16,8 +16,7 @@ const SHORTCUTS = {
   'one question over a still packet keeps its answers': ['public/forecast.js',
     'recommendationReads = openRecommendationReads(plan, null, { currentPeriodActuals: packet });', 'recommendationReads = null;'],
   'the credits of one window are shared out once': ['public/forecast-ledger-reading.js',
-    'function ownerCategoryCreditShare(tx, packet, plan, opts, from, to, shares) {',
-    'function ownerCategoryCreditShare(tx, packet, plan, opts, from, to, shares) {\n    shares = undefined;'],
+    'if (had) return had.shares;', ''],
   'the parents of a packet are read once': ['public/forecast.js', 'if (packet !== scope?.packet) return txs.some(', 'return txs.some('],
   'the children of a parent are found once': ['scripts/provider-observe.js',
     '(childPlaces.get(row.id) || []).some(place => txs[place] !== row)',
@@ -37,7 +36,7 @@ const SHORTCUTS = {
 // Where the work is counted: [file, text, counter, only if]
 const COUNTED = [
   ['public/forecast-ledger-reading.js', 'function classifyCurrentPeriodTransactionCore(tx, plan, opts) {', 'classified'],
-  ['public/forecast-ledger-reading.js', 'function creditWindowRows(packet, txs, from, to) {', 'creditScans'],
+  ['public/forecast-ledger-reading.js', 'known.push({ plan, from, to, stamp, shares });', 'creditScans'],
   ['public/forecast.js', 'function cardPeriodMovements(plan, debts, asOf, window, opts, captureHelocPayerDebits) {', 'payerReadings', 'opts?.currentPeriodActuals'],
   ['scripts/provider-observe.js', '      // E2: an opted-in card rule is let through only for its narrow LM case.', 'rulesTried'],
   ['public/forecast.js', 'function payingSidePayment(tx) {', 'payersAsked'],

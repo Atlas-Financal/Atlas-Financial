@@ -71,6 +71,8 @@ async function proveServedSavingsLedgerIdentity() {
     const { page } = app;
     try {
       const savings = await openSheet(page, 'savings', 'savings:commitment:' + goal);
+      assert.equal(await savings.locator('.stack-sheet-kicker').innerText(), 'Savings', check.name);
+      assert.equal(await savings.locator('.stack-sheet-due').innerText(), 'Due Nov 12, 2026', check.name);
       assert.deepEqual(await transactionAmounts(savings), check.savingsRows || [], check.name);
       if (check.savingsRows) {
         const text = (await savings.innerText()).replace(/\s+/g, ' ');
