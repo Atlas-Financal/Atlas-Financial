@@ -8885,9 +8885,10 @@ const RAW_TX_METADATA_KEY_RE = new RegExp(
 const DISPLAYED_NOTE_PREFIXES = Object.freeze(['item:', 'paypal:']);
 const DISPLAYED_NOTE_MAX_CHARS = 60;
 
-// Only a line that starts with a prefix can publish, and only the first such
-// line that names something: an "item:" line on whichever line of the note it
-// stands, any other on the first line alone (as since 2026-11-02). Every other
+// Only a line that starts with a prefix can publish: the first "item:" line that
+// names something, on whichever line of the note it stands, because it says what
+// was bought (owner, Dale, 2026-12-31). Without one, a shop ("PayPal:") on the
+// first line alone (as since 2026-11-02). Every other
 // line is never displayed. Any Unicode line break ends a line: CRLF, LF, CR,
 // VT, FF, NEL, LINE and PARAGRAPH SEPARATOR.
 const DISPLAYED_NOTE_LINE_BREAK_RE = /\r\n|[\n\r\u000b\u000c\u0085\u2028\u2029]/;
@@ -8915,6 +8916,7 @@ function boundedDisplayText(text) {
 }
 function displayedItemNote(rawNote) {
   if (typeof rawNote !== 'string') return null;
+  let shop = null;
   for (const [index, line] of rawNote.split(DISPLAYED_NOTE_LINE_BREAK_RE).entries()) {
     const lead = line.trimStart();
     const prefix = DISPLAYED_NOTE_PREFIXES.find(value => lead.slice(0, value.length).toLowerCase() === value);
@@ -8923,9 +8925,10 @@ function displayedItemNote(rawNote) {
     const item = closedBrackets(whole.split(/ \((?=\s*owner[\s-]+decision\b)|;| [-\u2013\u2014] /i, 1)[0])
       .replace(/(?:\s*\([^()]*\b(?:receipt|order|descriptor)\b[^()]*\))+\s*$/i, '').trim();
     const text = closedBrackets(boundedDisplayText(item));
-    if (text) return text;
+    if (text && prefix === 'item:') return text;
+    if (text) shop = text;
   }
-  return null;
+  return shop;
 }
 
 // #962 C1 (Grok Bot, rule 17; lead conditions 2026-11-16): the bank's own
