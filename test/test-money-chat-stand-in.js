@@ -226,7 +226,7 @@ async function home(env = ENV) {
       return [r.status, (await r.text()).split(path).join('?'), JSON.stringify([...r.headers].filter(([k]) => !['date', 'content-length', 'etag'].includes(k)))]; };
     for (const session of [false, true]) for (const [path, method] of [[Bridge.JAMES_WAITING_PATH, 'GET'], [Bridge.JAMES_COUNT_PATH, 'GET'], [Bridge.JAMES_ANSWER_PATH, 'POST'], [Bridge.JAMES_CLAIM_PATH, 'POST'],[Bridge.CLAIM_PATH,'POST']]) {
       const unknown = await face('/james/nothing', method, null, session), clean = f => [f[0], f[1].replace('/james/nothing', '?'), f[2]]; assert.equal(unknown[0], session ? 404 : 302);
-      for (const auth of [null, 'Bearer ', 'Bearer x', 'Bearer ' + ENV.JAMES_CHAT_KEY + 'x', ENV.JAMES_CHAT_KEY, 'Bearer ' + ENV.MONEY_REPLY_KEY, 'Bearer ' + ENV.MONEY_WEBHOOK_KEY, 'Basic ' + ENV.JAMES_CHAT_KEY]) assert.deepEqual(clean(await face(path, method, auth, session)), clean(unknown), path + ' ' + (auth || 'no key').split(' ')[0]);
+      for (const auth of [null, 'Bearer ', 'Bearer x', 'Bearer ' + ENV.JAMES_CHAT_KEY + 'x', ENV.JAMES_CHAT_KEY, 'Bearer ' + (path === Bridge.CLAIM_PATH ? ENV.JAMES_CHAT_KEY : ENV.MONEY_REPLY_KEY), 'Bearer ' + ENV.MONEY_WEBHOOK_KEY, 'Basic ' + ENV.JAMES_CHAT_KEY]) assert.deepEqual(clean(await face(path, method, auth, session)), clean(unknown), path + ' ' + (auth || 'no key').split(' ')[0]);
     }
     assert.equal((await face(Bridge.JAMES_WAITING_PATH, 'GET', 'Bearer ' + ENV.JAMES_CHAT_KEY))[1], '{"messages":[]}');
     assert.equal((await face(Bridge.ANSWER_PATH, 'POST', 'Bearer ' + ENV.JAMES_CHAT_KEY))[0], 302, 'his key is not Money\'s');

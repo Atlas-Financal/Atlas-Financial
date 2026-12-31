@@ -68,8 +68,8 @@ message: `"text": "Yes"`, with `question` holding his sentence word for word and
    with the valid stand-in setting. Without that field Money uses its existing
    consent workflow and makes no claim call; `/money/claim` is not mounted.
 4. Any other message is handed out again until it is answered. The same `id` is
-   the same message. Only the first timely answer is visible when James is enabled;
-   a late or second answer stays out of sight and cannot replace a question.
+   the same message. Up to five answers to one message are shown; one that comes
+   late, or after the question had its Yes or No, is text only.
 5. A `400` to an answer means Atlas does not take it (unknown after a restart,
    too long, or already answered five times). Do not repeat the change.
 
