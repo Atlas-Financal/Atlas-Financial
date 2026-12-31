@@ -623,7 +623,7 @@ test('the publication encoding keeps every distinction the contract names and re
 // they run through the real snapshot, the formatter and the privileged posting step.
 test('a Stack Savings or Forecast Savings figure that goes missing or changes turns the check red', async () => {
   const stackClasses = ['budget-period-stack-savings-balance', 'budget-period-stack-savings-saved', 'budget-period-stack-savings-needed',
-    'budget-period-stack-savings-goal-saved'];
+    'budget-period-stack-savings-goal-saved', 'budget-period-stack-savings-goal-due-date'];
   const forecastClasses = ['savings-close-stock', 'savings-current-proposal', 'savings-current-still-to-fund'];
   for (const id of [...stackClasses, ...forecastClasses]) {
     const [h, i] = coverageOf(BASE(), id);

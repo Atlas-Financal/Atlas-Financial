@@ -63,25 +63,25 @@ async function home(env = ENV) {
       const w = await home(); hook = fails;
       const picks = [{ kind: 'purchase', name: 'Invented Bakery', date: 'Oct 12', amount: '$18.40', row: 'Eating out' }], m = (await (await w.post({ ...w.body('That was a present', null, 'amanda'), picks })).json()).message;
       assert.deepEqual([m.by, m.state], ['james', 'sent']);
-      const got = await w.fetch(); assert.deepEqual(got, [{ id: m.id, from: 'Amanda', text: 'That was a present', answering: null, question: null, selected: picks }]); assert.deepEqual(got, inbox);
+      const got = await w.fetch(); assert.deepEqual(got, [{ id: m.id, from: 'Amanda', text: 'That was a present', answering: null, question: null, selected: picks, claimRequired: true }]); assert.deepEqual(got, inbox);
       assert.equal(await w.james(m.id, 'Noted as a present. OK?'), 200);
       const line = (await w.list()).at(-1); assert.deepEqual([line.by, line.to, line.over, (await w.of(m.id)).state], ['james', m.id, undefined, 'answered']);
       assert.deepEqual(await w.fetch(), [], 'answered: it waits no longer');
     }
   });
 
-  await check('accepted and silent: Money\'s for 2:59, James\'s from 3:00; an answer at 2:59 counts, one at 3:01 is hidden', async () => {
+  await check('accepted and silent: Money\'s for 2:59, James\'s from 3:00; an answer at 2:59 counts, one at 3:01 is visible but inert', async () => {
     let w = await home(), m = await w.say('Move it'); w.wait(SILENT - 1000);
     assert.deepEqual(await w.fetch(), []); assert.equal(await w.james(m.id, 'Mine?'), 400, 'not his yet'); assert.equal(await w.money(m.id, 'Move it. OK?'), 200);
     let line = (await w.list()).at(-1); assert.equal(line.over, undefined); w.wait(2000); assert.deepEqual(await w.fetch(), []); assert.equal((await w.say('Yes', line.id)).state, 'sent');
     for (const status of [200, 202, 500, 429]) {
       w = await home(); hook = () => status; m = await w.say('Move it'); w.wait(SILENT + 1000); assert.equal(await w.money(m.id, 'Move it. OK?'), 200);
-      assert.equal((await w.list()).filter(x=>x.to===m.id).length,0,'late text hidden'); assert.equal((await w.of(m.id)).by, 'james');
+      assert.deepEqual((await w.list()).filter(x=>x.to===m.id).map(x=>[x.text,x.over]),[['Move it. OK?',true]],'late text visible but inert'); assert.equal((await w.of(m.id)).by, 'james');
       const n = inbox.length;
       assert.deepEqual((await w.fetch()).map(x => x.text), ['Move it'], 'James still has the message, and no yes');
       assert.equal(await w.james(m.id, 'To Gifts? OK?'), 200); assert.equal(await w.money(m.id, 'Shall I now? OK?'), 200, 'a late one after his');
       const his = (await w.list()).find(x => x.by === 'james' && x.who === 'money'); assert.equal(his.over, undefined, 'takes nothing from his question');
-      assert.equal((await w.list()).filter(x=>x.to===m.id).length,1); assert.equal((await w.say('Yes', his.id)).by, 'james'); assert.equal(inbox.length, n);
+      assert.equal((await w.list()).filter(x=>x.to===m.id).length,3);assert.equal(await w.say('Yes',(await w.list()).find(x=>x.text==='Shall I now? OK?').id),409); assert.equal((await w.say('Yes', his.id)).by, 'james'); assert.equal(inbox.length, n);
     }
   });
 
@@ -89,7 +89,7 @@ async function home(env = ENV) {
     const w = await home(); await w.silence(); const line = await w.asksJames(), n = inbox.length;
     const [one, two] = await Promise.all([w.say('Yes', line, 'dale'), w.say('Yes', line, 'amanda')]); assert.deepEqual([one, two].filter(x => x === 409).length, 1, 'two phones at once: one');
     const yes = one === 409 ? two : one; assert.deepEqual([yes.by, yes.decides], ['james', true]);
-    const got = await w.fetch(); assert.deepEqual(got.map(m => [m.id, m.text, m.question]), [[yes.id, 'Yes', 'Move it. OK?']]); assert.deepEqual(Object.keys(got[0]), ['id', 'from', 'text', 'answering', 'question', 'selected']);
+    const got = await w.fetch(); assert.deepEqual(got.map(m => [m.id, m.text, m.question]), [[yes.id, 'Yes', 'Move it. OK?']]); assert.deepEqual(Object.keys(got[0]), ['id', 'from', 'text', 'answering', 'question', 'selected', 'claimRequired']);
     assert.deepEqual(await w.fetch(), [], 'never a second time'); assert.equal(inbox.length, n);
     assert.equal(await w.money(yes.id, 'Done.'), 400, 'Money cannot answer what it was never sent');
     assert.equal(await w.james(yes.id, 'Done.'), 200); assert.equal(await w.james(yes.id, 'Done.'), 200); assert.equal((await w.list()).filter(m => m.text === 'Done.').length, 1, 'the same answer twice is one');
@@ -129,7 +129,7 @@ async function home(env = ENV) {
       const yes = await w.say('Yes', his); assert.equal(yes.by, 'james'); assert.equal((await w.of(oldId)).state, 'changed'); assert.deepEqual((await w.fetch()).map(m => [m.id, m.question]), [[yes.id, 'Move it, please. OK?']]);
       w.wait(5 * MIN); const n = inbox.length; assert.equal((await (await w.post(old)).json()).message.state, 'changed'); assert.equal(inbox.length, n, 'Ask again on an old page sends nothing to Money'); assert.equal(await w.say('Yes', hers), 409);
       assert.equal((await w.say('Yes', other)).by, 'james', 'every other request goes on');
-      assert.equal(await w.money(oldId, 'Done.'), 200, 'late receipt accepted but hidden'); assert.equal((await w.of(oldId)).state, 'changed'); assert.equal((await w.list()).filter(x=>x.to===oldId).length,0);
+      assert.equal(await w.money(oldId, 'Done.'), 200, 'late receipt accepted as inert text'); assert.equal((await w.of(oldId)).state, 'changed'); assert.deepEqual((await w.list()).filter(x=>x.to===oldId).map(x=>[x.text,x.over]),[['Done.',true]]);
     }
   });
 
@@ -154,8 +154,8 @@ async function home(env = ENV) {
       w.wait(SILENT);const next=await w.asksJames('Another invented edit');assert.equal(await w.say('Yes',next),409);
       assert.equal(await w[first](winner.id,'Confirmed.',true),200);
       assert.equal(await w.claim(winner.id,first),400);
-      assert.equal((await w.list()).filter(x=>x.to===winner.id).length,1);
-      if(first==='james'){assert.equal(await w.money(old.id,'Late.'),200);assert.equal((await w.list()).filter(x=>x.to===old.id).length,0);}
+      assert.deepEqual((await w.list()).filter(x=>x.to===winner.id).map(x=>x.text),['Uncertain.','Confirmed.']);
+      if(first==='james'){assert.equal(await w.money(old.id,'Late.'),200);assert.deepEqual((await w.list()).filter(x=>x.to===old.id).map(x=>[x.text,x.over]),[['Late.',true]]);}
     }
     for(let i=0;i<8;i++){
       const w=await home(),old=await w.say('Yes',await w.asksMoney());w.wait(SILENT);const his=await w.asksJames();
@@ -170,7 +170,7 @@ async function home(env = ENV) {
   await check('two lines of James on one message: after a yes to the first, the second asks for nothing', async () => {
     const w = await home(); await w.silence(); const m = await w.say('Move it'); await w.fetch(); assert.deepEqual((await w.fetch()).map(x => x.id), [m.id], 'an ordinary message is there until it is answered, so a lost reply loses none');
     await w.james(m.id, 'Move it to Gifts. OK?'); const first = (await w.list()).at(-1).id; await w.say('Yes', first);
-    await w.james(m.id, 'Shall I move it to Gifts? OK?'); assert.equal((await w.list()).filter(x=>x.to===m.id).length,1); assert.equal(await w.say('Yes', first),409);
+    await w.james(m.id, 'Shall I move it to Gifts? OK?');const lines=(await w.list()).filter(x=>x.to===m.id);assert.equal(lines.length,2);assert.equal(lines.at(-1).over,true);assert.equal(await w.say('Yes',lines.at(-1).id),409);assert.equal(await w.say('Yes', first),409);
   });
 
   await check('the count is a bare number, takes nothing, and does not call James again for what he has just fetched', async () => {
@@ -198,13 +198,13 @@ async function home(env = ENV) {
     let w = await home(); await w.silence(); let n = inbox.length;
     let m = await w.say('Never fetched'); w.wait(LIMIT - 1); assert.equal((await w.of(m.id)).state, 'sent'); w.wait(1); assert.equal((await w.of(m.id)).state, 'gone'); assert.deepEqual(await w.fetch(), [], 'and then he does not get it: it can have been asked again');
     w = await home(); await w.silence(); n = inbox.length; m = await w.say('Taken'); w.wait(20 * MIN); await w.fetch(); w.wait(LIMIT - 1); assert.equal((await w.of(m.id)).state, 'sent'); w.wait(1); assert.equal((await w.of(m.id)).state, 'gone'); assert.equal(inbox.length, n);
-    assert.equal(await w.james(m.id, 'Late. OK?'), 200); assert.equal((await w.list()).filter(x=>x.to===m.id).length,0);
+    assert.equal(await w.james(m.id, 'Late. OK?'), 200);assert.deepEqual((await w.list()).filter(x=>x.to===m.id).map(x=>[x.text,x.over]),[['Late. OK?',true]]);
     // A yes he never fetched surely did not arrive: it can be sent again, to him. One he fetched is never given to him again.
     w = await home(); await w.silence(); let line = await w.asksJames(), body = w.body('Yes', line), send = async () => (await (await w.post(body)).json()).message; await send(); w.wait(LIMIT);
     assert.equal((await w.list()).at(-1).state, 'failed'); assert.deepEqual(await w.fetch(), []); n = inbox.length; m = await send(); assert.deepEqual([m.by, m.state], ['james', 'sent']); assert.deepEqual((await w.fetch()).map(x => x.id), [m.id]);
     w.wait(LIMIT); const overdue = await w.of(m.id); assert.deepEqual([overdue.state, overdue.overdue], ['sent', true]); await send(); assert.deepEqual(await w.fetch(), []); assert.equal(inbox.length, n);
     const again = await w.asksMoney('Afterwards'); assert.equal((await w.say('Yes', again)).state, 'sent', 'Money\'s chat is not blocked by it');
-    assert.equal(await w.james(m.id, 'Done after all.'), 200); assert.deepEqual([(await w.of(m.id)).state, (await w.of(m.id)).overdue], ['sent', true]);
+    assert.equal(await w.james(m.id, 'Done after all.'), 200); assert.deepEqual([(await w.of(m.id)).state, (await w.of(m.id)).overdue], ['answered', undefined]);
   });
 
   await check('a typed no before James has fetched the yes takes it back; after it, the no follows', async () => {
@@ -224,7 +224,7 @@ async function home(env = ENV) {
     const cookie = (await real(at + '/login', { method: 'POST', redirect: 'manual', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: 'password=' + encodeURIComponent(pass) })).headers.get('set-cookie').split(';')[0];
     const face = async (path, method, authorization, session) => { const r = await real(at + path, { method, redirect: 'manual', headers: { ...(session && { cookie }), ...(authorization && { authorization }), ...(method === 'POST' && { 'content-type': 'application/json' }) }, body: method === 'POST' ? '{"id":"x","text":"y"}' : undefined });
       return [r.status, (await r.text()).split(path).join('?'), JSON.stringify([...r.headers].filter(([k]) => !['date', 'content-length', 'etag'].includes(k)))]; };
-    for (const session of [false, true]) for (const [path, method] of [[Bridge.JAMES_WAITING_PATH, 'GET'], [Bridge.JAMES_COUNT_PATH, 'GET'], [Bridge.JAMES_ANSWER_PATH, 'POST'], [Bridge.JAMES_CLAIM_PATH, 'POST']]) {
+    for (const session of [false, true]) for (const [path, method] of [[Bridge.JAMES_WAITING_PATH, 'GET'], [Bridge.JAMES_COUNT_PATH, 'GET'], [Bridge.JAMES_ANSWER_PATH, 'POST'], [Bridge.JAMES_CLAIM_PATH, 'POST'],[Bridge.CLAIM_PATH,'POST']]) {
       const unknown = await face('/james/nothing', method, null, session), clean = f => [f[0], f[1].replace('/james/nothing', '?'), f[2]]; assert.equal(unknown[0], session ? 404 : 302);
       for (const auth of [null, 'Bearer ', 'Bearer x', 'Bearer ' + ENV.JAMES_CHAT_KEY + 'x', ENV.JAMES_CHAT_KEY, 'Bearer ' + ENV.MONEY_REPLY_KEY, 'Bearer ' + ENV.MONEY_WEBHOOK_KEY, 'Basic ' + ENV.JAMES_CHAT_KEY]) assert.deepEqual(clean(await face(path, method, auth, session)), clean(unknown), path + ' ' + (auth || 'no key').split(' ')[0]);
     }
@@ -240,7 +240,7 @@ async function home(env = ENV) {
     const { JAMES_CHAT_KEY, ...none } = ENV;
     for (const [env, lines] of [[none, 0], [{ ...none, JAMES_CHAT_KEY: '' }, 0], [{ ...none, JAMES_CHAT_KEY: 'short' }, 1], [{ ...none, JAMES_CHAT_KEY: 'a'.repeat(40) }, 1]]) {
       const before = written.length, w = await home(env); assert.deepEqual(written.slice(before), Array(lines).fill('money chat: the stand-in is off: its setting is not usable'));
-      for (const [path, method] of [[Bridge.JAMES_WAITING_PATH, 'GET'], [Bridge.JAMES_COUNT_PATH, 'GET'], [Bridge.JAMES_ANSWER_PATH, 'POST'], [Bridge.JAMES_CLAIM_PATH, 'POST']]) assert.equal((await real(w.base + path, { method, headers: { authorization: 'Bearer ' + (env.JAMES_CHAT_KEY || ENV.JAMES_CHAT_KEY) } })).status, 404);
+      for (const [path, method] of [[Bridge.JAMES_WAITING_PATH, 'GET'], [Bridge.JAMES_COUNT_PATH, 'GET'], [Bridge.JAMES_ANSWER_PATH, 'POST'], [Bridge.JAMES_CLAIM_PATH, 'POST'],[Bridge.CLAIM_PATH,'POST']]) assert.equal((await real(w.base + path, { method, headers: { authorization: 'Bearer ' + (path===Bridge.CLAIM_PATH ? env.MONEY_REPLY_KEY : (env.JAMES_CHAT_KEY || ENV.JAMES_CHAT_KEY)) } })).status, 404);
       const m = await w.say('Move it'); w.wait(2 * SILENT); await w.say('Next'); assert.equal(inbox.length, 2); assert.equal(await w.money(m.id, 'Move it. OK?'), 200);
       const all = await w.list(); assert.deepEqual(all.map(x => Object.keys(x).join()), ['id,who,text,picks,line,decides,state,nonce,ago', 'id,who,text,picks,line,decides,state,nonce,ago', 'id,who,to,text,ago']);
       assert.equal((await w.say('Yes', all.at(-1).id)).state, 'sent'); hook = () => 404; assert.equal((await w.say('Lost')).state, 'held');

@@ -123,7 +123,7 @@ async function proveSavingsGroupOpenGoalRemaining() {
   // Control (Ember M14): a mixed-roster group that is NOT fully funded prints the open Goal on the card ("of" the open-member Goal, never the whole group).
   const short = await show({ day: 14, cents: 100, tag: 72102, read: 13, balance: 100 });
   // By hand: the pot of 100 is loom's share, and 1 is spent: Funded 101 (SR2).
-  assert.equal(short.row, 'Invented project | $101 | of $251.85', 'a not-funded mixed-roster row reads of the open-member Goal');
+  assert.equal(short.row, 'Invented project | Due Dec 11, 2026 | $101 | of $251.85', 'a not-funded mixed-roster row reads of the open-member Goal');
   assert.equal(short.terms.get('Goal'), '$251.85', 'and the sheet Goal is the open-member Goal');
   // 503.70 - 251.85 = 251.85; the pot of 100 does not fund it.
   assert.deepEqual(short.packet.fundingBasis, { plannedCost: 251.85, funded: false }, 'the packet names the open goal, as the sheet does');

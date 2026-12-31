@@ -66,6 +66,46 @@
   function savingsDate(value) {
     return typeof value === 'string' && realCalendarDate(value);
   }
+  // One dated plan roster. Resolve early purchase proof against the raw plan
+  // before the commitment is removed; thereafter every consumer sees the
+  // same commitment/earmark projection, never a second visibility list.
+  // Early activation is current qualified proof only: losing it before the
+  // scheduled start hides the goal again. No onset is inferred from display history.
+  const savingsProjectedPlans = new WeakSet(), savingsProjectionReads = new WeakSet();
+  function savingsPlanAt(plan, asOf, opts) {
+    if (!plan || !Array.isArray(plan.commitments) || !asOf
+        || savingsProjectedPlans.has(plan) || savingsProjectionReads.has(plan)) return plan;
+    const day = financialDate(asOf);
+    if (!savingsDate(day)) return plan;
+    const delayed = plan.commitments.filter(c => c?.sinkingFund === true && savingsDate(c.savingsFrom) && day < c.savingsFrom);
+    if (!delayed.length) return plan;
+    const packet = currentPeriodActualsPacket(opts);
+    let tagged;
+    if (packet?.savingsLinks) {
+      savingsProjectionReads.add(plan);
+      try { tagged = savingsTaggedEvidence(plan, day, packet); }
+      finally { savingsProjectionReads.delete(plan); }
+    }
+    const hidden = new Set(delayed.filter(c => !tagged?.evidence.some(row =>
+      row.occurrenceKey === c.id + '@' + commitmentCashDate(c) && row.direction === 'charge'
+      && row.state === 'posted' && savingsDate(row.date) && row.date <= day)));
+    if (!hidden.size) return plan;
+    const commitments = plan.commitments.filter(c => !hidden.has(c));
+    const absent = ref => ref?.kind === 'commitment'
+      ? !commitments.some(c => c?.id === ref.id) && delayed.some(c => c.id === ref.id)
+      : ref?.kind === 'group' && !commitments.some(c => c?.group === ref.id)
+        && delayed.some(c => c.group === ref.id);
+    const block = plan.savingsEarmarks;
+    const projected = { ...plan, commitments, ...(block ? { savingsEarmarks: { ...block,
+      ...(Array.isArray(block.pools) ? { pools: block.pools.map(pool => Array.isArray(pool?.goalRefs)
+        ? { ...pool, goalRefs: pool.goalRefs.filter(ref => !absent(ref)) } : pool) } : {}),
+      ...(Array.isArray(block.history) ? { history: block.history.map(revision => Array.isArray(revision?.pools)
+        ? { ...revision, pools: revision.pools.map(pool => Array.isArray(pool?.allocations)
+          ? { ...pool, allocations: pool.allocations.filter(row => !absent(row?.goalRef)) } : pool) } : revision) } : {}),
+    } } : {}) };
+    savingsProjectedPlans.add(projected);
+    return projected;
+  }
   function savingsEarmarksEnabled(plan) {
     const block = plan && plan.savingsEarmarks;
     return block != null && !(savingsKeys(block, ['version', 'currency', 'pools', 'history', 'allocationPolicy'])
@@ -190,8 +230,11 @@
       cost.taggedSpend = { ...cost.taggedSpend, sheetOnly: true,
         ...(members.some(member => member.commitmentCost?.taggedSpend?.trust === 'estimated') ? { trust: 'estimated' } : {}) };
     }
-    // #2755: only one goal has a from-pay tag, so a group carries that member's part as it is.
-    const fromPay = members.map(member => member.commitmentCost?.taggedSpend?.fromPay).find(Boolean);
+    // #2836: several members of a group may now have their own distinct paid-by-us purchases.
+    const payParts = members.map(member => member.commitmentCost?.taggedSpend?.fromPay).filter(Boolean);
+    const payCents = payParts.reduce((sum, part) => sum + part.cents, 0);
+    const fromPay = payParts.length > 1 ? payParts.every(part => Number.isSafeInteger(part.cents)) && Number.isSafeInteger(payCents)
+      ? { cents: payCents, recon: payParts.flatMap(part => part.recon) } : { cents: null, recon: [] } : payParts[0];
     if (cost.taggedSpend && fromPay) cost.taggedSpend = { ...cost.taggedSpend, fromPay };
     return cost;
   }
@@ -255,9 +298,9 @@
   function savingsTaggedOnlyCost(plan, row, key, day, opts) {
     if (!['yearly-card-paid-bill', 'dated-reserve-planning'].includes(row?.source) || !savingsDate(row.date)) return null;
     const taggedSpend = savingsTaggedSpendFact(savingsTaggedTalliesFor(plan, day, currentPeriodActualsPacket(opts))?.tallies?.get(key));
-    // Only a qualified tally is published here. An absent, incomplete or ambiguous one leaves the detail exactly as it was (no Spent
-    // figure, and the Goal the card row already carries), never a zero and never a newly dashed Goal.
-    if (taggedSpend?.status !== 'known') return null;
+    // Only a qualified tally is published here, unless an independently named paid-by-us part needs its split beside the unknown part.
+    // Other absent, incomplete or ambiguous tallies keep their detail exactly as it was; no invented zero or newly dashed Goal.
+    if (taggedSpend?.status !== 'known' && !taggedSpend?.fromPay) return null;
     const result = unavailableCommitmentCost(day), point = savingsCents(row.need);
     if (point != null) result.originalCost = { status: 'known', amount: point / 100, range: null };
     // A pending part (a charge or a refund) has not settled: Remaining is no stronger than an estimate until it posts and replaces it.
@@ -753,8 +796,8 @@
     result.status = 'available';
     return result;
   }
-  // #1834: item attribution (category or tag) is not a link to the purchase.
-  // Consume the provider's explicit group, never a merchant/amount resemblance.
+  // #1834: a category names the item, not the purchase, so only the provider's explicit group links such a refund, never a merchant/amount resemblance.
+  // The goal's own tag does say what came back: OD-062 counts the tagged purchases "minus tagged refunds", grouped or not (#2511).
   function qualifySavingsRefundLinks(result, raw, transactions) {
     const itemRefs = new Set(raw.links.filter(link => ['commitment', 'group'].includes((link.goalRef || link.tagGoalRef)?.kind)).map(link => link.ref));
     const candidates = result.evidence.filter(row => row.direction === 'refund' && row.linkRefs.some(ref => itemRefs.has(ref))
@@ -776,8 +819,9 @@
     const posted = tx => tx?.savingsPostingEvidence === 'posted' && tx.pending === false
       && tx.currency?.toLowerCase() === 'cad' && !tx.pendingPostedAmbiguous
       && !tx.pendingPostedDuplicate && !tx.coverageCurrencyConflict;
+    const loose = [], given = []; // what came back already: of a purchase of which goal and day, and how much
     for (const row of candidates) {
-      const refund = byId.get(row.transactionRef);
+      const refund = byId.get(row.transactionRef), own = row.linkRefs.filter(ref => tagRefs.has(ref));
       // An unsettled refund cannot affect cash, even with native membership.
       if (!posted(refund)) continue;
       const key = refund.parentId == null ? null : String(refund.parentId);
@@ -800,13 +844,25 @@
         && Number.isSafeInteger(total) && total === savingsCents(parent.amount, true)
         && purchase?.direction === 'charge' && (purchase.state === 'posted'
           || purchase.reason === 'conflicting-links' && rawByRef.get(purchase.transactionRef)?.tagPostingState === 'posted') && sameItem;
-      if (!proved) Object.assign(row, { state: 'unresolved', reason: 'refund-unlinked', occurrenceKey: null });
+      if (!proved && own.length === 1 && row.reason !== 'refund-unlinked') loose.push({ row, tag: own[0], cents: -savingsCents(refund.amount, true) });
+      else if (!proved) Object.assign(row, { state: 'unresolved', reason: 'refund-unlinked', occurrenceKey: null });
       else {
+        given.push({ tag: tag[0], date: charge.date, cents: -savingsCents(refund.amount, true) });
         if (row.state === 'posted' && !row.linkRefs.includes(tag[0])) row.linkRefs.push(tag[0]);
         // Exactly one posted purchase. Its refunds in aggregate cannot
         // consume a different purchase to make an excess look resolved.
         if (total < 0) Object.assign(row, { state: 'unresolved', reason: 'refund-exceeds-charges', occurrenceKey: null });
       }
+    }
+    // A return with the goal's tag and no group: it gives back what the goal bought until that day and has not had back yet, and no more.
+    // refundCents is the part that counts, where that is not the whole return. Nothing left to give back: it stays an unlinked refund.
+    for (const { row, tag, cents } of loose.sort((a, b) => a.row.date.localeCompare(b.row.date))) {
+      const bought = result.evidence.reduce((sum, item) => sum + (item.direction === 'charge' && item.date <= row.date && item.linkRefs.includes(tag)
+        && (item.state === 'posted' || rawByRef.get(item.transactionRef)?.tagPostingState === 'posted') ? savingsCents(byId.get(item.transactionRef)?.amount, true) || 0 : 0), 0);
+      const counted = Math.min(cents, bought - given.reduce((sum, back) => sum + (back.tag === tag && back.date <= row.date ? back.cents : 0), 0));
+      if (!(counted > 0)) { Object.assign(row, { state: 'unresolved', reason: 'refund-unlinked', occurrenceKey: null }); continue; }
+      given.push({ tag, date: row.date, cents: counted });
+      if (counted < cents) row.refundCents = counted;
     }
   }
 
@@ -980,7 +1036,7 @@
         && (extraState || rescuedPurchaseDate || row.occurrenceKey === key);
       const qualified = resolved && hits[0].history === 'complete';
       evidence.push({ transactionRef: row.transactionRef, date: row.date, direction: row.direction,
-        ...(rescuedPurchaseDate ? { refundPurchaseDate: rescuedPurchaseDate } : {}),
+        ...(rescuedPurchaseDate ? { refundPurchaseDate: rescuedPurchaseDate } : {}), ...(row.refundCents ? { refundCents: row.refundCents } : {}),
         linkRefs: hits.map(link => link.ref), occurrenceKey: qualified ? key : null, state: qualified ? state : 'unresolved',
         reason: qualified ? null : resolved ? 'tag-coverage-incomplete'
           : tagConflict ? 'conflicting-links' : row.reason || 'conflicting-links' });
@@ -1201,7 +1257,7 @@
       for (const row of rows) {
         if (row.state === 'unresolved') break;
         const tx = txById.get(row.transactionRef);
-        const cents = savingsCents(tx?.amount, true);
+        const cents = row.refundCents ? -row.refundCents : savingsCents(tx?.amount, true);
         if (cents == null) break;
         const pending = row.state === 'pending';
         if (cents > 0) { charges += cents; if (pending) pendingCharges += cents; }
@@ -1407,6 +1463,7 @@
       && merchant(other) === merchant(tx));
   }
   function savingsItemLedger(plan, asOf, opts = {}) {
+    plan = savingsPlanAt(plan, asOf, opts);
     const packet = currentPeriodActualsPacket(opts);
     const links = savingsLinkPublication(plan, asOf, packet);
     const result = { source: 'Forecast.savingsItemLedger', mode: 'inactive', asOf,
@@ -1454,7 +1511,7 @@
         // reaches these rows (the observer leaves it unresolved above).
         let chargeCents = 0, refundCents = 0;
         for (const item of rows) {
-          const cents = savingsCents(txById.get(item.transactionRef)?.amount, true);
+          const cents = item.refundCents ? -item.refundCents : savingsCents(txById.get(item.transactionRef)?.amount, true);
           if (cents > 0) chargeCents += cents;
           else if (item.state !== 'pending') refundCents -= cents;
         }
@@ -1535,6 +1592,175 @@
       && !(plan.bills || []).some(b => b && b.id === id)
       && !(plan.budget?.categories || []).some(c => c && c.id === id) ? id : null;
   }
+  // #1798: a native yearly bill or reserve already publishes its own tag tally, but unlike a commitment it has no item-ledger
+  // relief adapter. Route only the spending side of a posted, exactly tagged cash payment whose pool-to-chequing movement is
+  // separately proved. The transfer and debit must be unique within the link window; neither a tag alone nor a matching amount
+  // on an unproved movement releases household cash. A partial or ambiguous route remains in the household until it is proved.
+  function savingsRoutedNativeTagSpending(plan, packet, tagged, spending, publication, settlement, unpooledCard) {
+    const links = new Map((tagged?.links || []).filter(link => link.status === 'linked' && link.history === 'complete'
+      && /^(yearly-bill|budget-reserve):/.test(link.goalKey || '')).map(link => [link.occurrenceKey, link]));
+    if (!links.size || !Array.isArray(packet.transactions)) return;
+    const config = savingsEarmarksState(plan, packet.observationAsOf);
+    if (config.status !== 'ready') return;
+    const txs = packet.transactions, opts = { currentPeriodActuals: packet };
+    const movements = householdInternalMovements(plan, opts);
+    // Count plausible claims by occurrence, across the entire observed packet.
+    // A tagged part (including a pending or grouped part) may have used some
+    // of a movement, so equal amounts are NOT required to establish rivalry.
+    // Equality is required only when finally admitting the one native debit.
+    const allLinks = new Map([...(tagged?.links || []), ...(publication?.links || [])].map(link => [link.ref, link]));
+    // The exact native tag may prove the occurrence without a confirmed pool
+    // anchor. An unresolved legacy publication must not discard that proof.
+    // Keep the configured (possibly wider) rival window, and do not override
+    // a conflicting resolved occurrence or accept an unproved tag identity.
+    for (const tag of tagged?.links || []) {
+      const link = allLinks.get(tag.ref);
+      if (tag.status === 'linked' && tag.history === 'complete' && tag.occurrenceKey
+          && link?.status !== 'linked') allLinks.set(tag.ref, { ...link, occurrenceKey: tag.occurrenceKey });
+    }
+    const poolAccounts = new Set(config.pools.map(pool => pool.accountId));
+    // A reserved source pool can fund only its named goals. Read native group
+    // membership rather than the display's remaining members, since a finished
+    // occurrence can still be a rival. Unknown identities remain conservative.
+    const goalIdentities = new Map();
+    function goalIdentity(key) {
+      if (goalIdentities.has(key)) return goalIdentities.get(key);
+      let identity = null;
+      if (typeof key === 'string') {
+        const split = key.indexOf(':'), kind = key.slice(0, split), id = key.slice(split + 1);
+        if (split > 0 && ['commitment', 'group', 'yearly-bill', 'budget-reserve'].includes(kind)) {
+          const goal = savingsGoal(plan, { kind, id }, packet.observationAsOf);
+          if (goal.resolved && goal.key === key) {
+            const members = kind === 'group' ? (plan.commitments || []).filter(row => row?.group === id).map(row => row.id) : [id];
+            if (members.length) identity = { key, members: new Set(members) };
+          }
+        }
+      }
+      goalIdentities.set(key, identity);
+      return identity;
+    }
+    const namedPools = new Map(config.pools.filter(pool => pool.goalRefs?.length).map(pool => [pool.accountId,
+      pool.goalRefs.map(ref => goalIdentity(ref.kind + ':' + ref.id))]));
+    const tagByRef = new Map((tagged?.links || []).map(link => [link.ref, link]));
+    function sourceAllowsRival(move, link) {
+      const owned = namedPools.get(move.sourceAccountId);
+      if (!owned || owned.some(identity => !identity)) return true;
+      const tag = tagByRef.get(link.ref);
+      const tagGoal = tag?.status === 'linked' && tag.history === 'complete' ? tag.goalKey : null;
+      if (link.goalKey && tagGoal && link.goalKey !== tagGoal) return true;
+      const rival = goalIdentity(link.goalKey || tagGoal);
+      if (!rival) return true;
+      return owned.some(identity => identity.key === rival.key || [...rival.members].some(id => identity.members.has(id)));
+    }
+    const claims = new Map();
+    const inside = (link, date) => savingsDate(date) && date >= link.effectiveFrom
+      && date <= link.effectiveThrough && date <= packet.observationAsOf;
+    const moveKey = move => move.sourceTransactionId;
+    const holdsMove = (move, link) => poolAccounts.has(move.sourceAccountId)
+      && inside(link, move.sourceDate || move.date) && inside(link, move.destinationDate || move.date);
+    // A rival's relief needs no route proof. A move whose two bank dates
+    // straddle that occurrence's window may still have funded it. The native
+    // admission below continues to require both dates and an exact amount.
+    const overlapsMove = (move, link) => poolAccounts.has(move.sourceAccountId)
+      && (inside(link, move.sourceDate || move.date) || inside(link, move.destinationDate || move.date));
+    // The incumbent maps already relieve goal charges independently of where
+    // or when a card is repaid. Such an occurrence is a rival for every move
+    // in its linked window, even if the charge was not in the destination
+    // account. These maps are read before adding any new native relief.
+    const relievedOccurrences = new Set([spending, settlement, unpooledCard]
+      .flatMap(map => [...(map?.values() || [])]).filter(member => member?.direction === 'charge')
+      .map(member => member.occurrenceKey));
+    // The observer omits tagged group headers from spending evidence when
+    // children are present. Its separate possible-claim refs count rivalry,
+    // not consumption; an unrecognized or invalid claim fails closed.
+    const groupClaims = packet.savingsLinks.routeClaims;
+    if (groupClaims != null && (!Array.isArray(groupClaims) || publication?.status !== 'available')) return;
+    const groupEvidence = [];
+    for (const claim of groupClaims || []) {
+      const [row, duplicate] = txs.filter(tx => String(tx?.id) === String(claim?.transactionRef));
+      if (!row || duplicate || row.isGroup !== true || row.date !== claim.date || !(savingsCents(row.amount, true) > 0)
+          || !txs.some(child => child?.parentId != null && String(child.parentId) === String(row.id))
+          || !Array.isArray(claim.linkRefs) || !claim.linkRefs.length || claim.linkRefs.some(ref => !allLinks.has(ref))) return;
+      groupEvidence.push({ ...claim, direction: 'charge' });
+    }
+    const evidence = [...(publication?.evidence || []), ...(tagged?.evidence || []), ...groupEvidence];
+    for (const item of evidence) {
+      if (item.direction !== 'charge') continue;
+      const rows = txs.filter(tx => String(tx?.id) === String(item.transactionRef));
+      for (const row of rows) {
+        if (!(savingsCents(row?.amount, true) > 0) || provenInternalMovementForTx(row, opts)) continue;
+        // A tagged ledger header may name the occurrence while its cash account
+        // is on a child; the group is only a rival, never a new relief lane.
+        const participants = row.isGroup ? [row, ...txs.filter(child => child?.parentId != null
+          && String(child.parentId) === String(row.id))] : [row];
+        const accounts = new Set(participants.filter(member => member?.accountRole === 'household-cash'
+          && savingsCents(member.amount, true) > 0).map(householdCashLocationId).filter(account => HOUSEHOLD_CHEQUING_IDS.includes(account)));
+        for (const ref of item.linkRefs || []) {
+          const link = allLinks.get(ref);
+          if (!link || !inside(link, row.date)) continue;
+          // An unresolved link cannot prove uniqueness. Keep it separate from
+          // all known occurrences; it may still prevent a guessed release.
+          const occurrence = link.occurrenceKey || `unresolved:${ref}:${item.transactionRef}`;
+          // Direct reserve purchases are outside household spending already;
+          // treat those too as rival relief, not as another native route.
+          const relievedAnywhere = relievedOccurrences.has(occurrence) || participants.some(member =>
+            member?.accountRole === 'household-reserve' && savingsCents(member.amount, true) > 0);
+          for (const move of movements) if (sourceAllowsRival(move, link) && (relievedAnywhere ? overlapsMove(move, link)
+              : holdsMove(move, link) && accounts.has(move.destinationAccountId))) {
+            const key = moveKey(move);
+            if (!key) continue;
+            if (!claims.has(key)) claims.set(key, new Map());
+            const occurrences = claims.get(key);
+            if (!occurrences.has(occurrence)) occurrences.set(occurrence, new Set());
+            occurrences.get(occurrence).add(String(item.transactionRef));
+          }
+        }
+      }
+    }
+    // The old equal-amount cash-rival check must still refuse unknown,
+    // ambiguous, mixed or pending payments. Only a posted debit with a single
+    // independently proved occurrence, every link known outside this source
+    // pool, may be excluded from that local check as well as the global census.
+    function provedOutsidePool(row, move) {
+      if (row.pending !== false || row.savingsPostingEvidence !== 'posted') return false;
+      const items = evidence.filter(item => item.direction === 'charge' && String(item.transactionRef) === String(row.id));
+      const proved = new Set(items.filter(item => item.state === 'posted' && item.occurrenceKey).map(item => item.occurrenceKey));
+      if (proved.size !== 1) return false;
+      const [occurrence] = proved;
+      const refs = new Set(items.flatMap(item => item.linkRefs || []));
+      return refs.size > 0 && [...refs].every(ref => {
+        const link = allLinks.get(ref);
+        return link?.occurrenceKey === occurrence && !sourceAllowsRival(move, link);
+      });
+    }
+    const refunded = new Set((tagged?.evidence || []).filter(item => item.direction === 'refund').map(item => item.occurrenceKey));
+    for (const item of tagged?.evidence || []) {
+      const link = links.get(item.occurrenceKey);
+      if (!link || item.state !== 'posted' || item.direction !== 'charge' || refunded.has(item.occurrenceKey)) continue;
+      const [kind, id] = [link.goalKey.slice(0, link.goalKey.indexOf(':')), link.goalKey.slice(link.goalKey.indexOf(':') + 1)];
+      // A scheduled joint-cash bill has its own owner and must not be relieved here.
+      if (kind === 'yearly-bill' && !(plan.bills || []).some(bill => bill?.id === id && bill.jointCash === false)) continue;
+      const pools = new Set(config.pools.filter(pool => (pool.goalRefs || []).some(ref => ref.kind === kind && ref.id === id))
+        .map(pool => pool.accountId));
+      const rows = txs.filter(tx => String(tx?.id) === String(item.transactionRef));
+      const tx = rows[0], account = householdCashLocationId(tx), cents = savingsCents(tx?.amount, true);
+      if (rows.length !== 1 || tx.pending !== false || tx.savingsPostingEvidence !== 'posted' || tx.accountRole !== 'household-cash'
+          || !HOUSEHOLD_CHEQUING_IDS.includes(account) || !(cents > 0) || tx.isGroup || tx.parentId != null) continue;
+      const inWindow = date => date >= link.effectiveFrom && date <= link.effectiveThrough && date <= packet.observationAsOf;
+      const matched = movements.filter(move => pools.has(move.sourceAccountId) && move.destinationAccountId === account
+        && savingsCents(move.amount) === cents && inWindow(move.sourceDate || move.date) && inWindow(move.destinationDate || move.date));
+      if (matched.length !== 1) continue;
+      const claimants = claims.get(moveKey(matched[0]));
+      const claimedRows = claimants?.get(item.occurrenceKey);
+      if (claimants?.size !== 1 || claimedRows?.size !== 1 || !claimedRows.has(String(item.transactionRef))) continue;
+      // A same-amount outgoing transfer can also have carried the released cash away.
+      // Do not treat it as a new expense, but it prevents an inferred payment route.
+      const possibleDebits = txs.filter(row => row && householdCashLocationId(row) === account && savingsCents(row.amount, true) === cents
+        && inWindow(row.date) && !provedOutsidePool(row, matched[0]));
+      if (possibleDebits.length !== 1 || possibleDebits[0] !== tx) continue;
+      spending.set(item.transactionRef, { occurrenceKey: item.occurrenceKey, direction: item.direction, date: item.date, tagged: true });
+    }
+  }
   // One membership reading per (packet, plan): the publication at the
   // packet's own observation date, so every classifier caller agrees.
   const savingsItemMembershipCache = new WeakMap();
@@ -1558,8 +1784,8 @@
           spending.set(item.transactionRef, member);
         }
       }
-      // The shared tag reader owns tag-only spending. Bills and reserves
-      // have no published tag tally, so only native commitments enter here.
+      // The shared tag reader owns tag-only spending. Native commitments keep their existing rule; yearly bills and reserves
+      // enter the spending map only through the independently proved route below.
       const tagged = savingsLinkTarget.taggedEvidence(plan, packet.observationAsOf, packet);
       // A goal with any tagged refund keeps its earlier behaviour: its charge and refund are offset together or not at all.
       const refunded = new Set((tagged?.evidence || []).filter(item => item.direction === 'refund').map(item => item.occurrenceKey));
@@ -1580,6 +1806,7 @@
           (row && isRevolvingCardAccount(row) ? unpooledCard : settlement).set(item.transactionRef, member);
         }
       }
+      savingsRoutedNativeTagSpending(plan, packet, tagged, spending, links, settlement, unpooledCard);
       byPlan.set(plan, { settlement, spending, unpooledCard });
     }
     const membership = byPlan.get(plan);
@@ -1907,6 +2134,7 @@
   }
 
   function savingsInventory(plan, asOf, opts) {
+    plan = savingsPlanAt(plan, asOf, opts);
     const settlementEvidence = opts ? opts.settlementEvidence : null;
     const config = savingsEarmarksState(plan, asOf);
     const packet = { status: config.status, asOf, currency: config.currency || 'CAD', reason: config.reason || null,
@@ -2804,6 +3032,7 @@
   }
   const savingsDailyReserveContexts = new WeakMap();
   function savingsPolicyBacking(plan, day, opts) {
+    plan = savingsPlanAt(plan, day, opts);
     opts = opts || {};
     if (plan?.savingsEarmarks?.allocationPolicy != null
         && (!savingsCombinedPolicy(plan.savingsEarmarks.allocationPolicy)
@@ -3519,6 +3748,7 @@
   // Replacement funding packet only. An observation/earmark is never transfer
   // evidence; no canonical history, observations or real money are changed.
   function savingsDailyFunding(plan, debts, asOf, opts, planningContext) {
+    plan = savingsPlanAt(plan, asOf, opts);
     opts = { ...(opts || {}), debts: Array.isArray(debts) ? debts : [] };
     const day = financialDate(asOf), derived = savingsDailyBackingContexts.get(plan) || savingsPolicyBacking(plan, day, opts);
     const links = savingsLinkPublication(plan, day, currentPeriodActualsPacket(opts));
@@ -3905,6 +4135,7 @@
   // Hypothetical pool locations on the incumbent Forecast walk. Neither
   // observed balances nor these projected transfers establish actual purpose.
   function savingsFundingTimeline(plan, debts, asOf, opts) {
+    plan = savingsPlanAt(plan, asOf, opts);
     opts = opts || {};
     const day = financialDate(asOf);
     if (savingsCombinedPolicy(plan?.savingsEarmarks?.allocationPolicy, day)) return {
@@ -4126,6 +4357,6 @@
     savingsLedgerOnlyIndexes, savingsLinkTarget, savingsPlannedRequirements, savingsPolicyBacking,
     savingsProjectedTopUp, savingsReliefIndex, savingsScheduleAgreesWithTopUp, savingsScheduleWithheld,
     savingsCommitmentId, savingsOccurrenceCutoff,
-    savingsStillToFund, savingsTaggedSpendFact, savingsTaggedTalliesFor,
+    savingsStillToFund, savingsTaggedSpendFact, savingsTaggedTalliesFor, savingsPlanAt,
   };
 });

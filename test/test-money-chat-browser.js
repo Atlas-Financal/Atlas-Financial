@@ -60,10 +60,12 @@ const stop = s => new Promise(resolve => { s.close(resolve); s.closeAllConnectio
     context.on('request', r => { const u = new URL(r.url()); if (u.origin !== at) external.push(u.href); if (u.pathname === '/money/messages' && r.method() === 'GET') asks.push(Date.now()); if (u.pathname.startsWith('/money-bot')) files.push(u.pathname); });
     await context.request.post(at + '/login', { form: { password: PASS } });
     // A refresh as the live server answers it: accepted, and running in the background (this test's server has no provider behind it).
-    const presses = [];
+    const presses = []; let refreshSettled = false;
     await context.route(u => u.pathname === '/data.json' && u.searchParams.has('refresh'), async route => {
       const force = route.request().url().endsWith('force'); if (force) presses.push(Date.now());
       const now = await route.fetch({ url: at + '/data.json' }); if (now.status() !== 200) return route.fulfill({ response: now });
+      if (!force && refreshSettled) return route.fulfill({ response: now, status: 200,
+        headers: { ...now.headers(), 'x-atlas-observation-qualified': 'true', 'x-atlas-refresh-admission': 'eligible-for-display' } });
       await route.fulfill({ response: now, status: force ? 202 : 200, headers: { ...now.headers(), 'x-atlas-refresh-state': 'running' } });
     });
     await before(context, page);
@@ -74,7 +76,7 @@ const stop = s => new Promise(resolve => { s.close(resolve); s.closeAllConnectio
     const figures = () => page.$$eval('#stack-root [data-stack-pile]', els => els.map(e => e.textContent).join('\n'));
     const write = async text => { await page.fill('#money-msg', text); await page.press('#money-msg', 'Enter'); };
     const half = async () => { const box = await page.locator('#money-comp').boundingBox(); assert.ok(box.height <= options.viewport.height / 2 + 1, 'at most half of the height: ' + box.height); assert.ok(box.x >= 0 && box.x + box.width <= options.viewport.width); };
-    return { context, page, errors, asks, external, files, press, presses, lines, figures, write, half };
+    return { context, page, errors, asks, external, files, press, presses, lines, figures, write, half, settleRefresh: () => { refreshSettled = true; } };
   }
   const phone = { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, reducedMotion: 'reduce' }, desk = { viewport: { width: 1280, height: 860 }, reducedMotion: 'reduce' };
   try {
@@ -408,7 +410,10 @@ const stop = s => new Promise(resolve => { s.close(resolve); s.closeAllConnectio
       await page.locator('[data-stack-sheet="budget:fuel"]').tap(); await ask(2, 'Yes'); await told('Yes', 'Done, moved.'); await until(async () => (await pressed()) === 1, 'refreshed', 5000);
       assert.deepEqual([await page.locator('.money-picked').count(), await page.locator('.money-pk').count()], [0, 0]); assert.ok(await page.locator('#money-comp').isVisible(), 'the chat stays open');
       await ask(3, 'Yes'); await told('Yes', 'Done as well.'); await wait(2500); assert.equal(await pressed(), 1, 'not twice within two minutes');
-      await page.evaluate(() => { const now = Date.now; Date.now = () => now() + 121000; }); await ask(4, 'Yes'); await told('Yes', 'Done again.'); await until(async () => (await pressed()) === 2, 'and again after them', 5000);
+      await page.evaluate(() => { const now = Date.now; Date.now = () => now() + 121000; }); await ask(4, 'Yes'); await told('Yes', 'Done again.'); await wait(2500);
+      assert.equal(await pressed(), 1, 'even after two minutes, the earlier refresh still owns the follower');
+      s.settleRefresh();
+      await until(async () => (await pressed()) === 2, 'and again after the earlier follower completes', 20000);
       await s.context.close();
     });
 

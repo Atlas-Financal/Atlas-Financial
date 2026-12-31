@@ -12,7 +12,7 @@
  *                   seconds while one is awaited, rarely otherwise, and never while hidden.
  *
  * Every text is set as text (textContent): no markup, no links. This device keeps a name, a corner, two switches and the
- * number of the last answer seen; never a message or a figure. */
+ * number of the last answer seen and IDs whose refresh finished; never a message or a figure. */
 (function () {
 'use strict';
 
@@ -179,18 +179,23 @@ const PEOPLE = { dale: 'Dale', amanda: 'Amanda' };
 
 /* what this device remembers: settings only, one key */
 const KEY = 'atlas.money.v1';
-const mine = { name: 'Money', side: 'right', anim: null, who: 'dale', seen: '' };
+const mine = { name: 'Money', side: 'right', anim: null, who: 'dale', seen: '', refreshedYes: [] };
+let savedSettings = false;
+const messageId = id => typeof id === 'string' && /^msg-[0-9a-f]{32}$/.test(id);
 try {
-  const kept = JSON.parse(localStorage.getItem(KEY)) || {};
+  const stored = localStorage.getItem(KEY), kept = JSON.parse(stored) || {};
+  savedSettings = !!stored;
   if (typeof kept.name === 'string' && kept.name.trim()) mine.name = kept.name.trim().slice(0, 12);
   if (kept.side === 'left') mine.side = 'left';
   if (typeof kept.anim === 'boolean') mine.anim = kept.anim;
   if (Object.hasOwn(PEOPLE, kept.who)) mine.who = kept.who;
-  if (/^msg-[0-9a-f]{32}$/.test(kept.seen)) mine.seen = kept.seen;
+  if (messageId(kept.seen)) mine.seen = kept.seen;
+  if (Array.isArray(kept.refreshedYes)) mine.refreshedYes = kept.refreshedYes.filter(messageId).slice(-120);
 } catch { /* blocked or unreadable: the defaults */ }
 const keep = () => {
-  const { name, side, anim, who, seen } = mine;
-  try { localStorage.setItem(KEY, JSON.stringify({ name, side, anim, who, seen })); } catch { /* this visit only */ }
+  const { name, side, anim, who, seen, refreshedYes } = mine;
+  try { localStorage.setItem(KEY, JSON.stringify({ name, side, anim, who, seen, ...(refreshedYes.length ? { refreshedYes } : {}) })); return true; }
+  catch { return false; /* this visit only */ }
 };
 const moving = () => mine.anim ?? !calm.matches;
 
@@ -228,7 +233,7 @@ el.live = h('div', { id: 'money-live', role: 'status', 'aria-live': 'polite' });
  * tapped Yes or No answers) going (this page is delivering it),
  * known (the server's own last word on it) and unsure (from which question to the server on its list decides), a line of Money's also to (the message it answers) and past (the server
  * no longer has it) */
-const ui = { comp: false, box: false, used: false, answering: 0, set: false, unseen: false, signedOut: false };
+const ui = { comp: false, box: false, used: false, answering: 0, set: false, unseen: false, signedOut: false, claimOpen: false };
 let chat = [], picks = [];
 const WAIT_MS = 5 * 60 * 1000;
 // James stands in for Money: by on a message of ours says he has it, on an answer that it is his. The server ends his waiting itself
@@ -241,7 +246,7 @@ const waiting = () => chat.some(m => (open(m) || m.remote && m.state === 'maybe'
 // The yes or no Money has not answered yet: what is written after it waits on the server (state 'held') until it has.
 const JAMES = 'James';
 const LATE_MS = 90 * 1000;
-const late = () => chat.findLast((m, i) => m.remote && m.decides && ['sent', 'maybe'].includes(m.state) && (m.by === 'james' ? m.overdue : Date.now() - m.since >= LATE_MS)
+const late = () => chat.findLast((m, i) => !m.claimPending && m.remote && m.decides && ['sent', 'maybe'].includes(m.state) && (m.by === 'james' ? m.overdue : Date.now() - m.since >= LATE_MS)
   && !chat.slice(i + 1).some(x => x.remote && x.who !== 'money' && !x.line && SAYS.test(x.text))); // not once something else was typed to it
 const busy = () => ui.answering > 0 || waiting();
 
@@ -411,7 +416,7 @@ function hasRetryProof(m) {
   return !!proof && (m.id ? !!m.retryMark && (!seenMark || proof.split('.')[0] === seenMark.split('.')[0]) : sameWindow(proof, seenMark));
 }
 function canAgain(m) {
-  if (!hasRetryProof(m)) return false;
+  if (m.claimPending || !hasRetryProof(m)) return false;
   if (m.state !== 'failed' && m.state !== 'busy' && m.state !== 'maybe') return false;
   const typed = !m.line && SAYS.test(m.text);
   if (!m.line && !typed) return true;
@@ -474,7 +479,7 @@ function drawComp(jump) {
   log.hidden = !box; log.setAttribute('aria-label', 'Conversation with ' + mine.name);
   const asked = questions();
   // The buttons of a question stay the same ones as long as it is open, so that a redraw does not take one from under a finger.
-  log.querySelectorAll('.money-wait, .money-late, .money-quick').forEach(e => { if (!asked.some(q => q.chips === e)) e.remove(); });
+  log.querySelectorAll('.money-wait, .money-late, .money-quick, .money-claim-open').forEach(e => { if (!asked.some(q => q.chips === e)) e.remove(); });
   log.querySelectorAll('.money-line').forEach(e => { if (!chat.some(m => m.node === e)) e.remove(); });
   chat.forEach((m, i) => { if (!m.node?.isConnected) { log.append(draw(m, chat.slice(0, i))); if (!jump) m.node.classList.add('money-new'); } drawNote(m); });
   for (const q of asked) {
@@ -486,6 +491,7 @@ function drawComp(jump) {
   if (withJames()) log.append(h('li', { class: 'money-line money-it money-wait money-james' }, h('span', {}, 'Money isn\u2019t answering, James has it. A few minutes.')));
   else if (busy()) log.append(h('li', { class: 'money-line money-it money-wait', 'aria-hidden': 'true' }, h('span', { class: 'money-dots' }, h('i'), h('i'), h('i'))));
   // At the bottom, where it is seen, and not at the old message. The same yes goes out again, under the same number.
+  if (ui.claimOpen) log.append(h('li', { class: 'money-line money-it money-claim-open' }, h('span', {}, 'A change is still open. You can ask questions; another change must wait for the outcome.')));
   const slow = late(); lateShown = slow || null;
   if (slow) log.append(h('li', { class: 'money-line money-it money-late' }, h('span', {}, 'No answer to your ' + (/^n/i.test(slow.text) ? 'No' : 'Yes') + ' yet.' + (slow.by === 'james' ? '' : ' Money may be waiting for an OK in Grok Bot.')),
     slow.by !== 'james' && hasRetryProof(slow) && carefully(h('button', { type: 'button' }, 'Ask again'), () => { if (late() !== slow || !hasRetryProof(slow)) return; slow.going = true; slow.since = Date.now(); deliver(slow); drawComp(); })));
@@ -601,16 +607,31 @@ function say(text, question = null) {
 // button. Never twice within two minutes: a change in between is shown by the refresh after them.
 const AGAIN_MS = 2 * 60 * 1000;
 let refreshed = -Infinity, refreshing = 0;
+const awaitingRefresh = new Set();
 function pressRefresh() {
   clearTimeout(refreshing);
+  for (const id of awaitingRefresh) if (mine.refreshedYes.includes(id)) awaitingRefresh.delete(id);
+  if (!awaitingRefresh.size) return;
+  // A quiet status follower is still following an earlier refresh. A manual
+  // click would merely wake it and lose this decision's own completion.
   const left = refreshed + AGAIN_MS - Date.now(), button = document.querySelector('[data-manual-refresh]');
   if (!button) return;
-  if (left > 0 || button.disabled || document.hidden) { refreshing = setTimeout(pressRefresh, Math.max(left, 5000)); return; }
-  refreshed = Date.now(); button.click();
+  if (left > 0 || button.disabled || document.hidden || button.moneyRefreshBusy?.() || root.getAttribute('data-refresh-says') === 'updating') { refreshing = setTimeout(pressRefresh, Math.max(left, 5000)); return; }
+  refreshed = Date.now();
+  const included = [...awaitingRefresh]; awaitingRefresh.clear();
+  // The ordinary button captures this callback for this particular attempt.
+  // A failed or interrupted refresh leaves the IDs unrecorded.
+  button.moneyRefreshFinished = () => {
+    mine.refreshedYes = [...new Set([...mine.refreshedYes, ...included])].slice(-120);
+    keep();
+  };
+  try { button.click(); } finally { delete button.moneyRefreshFinished; }
 }
 function afterYes(m) {
   const yes = m.to && chat.find(x => x.id === m.to);
-  if (!yes || !yes.decides || /^n/i.test(yes.text)) return;
+  if (!yes || !yes.decides || /^n/i.test(yes.text) || yes.claimPending || m.over && !m.claimOutcome) return;
+  if (mine.refreshedYes.includes(yes.id)) return;
+  awaitingRefresh.add(yes.id);
   if (chat.findLast(x => x.who !== 'money') === yes) { picks = []; mark(); } // not what is picked for a newer message meanwhile
   clearTimeout(refreshing); refreshing = setTimeout(pressRefresh, 1500); // the answer can be read first
 }
@@ -633,7 +654,7 @@ const HEADERS = { 'X-Atlas-Money': 'same-origin' };
 const talk = options => fetch('/money/messages' + (options.seen ? '?seen=' + options.seen : ''), { redirect: 'manual', cache: 'no-store', ...options, headers: { ...HEADERS, ...options.headers } });
 // A message or a tapped answer that is not settled, whatever became of it: app.js asks before it loads a newer Atlas. Nothing of it is
 // ever put back into the field: a Yes sent a second time could confirm another question.
-window.AtlasMoneyUnsettled = () => chat.some(m => m.remote && m.who !== 'money' && m.state !== 'answered' && m.state !== 'changed');
+window.AtlasMoneyUnsettled = () => ui.claimOpen || chat.some(m => m.remote && m.who !== 'money' && m.state !== 'answered' && m.state !== 'changed');
 let line = Promise.resolve(); // one after the other, in the order they were written
 function deliver(m) {
   line = line.then(async () => {
@@ -659,7 +680,7 @@ function deliver(m) {
         else state = 'changed';
       }
       else if (r.status === 400 || r.status === 403 || r.status === 404) state = repeating ? 'maybe' : 'refused';
-      else if (r.ok) { const { message, mark } = await r.json(); posts++; m.retryMark = mark || null; m.id = message.id; m.decides = message.decides; m.line = message.line || null; m.by = message.by; m.overdue = message.overdue; m.known = state = message.state; }
+      else if (r.ok) { const { message, mark } = await r.json(); posts++; m.retryMark = mark || null; m.id = message.id; m.decides = message.decides; m.line = message.line || null; m.by = message.by; m.overdue = message.overdue; m.claimPending = message.claimPending; m.known = state = message.state; }
     } catch { /* no connection, or it broke */ }
     // An answer that came while this was on its way has already closed it.
     if (m.state !== 'answered') m.state = m.known === 'sent' && (!state || state === 'maybe' || state === 'out') ? 'sent' : state || (m.state === 'sent' ? 'sent' : 'maybe');
@@ -696,25 +717,35 @@ function decide(n) {
     m.unsure = 0;
   }
 }
-function take({ mark: now, messages }) {
+function take({ mark: now, messages, claimOpen }) {
+  ui.claimOpen = claimOpen === true;
   const first = !seenMark, another = !first && now.split('.')[0] !== seenMark.split('.')[0];
   seenMark = now;
   // Unrelated list changes don't retire proof. A prune or another process
   // can have lost the nonce and therefore cannot admit a blind repeat.
   for (const m of chat) if (m.remote && !messages.some(x => x.id === m.id || (x.nonce && x.nonce === m.nonce))) {
+    m.claimPending = false;
     if (m.id || !sameWindow(m.retryMark || m.attemptMark, now)) m.retryMark = m.attemptMark = null;
   }
   const fresh = [];
   for (const m of messages) {
     const have = chat.find(x => x.id === m.id || (m.nonce && x.nonce === m.nonce));
-    if (have) { const priorFailure = m.state === 'failed' && have.state === 'maybe' && have.known === 'failed'; have.id = m.id; have.by = m.by; have.over = m.over; have.overdue = m.overdue; if (m.who !== 'money') { have.firstRefused = false; have.decides = m.decides; have.line = m.line || null; have.known = m.state; have.retryMark = now; } if (m.state && !priorFailure && (!have.going && have.state !== 'changed' || m.state === 'answered')) have.state = m.state; continue; }
-    fresh.push({ id: m.id, who: m.who, text: m.text, picks: m.picks, by: m.by, over: m.over, overdue: m.overdue, ...(m.who === 'money' ? { to: m.to } : { line: m.line, decides: m.decides, remote: true, attempted: true, retryMark: now, state: m.state, known: m.state, nonce: m.nonce, about: null, since: Date.now() - m.ago }) });
+    if (have) { const priorFailure = m.state === 'failed' && have.state === 'maybe' && have.known === 'failed'; have.id = m.id; have.by = m.by; have.over = m.over; have.overdue = m.overdue; const newOutcome = m.claimOutcome && !have.claimOutcome; have.claimOutcome = m.claimOutcome; have.claimPending = m.claimPending; if (m.who !== 'money') { have.firstRefused = false; have.decides = m.decides; have.line = m.line || null; have.known = m.state; have.retryMark = now; } if (m.state && !priorFailure && (!have.going && have.state !== 'changed' || m.state === 'answered')) have.state = m.state; if (newOutcome) afterYes(have); continue; }
+    fresh.push({ id: m.id, who: m.who, text: m.text, picks: m.picks, by: m.by, over: m.over, overdue: m.overdue, claimPending: m.claimPending, claimOutcome: m.claimOutcome, ...(m.who === 'money' ? { to: m.to } : { line: m.line, decides: m.decides, remote: true, attempted: true, retryMark: now, state: m.state, known: m.state, nonce: m.nonce, about: null, since: Date.now() - m.ago }) });
   }
   // The server began anew and no longer knows what was asked: no answer to it can come.
   if (another) for (const m of chat) if (open(m) && !m.going && !messages.some(x => x.id === m.id)) m.state = 'gone';
   for (const m of chat) if (m.who === 'money' && m.id) m.past = !messages.some(x => x.id === m.id);
   if (first && fresh.length) {
-    chat = [...fresh, ...chat]; ui.unseen = !ui.comp && !!fresh.findLast(m => m.who === 'money') && fresh.findLast(m => m.who === 'money').id !== mine.seen;
+    chat = [...fresh, ...chat];
+    // A recent answer may have arrived just before a reload. Only recover
+    // one such decision, and only on a device that can preserve the receipt.
+    const answered = messages.findLast(m => m.who === 'money' && messageId(m.to) && (!m.over || m.claimOutcome)
+      && messages.some(yes => yes.id === m.to && yes.state === 'answered' && yes.decides && !yes.claimPending
+        && !/^n/i.test(yes.text)));
+    if (savedSettings && answered && Number.isFinite(answered.ago) && answered.ago >= 0
+      && answered.ago < 10 * 60 * 1000 && !mine.refreshedYes.includes(answered.to) && keep()) afterYes(answered);
+    ui.unseen = !ui.comp && !!fresh.findLast(m => m.who === 'money') && fresh.findLast(m => m.who === 'money').id !== mine.seen;
     if (ui.comp) { ui.box = true; seen(); }
     el.log.replaceChildren(); drawComp(true);
   } else {

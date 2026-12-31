@@ -18,7 +18,9 @@ const root = process.env.ATLAS_TREE || path.resolve(__dirname, '..');
 // argv[2]: optional path of an app.js to test (used to run the same checks against BASE).
 const text = fs.readFileSync(process.argv[2] || path.join(root, 'public', 'app.js'), 'utf8');
 const start = text.indexOf('    let follow = null;\n    function cancelFollow()');
-const end = text.indexOf('    refresh.addEventListener(\'click\', () => load(true));');
+// End before the UI wiring, irrespective of the click listener's callback signature.
+const tail = text.slice(start).search(/^    refresh\.(?:moneyRefreshBusy\s*=|addEventListener\('click')/m);
+const end = tail < 0 ? -1 : start + tail;
 assert(start > 0 && end > start, 'followRefresh block not found in public/app.js');
 const source = text.slice(start, end);
 assert(source.includes('function followRefresh(previous'));

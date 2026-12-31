@@ -105,7 +105,7 @@ function checkLastVisibleDay() {
     const funding = F.savingsFundingPublication(advice.savingsFunding, { asOf, advice });
     const tally = funding?.rows.find(row => row.key === GOAL)?.commitmentCost?.taggedSpend || null;
     const whole = text(page.sandbox.window.StackSheet.html(page.context(), 'savings:' + GOAL));
-    const sheet = whole.slice(whole.indexOf('Invented tagged goal'));
+    const sheet = whole;
     return { data, read, tally, sheet };
   };
   try {
@@ -118,7 +118,7 @@ function checkLastVisibleDay() {
     // paid by Savings; the rule W2f-A applied in savings-row-matches-sheet). Was Funded $65 (net share only). Hand: pool = Savings
     //   1,000; one goal; the $35 tagged debit is on chequing-b, not a card, so the tagged-card reserve is 0. claim = 100 - 35 = 65;
     //   net = min(65, 1,000 - 0) = 65; Funded = min(100, 65 + 35) = 100; Remaining = max(100 - 35, 0) = 65 (unchanged).
-    eq(cold1.sheet, 'Invented tagged goal Goal $100 Funded $100 Spent $35 Remaining $65 Oct 12 Invented merchant $35', 'the sheet lists it');
+    eq(cold1.sheet, 'Savings Invented tagged goal Due Nov 12, 2026 Goal $100 Funded $100 Spent $35 Remaining $65 Oct 12 Invented merchant $35', 'the sheet lists it');
 
     console.log('2. After the next payday, fresh process');
     const cold2 = await serve(freshProcess(), linked, '2026-10-26', AFTER);
@@ -126,7 +126,7 @@ function checkLastVisibleDay() {
     eq([cold2.tally?.status, cold2.tally?.amount], ['known', 50], 'the tally carries: both tagged purchases, not withheld');
     eq(cold2.tally?.trust === 'verified', false, 'and is never called verified');
     eq(cold2.sheet.includes('Withheld'), false, 'the sheet is not withheld');
-    eq(/Spent \$50 Remaining \$50 Oct 25 Invented second shop \$15 Oct 12 Invented merchant \$35$/.test(cold2.sheet), true,
+    eq(cold2.sheet, 'Savings Invented tagged goal Due Nov 12, 2026 Goal $100 Funded $100 Spent $50 Remaining $50 Oct 25 Invented second shop $15 Oct 12 Invented merchant $35',
       'the sheet lists both tagged purchases, the earlier one from the previous pay period');
 
     console.log('3. After the next payday, warm process');

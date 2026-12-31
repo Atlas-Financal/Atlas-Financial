@@ -27,8 +27,9 @@ globalThis.fetch = async (url, options) => { assert.equal(String(url), ENV.MONEY
 const start = port => new Promise(resolve => { server = createApplication({ env: ENV, baseSource: async () => fx.served({ mortgageObligation: true }) }).listen(port, '127.0.0.1', () => { base = 'http://127.0.0.1:' + server.address().port; resolve(); }); });
 const stop = () => new Promise(resolve => { server.close(resolve); server.closeAllConnections(); });
 const anew = async () => { const { port } = server.address(); await stop(); await start(port); inbox = []; accept = 200; };
-const answer = async (path, bearer, id, text) => assert.equal((await real(base + path, { method: 'POST', headers: { authorization: 'Bearer ' + bearer, 'content-type': 'application/json' }, body: JSON.stringify({ id, text }) })).status, 200);
-const money = (id, text) => answer('/money/answer', ENV.MONEY_REPLY_KEY, id, text), james = (id, text) => answer('/james/answer', ENV.JAMES_CHAT_KEY, id, text);
+const answer = async (path, bearer, id, text, completed=false) => assert.equal((await real(base + path, { method: 'POST', headers: { authorization: 'Bearer ' + bearer, 'content-type': 'application/json' }, body: JSON.stringify({ id, text, ...(completed ? { completed:true } : {}) }) })).status, 200);
+const money = (id, text) => answer('/money/answer', ENV.MONEY_REPLY_KEY, id, text), james = (id, text, completed) => answer('/james/answer', ENV.JAMES_CHAT_KEY, id, text, completed);
+const claimJames = async id => assert.equal((await real(base+'/james/claim',{method:'POST',headers:{authorization:'Bearer '+ENV.JAMES_CHAT_KEY,'content-type':'application/json'},body:JSON.stringify({id})})).status,200);
 const fetched = async () => (await (await real(base + '/james/waiting', { headers: { authorization: 'Bearer ' + ENV.JAMES_CHAT_KEY } })).json()).messages;
 
 (async () => {
@@ -54,8 +55,7 @@ const fetched = async () => (await (await real(base + '/james/waiting', { header
       if (process.env.ATLAS_SHOT) await page.screenshot({ path: process.env.ATLAS_SHOT + '-waiting.png' });
       const [m] = await fetched(); assert.equal(m.id, inbox[0].id); await james(m.id, 'Move it to Gifts. OK?'); await s.heard('Move it to Gifts.'); assert.deepEqual([await s.names(), await s.line()], [['James'], []]);
       await money(m.id, 'I can move it now. OK?'); await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
-      await wait(1200); assert.equal(await page.getByText('I can move it now.', {exact:true}).count(), 0, 'late answer stays hidden');
-      assert.deepEqual(await s.names(), ['James']); assert.equal(await page.locator('.money-yes').count(), 1, 'a Yes under James\'s question only');
+      await s.heard('I can move it now.'); assert.deepEqual(await s.names(), ['James','Money'], 'late answer visible with its own name'); assert.equal(await page.locator('.money-yes').count(), 1, 'a Yes under James\'s question only');
       assert.ok(await page.locator('.money-it:has-text("Move it to Gifts.") + .money-quick').count());
       if (process.env.ATLAS_SHOT) await page.screenshot({ path: process.env.ATLAS_SHOT + '-answers.png' });
       await s.yes(); await until(async () => (await s.line())[0] === LINE, 'James has the Yes'); const got = await fetched(); assert.deepEqual(got.map(x => [x.text, x.question]), [['Yes', 'Move it to Gifts. OK?']]); assert.equal(inbox.length, 1);
@@ -84,6 +84,22 @@ const fetched = async () => (await (await real(base + '/james/waiting', { header
       await page.locator('.money-late').waitFor(); assert.equal(await page.locator('.money-late').textContent(), 'No answer to your Yes yet.'); assert.deepEqual([await s.line(), await page.locator('.money-late button').count()], [[], 0]);
       await s.write('And this'); await until(async () => (await s.line())[0] === LINE, 'his too'); ahead += 30 * MIN; await until(async () => (await s.notes()).includes('No answer came. Please ask again.'), 'said'); assert.equal(await page.locator('.money-note button').count(), 0);
       await s.context.close();
+    });
+
+    await check('a claimed change has an open notice; progress and late definite failure stay visible and clear it', async()=>{
+      await anew();accept=404;const s=await open(),{page}=s;await s.write('Invented change');await until(async()=> (await s.line())[0]===LINE,'his');
+      const [m]=await fetched();await james(m.id,'Invented change. OK?');await s.heard('Invented change.');await s.yes();
+      await until(async()=> (await fetched()).some(x=>x.text==='Yes'),'yes');
+      // The first fetch above takes the Yes once. Find its id on the signed-in page's own message list.
+      const read=await s.context.request.get(base+'/money/messages',{headers:{'X-Atlas-Money':'same-origin'}});
+      const id=(await read.json()).messages.findLast(x=>x.text==='Yes').id;await claimJames(id);
+      await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));await page.locator('.money-claim-open').waitFor();
+      await page.evaluate(()=>{window.claimRefreshClicks=0;document.addEventListener('click',e=>{if(e.target.closest('[data-manual-refresh]'))window.claimRefreshClicks++;},true);});
+      await s.write('Ordinary invented question');await until(async()=> (await fetched()).some(x=>x.text==='Ordinary invented question') || inbox.some(x=>x.text==='Ordinary invented question'),'Q/A not blocked');
+      await james(id,'Working on it.');await s.heard('Working on it.');await wait(1700);assert.equal(await page.evaluate(()=>window.claimRefreshClicks),0,'progress does not consume the refresh receipt');ahead+=31*MIN;
+      await james(id,'It failed, nothing was changed.',true);await s.heard('It failed, nothing was changed.');
+      await until(async()=>!(await page.locator('.money-claim-open').count()),'claim cleared');assert.equal(await page.locator('.money-late').count(),0);
+      await until(async()=>await page.evaluate(()=>window.claimRefreshClicks)===1,'definite outcome schedules the existing refresh');assert.deepEqual(s.errors,[]);await s.context.close();
     });
 
     await check('a restart while James has it: "No answer came", never "Not delivered", and no button to repeat it', async () => {

@@ -57,13 +57,16 @@ message: `"text": "Yes"`, with `question` holding his sentence word for word and
    Yes Money took and never answered: if it is not there, ask once more with the
    exact change.
 3. A Yes is handed out **once**. Act on it within 30 minutes of fetching it, or
-   not at all. **Both Money and James must claim before any edit**; Money uses
+   not at all. **Both Money and James must claim before any edit when the stand-in is configured**; Money uses
    `POST /money/claim` with its existing answer key. Read the row again before
    writing; if the change is there already, write nothing. Only an affirmative claim
    grants permission, for that assistant and that exact Yes only; never share or
    reuse it. A refusal, timeout or unknown response means no edit or retry.
    Report a definite outcome with `completed: true` on the same Yes answer; if
    outcome is uncertain omit it, leaving the shared claim held. No optimistic release.
+   The webhook and James's waiting messages carry `claimRequired: true` only
+   with the valid stand-in setting. Without that field Money uses its existing
+   consent workflow and makes no claim call; `/money/claim` is not mounted.
 4. Any other message is handed out again until it is answered. The same `id` is
    the same message. Only the first timely answer is visible when James is enabled;
    a late or second answer stays out of sight and cannot replace a question.
@@ -78,7 +81,7 @@ message: `"text": "Yes"`, with `question` holding his sentence word for word and
 - For the next 30 minutes new messages go to James at once. Then Money is tried
   again.
 - A Yes or No goes to whoever asked and is never handed on.
-- A late answer of Money is hidden and cannot ask for a Yes.
+- A late answer of Money is visible as text and cannot ask for a Yes.
 - **A Yes to one of them ends what the other had asked before.** Atlas cannot see
   whether both are about the same change, so it must be asked anew.
 - An unclaimed Yes that Money took and has not answered for three minutes blocks nothing.
@@ -89,7 +92,10 @@ message: `"text": "Yes"`, with `question` holding his sentence word for word and
   then refused. If Money has claimed it first, Atlas refuses another Yes for an
   edit while that claim is outstanding. The one shared claim is checked and taken
   synchronously; another actor or replay receives no grant. A claim is held until
-  its actor confirms the outcome, even when the answer is lost or overdue.
+  its actor confirms the outcome or the message reaches the existing 48-hour
+  conversation expiry, even when the answer is lost or overdue. It blocks
+  further changes, not ordinary questions and answers. The page says a change
+  is still open. An outcome reported after the wait still appears as text.
 - If James does not fetch a message within 30 minutes, or fetches it and does not
   answer within 30, the chat says so. A Yes he never fetched can be sent again,
   to him; one he fetched cannot.
@@ -99,6 +105,7 @@ older question can no longer be answered or claimed, and James is given nothing 
 The claim is an in-process guard, not a persistent provider lock. Two server
 processes do not share the claim. Both clients
 must adopt the claim protocol before enabling overlapping edits. Never carry a
-permit across a restart, and reconcile any outstanding edit before restarting or
-allowing new edits. Atlas cannot revoke a permit already delivered outside its
+permit across a restart. An uncertain outcome must be looked up in the ledger
+by the other assistant, not repeated; reconcile it before allowing a new edit
+(including after expiry or restart). Atlas cannot revoke a permit already delivered outside its
 process or enforce it on a client that bypasses the protocol.

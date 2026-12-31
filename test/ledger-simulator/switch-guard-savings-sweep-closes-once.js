@@ -5,6 +5,9 @@ const ledger = require('../fixtures/savings-deficit-coverage-data');
 
 // Amendment 3.5. A closed goal frees its share without adding cash.
 // Each receipt moves on the next payday and never repeats.
+// The day each open item is due, written from the household's own date (owner, December 30, 2026).
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const due = item => { const [y, m, d] = item.date.split('-').map(Number); return 'Due ' + MONTHS[m - 1] + ' ' + d + ', ' + y; };
 async function proveSavingsSweepClosesOnce() {
   // The day's close takes effect today. An undated need cannot displace dated shares.
   for (const [settledOn, undated, expected] of [
@@ -26,7 +29,7 @@ async function proveSavingsSweepClosesOnce() {
     const page = await loadStackPage({ data: doc });
     assert.equal(page.status(), 'rendered');
     const card = text(page.blockHtml('cards'));
-    const shares = ['first', 'second'].map(name => money(card.match(new RegExp('Invented ' + name + ' goal (\\S+)'))?.[1]));
+    const shares = ['first', 'second'].map(name => money(card.match(new RegExp('Invented ' + name + ' goal Due [A-Z][a-z]{2} \\d{1,2}, \\d{4} (\\S+)'))?.[1]));
     assert.deepEqual(shares, expected, 'dated shares at close ' + settledOn + ', undated=' + undated);
     if (settledOn) assert.ok(!card.includes('Invented first goal'), 'closed goal retired');
   }
@@ -44,7 +47,7 @@ async function proveSavingsSweepClosesOnce() {
     const page = await loadStackPage({ data: doc });
     assert.equal(page.status(), 'rendered');
     const card = text(page.blockHtml('cards'));
-    const shares = ['first', 'second'].map(name => money(card.match(new RegExp('Invented ' + name + ' goal (\\S+)'))?.[1]));
+    const shares = ['first', 'second'].map(name => money(card.match(new RegExp('Invented ' + name + ' goal Due [A-Z][a-z]{2} \\d{1,2}, \\d{4} (\\S+)'))?.[1]));
     assert.deepEqual(shares, [40, 70], 'dated shares at close 2026-10-08, after observation');
   }
   for (const [closed, third, variant] of [
@@ -87,16 +90,16 @@ async function proveSavingsSweepClosesOnce() {
         const share = closed ? '$110' : '$70';
         if (variant === 'close car') {
           assert.ok(!card.includes('Invented car'), 'later-listed closed goal retires');
-          assert.ok(card.includes('Invented first goal $40 of $40'), 'first share stays intact');
-          assert.ok(card.includes('Invented second goal $70 of $2,000'), 'released share goes to next open goal');
+          assert.ok(card.includes('Invented first goal Due Dec 18, 2026 $40 of $40'), 'first share stays intact');
+          assert.ok(card.includes('Invented second goal ' + due(plan.commitments[1]) + ' $70 of $2,000'), 'released share goes to next open goal');
         } else if (variant === 'far car') {
-          assert.ok(card.includes('Invented second goal $110 of $2,000'), 'nearer large goal first');
-          assert.ok(card.includes('Invented car $0 of $500'), 'cheaper distant goal waits');
+          assert.ok(card.includes('Invented second goal ' + due(plan.commitments[1]) + ' $110 of $2,000'), 'nearer large goal first');
+          assert.ok(card.includes('Invented car ' + due(plan.commitments[2]) + ' $0 of $500'), 'cheaper distant goal waits');
         } else if (third) {
-          assert.ok(card.includes('Invented car ' + share + ' of $500'), 'nearest open goal gets the share');
-          assert.ok(card.includes('Invented second goal $0 of $2,000'), 'later goal waits');
+          assert.ok(card.includes('Invented car ' + due(plan.commitments[2]) + ' ' + share + ' of $500'), 'nearest open goal gets the share');
+          assert.ok(card.includes('Invented second goal ' + due(plan.commitments[1]) + ' $0 of $2,000'), 'later goal waits');
         } else {
-          assert.ok(card.includes('Invented second goal ' + share + ' of $2,000'),
+          assert.ok(card.includes('Invented second goal ' + due(plan.commitments[1]) + ' ' + share + ' of $2,000'),
             'the second goal gets the released share once');
         }
       } else {

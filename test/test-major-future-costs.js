@@ -253,8 +253,11 @@ const preexistingPoints = 895;
 const absorbedPoints = 202.88 + 202.87 + 340 + 1500 + 1500 + 500 + 4300 + 3000;
 // 2027 lacrosse season rows added by owner request (2026-11-21), all estimated.
 const lacrosse2027Points = 750.90 + 3600 + 800;
-const HAND_TOTAL = preexistingPoints + absorbedPoints + lacrosse2027Points + fusionHouseholdUnsettled;
-ok(near(absorbedPoints, 11545.75) && near(HAND_TOTAL, 22091.65),
+// Three summer 2027 tournaments added by owner request (2026-12-30), all estimated.
+const tournaments2027Points = 3500 + 1500 + 1500;
+const loganBirthdayPoints = 650; // owner request, 2026-12-30
+const HAND_TOTAL = preexistingPoints + absorbedPoints + lacrosse2027Points + tournaments2027Points + loganBirthdayPoints + fusionHouseholdUnsettled;
+ok(near(absorbedPoints, 11545.75) && near(HAND_TOTAL, 29241.65),
   'hand total at Aug. 19 opening includes Warriors $895 plus paid + remaining Fusion until each settledOn');
 ok(near(pub.commitmentsTotal, HAND_TOTAL),
   'publicationTotals matches that independent sum',

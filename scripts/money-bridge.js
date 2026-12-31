@@ -166,18 +166,20 @@ function createConversation(clock, standIn = false) {
   const prune = () => {
     if (standIn) look();
     const oldest = clock() - MAX_AGE_MS;
+    // Expiry is the existing conversation age, not the answer/hand-over timeout.
+    if (activeClaim && activeClaim.at <= oldest) { activeClaim = null; version += 1; }
     // A yes without an answer is not forgotten for the number of messages after it: over() needs it.
     const kept = list.filter(message => message === activeClaim || message.at > oldest).filter((m, i, all) => m === activeClaim || i >= all.length - MAX_MESSAGES || (standIn && m.yes && WAITS.has(m.state)));
     if (kept.length !== list.length) { list = kept; version += 1; pruned += 1; }
   };
   const add = message => { list.push(message); version += 1; prune(); return message; };
   const id = () => 'msg-' + crypto.randomBytes(16).toString('hex');
-  const shown = m => (m.who === 'money' ? { id: m.id, who: m.who, to: m.to, text: m.text, ago: clock() - m.at, ...(m.by === 'james' && { by: m.by }), ...(over(m) && { over: true }) }
-    : { id: m.id, who: m.who, text: m.text, picks: m.picks.map(pick => pick.name), line: m.line, decides: m.decides, state: m.state, nonce: m.nonce, ago: clock() - m.sentAt, ...(m.owner === 'james' && { by: m.owner }), ...(m.overdue && { overdue: true }) });
+  const shown = m => (m.who === 'money' ? { id: m.id, who: m.who, to: m.to, text: m.text, ago: clock() - (m.claimOutcomeAt ?? m.at), ...(m.by === 'james' && { by: m.by }), ...(over(m) && { over: true }), ...(m.claimOutcome && { claimOutcome: true }) }
+    : { id: m.id, who: m.who, text: m.text, picks: m.picks.map(pick => pick.name), line: m.line, decides: m.decides, state: m.state, nonce: m.nonce, ago: clock() - m.sentAt, ...(m.owner === 'james' && { by: m.owner }), ...(m.overdue && { overdue: true }), ...(m === activeClaim && { claimPending: true }) });
   // Never a yes James has fetched: he could act on it twice.
-  const again = m => AGAIN.has(m.state) || (m.owner !== 'james' && m.decides && m.state === 'sent' && clock() - m.sentAt >= ASK_AGAIN_MS);
+  const again = m => !m.claimed && (AGAIN.has(m.state) || (m.owner !== 'james' && m.decides && m.state === 'sent' && clock() - m.sentAt >= ASK_AGAIN_MS));
   const underWay = m => m.decides && WAITS.has(m.state) && (m.owner === 'james' ? !m.overdue : clock() - m.sentAt < HOLD_MS);
-  const undecided = except => list.some(m => m !== except && m.owner !== 'james' && underWay(m)); // what Money waits for; James takes what comes, in its order
+  const undecided = except => list.some(m => m !== except && m !== activeClaim && m.owner !== 'james' && underWay(m)); // what Money waits for; James takes what comes, in its order
   // Money's questions without an answer: its newest line on a message, and nobody said yes or no to it (line: named, closes: meant).
   const answers = (m, id) => (m.line === id || m.closes === id) && m.state !== 'failed';
   const newest = to => list.findLast(x => x.to === to && !x.late);
@@ -185,7 +187,7 @@ function createConversation(clock, standIn = false) {
   const lineOf = id => list.find(m => m.id === id && m.who === 'money');
 
   // ---- two assistants (standIn); with Money alone nothing below changes anything
-  // Late receipts stay out of the visible chat. Questions previously visible can still become inert.
+  // Late receipts remain visible as text only. Questions previously visible can still become inert.
   // Otherwise: the other assistant has, or may have, a yes that was not done with when this one's writer got the message. That yes can be
   // about the same change, and nobody here can tell. Whoever still wants it asks again, and is asked about the ledger as it is then.
   // A yes that Money had already left unanswered when James got the message does not count (tech lead, 2026-12-30): James has looked at the
@@ -251,7 +253,7 @@ function createConversation(clock, standIn = false) {
     outdated({ line: named, nonce, text }) {
       prune();
       const sent = list.find(m => m.nonce === nonce);
-      if (!sent && activeClaim && SAYS.test(text) && (named !== null || unanswered().length)) return true;
+      if ((!sent || sent.state === 'held') && activeClaim && SAYS.test(text) && (named !== null || unanswered().length)) return true;
       if (standIn && !sent && named === null && meantFor(text) === 'both') return true;
       const line = named ?? sent?.line ?? (sent && WORD.test(sent.text) ? sent.closes : null); // a bare ok sent again, too
       // A typed yes when the only question already has its yes or no, and Money is still at it: the second one, like a second tap.
@@ -308,7 +310,7 @@ function createConversation(clock, standIn = false) {
     // The first message that waits, once nothing stands before it any more.
     nextHeld() { prune(); return undecided() ? undefined : list.find(m => m.state === 'held'); },
     settle(message, state) {
-      if (message.state === 'answered' || message.state === 'changed') return;
+      if (message.state === 'answered' || (standIn && message.state === 'changed')) return;
       message.state = state;
       // From the first time Money took it, for a yes from the last: that one can be asked again.
       if (state === 'sent' || state === 'maybe') message.acceptedAt = message.pinned ? clock() : message.acceptedAt ?? clock();
@@ -318,11 +320,12 @@ function createConversation(clock, standIn = false) {
     claim(to, by) {
       prune();
       const m = list.find(x => x.id === to && x.who !== 'money');
-      if (activeClaim || !m || m.claimed || m.owner !== by || !m.asked || !ASKS.test(m.asked.text)
+      if (!standIn || activeClaim || !m || m.claimed || m.owner !== by || !m.asked || !ASKS.test(m.asked.text)
         || !WORD.test(m.text) || !SAYS.test(m.text) || !WAITS.has(m.state) || m.overdue
         || (by === 'money' ? !m.wasSent : m.takenAt == null)) return false;
       m.claimed = true;
       activeClaim = m;
+      version += 1;
       return true;
     },
     // True when the answer is taken (also when the very same one came before), false when there is nothing it can answer.
@@ -330,26 +333,46 @@ function createConversation(clock, standIn = false) {
     answer({ id: to, text, completed }, by = 'money') {
       prune();
       const asked = list.find(m => m.id === to && m.who !== 'money');
+      // Money alone has exactly main's ordinary answer contract, no claim fields.
+      if (!standIn) {
+        if (!asked || completed || by !== 'money') return false;
+        const earlier = list.filter(m => m.to === to);
+        if (earlier.some(m => m.text === text)) return true;
+        if (earlier.length >= MAX_ANSWERS_EACH) return false;
+        asked.state = 'answered';
+        add({ id: id(), who: 'money', to, text, at: clock() });
+        return true;
+      }
       if (!asked || (by === 'james' ? asked.owner !== by || typeof asked.takenAt !== 'number' : asked.owner !== by && !asked.wasSent)) return false;
+      const finishing = completed && activeClaim === asked && asked.owner === by;
       if (completed) {
-        if (activeClaim === asked && asked.owner === by) { activeClaim = null; asked.claimDone = true; }
+        if (finishing) { activeClaim = null; asked.claimDone = true; version += 1; }
         else if (!asked.claimDone || asked.owner !== by) return false;
       }
       const earlier = list.filter(m => m.to === to && m.by === by);
-      if (earlier.some(m => m.text === text)) return true;
-      if (earlier.length >= MAX_ANSWERS_EACH) return completed === true;
-      // At most the first timely owner's answer is visible. Late receipts cannot replace a question or revive a superseded Yes.
-      const late = asked.owner !== by || asked.state === 'gone' || asked.state === 'changed' || asked.overdue
-        || (standIn && (asked.state === 'answered' || !!newest(to)));
+      const repeated = earlier.find(m => m.text === text);
+      if (repeated) {
+        if (finishing) { asked.state = 'answered'; asked.overdue = false; asked.answeredAt ??= clock(); repeated.claimOutcome = true; repeated.claimOutcomeAt = clock(); }
+        return true;
+      }
+      // Ordinary parts retain the existing limit. A definite claimed outcome must
+      // still be visible if the progress limit was reached. A replay cannot add more.
+      if (earlier.length >= MAX_ANSWERS_EACH && !finishing) return completed === true;
+      // Text can arrive late or after the previous question was answered. It can
+      // never replace a live question or grant another Yes on the same request.
+      const late = asked.owner !== by || asked.state === 'gone' || asked.state === 'changed' || asked.overdue;
+      const inert = late || (standIn && (asked.claimed || earlier.some(q => !q.late && list.some(m => answers(m, q.id)))));
       if (by === 'money') heard = clock();
-      if (!late) { asked.answeredAt = clock(); asked.state = 'answered'; asked.overdue = false; }
-      add({ id: id(), who: 'money', by, late, from: by === 'james' ? asked.takenAt : asked.at, to, text, at: clock() });
+      if (!late || (asked.owner === by && asked.state !== 'changed' && (finishing || asked.overdue || asked.state === 'gone'))) {
+        if (!standIn || asked.answeredAt == null || asked.overdue) asked.answeredAt = clock(); asked.state = 'answered'; asked.overdue = false;
+      }
+      add({ id: id(), who: 'money', by, late: inert, ...(finishing && { claimOutcome: true }), from: by === 'james' ? asked.takenAt : asked.at, to, text, at: clock() });
       return true;
     },
     read(seen) {
       prune();
       const mark = run + '.' + version + '.' + pruned;
-      return seen === mark ? null : { mark, messages: list.filter(m => !m.late).map(shown) };
+      return seen === mark ? null : { mark, messages: list.map(shown), ...(activeClaim && { claimOpen: true }) };
     },
     shown,
   };
@@ -362,16 +385,16 @@ function createConversation(clock, standIn = false) {
 // The address is https (readSettings), a redirect is not followed, the reply's body is never read.
 const NO_CONNECTION = /^(?:ECONNREFUSED|ENOTFOUND|EAI_AGAIN|EHOSTUNREACH|ENETUNREACH|UND_ERR_CONNECT_TIMEOUT|CERT_\w+|ERR_TLS_CERT_\w+|DEPTH_ZERO_\w+|SELF_SIGNED_\w+|UNABLE_TO_\w+)$/;
 const REFUSED = new Set([401, 403, 404]);
-async function send(settings, message) {
-  try { const status = await deliver(settings, message); return status === 200 ? 'sent' : REFUSED.has(status) ? 'failed' : 'maybe'; } catch (error) { return NO_CONNECTION.test(error?.cause?.code) ? 'failed' : 'maybe'; }
+async function send(settings, message, claimRequired) {
+  try { const status = await deliver(settings, message, claimRequired); return status === 200 ? 'sent' : REFUSED.has(status) ? 'failed' : 'maybe'; } catch (error) { return NO_CONNECTION.test(error?.cause?.code) ? 'failed' : 'maybe'; }
 }
 // What an assistant is told of a message, Money and James alike.
-const told = message => ({ id: message.id, from: PEOPLE[message.who], text: message.text, answering: message.asked ? message.asked.to : null, question: message.asked ? message.asked.text : null, selected: message.picks });
-async function deliver(settings, message) {
+const told = (message, claimRequired) => ({ id: message.id, from: PEOPLE[message.who], text: message.text, answering: message.asked ? message.asked.to : null, question: message.asked ? message.asked.text : null, selected: message.picks, ...(claimRequired && { claimRequired: true }) });
+async function deliver(settings, message, claimRequired) {
   const response = await globalThis.fetch(settings.url, {
     method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
     headers: { authorization: 'Bearer ' + settings.key, 'content-type': 'application/json' },
-    body: JSON.stringify(told(message)),
+    body: JSON.stringify(told(message, claimRequired)),
   });
   try { response.body?.cancel().catch(() => {}); } catch { /* nothing to read */ }
   return response.status;
@@ -389,7 +412,7 @@ function create({ env, clock = Date.now } = {}) {
     const before = message.state;
     message.wasSent = true;
     conversation.sending(message);
-    let state = await send(settings, message);
+    let state = await send(settings, message, !!james);
     if (state !== 'sent') { try { console.log(JSON.stringify({ type: 'money-chat', outcome: 'not-delivered', surely: state === 'failed' })); } catch { /* diagnostics only */ } }
     if (before === 'sent' || (before === 'maybe' && state === 'failed')) state = before;
     conversation.settle(message, state);
@@ -419,13 +442,13 @@ function create({ env, clock = Date.now } = {}) {
   function mountAnswer(app) {
     if (!on) return;
     takeAnswers(app, ANSWER_PATH, settings.reply, 'money');
-    takeClaims(app, CLAIM_PATH, settings.reply, 'money');
     if (!james) return;
+    takeClaims(app, CLAIM_PATH, settings.reply, 'money');
     takeAnswers(app, JAMES_ANSWER_PATH, james, 'james');
     takeClaims(app, JAMES_CLAIM_PATH, james, 'james');
     const expected = digest(james);
     // Each with an allowance of its own: counting never uses up the fetching.
-    for (const [path, read] of [[JAMES_WAITING_PATH, () => ({ messages: conversation.waiting().map(told) })], [JAMES_COUNT_PATH, conversation.count]]) {
+    for (const [path, read] of [[JAMES_WAITING_PATH, () => ({ messages: conversation.waiting().map(m => told(m, true)) })], [JAMES_COUNT_PATH, conversation.count]]) {
       const allow = rateCap({ limit: 600, windowMs: WINDOW_MS, clock });
       app.get(path, (req, res, next) => {
         // Express answers a HEAD here as well, without the body: a yes would count as fetched and nobody would have it.
@@ -444,7 +467,9 @@ function create({ env, clock = Date.now } = {}) {
       if (!allow(by)) return refuse(res);
       return withBody(req, res, body => {
         if (!record(body) || Object.keys(body).length !== 1 || typeof body.id !== 'string' || !MESSAGE_ID.test(body.id)) return refuse(res);
-        return conversation.claim(body.id, by) ? res.json({ status: 'ok' }) : refuse(res);
+        if (!conversation.claim(body.id, by)) return refuse(res);
+        void release();
+        return res.json({ status: 'ok' });
       });
     });
   }
@@ -456,6 +481,7 @@ function create({ env, clock = Date.now } = {}) {
       if (!allow(by)) return refuse(res);
       return withBody(req, res, body => {
         const answer = readAnswer(body);
+        if (!james && body && Object.hasOwn(body, 'completed')) return refuse(res);
         if (!answer || !conversation.answer(answer, by)) return refuse(res);
         void release();
         return res.json({ status: 'ok' });
