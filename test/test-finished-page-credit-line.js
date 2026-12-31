@@ -70,6 +70,40 @@ async function renderPage(data, selectStart = P.start) {
   };
 }
 
+// New historical minimum regression: the exact recorded obligation and both native save routes.
+async function historicalRoute(route) {
+  const allRows = rowsFor({ drop: e => e.kind === 'cardpay', rows: () => [
+    row('chequing-a', '2026-09-25', 31700, { cat: 'Transfer', payee: 'TV317 TFR-TO C/C', notes: 'card payment: Travel Visa' }),
+    row('travelvisa', '2026-09-26', -31700, { cat: 'Transfer', payee: 'PAYMENT - THANK YOU' }),
+    row('chequing-a', '2026-10-02', 78500, { cat: 'Transfer', payee: 'SV901 TFR-TO INVENTED-SAV' }),
+    row('savings', '2026-10-02', -78500, { cat: 'Transfer', payee: 'SV901 TFR-FR INVENTED-BILLS' }),
+  ] });
+  const session = driver.session();
+  const old = makeCanonical({ onlyTravelMin: true, travelMin: 43 }), changed = makeCanonical({ onlyTravelMin: true, travelMin: 77 });
+  const refresh = (data, day, save) => session.refresh(data, H.iso(at(day, 12)), H.snapshot(allRows, at(day, 11)), 'ok', save);
+  await refresh(old, '2026-09-28', false);
+  if (route === 'timer') assert.equal(await session.timed(old, H.iso(at('2026-10-02', 12)), H.snapshot(allRows, at('2026-10-02', 11)), P), 'appended', 'timer native close appended');
+  else await refresh(old, '2026-10-02', route === 'refresh');
+  const before = await renderPage((await refresh(old, '2026-10-05', route !== 'unsaved')).data);
+  const archived = session.rows.find(item => {const record = JSON.parse(item.record);return record.content?.kind === 'closing' && record.content.period.start === P.start;});
+  if (route === 'unsaved') assert.equal(archived, undefined, 'no close has been saved');
+  else assert.ok(archived, route + ' has the archived close');
+  const bytes = archived?.record;
+  session.restart();
+  const after = await renderPage((await refresh(changed, '2026-10-06', route !== 'unsaved')).data);
+  assert.equal(archived?.record, bytes, 'archived record bytes unchanged');
+  assert.equal(after.view.stackSummary.surplus.basis, 'posted-payday-transfer');
+  assert.equal(after.view.stackSummary.surplus.amount, 785);
+  assert.equal(after.wfCredit, route === 'unsaved' ? '− Credit —' : '− Credit $43', route + ' reads its own saved minimum or a dash');
+  if (route !== 'unsaved') {
+    assert.equal(before.wfCredit, '− Credit $43');
+    assert.equal(after.view.stackSummary.credit.totals.deduction.amount, 43);
+    assert.equal(after.creditHead, before.creditHead, 'the Credit card pair is unchanged');
+    assert.equal(after.view.capturedClose?.source, 'period-history');
+    assert.ok(session.rows.some(item => item.record === bytes), 'the same archived bytes remain present');
+  }
+}
+
 const tests = [
   ['Fault C: finished saved period closed by payday transfer shows Credit deduction amount, not pair; Credit card keeps pair', async () => {
     // Card with 97 bought, 43 minimum, 317 paid; payday transfer of 785 on 2026-10-02
@@ -122,6 +156,10 @@ const tests = [
     const run = await renderPage(rRun.data);
     assert.equal(run.view.role, 'active');
     assert.equal(run.wfCredit, '− Credit $' + Math.round(run.view.stackSummary.surplus.terms.credit), 'running period Credit line unchanged');
+  }],
+
+  ['Historical saved minimum survives a changed plan on both native save routes; unsaved shows a dash', async () => {
+    for (const route of ['refresh', 'timer', 'unsaved']) await historicalRoute(route);
   }],
 
   ['Control: one card deduction unknown keeps dash (never pair, never partial sum)', async () => {
@@ -180,6 +218,9 @@ const tests = [
     const allRows = rowsFor({
       drop: e => e.kind === 'cardpay',
       rows: () => [
+        // A qualified close first; the following renderer mutations test absent/empty card lines.
+        row('chequing-a', '2026-09-25', 31700, { cat: 'Transfer', payee: 'TV317 TFR-TO C/C', notes: 'card payment: Travel Visa' }),
+        row('travelvisa', '2026-09-26', -31700, { cat: 'Transfer', payee: 'PAYMENT - THANK YOU' }),
         row('chequing-a', '2026-10-02', 78500, { cat: 'Transfer', payee: 'SV901 TFR-TO INVENTED-SAV' }),
         row('savings', '2026-10-02', -78500, { cat: 'Transfer', payee: 'SV901 TFR-FR INVENTED-BILLS' }),
       ],
@@ -193,6 +234,8 @@ const tests = [
     const ctx = page.context();
     const view = ctx.recommendation.payPeriodViews.find(v => v.start === P.start);
 
+    assert.equal(!!view.capturedClose, true, 'the zero control has a qualified saved close');
+
     // No credit object at all
     const noCredit = structuredClone(view);
     noCredit.stackSummary.credit = null;
@@ -204,6 +247,9 @@ const tests = [
     emptyLines.stackSummary.credit = { lines: [], totals: { deduction: { amount: 0, trust: 'calculated', reasons: [] }, rowTotals: { paid: 0, total: 0 } } };
     const htmlEmpty = page.sandbox.StackWaterfall.html({ ...ctx, recommendation: { ...ctx.recommendation, payPeriodViews: [emptyLines] }, selectedPeriodKey: P.start }, {});
     assert.equal(wfCreditRow(htmlEmpty), '− Credit $0', 'empty card lines with $0 deduction prints $0, not pair');
+    const unsaved = structuredClone(emptyLines); delete unsaved.capturedClose;
+    const htmlUnsaved = page.sandbox.StackWaterfall.html({ ...ctx, recommendation: { ...ctx.recommendation, payPeriodViews: [unsaved] }, selectedPeriodKey: P.start }, {});
+    assert.equal(wfCreditRow(htmlUnsaved), '− Credit —', "without a saved close even today's empty zero is not a historical figure");
   }],
 ];
 

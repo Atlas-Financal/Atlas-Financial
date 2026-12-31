@@ -85,12 +85,14 @@
   }
   // A saved close whose rows today's plan can still sort: household bills and mortgage each have their own line.
   const savedSplit = view => isAmount(view.stackSummary?.bills?.atClose?.total) && isAmount(view.stackSummary.bills.atClose.mortgage);
-  const transferCreditDeduction = view => (view.capturedClose || view.role === 'lookback' || view.timelineRole === 'past')
+  const transferCreditDeduction = view => !!view.capturedClose
     && view.stackSummary?.surplus?.basis === 'posted-payday-transfer'
     && isAmount(view.stackSummary?.credit?.totals?.deduction?.amount)
     && Array.isArray(view.stackSummary.credit.lines)
     && view.stackSummary.credit.lines.every(l => l && isAmount(l.deduction?.amount));
   const lineSource = (view, key) => {
+    if (key === 'credit' && view.stackSummary?.surplus?.basis === 'posted-payday-transfer')
+      return transferCreditDeduction(view) ? 'stackSummary.credit.totals.deduction.amount' : LINE_SOURCES.credit;
     if (!view.capturedClose && view.stackSummary?.finishedPendingSurplus) {
       if (key === 'surplus') return 'stackSummary.finishedPendingSurplus.amount';
       if (key === 'pendingCardPayments') return 'stackSummary.finishedPendingSurplus.pendingCardPayments';
@@ -105,7 +107,6 @@
     }
     // Card payments no card is known for come off beside the cards' own deduction; Forecast publishes the two as one.
     if (key === 'credit' && isAmount(view.stackSummary?.surplusCredit?.amount)) return 'stackSummary.surplusCredit.amount';
-    if (key === 'credit' && transferCreditDeduction(view)) return 'stackSummary.credit.totals.deduction.amount';
     // CORE1-r4 R8 (Surplus b): while a payroll is overdue the Surplus counts verified deposits only; Total income
     // prints that same figure so the rows add up. Display only.
     if (key === 'total' && !view.capturedClose && view.stackSummary?.surplus?.incomeBasis === 'verified-only'
