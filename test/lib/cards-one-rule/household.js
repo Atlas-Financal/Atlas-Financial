@@ -82,7 +82,7 @@ async function play(rows, o = {}) {
   for (const s of [timed, pressed]) await s.refresh(...step('2026-12-17', 12), 'ok', false);
   await timed.timed(...step('2026-12-18', 0), BEFORE); await pressed.refresh(...step('2026-12-18', 1));
   const running = [];
-  for (const s of [timed, pressed]) running.push(surplus((await s.refresh(...step('2026-12-31', 12), 'ok', false)).data, PERIOD.start));
+  for (const s of [timed, pressed]) running.push(surplus((await s.refresh(...step('2026-12-31', 12), 'ok', o.readHistory===true)).data, PERIOD.start));
   if (o.restart) for (const s of [timed, pressed]) s.restart();
   await timed.timed(...step('2027-01-01', 0), PERIOD);
   const page = surplus((await pressed.refresh(...step('2027-01-01', 1))).data, PERIOD.start), last = (await pressed.refresh(...step('2027-01-14', 12))).data;

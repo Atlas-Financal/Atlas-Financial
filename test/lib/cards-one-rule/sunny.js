@@ -43,8 +43,40 @@ add(4,'explicit later statement purpose',[...before,...paid(BILL,'2026-12-29',60
   figures('760 / 700 / 700 / 800 / 800'),figures('760 / 700 / 700 / 800 / 800'));
 add(4,'unnamed without issuer proof',[...before,...paid(BILL,'2026-12-29',60,null,false)],statement,
   [760,680,680,760,[760,'not saved','not saved']],[760,680,680,760,[760,'not saved','not saved']]);
+// 5. Old charged interest is already deducted; only 224 of the later
+// 370 is new after a prior 100 payment against 246. Both savers.
+const interest=buy(D,'2026-12-10',246,'INTEREST CHARGES','Fees');
+const interestOpts=opts({minimums:[[D,30,370]],readHistory:true});
+const priorInterest=[interest,...paid(BILL,'2026-12-11',100)];
+add(5,'proved earlier interest', [...priorInterest,...paid(BILL,'2026-12-29',370)],interestOpts,
+  figures('554 / 576 / 576 / 800 / 800'),figures('454 / 530 / 530 / 800 / 800'));
+add(5,'late listed earlier interest', [{...interest,from:'2026-12-20'},...paid(BILL,'2026-12-11',100),...paid(BILL,'2026-12-29',370)],interestOpts,
+  figures('700 / 530 / 530 / 800 / 800'),figures('700 / 530 / 530 / 800 / 800'));
+add(5,'unpaired later interest repayment', [...priorInterest,...paid(BILL,'2026-12-29',370,NOTE_D,false)],interestOpts,
+  figures('554 / 530 / 530 / 800 / 800'),figures('454 / 530 / 530 / 800 / 800'));
+add(5,'no prior interest',paid(BILL,'2026-12-29',370),interestOpts,
+  figures('800 / 430 / 430 / 800 / 800'),figures('800 / 430 / 430 / 800 / 800'));
+// 6. An unqualified prior period is not a proved counted overlap for Weekly.
+add(6,'Weekly minimum beside withheld earlier close',[old,...paid('chequing-b','2026-12-28',40)],
+  opts({minimums:[[C,15,40],[D,30,40]]}),[heldPrior,760,760,800,800],[heldPrior,760,760,800,800]);
+// Pure walk bench: the matcher's explicit zero settlement is different from
+// no answer; the goal's gross payer is not issuer minimum proof. S25's
+// positive control has exact same-card occurrence proof.
+function proveProofBoundaries(){
+  const walk=require('../../../public/forecast-card-rule')({savingsCents:v=>Math.round(Number(v)*100)}).walkCards;
+  const period={start:'2026-12-18',end:'2026-12-31',charges:[],uncounted:[],goals:[],returns:[],payments:[]};
+  const min={card:'invented-card',row:'min',obligationId:'min',scheduled:'2026-12-30',due:'2026-12-30',close:'2026-12-08',cents:6000,planned:true};
+  const payer={id:'invented-payer',card:min.card,date:'2026-12-27',cents:4000,plainNote:true,pairedPosted:true,directPurpose:true};
+  const result=p=>{const r=walk([p],[min])[0];return [r.off,r.held]};
+  assert.deepEqual(result({...period,payments:[{...payer,exactMinimumParts:[]}]}),[4000,6000]);
+  const goal={...period,goals:[{card:min.card,cents:10000}],payments:[{...payer,cents:10000,savings:true}]};
+  assert.deepEqual(result(goal),[0,6000]);
+  assert.deepEqual(result({...goal,payments:[{...goal.payments[0],savingsMinimumParts:[{obligationId:min.obligationId,scheduledDate:min.scheduled,cents:6000}]}]}),[0,0]);
+  console.log('Sunny proof boundaries: explicit zero keeps its minimum, goal requires exact issuer proof; paired positive control passes');
+}
 module.exports=cases;
 if(require.main===module)(async()=>{
+  proveProofBoundaries();
   await h.driver.ready;
   const only=process.argv[2],diffs=[];
   for(const c of cases){if(only&&!String(c.shape).includes(only))continue;

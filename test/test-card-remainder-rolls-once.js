@@ -324,9 +324,15 @@ function compile(from, to, tag, file = FORECAST_FILE) {
   ok(walked(m4) === 500, 'MUTANT (no debt cap on the carry): cash takes out 5.00 with only 3.00 owing, which section 5b rejects', J(walked(m4)));
   const shrinkOnPay = compile('      let amount = due / 100;\n', '      let amount = (due - covered) / 100;\n', 'shrink-on-pay', BILLS_FILE);
   const m6 = withEngine(shrinkOnPay, () => run(world([...pay(20, '2026-09-26'), ...pay(5, '2026-10-03')], OPTS)));
-  ok(carriedRows(m6).every(r => cents(r.planned) !== 500) || cents(m6.period.balanceAfterDeductions) !== 84500,
-    'MUTANT (the row shrinks as it is paid): the paid carry must stay in the bill rows and its cash must stay deducted; section 2 rejects either missing proof',
-    J([carriedRows(m6).map(r => r.planned), m6.period.balanceAfterDeductions]));
+  // The visible Bills row and the independent one-rule monetary authority
+  // now have separate readers. Require both mutations to be detected,
+  // and prove the row mutant alone cannot release cash any more.
+  const dropPaidCash = compile('const before = line.beyond; line.off += rest;', 'const before = line.beyond; line.off += 0;', 'drop-paid-carry-cash', path.join(path.dirname(FORECAST_FILE), 'forecast-card-rule.js'));
+  const m6Cash = withEngine(dropPaidCash, () => run(world([...pay(20, '2026-09-26'), ...pay(5, '2026-10-03')], OPTS)));
+  ok(carriedRows(m6).every(r => cents(r.planned) !== 500) && cents(m6.period.balanceAfterDeductions) === 84500
+    && carriedRows(m6Cash).some(r => cents(r.planned) === 500) && cents(m6Cash.period.balanceAfterDeductions) === 85000,
+    'MUTANTS (paid carry row and its cash): both independent invariants must detect their own broken reader',
+    J([carriedRows(m6).map(r => r.planned), m6.period.balanceAfterDeductions, carriedRows(m6Cash).map(r => r.planned), m6Cash.period.balanceAfterDeductions]));
   const ownId = compile('return row && row.carriedRemainder ? row.carriedRemainder.obligationId : row && row.id;', 'return row && row.id;', 'own-id', BILLS_FILE);
   const m7 = withEngine(ownId, () => run(world(pay(20, '2026-09-26'), OPTS)));
   ok(carriedRows(m7).every(r => r.stackBillPart === 'other'),

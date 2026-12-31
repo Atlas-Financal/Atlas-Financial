@@ -2407,7 +2407,7 @@
             if (shareable) sharedMinimums.push({ record: derivedPolicy.payments.at(-1), payment: payments.at(-1), shareable,
               closeDebit: closeDebits.get(pair.cash.tx.coverageRef) });
             paymentLinks?.set(pair.card.tx.coverageRef, { index: payments.length - 1,
-              refs: [pair.cash.tx.coverageRef, pair.card.tx.coverageRef, ...taken.map(part => part.ref)] });
+              refs: [pair.cash.tx.coverageRef, pair.card.tx.coverageRef, ...taken.map(part => part.ref)], minimumExcluded: excluded, savingsMinimumParts: outsideParts.map(part=>({obligationId:part.obligationId,scheduledDate:part.scheduledDate,cents:part.outsideCents})) });
           }
           // Credit consumes the same posted allocations as Bills when a statement already
           // includes earlier payments. Keep the per-occurrence remainder for pending progress.
@@ -3667,6 +3667,8 @@
     paymentAllocations.payerRefFor = ref => payerRefs.get(ref);
     const minimumPartsByPayer = new Map();
     paymentAllocations.minimumPartsFor = ref => minimumPartsByPayer.get(ref);
+    const savingsMinimumPartsByPayer=new Map();
+    paymentAllocations.savingsMinimumPartsFor=ref=>savingsMinimumPartsByPayer.get(ref);
     // The already accepted payer's exact purchase parts, kept private just
     // like its minimum parts. Weekly paid a prior purchase even where the
     // matcher does not assign a minimum to that payment.
@@ -3679,10 +3681,14 @@
         acceptedCashRefs.add(link.refs[0]);
         if (link.refs[0] !== ref) payerRefs.set(ref, link.refs[0]);
         const row = publishedPayments[link.index], raw=payments[link.index];
+        if(link.refs[0]!==ref&&link.savingsMinimumParts?.length&&!savingsMinimumPartsByPayer.has(link.refs[0]))
+          savingsMinimumPartsByPayer.set(link.refs[0],link.savingsMinimumParts);
         if(link.refs[0]!==ref&&raw?.purchases?.length&&!purchasePartsByPayer.has(link.refs[0]))
           purchasePartsByPayer.set(link.refs[0],raw.purchases.filter(part=>typeof part.ref==='string'&&savingsCents(part.amount)>0)
             .map(part=>({ref:part.ref,date:part.date,cents:savingsCents(part.amount)})));
-        if (link.refs[0] !== ref && Array.isArray(row.minimumOccurrences) && row.minimumOccurrences.length && !minimumPartsByPayer.has(link.refs[0])) {
+        if (link.refs[0] !== ref && Array.isArray(row.minimumOccurrences) && (row.minimumOccurrences.length || link.minimumExcluded) && !minimumPartsByPayer.has(link.refs[0])) {
+          // An empty allocation is explicit only when the matcher ruled out
+          // minimum settlement; it is distinct from a missing proof.
           minimumPartsByPayer.set(link.refs[0], row.minimumOccurrences);
         }
       }

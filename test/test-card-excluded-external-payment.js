@@ -23,4 +23,7 @@ const cases = [
 (async()=>{ await h.driver.ready; h.driver.setMap({...h.accountMap,mappings:[...h.accountMap.mappings,{providerAccountId:'3001',atlasRole:'household-external',externalId:'7654321'}]});
  const failed=[]; for(const [name,rows,n] of cases){const got=await h.play(rows,{plan:[200,0],external:true,restart:true});const want=expected(n);const actual=Object.fromEntries(Object.keys(want).map(k=>[k,got[k]]));console.log(name,JSON.stringify(want),JSON.stringify(actual));if(JSON.stringify(want)!==JSON.stringify(actual))failed.push(name);}
  assert.deepEqual(failed,[]);
+ // The Sunny household bench must run in CI, in its own process/provider map.
+ h.driver.close();
+ require('node:child_process').execFileSync(process.execPath,[...process.execArgv,require('node:path').join(__dirname,'lib/cards-one-rule/sunny.js')],{stdio:'inherit',timeout:230000});
 })().catch(e=>{console.error(e);process.exitCode=1}).finally(()=>h.driver.close());
