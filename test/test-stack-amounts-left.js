@@ -184,3 +184,39 @@ test('Credit: the reviewer\'s page, from the real Forecast: two cards unpaid, on
   const own = head('credit', view({ credit: again }));
   assert.deepEqual([own.pair, own.left], ['$600 / $385', '$385 left']);
 });
+
+// The rows of the Budget card (owner, Dale, 2026-12-30: "when i tap on these budget amounts i want to see X over or Xleft").
+const cat = (id, spent, planned, more = {}) => ({ id, label: 'Invented ' + id, spent, planned, trust: 'calculated', plannedTrust: 'calculated', ...more });
+function rows(budgetRows, more = {}) {
+  const { B, blocks } = load(), calls = [], real = B.headAmounts;
+  B.headAmounts = (...args) => { calls.push(args); return real(...args); };
+  const el = { innerHTML: '', addEventListener() {}, querySelector: () => null };
+  const v = view({}, { ...budget(1448, 1455), householdBudget: budgetRows, ...more });
+  blocks.cards(el, { data: { debts: [], meta: { asOf: '2031-03-10' } }, plan: {}, selectedPeriodKey: START, recommendation: { payPeriodViews: [v] }, Forecast: {} });
+  return budgetRows.map(({ id, label }) => {
+    const html = el.innerHTML.split('data-stack-sheet="budget:' + id + '"')[1].split('</li>')[0], call = calls.find(args => args[0] === 'budget:' + id);
+    const name = /data-stack-turn="budget:[^"]+" aria-label="([^"]+)"/.exec(html)?.[1] ?? null;
+    if (!call) return { shown: text(html.split('class="sc-a"')[1].replace(/^>/, '')), left: null, name };
+    const left = B.leftOf(call[2]);
+    assert.ok(name.startsWith(label + ':'), 'the button says which row');
+    return { shown: text(/class="sc-a">([\s\S]*?)<button/.exec(html)[1]), left: B.pairMoney(left.amount, 0) + ' ' + left.word, name };
+  });
+}
+
+test('a Budget row: what is left of its budget, or what is over it', () => {
+  const [over, under, even, untouched] = rows([cat('groceries', 1408, 900), cat('fuel', 240, 555), cat('fun', 60, 60), cat('pets', 0, 75)]);
+  assert.deepEqual([over.shown, over.left], ['$1,408 / $900', '$508 over']);
+  assert.deepEqual([under.shown, under.left], ['$240 / $555', '$315 left']);
+  assert.deepEqual([even.left, untouched.left], ['$0 left', '$75 left']);
+  assert.equal(under.name, 'Invented fuel: $240 of $555 spent. Show what is left');
+});
+
+test('a Budget row without a budget, or without a known amount, has no such button', () => {
+  const [noPlan, noAmount] = rows([cat('extra', 40, null), cat('held', null, 100, { withheldReason: 'card-purchase-coverage' })]);
+  assert.deepEqual([noPlan.left, noPlan.name], [null, null]);
+  assert.deepEqual([noAmount.left, noAmount.name], [null, null]);
+});
+
+test('a refund that is larger than what was spent leaves more than the budget', () => {
+  assert.equal(rows([cat('clothes', -20, 100)])[0].left, '$120 left');
+});

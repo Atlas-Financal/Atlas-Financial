@@ -562,6 +562,7 @@
       if (!target || !target.closest) return;
       if (container && container.firstChild && (target.closest('[data-stack-sheet-close]')
         || target === container.querySelector('[data-stack-sheet-scrim]'))) { close(); return; }
+      if (target.closest('[data-stack-turn]')) return; // the amounts turn (stack-shell.js), the row stays closed
       const rowEl = target.closest('[data-stack-sheet]');
       const root = document.getElementById('stack-root');
       if (rowEl && root && root.contains(rowEl)) open(rowEl.getAttribute('data-stack-sheet'), rowEl);
