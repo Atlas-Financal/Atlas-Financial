@@ -162,12 +162,26 @@ function createConversation(clock, standIn = false) {
   let list = [], version = 0, pruned = 0;
   // One edit authority for this running conversation. A lost reply or uncertain write does not free it.
   let activeClaim = null;
+  // A question is grounded in what its assistant could read when it received
+  // the request. After a claimed outcome, that reading is no longer a fresh
+  // basis for an edit. Use an epoch, not the possibly equal wall-clock times.
+  let claimEpoch = 0;
+  function nextClaimEpoch() {
+    claimEpoch += 1;
+    // Do not deliver (or keep a queue waiting behind) named approvals of an
+    // earlier reading after an edit's outcome. Neither wording nor amount
+    // is a reliable identity for a change; a new question is required.
+    for (const m of list) if (m.yes && m.asked && !m.claimed
+      && (WAITS.has(m.state) || m.state === 'held')) {
+      m.state = 'changed'; version += 1;
+    }
+  }
   let silentUntil = -Infinity, heard = -Infinity; // Money: how long it counts as silent, and when it last said anything
   const prune = () => {
     if (standIn) look();
     const oldest = clock() - MAX_AGE_MS;
     // Expiry is the existing conversation age, not the answer/hand-over timeout.
-    if (activeClaim && activeClaim.at <= oldest) { activeClaim = null; version += 1; }
+    if (activeClaim && activeClaim.at <= oldest) { activeClaim = null; nextClaimEpoch(); version += 1; }
     // A yes without an answer is not forgotten for the number of messages after it: over() needs it.
     const kept = list.filter(message => message === activeClaim || message.at > oldest).filter((m, i, all) => m === activeClaim || i >= all.length - MAX_MESSAGES || (standIn && m.yes && WAITS.has(m.state)));
     if (kept.length !== list.length) { list = kept; version += 1; pruned += 1; }
@@ -193,7 +207,8 @@ function createConversation(clock, standIn = false) {
   // A yes that Money had already left unanswered when James got the message does not count (tech lead, 2026-12-30): James has looked at the
   // ledger since, asks for a yes of his own, claims, and looks again before he writes (docs/MONEY_CHAT_STAND_IN.md).
   const leftBy = (y, at) => y.owner === 'money' && y.state !== 'sending' && y.acceptedAt + MONEY_SILENT_MS <= at;
-  const over = q => standIn && q.who === 'money' && (!!q.late || list.some(y => y.yes && y.owner !== q.by && (y.state === 'answered' || WAITS.has(y.state)) && !(y.answeredAt <= q.from) && !leftBy(y, q.from)));
+  const over = q => standIn && q.who === 'money' && (!!q.late || q.claimEpoch !== claimEpoch
+    || list.some(y => y.yes && y.owner !== q.by && (y.state === 'answered' || WAITS.has(y.state)) && !(y.answeredAt <= q.from) && !leftBy(y, q.from)));
   const lastLine = () => list.findLast(m => m.who === 'money' && !m.late);
   const owners = () => new Set(unanswered().map(q => q.by));
   // Who a yes or no without a named question is for: null when it is none, 'both' when that cannot be told.
@@ -280,9 +295,14 @@ function createConversation(clock, standIn = false) {
       const yes = pinned && !STOP.test(text) && (line !== null || asked.length > 0); // an ok to "Done." is none
       // From a yes to James on, what Money was told before and left unanswered is void here: it is not offered or sent to Money again.
       if (yes && owner === 'james') for (const m of list) if (m.yes && m.owner === 'money' && WAITS.has(m.state)) this.settle(m, 'changed');
-      // A typed no reaches James before the yes it takes back: he does not get that one at all.
-      if (standIn && STOP.test(text)) for (const m of list) if (m.yes && m.owner === 'james' && m.state === 'sent' && m.takenAt === null) this.settle(m, 'changed');
-      return { message: add({ id: id(), who, text, picks, nonce, line, closes, decides, owner, pinned, yes, sentAt: clock(), asked: line && { to: lineOf(line).to, text: lineOf(line).text }, state: 'sending', at: clock() }), known: false };
+      // A typed stop takes back an unclaimed Yes even if either assistant
+      // already has its message. This and claim() are synchronous. A permit
+      // already claimed cannot be revoked here; keep its lock until outcome.
+      // A tapped No keeps the existing unfetched-James cancellation rule.
+      if (standIn && STOP.test(text)) for (const m of list) if (m.yes && !m.claimed
+        && ((line === null && (WAITS.has(m.state) || m.state === 'held'))
+          || (m.owner === 'james' && m.state === 'sent' && m.takenAt === null))) this.settle(m, 'changed');
+      return { message: add({ id: id(), who, text, picks, nonce, line, closes, decides, owner, pinned, yes, sentAt: clock(), asked: line && { to: lineOf(line).to, text: lineOf(line).text, claimEpoch: lineOf(line).claimEpoch }, state: 'sending', at: clock() }), known: false };
     },
     again, toJames,
     // Money surely does not have it: James does, unless it is a yes or no.
@@ -296,7 +316,10 @@ function createConversation(clock, standIn = false) {
     waiting() {
       prune();
       const now = list.filter(forJames);
-      for (const m of now) { m.takenAt ??= clock(); m.givenAt = clock(); }
+      for (const m of now) {
+        if (m.takenAt == null) { m.takenAt = clock(); m.takenClaimEpoch = claimEpoch; }
+        m.givenAt = clock();
+      }
       return now;
     },
     // How many of them are worth a visit. Not those he has just fetched: he would be started again while he works on them. Takes nothing.
@@ -306,7 +329,10 @@ function createConversation(clock, standIn = false) {
     },
     // Has this new message to wait? Behind a yes or no without an answer, and behind everything that waits already.
     behind: message => undecided(message) || list.some(m => m !== message && m.state === 'held'),
-    sending(message) { message.sentAt = clock(); this.settle(message, 'sending'); },
+    sending(message) {
+      if (message.sentClaimEpoch == null || message.state === 'failed') message.sentClaimEpoch = claimEpoch;
+      message.sentAt = clock(); this.settle(message, 'sending');
+    },
     // The first message that waits, once nothing stands before it any more.
     nextHeld() { prune(); return undecided() ? undefined : list.find(m => m.state === 'held'); },
     settle(message, state) {
@@ -321,6 +347,7 @@ function createConversation(clock, standIn = false) {
       prune();
       const m = list.find(x => x.id === to && x.who !== 'money');
       if (!standIn || activeClaim || !m || m.claimed || m.owner !== by || !m.asked || !ASKS.test(m.asked.text)
+        || m.asked.claimEpoch !== claimEpoch
         || !WORD.test(m.text) || !SAYS.test(m.text) || !WAITS.has(m.state) || m.overdue
         || (by === 'money' ? !m.wasSent : m.takenAt == null)) return false;
       m.claimed = true;
@@ -346,7 +373,7 @@ function createConversation(clock, standIn = false) {
       if (!asked || (by === 'james' ? asked.owner !== by || typeof asked.takenAt !== 'number' : asked.owner !== by && !asked.wasSent)) return false;
       const finishing = completed && activeClaim === asked && asked.owner === by;
       if (completed) {
-        if (finishing) { activeClaim = null; asked.claimDone = true; version += 1; }
+        if (finishing) { activeClaim = null; asked.claimDone = true; nextClaimEpoch(); version += 1; }
         else if (!asked.claimDone || asked.owner !== by) return false;
       }
       const earlier = list.filter(m => m.to === to && m.by === by);
@@ -366,7 +393,8 @@ function createConversation(clock, standIn = false) {
       if (!late || (asked.owner === by && asked.state !== 'changed' && (finishing || asked.overdue || asked.state === 'gone'))) {
         if (!standIn || asked.answeredAt == null || asked.overdue) asked.answeredAt = clock(); asked.state = 'answered'; asked.overdue = false;
       }
-      add({ id: id(), who: 'money', by, late: inert, ...(finishing && { claimOutcome: true }), from: by === 'james' ? asked.takenAt : asked.at, to, text, at: clock() });
+      add({ id: id(), who: 'money', by, late: inert, ...(finishing && { claimOutcome: true }), from: by === 'james' ? asked.takenAt : asked.at,
+        claimEpoch: by === 'james' ? asked.takenClaimEpoch : asked.sentClaimEpoch, to, text, at: clock() });
       return true;
     },
     read(seen) {
