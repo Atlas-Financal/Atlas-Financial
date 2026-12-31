@@ -239,7 +239,7 @@ function create({ env = process.env, loadCanonical, closeKnown, noteOpenRows, cl
       worker.once('exit', finish);
     } catch (_) { finish(); }
   }));
-  async function tick() {
+  async function tick(mayWait = true) {
     let release = null, mine = false, yielded = false, wrote = false;
     try {
       if (!enabled(env)) return 'disabled';
@@ -257,6 +257,20 @@ function create({ env = process.env, loadCanonical, closeKnown, noteOpenRows, cl
       if (bootedAt > slot.opened) return 'started-mid-window';
       if (slot.key === triedSlot) return 'window-used';
       if (gate.afterRefresh?.()) return 'busy';
+      const waiting = gate.beforeSave?.();
+      if (waiting) {
+        if (!mayWait) return 'busy';
+        // No archive ownership while the earlier worker retires; the retry
+        // rechecks today, the capture window and the current plan.
+        running = mine = true;
+        let timer;
+        let ready;
+        try { ready = await Promise.race([waiting.then(() => true), new Promise(resolve => {
+          timer = setTimeout(() => resolve(false), BUSY_MS);
+        })]); }
+        finally { clearTimeout(timer); running = mine = false; }
+        return ready ? tick(false) : 'busy';
+      }
       release = gate.tryAcquire(() => stop && stop(YIELDED));
       if (!release) return 'busy';
       running = mine = true;

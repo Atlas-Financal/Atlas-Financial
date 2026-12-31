@@ -938,7 +938,10 @@ if (!isMainThread) {
     else if (!over) terminate();
     else if (job.unchangedFrom) { terminate(); over({ unchangedFrom: job.unchangedFrom, at: job.check.checkedAt }); }
     else {
-      // To everyone else this refresh ends here: a save or another refresh starts as if the worker were gone, and ends it.
+      // The refresh result is delivered, and the worker can be lent for the page answer.
+      // A save must still wait for the worker's real exit (including a discarded loan).
+      const retired = saves.retiringWorker?.();
+      if (retired) job.worker.once('exit', retired);
       active.delete(job.worker);
       job.ended();
       emitTiming(job);
@@ -969,7 +972,7 @@ if (!isMainThread) {
   }
   function startJob(job, canonical, env) {
     if (job.settled) return;
-    job.timer = setTimeout(() => {
+    job.timer ||= setTimeout(() => {
       // A job-level timeout is a failed live attempt: the hold must be
       // recorded before the job settles, like every other path.
       if (!job.evidence) replayHeld = true;
@@ -990,13 +993,21 @@ if (!isMainThread) {
         if (current) return publishResult(job, canonical, env, result);
         replayReuse.clear();
         job.reused = null;
-        clearTimeout(job.timer);
+        clearTimeout(job.timer); job.timer = null;
         // A reuse took no worker slot; a fallback compute respects the cap.
         if (noRoom()) return finishJob(job, unavailable('live-refresh-busy'));
         startJob(job, canonical, env);
       });
       return;
     }
+    const waiting = saves.beforeRefresh?.();
+    if (waiting) {
+      // The job's existing timeout still bounds this wait. A second job
+      // cannot start next to a retained-picture validation or a retiring save.
+      void waiting.then(() => startJob(job, canonical, env), () => finishJob(job, unavailable('live-refresh-unavailable')));
+      return;
+    }
+    if (active.size >= MAX_ACTIVE_LIVE_REFRESHES) return finishJob(job, unavailable('live-refresh-busy'));
     const ended = job.ended = saves.refreshStarted(); // a running save gives way, once, until this worker has exited
     try {
       const worker = job.worker = new Worker(__filename, { workerData: { canonical, evidence: job.evidence,

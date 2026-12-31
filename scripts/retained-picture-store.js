@@ -213,9 +213,10 @@ function validateOffThread(operation, input, report, waitMs = VALIDATION_WAIT_MS
         workerData: onTiming ? { operation, input, diagnostics: true } : { operation, input }, env: {}, execArgv: []
       });
     } catch (_) { try { report?.('unavailable'); } catch (__) { /* Diagnostics only. */ } resolve(null); return; }
-    let settled = false;
-    const finish = (result, why) => {
-      if (settled) return;
+    let settled = false, answer = null;
+    const finish = (result, why, exited = false) => {
+      if (settled) { if (exited) resolve(answer); return; }
+      answer = result;
       settled = true;
       clearTimeout(timer);
       if (why) { try { report?.(why); } catch (_) { /* Diagnostics only. */ } }
@@ -228,8 +229,8 @@ function validateOffThread(operation, input, report, waitMs = VALIDATION_WAIT_MS
           onTiming(timing);
         } catch (_) { /* Diagnostics only. */ }
       }
-      void worker.terminate().catch(() => {});
-      resolve(result);
+      if (exited) resolve(answer);
+      else void worker.terminate().then(() => resolve(answer), () => {});
     };
     const timer = setTimeout(() => finish(null, 'timeout'), waitMs);
     if (onTiming) {
@@ -243,7 +244,7 @@ function validateOffThread(operation, input, report, waitMs = VALIDATION_WAIT_MS
       finish(msg);
     });
     worker.once('error', () => finish(null, 'unavailable'));
-    worker.once('exit', () => finish(null, 'unavailable'));
+    worker.once('exit', () => finish(null, 'unavailable', true));
   });
 }
 
@@ -500,6 +501,10 @@ function create({ env: baseEnv = process.env, observations, clock = Date.now, op
   }
   async function saveNewest(wait) {
     if (!enabled(env) || !observations) return false;
+    // The archive close and the retained picture are two distinct heavy jobs.
+    // Wait before cloning, and reread the newest clear picture on our own turn.
+    for (let waiting; (waiting = gate.beforeSave?.());) await waiting;
+    if (!enabled(env)) return false;
     const picture = observations.exportClear();
     // Nothing clear to save (every read since boot was held or incomplete) is now said, not silent. A picture that is not
     // newer than the saved one is the ordinary quiet case.

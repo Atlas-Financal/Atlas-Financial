@@ -336,8 +336,6 @@ function create({ log = line => console.log(line), clock = () => Date.now(), spa
     let release = null;
     try {
       if (!env || env[FLAG] !== 'on') return 'disabled';
-      const refreshing = gate.afterRefresh?.();
-      if (refreshing) return later(request, refreshing);
       if (running) return busy(request);
       const transfers = JSON.stringify(transferPeriods);
       if (day && day === doneDay && transfers === doneTransfers) return 'done';
@@ -345,9 +343,11 @@ function create({ log = line => console.log(line), clock = () => Date.now(), spa
       if (clock() - lastAttempt < RETRY_MS && (!transferPeriods.length || transfers === lastTransfers)
         && (!ready || ready === lastReady)) return 'throttled';
       if (!evidence || !evidence.payload || !canonical) return 'no-evidence';
-      let worker, finish, ended = null;
+      const waiting = gate.beforeSave?.() || gate.afterRefresh?.();
+      if (waiting) return later(request, waiting);
+      let worker, finish, ended = null, message = null;
       const end = reason => {
-        ended ||= { closing: reason, opening: reason };
+        ended ||= message || { closing: reason, opening: reason };
         // The stopped worker may still own the only archive session.
         // Wait for termination or exit; rejection itself proves neither.
         if (worker) Promise.resolve().then(() => worker.terminate()).then(() => finish(ended), () => {});
@@ -386,9 +386,11 @@ function create({ log = line => console.log(line), clock = () => Date.now(), spa
             priorPostedBillReceipts: evidence.postedBillReceipts }, env);
           timer = setTimeout(() => end('history-capture-timeout'), WORKER_TIMEOUT_MS);
           if (timer.unref) timer.unref();
-          worker.once('message', value => { if (!ended) finish(value); });
-          worker.once('error', () => { if (!ended) finish(null); });
-          worker.once('exit', () => finish(ended));
+          worker.once('message', value => { if (!ended) message = value; });
+          // The record receipt can arrive before the worker gives its heap back.
+          // The archive and heavy-work turn belong to it until the actual exit.
+          worker.once('error', () => {});
+          worker.once('exit', () => finish(ended || message));
           // An in-flight capture never holds process shutdown. Its store
           // write is one BEGIN..COMMIT, so an exit mid-capture keeps nothing
           // partial, and the next refresh after restart offers the day again.
