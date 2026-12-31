@@ -587,7 +587,7 @@
     const helocHoldsByPeriod = new Map();
     let lateReserves;
     const remainingHelocHold = tx => {
-      if (householdCashLocationId(tx) !== BILLS_ACCOUNT_ID || payingSidePayment(tx)?.cardId !== 'heloc') return null;
+      if (!HOUSEHOLD_CHEQUING_IDS.includes(householdCashLocationId(tx)) || payingSidePayment(tx)?.cardId !== 'heloc') return null;
       const observedAsOf = packet.observationAsOf;
       if (!savingsDate(tx.date) || !savingsDate(observedAsOf) || tx.date > observedAsOf) return null;
       const cycle = spendingCycle(plan, tx.date);
@@ -606,13 +606,14 @@
         const payerEvidence = billOpts.cardCoverageReuse.helocPaid?.get(cycle.start);
         const holds = new Map();
         if (countedCents > 0 && payerEvidence) {
-          // Apply the one minimum to qualified Bills debits in posting order,
-          // retaining each uncovered portion as cash already paid.
-          const billsDebits = payerEvidence.debits.filter(row => householdCashLocationId(row) === BILLS_ACCOUNT_ID
+          // Apply the one minimum to its already-qualified household chequing debits in posting order.
+          // A minimum proved paid from Weekly is not another Budget or held outflow; a reimbursement
+          // between the household's own accounts is not itself a further payment to the line.
+          const householdDebits = payerEvidence.debits.filter(row => HOUSEHOLD_CHEQUING_IDS.includes(householdCashLocationId(row))
             && !txMatchesRepresentedBill(row, classifyOpts));
-          billsDebits.sort((a, b) => a.date.localeCompare(b.date)
+          householdDebits.sort((a, b) => a.date.localeCompare(b.date)
             || String(a.coverageRef || a.id).localeCompare(String(b.coverageRef || b.id)));
-          for (const debit of billsDebits) {
+          for (const debit of householdDebits) {
             const debitCents = cardMoneyCents(debit);
             const overlap = debit.helocRecurringBillOverlap;
             if (overlap && debit.provedPayerReceipt?.cardId === 'heloc'

@@ -515,13 +515,13 @@ async function checkHeldStackBills() {
         .map(([, label, cell]) => [label, walk(cell).text]));
       const { forecast } = Packet.buildPacket({ data, periods: null, env: {}, questionsMarkdown: '' });
       const item = forecast.savingsItems.items.find(row => row.id === ITEM);
-      const shown = status === 'unpublished' ? undefined : amount === null ? '—' : dollar(amount);
+      const shown = amount === null ? '—' : dollar(amount); // not known, or not published: a dash (#2742)
       assert.equal(terms.get('Remaining'), shown, caseName + ': the served sheet control');
       assert.deepEqual(item.remaining, { status, amount, trust: detail.itemFunding?.remaining.trust ?? null },
         caseName + ': packet copies the same visible Forecast fact and its trust');
       if (funded !== undefined) assert.equal(terms.get('Funded'), dollar(funded), caseName + ': the hand-worked funded amount');
       // Recorded, not thrown: the cases below still run when the two disagree.
-      ok(terms.get('Funded') === (item.fundedAmount == null ? (detail.ownerPaid ? undefined : '—') : dollar(item.fundedAmount)),
+      ok(terms.get('Funded') === (item.fundedAmount == null ? '—' : dollar(item.fundedAmount)),
         'the packet states the Funded amount the page prints — ' + caseName, `${terms.get('Funded')} vs ${item.fundedAmount}`);
       assert.equal(terms.get('Spent')?.split(' · as of ')[0], item.spent.amount == null ? '—' : dollar(item.spent.amount));
       const publishedDate = page.sandbox.StackSheet.savingsRowFacts(ctx, detail)?.retainedAsOf ?? null;
