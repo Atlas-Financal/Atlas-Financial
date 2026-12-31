@@ -971,6 +971,7 @@ if (!isMainThread) {
       // It still waits to hear whether its own fetch must be worked out. It must not: it is free when it has said that it stopped.
       const { worker, settings } = job;
       for (const name of ['message', 'error']) worker.removeAllListeners(name);
+      engine.expect(worker);
       worker.on('error', terminate);
       worker.on('message', message => { if (message?.type !== StageTiming.MESSAGE) engine.keep(worker, settings, job.reads); });
       worker.unref?.();

@@ -10,6 +10,7 @@ const EVENTS = ['message', 'messageerror', 'error', 'online']; // whoever listen
 function create({ gate, current, stays = () => process.env.ATLAS_CALCULATOR_STAYS !== 'off' }) {
   let idle = null, lent = null;
   const leaving = new Set(); // stopped workers that have not ended yet
+  const coming = new Set(); // workers whose refresh is over, that are kept once they have stopped fetching
   const quiet = worker => { for (const name of EVENTS) worker.removeAllListeners(name); };
   function stop(worker) {
     quiet(worker);
@@ -24,8 +25,14 @@ function create({ gate, current, stays = () => process.env.ATLAS_CALCULATOR_STAY
     had.worker.off('exit', had.gone);
     stop(had.worker);
   }
+  // It will be kept, but has not said yet that it is free: a save that begins now ends it as well.
+  function expect(worker) {
+    coming.add(worker);
+    worker.once('exit', () => { coming.delete(worker); });
+  }
   // `reads`: every file the worker has read since it began, each at the revision it had then (server-live-refresh.js recordDiskReads).
   function keep(worker, settings, reads) {
+    coming.delete(worker);
     quiet(worker);
     if (idle || !stays() || worker.threadId === -1 || !Array.isArray(reads) || gate.archiveSaving()) return stop(worker);
     const gone = () => { if (idle === mine) idle = null; };
@@ -84,9 +91,10 @@ function create({ gate, current, stays = () => process.env.ATLAS_CALCULATOR_STAY
   gate.onSave(kind => {
     if (kind === 'picture') return null;
     end();
+    for (const worker of [...coming]) { coming.delete(worker); stop(worker); }
     if (!lent && !leaving.size) return null;
     return (async () => { await lent?.over; while (leaving.size) await Promise.all(leaving); })();
   });
-  return Object.freeze({ stays, keep, take, ask, interrupt, end });
+  return Object.freeze({ stays, expect, keep, take, ask, interrupt, end });
 }
 module.exports = { create };

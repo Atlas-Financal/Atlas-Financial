@@ -82,6 +82,19 @@ const check = (value, wanted, what) => { assert.deepEqual(value, wanted, what); 
     check([worker.ended, room], [true, false], 'told to end, but not gone yet: the save waits');
     exit.resolve(1); await waits;
     check(room, true, 'gone: the save starts'); }
+  { const { engine, worker, now } = setUp(), exit = Promise.withResolvers();
+    worker.terminate = () => { worker.ended = true; return exit.promise; };
+    engine.expect(worker);
+    let room = false;
+    const waits = now.onSave('archive').then(() => { room = true; });
+    await new Promise(setImmediate);
+    check([worker.ended, room], [true, false], 'its refresh is over, but it has not said yet that it is free: it is ended, and the save waits');
+    exit.resolve(1); await waits;
+    check(room, true, 'gone: the save starts'); }
+  { const { engine, worker, now } = setUp();
+    engine.expect(worker); engine.keep(worker, 'A', READS);
+    check(engine.take('A').worker === worker && !worker.ended, true, 'free after all: it is lent again');
+    check(now.onSave('archive'), null, 'and no save waits for one that a refresh has'); }
   { const { engine, worker, now } = setUp();
     engine.keep(worker, 'A', READS);
     const answer = engine.ask({ question: 1 }, message => message.done === true, 1000);
