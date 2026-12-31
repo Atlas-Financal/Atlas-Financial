@@ -130,7 +130,7 @@ html.stack-view .stack-chips::-webkit-scrollbar { display: none; }
 html.stack-view .stack-root .stack-chip {
   flex: none; min-width: 58px; padding: 9px 4px 6px; scroll-snap-align: center; border-radius: 15px;
   background: var(--stack-t-chip); display: flex; flex-direction: column; align-items: center; gap: 1px;
-  transition: background-color .25s, color .25s;
+  transition: background-color .15s, color .15s;
 }
 html.stack-view .stack-chip::after { content: ""; width: 5px; height: 5px; border-radius: 50%; margin-top: 3px; }
 html.stack-view .stack-chip.is-now::after { background: currentColor; }
@@ -238,7 +238,7 @@ html.stack-view .stack-root .stack-waterfall .wf-slab.neg {
   html.stack-view .stack-root summary:active:not(:has(.stack-turn:active)) .sc-go,
   html.stack-view .stack-root .stack-credit-toggle:active ~ .stack-credit-go { scale:.89; }
   html.stack-view .stack-root .sc-chev,
-  html.stack-view .stack-root .stack-chev { transition-timing-function:cubic-bezier(.21,.82,.27,1.045); }
+  html.stack-view .stack-root .stack-chev { transition-duration:.15s; transition-timing-function:cubic-bezier(.21,.82,.27,1.045); }
   /* stack-shell.js (slideCard) moves an opening or closing card; its rows stay drawn while it closes. */
   html.stack-view .stack-root .stack-credit-exp { transition:none; }
   html.stack-view .stack-root .stack-credit.is-sliding .stack-credit-exp { grid-template-rows:1fr; }
