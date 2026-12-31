@@ -118,7 +118,7 @@ async function open(browser, { width = 390, theme = 'light', force = false } = {
   return { page, errors };
 }
 // Spent 150 + 250 = 400; the pending $12.50 is listed and not yet spent.
-const SHEET = /^Credit .*Blue Visa Spent \$400 Paid back \$400 Still owing \$0 Transactions Aug 19 Pending Cafe \$12\.50 Aug 18 Payment - thank you \+\$400 Aug 14 Hardware Shop \$250 Aug 11 Corner Grocer \$150$/;
+const SHEET = /^Credit Blue Visa Minimum due Sep 22 Spent \$400 Paid back \$400 Still owing \$0 Transactions Aug 19 Pending Cafe \$12\.50 Aug 18 Payment - thank you \+\$400 Aug 14 Hardware Shop \$250 Aug 11 Corner Grocer \$150$/;
 const settle = page => page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
 const textOf = (page, sel) => page.$eval(sel, el => el.innerText.replace(/\s+/g, ' ').trim());
 
@@ -245,7 +245,7 @@ const textOf = (page, sel) => page.$eval(sel, el => el.innerText.replace(/\s+/g,
       await assertSheetOrder('heloc', ['Minimum $210', 'Paid back \u2014', 'Still owing \u2014'], false);
       await fp.click('[data-stack-sheet="card:tdcc"]');
       await fp.waitForSelector('.stack-sheet');
-      ok(/Red Card Spent \u2014 Paid back \u2014 Still owing \u2014 Transactions$/.test(await textOf(fp, '.stack-sheet')), 'an unpublished paid and spent: a dash on every row, never a made-up $0', await textOf(fp, '.stack-sheet'));
+      ok(/Red Card (?:Minimum due [A-Z][a-z]{2} \d{1,2} )?Spent \u2014 Paid back \u2014 Still owing \u2014 Transactions$/.test(await textOf(fp, '.stack-sheet')), 'an unpublished paid and spent: a dash on every row, never a made-up $0', await textOf(fp, '.stack-sheet'));
       ok(forced.errors.length === 0, 'no page errors', forced.errors.join('; '));
       await fp.close();
     }
@@ -268,8 +268,9 @@ const textOf = (page, sel) => page.$eval(sel, el => el.innerText.replace(/\s+/g,
       seen.push(await textOf(page, '.stack-sheet'));
       await page.keyboard.press('Escape');
     }
-    // the Credit head's subtitle (OD-052), exactly, is the one allowed wording
-    const clean = t => t.split('paid back / spent this pay period').join(' ').split('Not due this period').join(' ');
+    // the Credit head's subtitle (OD-052), exactly, and a sheet's one due day are the allowed wording
+    const clean = t => t.split('paid back / spent this pay period').join(' ').split('Not due this period').join(' ')
+      .replace(/Minimum due [A-Z][a-z]{2} \d{1,2}(?= )/g, ' '); // under a card's name, the day its minimum is due (Dale, December 30, 2026)
     const hits = seen.filter(t => FORBIDDEN.test(clean(t))).map(t => clean(t).match(FORBIDDEN)[0]);
     ok(seen.length > 3 && hits.length === 0, `no explanatory word on the page or in ${seen.length - 1} sheets`, hits.join(', '));
     ok(FORBIDDEN.test('Upcoming $5') && FORBIDDEN.test('Due Mar 5') && !FORBIDDEN.test('Paid back $5 to go Minimum $5 covered ✓'),
