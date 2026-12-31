@@ -351,21 +351,26 @@ function create({ log = line => console.log(line), clock = () => Date.now(), spa
           lastAttempt = -Infinity;
           if (!deferred) later(request, gate.afterRefresh() || Promise.resolve());
         };
-        if (ended) return finish(ended);
-        try {
-          worker = start({ periodHistoryCapture: true, canonical, payload: evidence.payload, transferPeriods, ...(closeWaits ? { closeWaits } : {}),
-            priorPostedBillReceipts: evidence.postedBillReceipts }, env);
-          timer = setTimeout(() => end('history-capture-timeout'), WORKER_TIMEOUT_MS);
-          if (timer.unref) timer.unref();
-          worker.once('message', value => { if (!ended) finish(value); });
-          worker.once('error', () => { if (!ended) finish(null); });
-          worker.once('exit', () => finish(ended));
-          // An in-flight capture never holds process shutdown. Its store
-          // write is one BEGIN..COMMIT, so an exit mid-capture keeps nothing
-          // partial, and the next refresh after restart offers the day again.
-          // After the listeners: adding a 'message' listener re-refs a worker.
-          if (typeof worker.unref === 'function') worker.unref();
-        } catch (_) { finish(null); }
+        const begin = () => {
+          if (ended) return finish(ended);
+          try {
+            worker = start({ periodHistoryCapture: true, canonical, payload: evidence.payload, transferPeriods, ...(closeWaits ? { closeWaits } : {}),
+              priorPostedBillReceipts: evidence.postedBillReceipts }, env);
+            timer = setTimeout(() => end('history-capture-timeout'), WORKER_TIMEOUT_MS);
+            if (timer.unref) timer.unref();
+            worker.once('message', value => { if (!ended) finish(value); });
+            worker.once('error', () => { if (!ended) finish(null); });
+            worker.once('exit', () => finish(ended));
+            // An in-flight capture never holds process shutdown. Its store
+            // write is one BEGIN..COMMIT, so an exit mid-capture keeps nothing
+            // partial, and the next refresh after restart offers the day again.
+            // After the listeners: adding a 'message' listener re-refs a worker.
+            if (typeof worker.unref === 'function') worker.unref();
+          } catch (_) { finish(null); }
+        };
+        // The worker that stays loaded between refreshes ends first (refresh-engine.js).
+        const room = gate.roomForSave?.();
+        if (room) room.then(begin); else begin();
       });
       return 'started';
     } catch (_) { running = false; if (release) release(); return 'failed'; }

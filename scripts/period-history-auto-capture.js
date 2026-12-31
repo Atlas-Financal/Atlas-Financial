@@ -251,12 +251,17 @@ function create({ env = process.env, loadCanonical, closeKnown, clock = () => Da
       if (bootedAt > slot.opened) return 'started-mid-window';
       if (slot.key === triedSlot) return 'window-used';
       if (gate.afterRefresh?.()) return 'busy';
-      release = gate.tryAcquire(() => stop && stop(YIELDED));
+      let refreshBegan = false; // while the save still waits for its turn in memory
+      release = gate.tryAcquire(() => { refreshBegan = true; if (stop) stop(YIELDED); });
       if (!release) return 'busy';
       running = mine = true;
       triedSlot = slot.key;
       let outcome = null;
-      try { outcome = await launch({ canonical, period, windowStart: new Date(slot.opened).toISOString(),
+      // The worker that stays loaded between refreshes ends first (refresh-engine.js).
+      const room = gate.roomForSave?.();
+      if (room) await room;
+      if (refreshBegan) outcome = { closing: YIELDED, provider: false };
+      else try { outcome = await launch({ canonical, period, windowStart: new Date(slot.opened).toISOString(),
         ...(closeKnown ? { known: closeKnown(canonical, env, period.end) } : {}) }); } catch (_) { outcome = null; }
       const provider = !outcome || outcome.provider !== false;
       const closing = known(outcome?.closing);
