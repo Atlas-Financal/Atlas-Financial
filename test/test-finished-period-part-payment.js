@@ -76,7 +76,8 @@ function close(rows, day, more = []) {
   const input = { payload, data: H.canonicalOf(w, H.planOf(w)), accountMap: H.accountMapOf(w), identity: H.identityOf(w), periods: [] };
   // The row as the archive keeps it.
   const { sourceCompleteness, publication } = Pg.project(History.captureClosing(input, { now: () => new Date(at) })).content;
-  if (!more.length) assert.equal(sourceCompleteness.status, 'complete');
+  // With a piece of the period still pending it waits for the bank (#2781), and holds the same figures.
+  if (!more.length) assert.equal(sourceCompleteness.status, rows.some(row => row.pending && row.date < '2026-12-04') ? 'incomplete' : 'complete');
   const { status, actual, remaining } = publication.bills.find(row => row.id === 'phone');
   return [status === 'PAID', actual, remaining, publication.paidBills, publication.remainingBills, publication.totalBillsThisPeriod, publication.closeStackSurplus?.amount];
 }

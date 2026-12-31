@@ -37,7 +37,7 @@ async function proveSavingsVisibleGroupSpend() {
   const sheet = walk(page.sandbox.StackSheet.html(page.context(), opening)).text;
   assert.match(sheet, /Spent \| \$27\.93/, 'the opened group knows the surviving member’s spend');
   // The share equals the claim (goal less the surviving member's Spent): Forecast's published flag badges it, and Spent reads of the Goal.
-  assert.equal(walk(rowHtml).text, 'Invented project | Due Dec 11, 2026 | ✓ | Funded | $27.93 spent of $251.85', 'the row shows the current share the card allocates, never a stored opening');
+  assert.equal(walk(rowHtml).text, 'Invented project | Dec 11, 2026 | ✓ | Funded | $27.93 spent of $251.85', 'the row shows the current share the card allocates, never a stored opening');
 
   // Reuse the normal opening reader. A prior aggregate of both members
   // cannot fund the new roster, even if date and link version match.
@@ -49,7 +49,7 @@ async function proveSavingsVisibleGroupSpend() {
   // Funded is the current published share (Dot, #2307 7566070356): a stored opening, whether for an old roster or for this exact
   // roster, is never read, so neither can change what the row shows.
   for (const members of [['kite@2026-09-20', ...detail.members], [...detail.members]]) {
-    assert.equal(walk(groupRow(await withOpening(members))).text, 'Invented project | Due Dec 11, 2026 | ✓ | Funded | $27.93 spent of $251.85',
+    assert.equal(walk(groupRow(await withOpening(members))).text, 'Invented project | Dec 11, 2026 | ✓ | Funded | $27.93 spent of $251.85',
       'a stored opening does not supply or replace the current share');
   }
 }

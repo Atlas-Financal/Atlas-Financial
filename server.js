@@ -25,6 +25,7 @@ const fs = require('fs');
 const path = require('path');
 const SnapshotBalances = require('./scripts/snapshot-balances.js');
 const LivePlan = require('./scripts/live-plan.js');
+const OpenRows = require('./scripts/period-open-rows');
 const ServerLiveRefresh = require('./scripts/server-live-refresh.js');
 const LiveRefreshWarmup = require('./scripts/live-refresh-warmup.js');
 const SettlementEvidenceServing = require('./scripts/settlement-evidence-serving.js');
@@ -680,7 +681,7 @@ app.get('/data.json', async (req, res) => {
           catch (_) { /* Diagnostics only. */ }
         }
       }
-      const page = periodHistoryRead.withHistory(served, { deferRefresh: browserPage && refreshing });
+      const page = periodHistoryRead.withHistory(OpenRows.withoutPayeeSeals(served), { deferRefresh: browserPage && refreshing });
       const text = browserPage ? pageAnswer.body(page, { start: !refreshing }) : null;
       if (text) res.type('json').send(text);
       else res.json(page);
@@ -1267,7 +1268,7 @@ if (require.main === module) {
     // Period-close capture at rollover (ARCHITECTURE.md "Period-close
     // capture"). Off unless both period-history switches are 'on'; it reads
     // data.json from disk and never touches what a page load is served.
-    require('./scripts/period-history-auto-capture.js').start({ env: process.env, closeKnown: ServerLiveRefresh.closeKnown,
+    require('./scripts/period-history-auto-capture.js').start({ env: process.env, closeKnown: ServerLiveRefresh.closeKnown, noteOpenRows: ServerLiveRefresh.noteOpenRows,
       loadCanonical: () => JSON.parse(fs.readFileSync(path.join(__dirname, 'data.json'), 'utf8')) });
     for (const signal of ['SIGINT','SIGTERM']) process.once(signal,() => {
       // The composition root owns confirmed custody closure: GAP-1's

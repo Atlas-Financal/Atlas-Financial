@@ -58,6 +58,8 @@ async function read(rows, world = {}, day = '2026-10-21', start = '2026-10-09') 
 function close(rows, world = {}, day = '2026-10-23') {
   const at = day + 'T07:01:00Z';
   const { sourceCompleteness, publication } = History.captureClosing(input(rows, world, day, at), { now: () => new Date(at) }).content;
+  // A payment that the bank still shows as pending: the page counts it at once (OD-089), the save waits for the bank (#2781) and holds this figure.
+  if (sourceCompleteness.reasons.join() === 'evidence:reconciliation-unresolved' && rows.some(row => row.pending)) return publication.closeStackSurplus?.amount ?? 'waits without a Surplus';
   return sourceCompleteness.status === 'complete' ? publication.closeStackSurplus?.amount ?? 'stored without a Surplus' : sourceCompleteness.reasons.join(' ');
 }
 // A bill still open at the close: how that close is stored is the saved-history suites' subject. Here: a Surplus it stores is the right one.

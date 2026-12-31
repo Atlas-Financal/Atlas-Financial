@@ -56,7 +56,9 @@ asks([6], { finished: 800 }, 'later, line without a plan row', [hobby(C, '10', 1
 asks([2, 6], { finished: 800 }, 'later, to another card', [diner(C, '10', 100), diner(M, '22', -100)], { before: 700, finished: 900 });
 asks([2, 6], { finished: 800 }, 'later, to Bills', [diner(C, '10', 100), diner(B, '22', -100)], { before: 700, finished: 900 });
 asks([6], { finished: 800 }, 'later, two equal the same day', [diner(C, '10', 100), diner(C, '22', -30), diner(C, '22', -30)], { before: 700, finished: 860 });
-asks([6], { later: 800 }, 'pending Dec 30, posted Jan 2', [diner(C, '19', 100), diner(C, '30', -100, { pending: true, until: J('02') }), diner(C, J('02'), -100)], { running: 700, finished: 700, later: 900 });
+// A different posted ref is not a bank link. Wait for five additional delivered days after Jan 2's first absence.
+const vanishedDays = ['02', '03', '04', '05', '06', '07'].map(J);
+asks([6], { later: 800 }, 'pending Dec 30, posted Jan 2', [diner(C, '19', 100), diner(C, '30', -100, { pending: true, until: J('02') }), diner(C, J('02'), -100)], { running: 700, finished: 700, later: 900 }, { waitUntil: { days: vanishedDays, amount: 700 } });
 asks([6], { finished: 800 }, '#2687: 48 back, 28.35 on another card', [diner(C, '10', 48), diner(C, '22', -48), diner(M, '23', 28.35)], { before: 752, finished: 819.65 });
 asks([6], { running: 600, finished: 600 }, 'later, over the plan', [diner(C, '10', 100), diner(C, '22', -100), grocer(W, '23', 200)], { before: 700, running: 700, finished: 700 });
 c('already back in its own period, a second credit later', [diner(C, '10', 100), diner(W, '14', -100), diner(C, '22', -100)], {});
@@ -83,7 +85,7 @@ c('goal: an ordinary and a goal purchase, either could be meant', [air(C, '19', 
 c('goal: tagged return larger than its purchase', [air(C, '19', 90, trip), air(C, '22', -120, trip)], { trip: 0 });
 c('goal: two purchases, one returned with its tag', [air(C, '10', 90, trip), air(C, '19', 200, trip), air(C, '22', -90, trip)], { trip: 200 });
 c('goal: returned twice with its tag', [air(C, '19', 90, trip), air(C, '22', -60, trip), air(C, '23', -60, trip)], { trip: 0 });
-c('goal: tagged return pending', [air(C, '19', 90, trip), air(C, '30', -30, { ...trip, pending: true, until: J('02') }), air(C, J('02'), -30, { ...trip, from: J('02') })], { trip: 60 });
+c('goal: tagged return pending', [air(C, '19', 90, trip), air(C, '30', -30, { ...trip, pending: true, until: J('02') }), air(C, J('02'), -30, { ...trip, from: J('02') })], { trip: 60 }, { waitUntil: { days: vanishedDays, amount: 800 } });
 c('goal: tagged return without a purchase', [air(C, '22', -50, trip)], { trip: 0 });
 c('goal: grouped too much beside another purchase', [air(C, '18', 200, trip), air(C, '19', 90, { ...trip, group: 1 }), air(C, '22', -30, { ...trip, group: 1 }), air(C, '23', -40, trip)], { trip: 220 });
 c('goal: more back than it cost, then another present wholly returned in its group', [air(C, '10', 90, trip), air(C, '19', -100, trip), air(M, '20', 80, { ...trip, group: 1 }), air(M, '22', -80, { ...trip, group: 1 })], { trip: 0 });
@@ -130,7 +132,10 @@ c('money in at the machine, filed like a purchase', [hobby(W, '19', 100), row(W,
 // The credit may be the income the plan expects or the shop's return. The page reads 800 either way; both savers go on waiting for the income, as before.
 c('a rebate the plan expects, filed like a purchase', [hobby(W, '19', 100), hobby(W, '22', -100)], { running: 800, finished: [800, 'not saved', 'no figure', 800] }, { income: [{ id: 'rebate', label: 'Invented rebate', frequency: 'once', date: '2026-12-22', amount: 100, confidence: 'confirmed' }] });
 c('a credit the ledger grouped with a transfer', [diner(C, '19', 100), row(W, '22', 60, 'TV55 TFR-TO SAVINGS', 'Transfer', { group: 1 }), diner(C, '22', -60, { group: 1 })], { running: 700, finished: 700 });
-c('a pending payment to the card that carries a shop\'s words', [row(C, '19', 50, 'Invented Pay Desk', 'Restaurants'), row(C, '30', -50, 'Invented Pay Desk', 'Credit Card Payment', { pending: true })], { finished: 750 });
+c('a pending payment to the card that carries a shop\'s words', [row(C, '19', 50, 'Invented Pay Desk', 'Restaurants'), row(C, '30', -50, 'Invented Pay Desk', 'Credit Card Payment', { pending: true })], { finished: [750, 'not saved', 'not saved', 750] }, { holdBeyond: true });
+c('the pending payment is still listed after five days, then the same row posts', [row(C, '19', 50, 'Invented Pay Desk', 'Restaurants'),
+  row(C, '30', -50, 'Invented Pay Desk', 'Credit Card Payment', { id: 988001, pending: true, until: J('10') }),
+  row(C, '30', -50, 'Invented Pay Desk', 'Credit Card Payment', { id: 988001, from: J('10') })], { finished: 750 }, { waitUntil: { days: [J('09'), J('10')], amount: 750 } });
 
 // Several purchases, several shops, cards and minimums.
 cases.severalAtOneShop = list = [];

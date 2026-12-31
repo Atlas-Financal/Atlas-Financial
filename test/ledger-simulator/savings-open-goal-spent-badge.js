@@ -67,7 +67,7 @@ async function provePendingCaption() {
   // By hand (SR2): share 0, so Funded = min(251.85, 0 + spent) = 251.85 in all three, and nothing is left. Only spending above the goal is named.
   for (const [r, spent, above, due] of [[earlier, '$265', true, 'Oct 21, 2026'], [exact, '$251.85', false, 'Dec 11, 2026'], [over, '$252.85', true, 'Dec 11, 2026']]) {
     assert.deepEqual(['Goal', 'Funded', 'Spent', 'Remaining'].map(k => r.terms.get(k)), ['$251.85', '$251.85', spent, '$0']);
-    assert.equal(r.rowText, 'Due ' + due + ' | ' + (above ? 'Over goal | ' : '') + spent + ' spent of $251.85', 'same pair as the sheet, and "Over goal" only above the goal');
+    assert.equal(r.rowText, due + ' | ' + (above ? 'Over goal | ' : '') + spent + ' spent of $251.85', 'same pair as the sheet, and "Over goal" only above the goal');
     assert.equal(r.badge, above, 'no badge but "Over goal"');
     assert.ok(!r.detail.spentGoal && !r.detail.fundingBasis.funded);
     assert.deepEqual([r.item.saved, r.item.needed, r.total.unallocated], [0, 0, 0]);
@@ -76,30 +76,30 @@ async function provePendingCaption() {
   }
   const dropped = await read(24685, 4, []);
   assert.equal(dropped.terms.get('Spent'), '$246.85');
-  assert.equal(dropped.rowText, 'Due Dec 11, 2026 | $246.85 | of $251.85', 'below plan with no share returns to funding: Funded 0 + 246.85 (SR2)');
+  assert.equal(dropped.rowText, 'Dec 11, 2026 | $246.85 | of $251.85', 'below plan with no share returns to funding: Funded 0 + 246.85 (SR2)');
   const posted = await read(24685, 5, [extra('6.00', false)]);
-  assert.equal(posted.rowText, 'Due Dec 11, 2026 | Over goal | $252.85 spent of $251.85', 'posted replacement counts once');
+  assert.equal(posted.rowText, 'Dec 11, 2026 | Over goal | $252.85 spent of $251.85', 'posted replacement counts once');
 
   const retained = await read(24685, 6, [extra('6.00', false)], LOOM, 30);
   assert.match(retained.terms.get('Spent'), /\$252\.85.*as of/);
-  assert.equal(retained.rowText, 'Due Dec 11, 2026 | —', 'a dated prior tally is not current');
+  assert.equal(retained.rowText, 'Dec 11, 2026 | —', 'a dated prior tally is not current');
   const mixed = await read(51000, 14, [extra('5.00'), input => {
     input.data.plan.groups = [{ id: 'invented-project', label: 'Invented project' }];
     for (const goal of input.data.plan.commitments) goal.group = 'invented-project';
   }], 'group:invented-project');
   assert.equal(mixed.detail.goalDisplay.sameRoster, false);
   assert.deepEqual([mixed.item.needed, mixed.terms.get('Spent'), mixed.terms.get('Goal')], [0, '$515', '$251.85']);
-  assert.equal(mixed.rowText, 'Due Dec 11, 2026 | $251.85 | of $251.85', 'the open member is Funded min(251.85, 0 + spent) (SR2); never pair a wider tally with the open members alone');
+  assert.equal(mixed.rowText, 'Dec 11, 2026 | $251.85 | of $251.85', 'the open member is Funded min(251.85, 0 + spent) (SR2); never pair a wider tally with the open members alone');
 }
 async function proveSavingsOpenGoalSpentBadge() {
   for (const [label, cents, spent] of [['exactly the goal', 25185, '$251.85'], ['over the goal', 26000, '$260']]) {
     const r = await loom(1, cents, 3, reportedAt(2, 290));
     if (cents > 25185) {
-      assert.equal(r.rowText, `Due Dec 11, 2026 | Over goal | ${spent} spent of $251.85`, `${label}: the current card row reads Over goal with Spent of Goal`);
+      assert.equal(r.rowText, `Dec 11, 2026 | Over goal | ${spent} spent of $251.85`, `${label}: the current card row reads Over goal with Spent of Goal`);
       assert.doesNotMatch(r.rowText, /✓|Funded/, `${label}: never a funded badge`);
     } else {
       // Spent to the cent, 251.85 of 251.85: nothing is left to fund, so the row says "Spent", without a tick.
-      assert.equal(r.rowText, `Due Dec 11, 2026 | Spent | ${spent} spent of $251.85`, `${label}: the current card row reads Spent with Spent of Goal`);
+      assert.equal(r.rowText, `Dec 11, 2026 | Spent | ${spent} spent of $251.85`, `${label}: the current card row reads Spent with Spent of Goal`);
       assert.ok(!r.badge, `${label}: no funded badge`);
       assert.doesNotMatch(r.rowText, /✓|Funded/, `${label}: never a tick`);
     }
@@ -113,7 +113,7 @@ async function proveSavingsOpenGoalSpentBadge() {
   await provePendingCaption();
   // Pending spend is not settled: caption only, no badge.
   const pending = await loom(1, 25185, 3, reportedAt(2, 290), markPending);
-  assert.equal(pending.rowText, 'Due Dec 11, 2026 | $251.85 spent of $251.85');
+  assert.equal(pending.rowText, 'Dec 11, 2026 | $251.85 spent of $251.85');
   assert.ok(!pending.badge && !pending.detail?.spentGoal, 'pending spend at the goal is not badged');
   // Below the goal there is still a claim: the display fact is absent and the shared rule alone decides.
   const below = await loom(1, 8000, 3, reportedAt(2, 290));

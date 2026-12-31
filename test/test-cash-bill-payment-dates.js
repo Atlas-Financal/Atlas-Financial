@@ -101,6 +101,8 @@ async function play(frequency, offset, later, edit, january) {
   const first = [await visible(running.data), await visible(finished.data), saved(refresh), saved(timer)];
   if (january) {
     const next = { start: '2027-01-01', end: '2027-01-14' };
+    // Seen on its last day, so that nothing can have gone unseen (scripts/period-open-rows.js).
+    for (const session of [refresh, timer]) await session.refresh(...args(next.end), 'ok', false);
     const read = await refresh.refresh(...args('2027-01-16'));
     await timer.refresh(...args('2027-01-16'), 'ok', false);
     await timer.timed(...args('2027-01-16', 21), next);
@@ -137,7 +139,7 @@ for (const [what, edit, expected] of [
   ['the bill was already paid by name in two parts', rows => rows.push(
     { ...payment(970020, '2026-12-10'), cents: 6000, raw: {} }, { ...payment(970021, '2026-12-14'), cents: 6000, raw: {} }), [LIVE, LIVE, null, null]],
   ['the linked payment is one part of a split row', rows => { rows.find(row => row.id === 970012).raw.split_parent_id = 970030; }, [LIVE, LIVE, null, null]],
-  ['the linked payment is still pending', rows => { rows.find(row => row.id === 970012).pending = true; }, [LIVE, LIVE, LIVE, LIVE]],
+  ['the linked payment is still pending', rows => { rows.find(row => row.id === 970012).pending = true; }, [LIVE, LIVE, null, null]],
 ]) test('not the clear case: ' + what, async () => {
   assert.deepEqual(await play('quarterly', 6, undefined, edit), expected);
 });

@@ -21,7 +21,7 @@
   REFUND_LABELS, actualsCoverageState, addDays, cardMinimumPaidFrom, applyCapturedPeriodHistory, assetRows, atLeast, below,
   billBelongsOnPaydayWaterfall, billInPeriodAssignedLoad, billOccurrenceCashAmount, billPaymentVerified, billScheduleDisplayTrust,
   billsAccountRowEstimated, budgetAllowanceDays, budgetBreakdown, budgetSavingsCashSeed, calendarBillSections, calendarIncomeSections,
-  canAutoCoverOpeningGap, capturedHistoryRecords, cardCoverageNoAdvice, cardCoverageState, cardCoverageTrust, coverageRowCard,
+  canAutoCoverOpeningGap, capturedHistoryRecords, cardCoverageHolderFor, cardMoneyCents, cardPaymentDestinationConflict, payingSidePayment, cardCoverageNoAdvice, cardCoverageState, cardCoverageTrust, coverageRowCard,
   cardEstimateCause, cardMatchPeriodRemaining, cardMinimumState, cardStrictEstimateBasis, cashWalkDate,
   categoryCommittedActual, categoryRemainingClaimFrom, categorySpendingTrends, classifyCurrentPeriodTransaction, commitmentCashDate,
   commitmentFlexibility, commitmentSettledBy, composePayPeriodTimeline, confidenceOrEstimated,
@@ -29,12 +29,12 @@
   debtPriority, declaredBuffer, declaredPlanAmountOk, diffDays, drawnOn, emptyCategoryActuals,
   essentialNeedBreakdown, essentialPeriodPlanned, essentialPeriodUsesCyclePlanned, expandEvents, financialDate,
   firstEligibleYearlyCardPaidOccurrence, isYearlyCardPaidBill, nearDueBillCandidateHeld, yearlyCardPaidSearchEnd,
-  fundingSequence, heldRemainder, householdRowSpent, historicalIncomePerMonth, householdChequingOpeningRows,
+  fundingSequence, heldRemainder, householdCashLocationId, householdRowSpent, historicalIncomePerMonth, householdChequingOpeningRows,
   householdInternalMovementIndex, householdInternalMovements, incomeReceivedAmount, incomeReconciliationState,
   isCarriedBillRow, isDalePayrollStream, isInternalHouseholdTransfer, isTdCardPaymentIdentity, isJointCashOutflow, isOverdueProtectedItem,
   isGenuineOtherIncomeTransaction, isRecognizedHouseholdReserve, isRevolvingCardAccount, lunchMoneyLeftUncategorised, txMatchesScheduledIncome, knowledgeHorizon, knownAmount, knownOwed,
   leftoverAfterBuffer, liveOpeningAdvanced, lookbackActualsCoverageState, lunchMoneyTargetCarried, majorPlans,
-  normalizeCategoryLabel, obligationCycleAmount, obligationHasAmountSchedule, obligationNamedCycle,
+  normalizeCategoryLabel, obligationCycleAmount, obligationHasAmountSchedule, obligationNamedCycle, obligationOccurrences,
   occurrenceTrustFields, occurrences, openingCashState, operatingEventAmount, operatingPayPeriodWindows,
   outgoingETransfersPublication, payPeriodTimelineBound, paydayCalendar, paydaySettlementState,
   pendingBillReplacement, pendingCoverageStatus, pendingHoldReleaseLeg, pendingPostedDuplicateIdSet, pendingUnknown, periodBadTrustCardPart,
@@ -2453,9 +2453,10 @@
         || open && uncounted && near(tx, 3) && (cents === left || (!row.payingAccount || tx.atlasAccountId === row.payingAccount)
           && cents * 2 >= left && cents <= left * 2));
     };
-    const unpaidBill = row => {
+    const unpaidBill = (row, obligation) => {
       const left = savingsCents(row.planned);
-      return past && complete && row.kind === 'bill' && row.status === 'planned' && row.settlement === 'unverified' && row.actual == null
+      const provedUnpaidMinimum = opts?.unpaidAfterWaitEnd === period.end && obligation?.effect === 'payment' && !obligation.nonCash;
+      return past && complete && (row.kind === 'bill' || provedUnpaidMinimum) && row.status === 'planned' && row.settlement === 'unverified' && row.actual == null
         && left > 0 && savingsCents(row.remaining) === left && trusted(plannedTrust(row)) && row.notReliedUpon !== true && row.paymentPending !== true
         && !(packet.representedActuals || []).some(entry => entry?.id === row.id && [row.date, row.scheduledDate].includes(entry.date))
         && !couldBePaid(row, left);
@@ -2530,6 +2531,25 @@
             }).filter(paid => paid.cashPaid > 0);
           if (left === 0) sends = parts;
         }
+        // The current receipt may settle this exact old statement only
+        // after its closing day. The earlier qualified reading and decided
+        // wait prove it was unpaid then; never copy today's paid status back.
+        if (past && complete && opts?.unpaidAfterWaitEnd === period.end && scheduledDate && !sends.length
+            && row.cashPaymentStatus === 'sent' && row.issuerMinimumStatus === 'satisfied'
+            && row.cashInclusionStatus === 'included' && savingsCents(row.planned) > 0
+            && !couldBePaid(row, savingsCents(row.planned))) {
+          observedMinimums ||= cardMinimumState(plan, asOf, opts);
+          const late = observedMinimums.payments.filter(item => item.id === row.id && item.scheduledDate === scheduledDate && item.date === row.date);
+          if (observedMinimums.status === 'ready' && late.length && late.every(item => savingsDate(item.cashSentOn)
+              && item.cashSentOn > through && item.cashPaid > 0 && item.cashInclusionStatus === 'included'
+              && item.issuerMinimumStatus === 'satisfied' && item.householdPaymentEvidence !== 'conflict')
+              && late.reduce((sum, item) => sum + savingsCents(item.cashPaid), 0) >= savingsCents(row.planned)) {
+            known++;
+            evidence.push({ id: row.id, date: row.date, scheduledDate, actual: 0, unpaid: row.planned,
+              kind: 'minimum-cash-sent-after-period', cashSentDates: Array.from(new Set(late.map(item => item.cashSentOn))).sort() });
+            continue;
+          }
+        }
         const nativeMinimum = sends.length || obligation && (row.cashPaymentStatus === 'sent'
           || obligation.sentPayments != null && (!Array.isArray(obligation.sentPayments)
             || obligation.sentPayments.some(item => item?.scheduledDate === scheduledDate)));
@@ -2585,7 +2605,7 @@
           evidence.push({ id: row.id, date: row.date, scheduledDate, actual: row.planned, kind: 'minimum-cash-sent-early' });
         } else if (!contradiction && row.date > through && !settled) {
           known++; // no actual receipt/payment after the observation boundary
-        } else if (direction === 'bills' && unpaidBill(row)) {
+        } else if (direction === 'bills' && unpaidBill(row, obligation)) {
           known++;
           evidence.push({ id: row.id || null, date: row.date, actual: 0, unpaid: row.planned });
         } else missing++;
@@ -3110,17 +3130,137 @@
     if (movementHold) withholdBudgetPeriodFunding(periods, opts.paydayViewAsOf || asOf, reserves.reason);
   }
 
+  // The same old-reserve rule for a late card/LOC payment. The bank date
+  // never moves. Only the previous period's own unpaid planned deduction
+  // can overlap today's payment; derive from its complete saved rows or
+  // the same qualified plan/calendar reading before it is saved. Do not
+  // remember allocations or replace the gross payer receipt.
+  function lateReserveCloses(plan, opts) {
+    const history = opts?.periodHistory || opts?.earlierCloses;
+    return (Array.isArray(history) ? history : []).map(record => record?.content).filter(content => content?.kind === 'closing'
+      && content.period?.end && Array.isArray(content.publication?.bills)
+      && !(content.asOf > spendingCycle(plan, addDays(content.period.end, 1))?.end));
+  }
+  function lateMinimumReserve(plan, opts, asOf) {
+    const none = new Map(), packet = currentPeriodActualsPacket(opts), window = packet?.transactionWindow;
+    if (!savingsDate(asOf) || transactionCoverageStatus(packet) !== 'complete' || pendingCoverageStatus(packet) !== 'complete'
+        || packet.cardMinimumOwnership !== 'available' || window?.complete !== true || window.hasMore !== false || window.truncated === true
+        || !savingsDate(window.startDate) || window.endDate < asOf || !Array.isArray(packet.transactions)) return none;
+    const rows = packet.transactions, refs = new Map(), ids = new Map();
+    for (const tx of rows) if (tx?.pending !== true) { refs.set(tx?.coverageRef, (refs.get(tx?.coverageRef) || 0) + 1); ids.set(tx?.id, (ids.get(tx?.id) || 0) + 1); }
+    const candidates = rows.filter(tx => tx?.pending === false && tx.savingsPostingEvidence === 'posted'
+      && tx.accountRole === 'household-cash' && householdCashLocationId(tx) === BILLS_ACCOUNT_ID
+      && tx.currency?.toLowerCase() === 'cad' && cardMoneyCents(tx) > 0 && savingsDate(tx.date) && tx.date <= asOf
+      && tx.cardPaymentNoteByAmount === false && tx.cardPaymentNoteDestination
+      && payingSidePayment(tx)?.cardId === tx.cardPaymentNoteDestination && payingSidePayment(tx)?.trust === 'calculated'
+      && !tx.pendingPostedAmbiguous && !tx.pendingPostedDuplicate && !tx.contradictoryEvidence && !tx.cardMinimumUnknown
+      && !tx.cardMinimumDisagreement && !tx.cardMinimumOwned && !tx.minimumCategoryDebt && !tx.cardMinimumBeforeClose
+      && !tx.cardPaymentCreditPair && !tx.provedPayerReceipt && !tx.helocRecurringBillOverlap
+      && !cardPaymentDestinationConflict(tx) && !tx.representedBill && !tx.pendingBillLink
+      && !tx.nearDueBillCandidate && !tx.isGroup && !tx.groupParentId && !skipSplitParent(tx, packet)
+      && typeof tx.coverageRef === 'string' && !!tx.coverageRef && tx.id != null
+      && refs.get(tx.coverageRef) === 1 && ids.get(tx.id) === 1);
+    if (!candidates.length) return none;
+    // The incumbent aggregate card ledger already owns reconciled pairs.
+    // Its accepted cash set also includes standalone note-only receipts:
+    // only the private distinct issuer-to-payer join proves a pair.
+    const recon = reconcileCardPurchases(rows, { plan, asOf, packet, debts: opts.debts, paymentDiagnostics: true });
+    const accepted = recon?.acceptedCashRefs, allocations = recon?.paymentAllocations;
+    if (!(accepted instanceof Set) || !(allocations instanceof Map) || typeof allocations.payerRefFor !== 'function') return none;
+    const paired = new Set();
+    for (const [ref, allocation] of allocations) {
+      const payer = allocations.payerRefFor(ref);
+      if (allocation?.status === 'reconciled' && payer !== ref && accepted.has(payer)) paired.add(payer);
+    }
+    const named = candidates.filter(tx => !paired.has(tx.coverageRef));
+    if (!named.length) return none;
+    const active = spendingCycle(plan, asOf), cards = new Set(named.map(tx => tx.cardPaymentNoteDestination));
+    if (!active?.start) return none;
+    const closes = lateReserveCloses(plan, opts), windows = [];
+    const archived = (Array.isArray(opts?.periodHistory || opts?.earlierCloses) ? opts.periodHistory || opts.earlierCloses : [])
+      .map(record => record?.content).filter(content => content?.kind === 'closing');
+    const archiveMatches = cycle => archived.filter(close => close.period?.start === cycle.start && close.period?.end === cycle.end);
+    for (let day = addDays(active.start, -1), i = 0; i < 16; i++) {
+      const cycle = spendingCycle(plan, day);
+      if (!cycle || cycle.start < window.startDate || cycle.end >= active.start) break;
+      windows.push({ ...cycle, id: cycle.start, role: 'lookback' }); day = addDays(cycle.start, -1);
+    }
+    if (!windows.length) return none;
+    const liveWindows = windows.filter(cycle => !archiveMatches(cycle).length);
+    let live = [];
+    if (liveWindows.length && opts.periodHistoryStatus?.status !== 'unavailable') {
+      const reading = { ...opts, currentPeriodActuals: packet, debts: opts.debts || plan.debts, periodWindows: liveWindows };
+      reading.cardCoverageReuse = cardCoverageHolderFor(plan, asOf, reading);
+      live = calendarBillSections(plan, asOf, reading).bills;
+    }
+    const claims = [];
+    for (const cycle of windows) {
+      const saved = closes.filter(close => close.period.start === cycle.start && close.period.end === cycle.end);
+      if (archiveMatches(cycle).length !== saved.length || saved.length > 1 || saved.length === 1 && (saved[0].closingState !== 'complete-at-capture'
+          || saved[0].sourceCompleteness && saved[0].sourceCompleteness.status !== 'complete'
+          || !Number.isFinite(saved[0].publication.closeStackSurplus?.amount))) continue;
+      const billRows = saved.length ? saved[0].publication.bills : live.filter(row => row.date >= cycle.start && row.date <= cycle.end);
+      for (const row of billRows) {
+        const obligation = (plan.obligations || []).filter(o => o?.id === row.id && o.effect === 'payment'
+          && !o.nonCash && o.payingAccount === BILLS_ACCOUNT_ID && cards.has(o.debtId));
+        const card = obligation.length === 1 ? obligation[0].debtId : null;
+        const amount = savingsCents(row.planned, true), remaining = savingsCents(row.remaining, true);
+        if (!card || row.kind !== 'obligation' || !savingsDate(row.date) || row.date < cycle.start || row.date > cycle.end
+            || row.carriedRemainder || !(row.status === 'planned' || !saved.length && row.status === 'still due') || row.settlement !== 'unverified' || row.actual != null
+            || !(amount > 0) || amount !== remaining || row.confidence !== 'confirmed'
+            || billRows.filter(r => r?.id === row.id && r.date === row.date).length !== 1) continue;
+        // A later re-read showing a payment on this old bank window
+        // contradicts the saved unpaid proof. Hold the uncertain part.
+        if (rows.some(tx => tx?.pending === false && tx.savingsPostingEvidence === 'posted' && tx.amount > 0
+            && tx.accountRole === 'household-cash' && householdCashLocationId(tx) === BILLS_ACCOUNT_ID
+            && tx.date >= cycle.start && tx.date <= cycle.end
+            && (payingSidePayment(tx)?.cardId === card || tx.cardPaymentIdentity === true && !payingSidePayment(tx)?.cardId))) continue;
+        claims.push({ card, id: row.id, due: row.date, end: cycle.end, remaining, planned: amount });
+      }
+    }
+    const order = (a,b) => a.due.localeCompare(b.due) || b.planned - a.planned || String(a.id).localeCompare(String(b.id));
+    for (const tx of named.sort((a,b)=>a.date.localeCompare(b.date)||String(a.coverageRef).localeCompare(String(b.coverageRef)))) {
+      const card = tx.cardPaymentNoteDestination, possible = claims.filter(row => row.card === card && row.end < tx.date && row.remaining > 0).sort(order);
+      if (!possible.length) continue;
+      const ownCycle = spendingCycle(plan, tx.date);
+      // A new own minimum in this bank-date cycle can already read the
+      // gross payment. Until its ownership is proved independently, do
+      // not also release these old reserves. A later receipt must not
+      // claim that uncertain earlier part either.
+      if (!ownCycle || (plan.obligations || []).some(row => row?.debtId === card && row.effect === 'payment'
+          && !row.nonCash && obligationOccurrences(row, ownCycle.start, ownCycle.end, ownCycle.start, plan)
+            .some(occurrence => occurrence.date >= ownCycle.start && occurrence.date <= ownCycle.end
+              && !(savingsCents(occurrence.amount, true) === 0)))) {
+        for (const row of possible) row.remaining = 0;
+        continue;
+      }
+      // A disputed or reversed paying-side receipt can consume the same
+      // old reserve. No optimistic offset for that card in that case.
+      const oldest = possible[0].due;
+      if (rows.some(r => r !== tx && r?.pending === false && r.accountRole === 'household-cash'
+          && householdCashLocationId(r) === BILLS_ACCOUNT_ID && r.date >= oldest && r.date <= asOf
+          && (r.cardPaymentNoteDestination === card && (r.amount < 0 || !named.includes(r))
+            || r.cardPaymentIdentity === true && r.amount > 0 && !payingSidePayment(r)?.cardId))) continue;
+      let left = cardMoneyCents(tx), applied = [];
+      for (const row of possible) {
+        const cents = Math.min(left, row.remaining);
+        if (cents > 0) { row.remaining -= cents; left -= cents; applied.push({ card, id: row.id, due: row.due, cents, date: tx.date }); }
+        if (!left) break;
+      }
+      if (applied.length) none.set(tx.coverageRef, applied);
+    }
+    return none;
+  }
+
   // A bill stays in its own due period (Operating Manual, month end), which took for it what its saved close says, or the plan while nothing is
   // saved. What was paid on it after that period ended and beyond what it took left the account later and is in no period yet: it is Other
   // spending on the day it was paid, once. A payment that cost less gives nothing back. A close that is not shown yet, because the period can
   // still be rebuilt (applyCapturedPeriodHistory), does not count.
   function withLateBillRest(plan, opts) {
-    const packet = currentPeriodActualsPacket(opts), rows = packet?.transactions, history = opts?.periodHistory || opts?.earlierCloses;
+    const packet = currentPeriodActualsPacket(opts), rows = packet?.transactions;
     if (!Array.isArray(rows)) return opts;
     const cents = value => savingsCents(value, true) || 0, add = (list, amount) => list.reduce((sum, row) => sum + cents(amount(row)), 0);
-    const closes = (Array.isArray(history) ? history : []).map(record => record?.content).filter(content => content?.kind === 'closing'
-      && content.period?.end && Array.isArray(content.publication?.bills)
-      && !(content.asOf > spendingCycle(plan, addDays(content.period.end, 1))?.end));
+    const closes = lateReserveCloses(plan, opts);
     const closeOf = date => closes.find(({ period }) => period.start <= date && period.end >= date);
     const billRows = (close, id, date) => close.publication.bills.filter(row => row?.id === id && [row.date, row.scheduledDate].includes(date));
     const stillDue = row => row.remaining ?? (row.actual == null ? row.planned : 0), beyond = new Map();
@@ -4591,6 +4731,6 @@
     publishBudgetPeriodProgress, paydayScheduleUnavailable, withholdBudgetPeriodFunding,
     publishBudgetPeriodFunding, recommend, unallocatedCash, monthOfAnnual,
     publishedDeltaId, helocDebtRecord, helocVsPrior, compactSnapshot, publicationTotals, publishedSpendType,
-    rollupSpending, planStatus, mission, planPhases, nextMove, withLateBillRest,
+    rollupSpending, planStatus, mission, planPhases, nextMove, withLateBillRest, lateMinimumReserve,
   };
 });

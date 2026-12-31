@@ -71,6 +71,8 @@ async function read(rows, world = {}, day = '2026-10-21', start = '2026-10-09') 
 function close(rows, world = {}, day = '2026-10-23') {
   const at = day + 'T07:01:00Z';
   const { sourceCompleteness, publication } = History.captureClosing(input(rows, world, day, at), { now: () => new Date(at) }).content;
+  // A payment that the bank still shows as pending: the page counts it at once (OD-089), the save waits for the bank (#2781) and holds this figure.
+  if (sourceCompleteness.reasons.join() === 'evidence:reconciliation-unresolved' && rows.some(row => row.pending)) return publication.closeStackSurplus?.amount ?? 'waits without a Surplus';
   return sourceCompleteness.status === 'complete' ? publication.closeStackSurplus?.amount ?? 'stored without a Surplus' : sourceCompleteness.reasons.join(' ');
 }
 // The same close through the real refresh. Only the bank's answer is invented: the live reading, its kept copy, the replay of that copy and the
@@ -87,8 +89,9 @@ async function refreshed(t, rows, world, day = '2026-10-23') {
     period: { start: '2026-10-09', end: '2026-10-22' }, windowStart: at, now: () => new Date(at), openStore: async () => store,
     buildInput: (data, payload) => { kept = payload; return { ...x, data, payload, accountMap }; } });
   t.mock.restoreAll();
-  assert.deepEqual([answer, store.rows.length, Object.hasOwn(kept || {}, 'amountHistory')], [{ closing: 'appended', provider: true }, 1, false]);
-  return store.rows[0].content;
+  const waits = rows.some(row => row.pending);
+  assert.deepEqual([answer, store.rows.length, Object.hasOwn(kept || {}, 'amountHistory')], [{ closing: waits ? 'history-closing-incomplete' : 'appended', provider: true }, waits ? 0 : 1, false]);
+  return store.rows[0]?.content;
 }
 const P = { pending: true }, NOTE = { notes: 'bill paid: Invented hydro' }, SAVINGS = { account: 'savings' }, WEEKLY = { account: 'chequing-b' }, CARD = { account: 'card', providerAccountId: 9101 };
 const DUE = 'hydro Due Oct 14 $120', OPEN = 'open', PAID = amount => `hydro $${amount} ✓`, POSTED = (amount, day) => `hydro Paid Oct ${day} $${amount} ✓`;
@@ -169,7 +172,8 @@ test('pending on the payday, posted after it at another amount: the old period p
 // UNPAID (Operating Manual, month end): the finished period was read whole and nothing in it can have paid the bill, so the period is saved with the
 // bill unpaid and its whole 120 off. By hand 1,000 - 200 - 120 = 680; a charge on a card that is not the bill's is a purchase of 150: 530.
 // So is a charge of 150 at another shop on the bill's own card, 530: a pending payment that is not tied pays nothing (OD-089), and a bill held
-// open only by a look-alike amount is saved unpaid, the period is not refused for it (lead rulings D457 and D606, December 22).
+// open only by a look-alike amount is saved unpaid, the period is not refused for it (lead rulings D457 and D606, December 22). It is saved once
+// the bank has decided the charge (#2781), as posted here.
 const UNPAID = 'unpaid';
 const FREE_RULE = { ...bill().rule, atlasAccountId: undefined }, OTHER = { ...CARD, providerAccountId: 9102 };
 for (const mark of [{}, { jointCash: false }]) for (const [name, rows, printed, surplus, afterBills, saved = surplus, more = {}] of [
@@ -189,7 +193,8 @@ for (const mark of [{}, { jointCash: false }]) for (const [name, rows, printed, 
   if (saved === UNPAID) {
     // The saved Surplus is the open page's, on the last days of the period and after it, and never above the hand figure with the bill off.
     const hand = 1000 - 200 - 120 - rows.reduce((sum, row) => sum + row.amount, 0);
-    const { sourceCompleteness, publication } = await refreshed(t, rows, world), { bills } = publication.budgetProgress;
+    if (rows.length) assert.equal(await refreshed(t, rows, world), undefined);
+    const { sourceCompleteness, publication } = await refreshed(t, rows.map(({ pending: open, ...row }) => row), world), { bills } = publication.budgetProgress;
     assert.deepEqual([publication.closeStackSurplus.amount, close(rows, world), (await read(rows, world, '2026-10-23'))[1], surplus], [hand, hand, hand, hand]);
     assert.deepEqual([sourceCompleteness, bills.planned.amount, bills.actual.amount, bills.actual.evidence.map(row => [row.id, row.unpaid])],
       [{ status: 'complete', reasons: [] }, 120, 0, [['hydro', 120]]]);

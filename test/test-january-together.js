@@ -160,7 +160,11 @@ tests['a saved period: its lines add up to its Surplus, and are those from befor
     plays.push([name, ended, saved, credit, budget]);
   }
   for (const [paid, credit] of [[6000, 0], [7500, 1500]]) {
-    const session = driver.session(), read = async (hour, save) => shown((await session.refresh(december(), H.iso(at('2027-01-03', hour)), bank(decemberRows(paid), at('2027-01-03', hour) - 60000), 'ok', save)).data, B);
+    const reads = () => { const session = driver.session(); return async (hour, save, day = '2027-01-03') => shown((await session.refresh(december(), H.iso(at(day, hour)), bank(decemberRows(paid), at(day, hour) - 60000), 'ok', save)).data, B); };
+    // Nobody read its last day: it waits for five more days of the bank (#2781). Read on the last evening, it is saved.
+    const late = reads(); await late(9, false);
+    assert.equal(!!(await late(12, true)).view.capturedClose, false, 'not read at its end: not saved yet');
+    const read = reads(); await read(21, false, '2026-12-31');
     plays.push(['B, ' + paid / 100, await read(9, false), await read(12, true), credit, 20000]);
   }
   for (const [name, before, saved, credit, budget] of plays) {
