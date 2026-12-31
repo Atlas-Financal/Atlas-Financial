@@ -3141,7 +3141,7 @@
         || !savingsDate(window.startDate) || window.endDate < asOf || !Array.isArray(packet.transactions)) return none;
     const rows = packet.transactions, refs = new Map(), ids = new Map();
     for (const tx of rows) if (tx?.pending !== true) { refs.set(tx?.coverageRef, (refs.get(tx?.coverageRef) || 0) + 1); ids.set(tx?.id, (ids.get(tx?.id) || 0) + 1); }
-    const named = rows.filter(tx => tx?.pending === false && tx.savingsPostingEvidence === 'posted'
+    const candidates = rows.filter(tx => tx?.pending === false && tx.savingsPostingEvidence === 'posted'
       && tx.accountRole === 'household-cash' && householdCashLocationId(tx) === BILLS_ACCOUNT_ID
       && tx.currency?.toLowerCase() === 'cad' && cardMoneyCents(tx) > 0 && savingsDate(tx.date) && tx.date <= asOf
       && tx.cardPaymentNoteByAmount === false && tx.cardPaymentNoteDestination
@@ -3153,6 +3153,19 @@
       && !tx.nearDueBillCandidate && !tx.isGroup && !tx.groupParentId && !skipSplitParent(tx, packet)
       && typeof tx.coverageRef === 'string' && !!tx.coverageRef && tx.id != null
       && refs.get(tx.coverageRef) === 1 && ids.get(tx.id) === 1);
+    if (!candidates.length) return none;
+    // The incumbent aggregate card ledger already owns reconciled pairs.
+    // Its accepted cash set also includes standalone note-only receipts:
+    // only the private distinct issuer-to-payer join proves a pair.
+    const recon = reconcileCardPurchases(rows, { plan, asOf, packet, debts: opts.debts, paymentDiagnostics: true });
+    const accepted = recon?.acceptedCashRefs, allocations = recon?.paymentAllocations;
+    if (!(accepted instanceof Set) || !(allocations instanceof Map) || typeof allocations.payerRefFor !== 'function') return none;
+    const paired = new Set();
+    for (const [ref, allocation] of allocations) {
+      const payer = allocations.payerRefFor(ref);
+      if (allocation?.status === 'reconciled' && payer !== ref && accepted.has(payer)) paired.add(payer);
+    }
+    const named = candidates.filter(tx => !paired.has(tx.coverageRef));
     if (!named.length) return none;
     const active = spendingCycle(plan, asOf), cards = new Set(named.map(tx => tx.cardPaymentNoteDestination));
     if (!active?.start) return none;

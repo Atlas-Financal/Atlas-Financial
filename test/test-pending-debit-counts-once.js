@@ -43,8 +43,8 @@ const saved = (session, period) => session.rows.map(item => JSON.parse(item.reco
 const surplus = (data, period) => driver.advise(data).payPeriodViews.find(view => view.start === period.start)?.stackSummary?.surplus?.amount ?? null;
 
 // The page of the first period on its last day, on payday, when the bank has decided (Oct 3), and at the end (Oct 8); what both saves hold of
-// it on payday and at the end; the next period on its last day and as both saves hold it. `unpaid`: a card minimum of 12 was never paid, so the
-// first period is never saved with a figure and the page keeps its last reading (12 stays due: the same Surplus).
+// it on payday and at the end; the next period on its last day and as both saves hold it. `unpaid`: a card minimum of 12 was never paid.
+// The planned reserve still comes off the ended period, and after five delivered days resolve the missing cash hold the close can save unpaid.
 const canonical = () => { const data = H.canonical(); data.plan.obligations = data.plan.obligations.filter(item => item.id !== 'mortgage-pay'); return data; };
 async function play(rows, { unpaid = false, restart = false, next = true, spent } = {}) {
   const all = rowsFor({ rows: () => [...groceries(spent), ...rows], drop: event => event.rows.some(item => item.cat === 'Mortgage' || unpaid && item.date === '2026-09-20') });
@@ -103,10 +103,11 @@ const both = value => [value, value], WAIT = both('waits');
     'posts on the first day after, no link': { ...open, known: 1748, end: 1948, saved: both(1948), next: N - 200, nextSaved: both(N - 200) },
     'posts on the first day after, linked': { ...open, known: 1948, end: 1948, saved: both(1948), next: N - 200, nextSaved: both(N - 200) },
     vanishes: { ...open, known: 1748, end: 1948, saved: both(1948), next: N, nextSaved: both(N) },
-    // 1,948 - 230. (For the e-transfer both are counted until it is clear that the 200 is gone: 1,518, not saved.)
+    // 1,948 - 230 after disposition. A changed unlinked amount does not prove its overlap with the vanished hold.
     'posts at 230, no link': { ...open, known: 1718, end: 1718, saved: both(1718), next: N, nextSaved: both(N) },
     'posts at 230, linked': { ...open, known: 1718, end: 1718, saved: both(1718), next: N, nextSaved: both(N) },
-    // Two rows of one day and amount read as one payment until the second has posted. That is not saved: 1,948 - 400.
+    // While still listed, the separate actual and full pending cash hold both count: 1,948 - 400. After disappearance
+    // with multiple possible successors, the old waiting figure is withheld until the ordinary disposition is proved.
     'beside a second real payment of 200': { ...open, known: 1548, end: 1548, saved: both(1548), next: N, nextSaved: both(N) },
   };
   for (const [way, rows] of Object.entries(WAYS)) {
@@ -114,12 +115,17 @@ const both = value => [value, value], WAIT = both('waits');
     for (const kind of ['loan', 'income', 'person']) {
       if (kind !== 'loan' && /linked|at once/.test(way) || kind === 'income' && way === 'still pending') continue; // one rule reads all three
       const want = next === N && way !== 'vanishes' ? first : RIGHT[way];
-      // An unlinked changed loan amount is not proof that the old hold was replaced.
-      // Its vanished overlap with the old planned deductions is unknown: only that waiting Surplus is a dash.
-      // The settled end and both saved values are still 1,718; today's period is independent.
-      const expected = way === 'posts at 230, no link' && kind === 'loan' ? { ...want, known: null, currentUnchanged: true }
+      // A vanished unlinked loan/income hold has no qualified ordinary-Budget-only overlap witness.
+      // A changed amount or a competing real same-day payment cannot resolve the vanished hold either.
+      // Only the old waiting Surplus is a dash; the save remains blocked, the current period is independent,
+      // and the disposed end and both saved values keep their original arithmetic. A person transfer with an
+      // unchanged sole Budget witness retains its exact hold; it is not included in the first exception.
+      const ambiguous = (kind !== 'person' && ['posts on the first day after, no link', 'vanishes'].includes(way))
+        || way === 'posts at 230, no link' || way === 'beside a second real payment of 200';
+      const expected = ambiguous ? { ...want, ...(way === 'beside a second real payment of 200' ? { payday: 1548 } : {}),
+        known: null, knownSaved: WAIT, currentUnchanged: true }
         : way === 'posts on the last day, no link' && ['loan','income'].includes(kind) ? { ...want, knownSaved: WAIT, currentUnchanged: true }
-        : kind === 'person' && way === 'posts at 230, no link' ? { ...want, known: 1518 } : want;
+        : want;
       await check(`${kind}: ${way}`, rows(KINDS[kind]), expected);
     }
   }
@@ -127,18 +133,25 @@ const both = value => [value, value], WAIT = both('waits');
     for (const way of ['still pending', 'posts on the last day, no link', 'posts on the first day after, no link', 'posts on the first day after, linked', 'vanishes']) {
       if (kind === 'person' && !/after, no link|vanishes/.test(way)) continue;
       const { last, payday, known, end, next, nextSaved } = RIGHT[way];
-      await check(`${kind}, a minimum never paid: ${way}`, WAYS[way](KINDS[kind]), { last, payday, known, end, next, nextSaved }, { unpaid: true });
+      const expected = kind === 'loan' && ['posts on the first day after, no link', 'vanishes'].includes(way)
+        ? { last, payday, known: null, knownSaved: WAIT, savedOnPayday: WAIT, end, saved: both(end), next, nextSaved, currentUnchanged: true }
+        : { last, payday, known, end, next, nextSaved };
+      await check(`${kind}, a minimum never paid: ${way}`, WAYS[way](KINDS[kind]), expected, { unpaid: true });
     }
   }
-  for (const way of ['still pending', 'posts on the first day after, no link', 'vanishes']) await check(`loan, a new server on Oct 3: ${way}`, WAYS[way](KINDS.loan), RIGHT[way], { restart: true });
+  for (const way of ['still pending', 'posts on the first day after, no link', 'vanishes']) {
+    const expected = way === 'still pending' ? RIGHT[way] : { ...RIGHT[way], known: null, knownSaved: WAIT, currentUnchanged: true };
+    await check(`loan, a new server on Oct 3: ${way}`, WAYS[way](KINDS.loan), expected, { restart: true });
+  }
   // Groceries of 640, so 150 of the planned 790 is unspent. The 200 comes off in full beside the Budget, never out of that room, as in Balance
   // After Deductions: 3,100 - 250 - 82 - 790 - 200 = 1,778. A finished period lets go of what was not spent: 3,100 - 250 - 82 - 640 - 200 = 1,928,
-  // and 2,128 once the 200 is the next period's. In between, while nobody knows, the page keeps its last reading.
+  // and 2,128 once the 200 is the next period's. During the unlinked disappearance the old waiting overlap is unknown.
   await check('loan, Budget left over: posts on the first day after, no link', WAYS['posts on the first day after, no link'](KINDS.loan),
-    { last: 1778, payday: 1928, savedOnPayday: WAIT, known: 1778, end: 2128, saved: both(2128), nextSaved: both(N - 200) }, { spent: 64000, next: true });
-  // Never saved, it keeps its last reading: with the 790 set aside, 3,100 - 250 - 82 - 790 = 1,978.
+    { last: 1778, payday: 1928, savedOnPayday: WAIT, known: null, knownSaved: WAIT, end: 2128, saved: both(2128), nextSaved: both(N - 200), currentUnchanged: true }, { spent: 64000, next: true });
+  // The unpaid minimum is still reserved in the 82. The finished period releases only the 150 unused Budget,
+  // then the resolved, never-posted old cash hold is removed: 3,100 - 250 - 82 - 640 = 2,128.
   await check('loan, Budget left over, a minimum never paid: posts on the first day after, no link', WAYS['posts on the first day after, no link'](KINDS.loan),
-    { last: 1778, payday: 1778, known: 1778, end: 1978 }, { spent: 64000, unpaid: true });
+    { last: 1778, payday: 1928, savedOnPayday: WAIT, known: null, knownSaved: WAIT, end: 2128, saved: both(2128), currentUnchanged: true }, { spent: 64000, unpaid: true });
   // Money that leaves Savings never was in this Surplus.
   await check('from Savings: still pending', WAYS['still pending'](KINDS.fromSavings), { last: 1948, payday: 1948, end: 1948, next: N });
   assert.ok(ran, 'no such case');
