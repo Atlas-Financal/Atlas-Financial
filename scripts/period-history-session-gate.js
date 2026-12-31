@@ -16,6 +16,7 @@ function createGate() {
   const readers = [];
   let saves = 0, archiveSaves = 0, stopSpare = null, idle = null, readings = 0;
   const savers = []; // told when a save begins, before it takes any memory
+  let room = null;
   // Spare work goes first, before a refresh or a save has begun.
   function begin() {
     const stop = stopSpare;
@@ -31,7 +32,9 @@ function createGate() {
     const archive = kind === 'picture' ? 0 : 1;
     saves++; archiveSaves += archive;
     begin();
-    for (const tell of savers) tell(kind);
+    // One that keeps a worker loaded answers with that worker's end: an archive save starts its own worker only then.
+    const leaving = savers.map(tell => tell(kind)).filter(gone => typeof gone?.then === 'function');
+    if (archive) room = leaving.length ? Promise.allSettled(leaving) : null;
     let ended = false;
     return () => {
       if (ended) return;
@@ -87,6 +90,8 @@ function createGate() {
     saveStarted,
     saving() { return saves > 0; },
     archiveSaving() { return archiveSaves > 0; },
+    // Resolves when what had to leave for the archive save that has begun is gone; null when nothing had to.
+    roomForSave() { return room; },
     // `tell` runs at the start of every save: spare work gives up what it keeps for its next turn (page-answer.js).
     onSave(tell) { savers.push(tell); },
     // Spare work, which nobody waits for (page-answer.js), has its turn only while no refresh and no save runs. One that starts

@@ -9,11 +9,13 @@
 const EVENTS = ['message', 'messageerror', 'error', 'online']; // whoever listens for the exit stops listening itself
 function create({ gate, current, stays = () => process.env.ATLAS_CALCULATOR_STAYS !== 'off' }) {
   let idle = null, lent = null;
+  const leaving = new Set(); // stopped workers that have not ended yet
   const quiet = worker => { for (const name of EVENTS) worker.removeAllListeners(name); };
   function stop(worker) {
     quiet(worker);
     worker.on('error', () => {});
-    worker.terminate().catch(() => {});
+    const gone = Promise.resolve(worker.terminate()).catch(() => {}).then(() => { leaving.delete(gone); });
+    leaving.add(gone);
   }
   function end() {
     const had = idle;
@@ -54,7 +56,8 @@ function create({ gate, current, stays = () => process.env.ATLAS_CALCULATOR_STAY
     const loan = take();
     if (!loan) return Promise.resolve(null);
     lent = loan;
-    return new Promise(resolve => {
+    const { promise: over, resolve } = Promise.withResolvers();
+    {
       const { worker } = loan;
       const finish = (answer, reads) => {
         clearTimeout(timer);
@@ -66,16 +69,24 @@ function create({ gate, current, stays = () => process.env.ATLAS_CALCULATOR_STAY
       const timer = setTimeout(failed, limitMs);
       timer.unref();
       loan.stopped = failed;
+      loan.over = over;
       worker.on('error', failed);
       worker.on('exit', failed);
       worker.on('message', value => { if (done(value)) finish(value, value.reads); });
       worker.unref?.();
       worker.postMessage(message);
-    });
+    }
+    return over;
   }
   // A refresh does not wait for work that nobody waits for.
   function interrupt() { lent?.stopped?.(); }
-  gate.onSave(kind => { if (kind !== 'picture') end(); });
+  // An archive save waits for the end of the worker, and of what it was being asked: never two at work in the server's memory.
+  gate.onSave(kind => {
+    if (kind === 'picture') return null;
+    end();
+    if (!lent && !leaving.size) return null;
+    return (async () => { await lent?.over; while (leaving.size) await Promise.all(leaving); })();
+  });
   return Object.freeze({ stays, keep, take, ask, interrupt, end });
 }
 module.exports = { create };

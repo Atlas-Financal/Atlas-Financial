@@ -71,5 +71,28 @@ const check = (value, wanted, what) => { assert.deepEqual(value, wanted, what); 
     check([await answer, all.worker.ended, all.engine.take('A')], [null, true, null], what + ': no answer, and it is gone');
   }
   check(await setUp().engine.ask({}, () => true, 10), null, 'nobody to ask');
+  // An archive save starts its worker only when this one has ended, also when it is being asked something as the save begins.
+  { const { engine, worker, now } = setUp(), exit = Promise.withResolvers();
+    worker.terminate = () => { worker.ended = true; return exit.promise; };
+    check(now.onSave('archive'), null, 'nothing loaded: the save waits for nothing');
+    engine.keep(worker, 'A', READS);
+    let room = false;
+    const waits = now.onSave('archive').then(() => { room = true; });
+    await new Promise(setImmediate);
+    check([worker.ended, room], [true, false], 'told to end, but not gone yet: the save waits');
+    exit.resolve(1); await waits;
+    check(room, true, 'gone: the save starts'); }
+  { const { engine, worker, now } = setUp();
+    engine.keep(worker, 'A', READS);
+    const answer = engine.ask({ question: 1 }, message => message.done === true, 1000);
+    let room = false;
+    now.saving = true;
+    const waits = now.onSave('archive').then(() => { room = true; });
+    await new Promise(setImmediate);
+    check([worker.ended, room], [undefined, false], 'at work: the save waits for its answer');
+    worker.emit('message', { done: true, reads: READS });
+    check((await answer).done, true, 'the answer comes');
+    await waits;
+    check([worker.ended, room], [true, true], 'then it ends, and the save starts'); }
   console.log('PASS the calculator that stays loaded: ' + checks + ' checks');
 })().catch(error => { console.error(error); process.exitCode = 1; });
