@@ -85,6 +85,11 @@
   }
   // A saved close whose rows today's plan can still sort: household bills and mortgage each have their own line.
   const savedSplit = view => isAmount(view.stackSummary?.bills?.atClose?.total) && isAmount(view.stackSummary.bills.atClose.mortgage);
+  const transferCreditDeduction = view => (view.capturedClose || view.role === 'lookback' || view.timelineRole === 'past')
+    && view.stackSummary?.surplus?.basis === 'posted-payday-transfer'
+    && isAmount(view.stackSummary?.credit?.totals?.deduction?.amount)
+    && Array.isArray(view.stackSummary.credit.lines)
+    && view.stackSummary.credit.lines.every(l => l && isAmount(l.deduction?.amount));
   const lineSource = (view, key) => {
     if (!view.capturedClose && view.stackSummary?.finishedPendingSurplus) {
       if (key === 'surplus') return 'stackSummary.finishedPendingSurplus.amount';
@@ -100,6 +105,7 @@
     }
     // Card payments no card is known for come off beside the cards' own deduction; Forecast publishes the two as one.
     if (key === 'credit' && isAmount(view.stackSummary?.surplusCredit?.amount)) return 'stackSummary.surplusCredit.amount';
+    if (key === 'credit' && transferCreditDeduction(view)) return 'stackSummary.credit.totals.deduction.amount';
     // CORE1-r4 R8 (Surplus b): while a payroll is overdue the Surplus counts verified deposits only; Total income
     // prints that same figure so the rows add up. Display only.
     if (key === 'total' && !view.capturedClose && view.stackSummary?.surplus?.incomeBasis === 'verified-only'
@@ -172,6 +178,7 @@
       && isAmount(view.stackSummary.surplus.terms?.income)) return 'stackSummary.surplus.trust';
     if (view.capturedClose && (key === 'bills' || (key === 'mortgage' && savedSplit(view)))) return 'stackSummary.bills.atClose.trust';
     if (minimumGap) return minimumGap + '.trust';
+    if (key === 'credit' && !isAmount(view.stackSummary?.surplusCredit?.amount) && transferCreditDeduction(view)) return 'stackSummary.credit.totals.deduction.trust';
     if (key === 'credit' && view.stackSummary?.creditBreakdown) return 'stackSummary.creditBreakdown.trust';
     if (key === 'budget' && (isAmount(readPath(view, LINE_SOURCES.budget)) || isAmount(view.stackSummary?.surplus?.snapshotBudget))) return 'stackSummary.surplus.trust';
     if (key === 'savingsItem' && view.capturedClose && isAmount(view.stackSummary?.surplusSavingsItem?.amount)) return 'stackSummary.surplusSavingsItem.trust';
@@ -450,8 +457,9 @@
     const open = state.creditOpen === true;
     // The one amount Surplus takes off for Credit (owner decision, 2026-12-29; it replaces C8 for this line): Forecast's own term, so income
     // less the lines is the Surplus below, and a dash where the running period has none. A saved period has it from its record. One whose
-    // record does not say, and one whose Surplus is the payday transfer, keep the sum of their rows, paid / total.
-    const pair = (view.capturedClose || view.role === 'lookback') && !isAmount(readPath(view, lineSource(view, 'credit')))
+    // record does not say keeps the sum of its rows, paid / total. One whose Surplus is the payday transfer shows what its cards took off
+    // (transferCreditDeduction), or a dash.
+    const pair = !swept && (view.capturedClose || view.role === 'lookback') && !isAmount(readPath(view, lineSource(view, 'credit')))
       ? view.stackSummary?.credit?.totals?.rowTotals : null;
     const creditCell = pair ? '<span class="wf-of">' + ROW_SIDE(pair.paid, pair.total) + ' / ' + ROW_SIDE(pair.total, pair.paid) + '</span>' : cell('credit');
     const credit = `<li class="wf-line wf-credit ${open ? 'open' : ''}" data-row="credit">

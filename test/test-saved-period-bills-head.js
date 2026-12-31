@@ -181,7 +181,8 @@ ok(plain.startsWith('= Surplus') && !plain.includes('Transferred'), 'H7 a Surplu
 const swept = replay(edited(record, publication => {
   publication.closeStackSurplus = { amount: 480, basis: 'posted-payday-transfer', asOf: NEXT, trust: 'calculated' }; }));
 const { surplus: moved, ...beside } = lines(swept);
-same(beside, figures, 'H7 the same lines beside a sweep');
+// Credit is what the cards took off (amendment 3.13, tech lead 2026-12-30); without a sweep this record does not say it.
+same(beside, { ...figures, credit: '\u2212 Credit $95' }, 'H7 the same lines beside a sweep');
 same(moved, 'Surplus after deductions +$480 Transferred Feb 15: the amount moved to savings', 'H7 the sweep says what it is');
 // A mortgage paid at 1,090 and counted at it: the saved load is 10 less, and so is its line.
 const shorter = replay(edited(record, publication => { row(publication, 'mortgage').actual = 1090; publication.periodBillLoad -= 10; }));
