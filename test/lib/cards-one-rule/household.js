@@ -116,4 +116,4 @@ async function prove(cases) {
 }
 // A card's own note is "card payment: " and its name; card D's name is in the code's list of minimum payment categories.
 const NOTE_D = 'card payment: ' + Object.entries(require('../../../scripts/card-minimum-category').CATEGORIES).find(([, id]) => id === D)[0].replace(/^Minimum payment - /, '');
-module.exports = { accountMap, playLight, TRIP, cards: { C, M, P, D, LOC, NOTE_D }, play, prove, driver, household };
+module.exports = { snapshot, at, PAYS, FOOD, closes, surplus, accountMap, playLight, TRIP, cards: { C, M, P, D, LOC, NOTE_D }, play, prove, driver, household };

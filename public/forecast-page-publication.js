@@ -729,10 +729,14 @@
       }
       // An unresolved unnamed authorization is not proof that no cash left.
       // Preserve the earlier fail-closed gate only for this unknown payer.
-      const pendingUnknownPayer = !view.capturedClose && view.role==='lookback'
+      // Where the server's fresh figure of the waiting period holds that cash whole (waitingCashFigures), or the finished page's own reserve does
+      // (finishedPendingSurplus below), it is off already. One whose posted copy the bank has linked is that copy.
+      const pendingUnknownPayer = !view.capturedClose && view.role==='lookback' && opts?.finishedPendingPage !== true
+        && !(opts?.closedPeriods?.waitingPaymentFigures || []).some(row=>row?.end===view.end && isStackFigure(row.amount) && row.terms)
         && (currentPeriodActualsPacket(opts)?.transactions || []).some(tx=>{
           if(tx.pending!==true || !(tx.amount>0) || tx.date<view.start || tx.date>view.end
-            || !['household-cash','household-reserve'].includes(tx.accountRole) || tx.pendingTreatment==='confirmed-settled')return false;
+            || !['household-cash','household-reserve'].includes(tx.accountRole) || tx.pendingTreatment==='confirmed-settled'
+            || provedPostedPaymentSuccessor(tx, currentPeriodActualsPacket(opts)))return false;
           const payer=lookup.payingSidePayment(tx);
           // Native own-account TO transfer classification is not a card
           // payment merely because the ledger gave it a transfer category.
@@ -990,8 +994,7 @@
       // A transient finished-page reserve. Keep the canonical figure (and
       // the retained read and both history writers) exactly as before.
       const transient = periodCardCreditByPeriod.get(view)?.finishedPendingPageCents;
-      const waitingProofCount = opts?.waitingEstimateEnds?.includes(view.end) && periodCardCreditByPeriod.get(view)?.finishedPendingProofCount;
-      if (!view.capturedClose && (view.timelineRole === 'past' || view.lookback) && (transient > 0 || waitingProofCount > 0)
+      if (!view.capturedClose && (view.timelineRole === 'past' || view.lookback) && transient > 0
           && Number.isFinite(view.stackSummary.surplus?.amount)) {
         const canonical = view.stackSummary.surplus;
         // A dated snapshot may already contain the named payment from its
@@ -1005,7 +1008,6 @@
           const amount = (stackCents(fresh.amount) - (transient || 0)) / 100;
           if (amount <= canonical.amount) view.stackSummary.finishedPendingSurplus = { ...fresh,
             amount, trust: 'estimated', pendingCardPayments: (transient || 0) / 100,
-            ...(waitingProofCount > 0 ? { pendingProofCount: waitingProofCount } : {}),
             ...(Number.isFinite(fresh.terms?.credit) ? { creditDeduction: (stackCents(fresh.terms.credit)
               + stackCents(fresh.unassignedPayments || 0)) / 100 } : {}) };
         }
@@ -3478,6 +3480,6 @@
   return {
     paydayPairs, billPaidState, paydayTransferSurplus, unidentifiedPaymentCents, payDownUnidentifiedCents, budgetSettlementIndependentFacts, cardDisplaySnapshot, heldCardLineCoversPayerGap, otherIncomeReceiptScope, publishBillHistory, publishBillPaidStates, publishUnconfirmedBillPayments,
     publishReconMatchesSpent, publishStackSummary, recordPeriodSnapshot, stackCreditBreakdown, cashAssessmentByPeriod, laggedPeriodTerms,
-    planTermsUnderHold, indexSavedPeriods, nonOverlappingSavedPeriods,
+    planTermsUnderHold, indexSavedPeriods, nonOverlappingSavedPeriods, savedLinesTaken,
   };
 });

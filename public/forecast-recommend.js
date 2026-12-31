@@ -2446,9 +2446,11 @@
         || open && uncounted && near(tx, 3) && (cents === left || (!row.payingAccount || tx.atlasAccountId === row.payingAccount)
           && cents * 2 >= left && cents <= left * 2));
     };
+    // The wait for this ended period's undecided payments is over (scripts/period-open-rows.js): the save is told so, and the page by the same list.
+    const waitIsOver = !!period?.end && (opts?.unpaidAfterWaitEnd === period.end || (opts?.closedPeriods?.waitsOver || []).includes(period.end));
     const unpaidBill = (row, obligation) => {
       const left = savingsCents(row.planned);
-      const provedUnpaidMinimum = opts?.unpaidAfterWaitEnd === period.end && obligation?.effect === 'payment' && !obligation.nonCash;
+      const provedUnpaidMinimum = waitIsOver && obligation?.effect === 'payment' && !obligation.nonCash;
       return past && complete && (row.kind === 'bill' || provedUnpaidMinimum) && row.status === 'planned' && row.settlement === 'unverified' && row.actual == null
         && left > 0 && savingsCents(row.remaining) === left && trusted(plannedTrust(row)) && row.notReliedUpon !== true && row.paymentPending !== true
         && !(packet.representedActuals || []).some(entry => entry?.id === row.id && [row.date, row.scheduledDate].includes(entry.date))
@@ -2465,7 +2467,7 @@
       const facts=book.minimumFacts.filter(fact=>fact.card===id&&fact.obligationId===obligation.id&&fact.due===row.date&&fact.scheduled===(scheduledDate||row.scheduledDate||row.date)&&fact.cents===savingsCents(row.planned));
       if(facts.length!==1)return null;
       const fact=facts[0], sends=fact.provedSends||[];
-      if(fact.left!==0)return null;
+      if(fact.left!==0||fact.waited)return null; // what a payment stands for that the bank has not decided proves nothing
       if((packet.transactions||[]).some(tx=>tx.date>=period.start&&tx.date<=period.end&&(tx.pending===true||tx.contradictoryEvidence||tx.pendingPostedAmbiguous)&&[tx.cardPaymentNoteDestination,tx.cardPaymentDestination,tx.minimumCategoryDebt].includes(id)))return null;
       if(sends.length) {
         if(sends.reduce((n,one)=>n+one.cents,0)!==fact.cents)return null;
@@ -2564,7 +2566,7 @@
         // The current receipt may settle this exact old statement only
         // after its closing day. The earlier qualified reading and decided
         // wait prove it was unpaid then; never copy today's paid status back.
-        if (past && complete && opts?.unpaidAfterWaitEnd === period.end && scheduledDate && !sends.length
+        if (past && complete && waitIsOver && scheduledDate && !sends.length
             && row.cashPaymentStatus === 'sent' && row.issuerMinimumStatus === 'satisfied'
             && row.cashInclusionStatus === 'included' && savingsCents(row.planned) > 0
             && !couldBePaid(row, savingsCents(row.planned))) {

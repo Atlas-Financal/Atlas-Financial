@@ -24,7 +24,7 @@ add(1,'posted exact bill control',[buy(D,'2026-12-19',40,'Invented Streaming','P
 const old=buy(D,'2026-12-10',80),oldPay=paid(BILL,'2026-12-20',80);
 oldPay[0].payee='TV321 TFR-TO C/C';
 add(2,'exact earlier close',[old,...oldPay],opts(),figures('720 / 800 / 800 / 800 / 800'),figures('720 / 800 / 800 / 800 / 800'));
-const heldPrior=['not saved','no figure',680];
+const heldPrior=['not saved','not saved',680]; // an archive that never knew the period gets no provisional record (live, #2796)
 for(const [name,prior,options] of [['unpaid other card blocks prior',old,opts({minimums:[[C,15,40]]})],['later listed prior purchase',{...old,from:'2026-12-20'},opts({minimums:[[C,15,40]]})]])
   add(2,name,[prior,...oldPay],options,[heldPrior,720,720,800,800],[heldPrior,800,800,800,800],[heldPrior,800,800,800,800],true);
 // 3. Equal debits and a single receipt, due three or four days later.
@@ -51,7 +51,8 @@ const priorInterest=[interest,...paid(BILL,'2026-12-11',100)];
 add(5,'proved earlier interest', [...priorInterest,...paid(BILL,'2026-12-29',370)],interestOpts,
   figures('554 / 576 / 576 / 800 / 800'),figures('454 / 530 / 530 / 800 / 800'));
 add(5,'late listed earlier interest', [{...interest,from:'2026-12-20'},...paid(BILL,'2026-12-11',100),...paid(BILL,'2026-12-29',370)],interestOpts,
-  figures('700 / 530 / 530 / 800 / 800'),figures('700 / 530 / 530 / 800 / 800'));
+  // 100 + 370 left for the card = 470 off in all: 100 in the saved period, 370 here. 530 would lose 100.
+  figures('700 / 430 / 430 / 800 / 800'),figures('700 / 530 / 530 / 800 / 800'));
 add(5,'unpaired later interest repayment', [...priorInterest,...paid(BILL,'2026-12-29',370,NOTE_D,false)],interestOpts,
   figures('554 / 530 / 530 / 800 / 800'),figures('454 / 530 / 530 / 800 / 800'));
 add(5,'no prior interest',paid(BILL,'2026-12-29',370),interestOpts,

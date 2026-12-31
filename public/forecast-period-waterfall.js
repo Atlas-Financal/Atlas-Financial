@@ -2535,7 +2535,7 @@
         && locPaid === Math.min(locPosted, locDue) && locRemainder === locDue - locPaid;
       const locPending = locKnown ? locIncluding - locPosted : 0;
       const locPendingExcess = locKnown ? Math.max(0, locPending - locRemainder) : 0;
-      let finishedPendingPageCents = 0, finishedPendingProofCount = 0;
+      let finishedPendingPageCents = 0, namedPending = [];
       if (cardAdjusts) {
         // A held card's line does not say which purchases Budget holds: its Budget rows do. A withheld deduction takes nothing here.
         const held = coreUnheldBudget || budget;
@@ -2564,46 +2564,19 @@
             { ...opts, collectFinishedPendingPayments: true }).finishedPendingPayments || [];
           const named = pending.filter(tx => {
             const note = tx.cardPaymentNoteDestination, payer = payingSidePayment(tx);
+            if (payer?.cardId === 'heloc') return true;
             // The collector already proves an own household-chequing payer. A card
             // named by its ledger note stays named from Weekly too; it is not an
-            // unidentified extra payment. The existing Bills excess ledger below
-            // still decides what (if anything) a named payment adds to the page.
+            // unidentified extra payment. The one owner of card money below
+            // still decides what (if anything) a named payment adds to the page: the card rule's walk, with these rows in this period and without them.
             return note && (debts || []).some(debt => debt.id === note)
               && isRevolvingCardAccount({ account: note }) && [payer?.cardId, payer?.byAmountCard].includes(note);
           });
           const namedSet = new Set(named);
           const unnamed = pending.filter(tx => !namedSet.has(tx));
           finishedPendingPageCents = unnamed.reduce((sum, tx) => sum + savingsCents(Number(tx.amount), true), 0);
-          finishedPendingProofCount = unnamed.length;
-          const locRowsPending = unnamed.filter(tx => tx.cardPaymentNoteDestination === 'heloc'
-            && householdCashLocationId(tx) === BILLS_ACCOUNT_ID && payingSidePayment(tx)?.cardId === 'heloc');
-          if (locKnown && locRowsPending.reduce((sum,tx)=>sum+savingsCents(Number(tx.amount),true),0) === locPending)
-            finishedPendingPageCents -= locPending - locPendingExcess;
-          if (named.length && packet) {
-            const displayCoverage = reconcileCardPurchases(packet.transactions, { plan, asOf, packet, debts,
-              observedCash: opts.observedCash, cardLiveOverlay: opts.cardLiveOverlay, finishedPendingDisplayPeriod: window.start,
-              finishedPendingDisplayRefs: new Set(named.map(tx => tx.coverageRef || tx.id)) }).publication;
-            const displayBeyond = payDownCash(manualCardBeyondMinimumCycle(displayCoverage, budget.spendingCycle, asOf),
-              displayCoverage, budget.spendingCycle, asOf, taken);
-            if (Number.isSafeInteger(displayBeyond?.cents) && Number.isSafeInteger(beyondMinimum?.cents)) {
-              finishedPendingPageCents += Math.max(0, displayBeyond.cents - beyondMinimum.cents);
-              finishedPendingProofCount += named.length;
-              // The waiting estimate may also hold a named Weekly debit.
-              // Its existing exact same-card Budget charge can overlap,
-              // but not where another payment could have consumed it.
-              // Do not extend the Bills excess matcher to Weekly (#2848).
-              if (opts.waitingEstimateEnds?.includes(window.end)) {
-                const weekly = named.filter(tx => householdCashLocationId(tx) !== BILLS_ACCOUNT_ID);
-                for (const card of new Set(weekly.map(tx => tx.cardPaymentNoteDestination))) {
-                  const group = weekly.filter(tx => tx.cardPaymentNoteDestination === card);
-                  const cash = group.reduce((sum, tx) => sum + savingsCents(Number(tx.amount), true), 0);
-                  const rival = (packet.transactions || []).some(tx => !group.includes(tx) && tx.date >= window.start && tx.date <= window.end
-                    && tx.amount > 0 && [payingSidePayment(tx)?.cardId, payingSidePayment(tx)?.byAmountCard].includes(card));
-                  if (rival || !(cash <= cardPurchaseCents(budget, card))) finishedPendingPageCents += cash;
-                }
-              }
-            }
-          }
+          // Without the server's list of what a period waits for, a named Weekly debit adds nothing here, as before.
+          namedPending = named.filter(tx => householdCashLocationId(tx) === BILLS_ACCOUNT_ID);
         }
       }
       if (lateOther.size && beyondMinimum) {
@@ -2649,6 +2622,14 @@
       const rule = billLoadParts?.cardMinimums && beyondMinimum && cardAdjustmentCents !== null && (role === 'active' || role === 'future' || lookback)
         ? lookup.cardRuleTerm(cardBook(), window.start,
           billLoadParts.cardMinimums.reduce((sum, card) => sum + savingsCents(card.amount, true), 0), heldSpend?.unexplainedPosted, budget) : null;
+      const waitsHere = lookback ? (opts.cardWaits || opts.closedPeriods?.cardWaits || []).filter(row => row?.end === window.end) : [];
+      if (!rule) finishedPendingPageCents += namedPending.reduce((sum, tx) => sum + savingsCents(Number(tx.amount), true), 0); // no walk of this period: the whole cash
+      else if (namedPending.length && !waitsHere.length) {
+        const waits = namedPending.map(tx => ({ end: window.end, date: tx.date, account: tx.atlasAccountId || tx.account, card: payingSidePayment(tx).cardId || payingSidePayment(tx).byAmountCard,
+          cents: savingsCents(Number(tx.amount), true), state: 'listed', by: tx.id }));
+        const held = lookup.cardRuleTerm(lookup.cardRuleBooks(plan, asOf, debts, { ...opts, cardWaits: waits }), window.start, 0, heldSpend?.unexplainedPosted, budget);
+        if (held) finishedPendingPageCents += Math.max(0, held.cents - rule.cents);
+      }
       const lateForWindow = () => {
         const lateBy = calendarOpts.lateBy ||= { cents: new Map(), views: new Map() };
         const viewOf = (period, reading) => calendarPeriodWaterfalls(plan, asOf, alloc, plans, debts,
@@ -3345,6 +3326,7 @@
         predictedEndingBalanceIdentity: afterHouseholdBudget != null
           ? 'balance-after-deductions' : null,
         predictedEndingBalanceTerms,
+        ...(waitsHere.length && !rule ? { cardWaitsUnread: true } : {}), // the walk says nothing of this period: its figure cannot hold them
         ...earlyReceiptCloseReason(earlyReceiptUnproven, plannedPeriodClosePublication(lookback ? null : displayedClose, {
           // The close's own bill term (its opening exclusion), not BAD's.
           opening: paydayBoundaryOpening ? opening : null, incomeAdded,
@@ -3422,7 +3404,6 @@
       if (cardCredit) periodCardCreditByPeriod.set(periods[periods.length - 1], { ...cardCredit, adjusts: cardAdjusts,
         ...(cardAdjusts && beyondMinimum?.rows.length && !cardCredit.ruled ? { extraRows: beyondMinimum.rows } : {}),
         ...(finishedPendingPageCents > 0 ? { finishedPendingPageCents } : {}),
-        ...(opts.waitingEstimateEnds?.includes(window.end) && finishedPendingProofCount > 0 ? { finishedPendingProofCount } : {}),
         // In a finished period that extra is only what a card gave back and the bank has not: gone all the same (3.11).
         ...(beyondMinimum?.cents > extraCents && !cardCredit.ruled ? { payDownCents: beyondMinimum.cents - extraCents, payDownRows: beyondMinimum.rows } : {}), ...(overlap ? { closedMinimumOffset: overlap } : {}), ...(rule && lookback ? { displayClosedMinimumOffset } : {}), ...(justEnded ? { justEnded } : {}),
         ...(independentTerms ? { independentTerms } : {}),
