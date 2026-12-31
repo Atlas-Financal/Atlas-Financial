@@ -3,7 +3,8 @@
  * card that owes money. Invented cards only, served through the real page. Expected figures, by hand:
  *   earlier purchases: a 100 purchase last period less a 45 payment leaves 55, with nothing spent this period -> 55 owing.
  *   part repaid: 20 more is paid toward a 30 minimum -> 55 - 20 = 35 of the earlier purchases is left (the sheet prints the 55
- *     and the 20, #2577) and 30 - 20 = 10 of the minimum. Owing is the larger, 35, never both (amendment 3.8).
+ *     and the 20, #2577) and the active sheet prints the $10 minimum still open at payday, not the $20 of the statement already paid before then.
+ *     Owing is the larger, 35, never both (amendment 3.8).
  *   over the limit: 1,020 posted on a 1,000 limit -> 20 over, 20 owing although nothing was spent this period. With the
  *   payment evidence missing the 20 over still shows and Still owing is a dash.
  * `node test/test-card-sheet-owes-everything.js` */
@@ -28,17 +29,21 @@ async function limitSheet(posted) {
 
   const part = rowsOf((await Carry.read(base, Carry.NEXT_LATE, [...history, ...Carry.paid(20, Carry.NEXT_LATE)],
     { secondMinimum: 30, statement: true })).sheet);
-  assert.deepEqual(part, [['Minimum', '$30'], ['Paid back', '$20'], ['Earlier purchases to repay', '$55'], ['Still owing', '$35']]);
-  // The minimum the larger one: 55 paid toward a 60 minimum repays the 55 and leaves 5; 60 paid leaves nothing, a real $0.
-  for (const [pay, left] of [[55, '$5'], [60, '$0']]) {
+  assert.deepEqual(part, [['Minimum', '$10'], ['Paid back', '$20'], ['Earlier purchases to repay', '$55'], ['Still owing', '$35']]);
+  // When Forecast publishes proof that 20 of the minimum was paid before, the active sheet asks for the 40 left at opening.
+  // If the whole current payment itself covers the minimum and no early attribution is published, its original 60 remains.
+  // Either payment clears the 55 earlier purchases.
+  for (const pay of [55, 60]) {
     const met = rowsOf((await Carry.read(base, Carry.NEXT_LATE, [...history, ...Carry.paid(pay, Carry.NEXT_LATE)], { secondMinimum: 60 })).sheet);
-    assert.deepEqual([met.length, met.at(-1)], [3, ['Still owing', left]], JSON.stringify(met));
+    assert.deepEqual(met, pay === 55
+      ? [['Minimum', '$40'], ['Paid back', '$55'], ['Earlier purchases to repay', '$55'], ['Still owing', '$0']]
+      : [['Minimum', '$60'], ['Paid back', '$60'], ['Still owing', '$0']]);
   }
 
-  // New spending as well: 55 + 5 = 60 of purchases, a 100 minimum, 80 paid. The purchases are repaid; 100 - 80 = 20 of the minimum is left.
+  // New spending as well: 55 + 5 = 60 of purchases, an 80 minimum after the 20 paid before, and 80 paid today. Nothing is still owed.
   const spending = rowsOf((await Carry.read(base, Carry.NEXT_LATE, [...history, ['card', 5, Carry.NEXT, 'purchase'], ...Carry.paid(80, Carry.NEXT_LATE)],
     { secondMinimum: 100 })).sheet);
-  assert.deepEqual([spending[0], spending.at(-1)], [['Spent', '$5'], ['Still owing', '$20']], JSON.stringify(spending));
+  assert.deepEqual([spending[0], spending.at(-1)], [['Spent', '$5'], ['Still owing', '$0']], JSON.stringify(spending));
 
   // A payment Forecast cannot pair leaves the rest of the earlier purchases unknown: a dash, never $0.
   const unpaired = rowsOf((await Carry.read(base, Carry.NEXT_LATE, [...history, Carry.paid(20, Carry.NEXT_LATE)[0]])).sheet);

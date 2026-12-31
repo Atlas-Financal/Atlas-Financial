@@ -40,8 +40,17 @@ async function press({ force, polls = [], navigator }) {
     return answer(200, {}, async () => null)();
   };
   for (const fn of page.document.created.find(el => 'data-manual-refresh' in el.attributes).listeners.click) fn({ preventDefault() {} });
+  const started = now;
   const first = polls.length ? 'Refresh running in the background. ' : 'Refreshing… ';
-  for (let i = 0; i < 400 && (noticeOf(page).textContent === first || i < 5); i++) await wait(5);
+  for (let i = 0; i < 400; i++) {
+    // A transport notice can be an interim quiet state: the existing job is still listened to.
+    const text = noticeOf(page).textContent;
+    const listening = polls.length && (text.startsWith('Connection lost.') || text.startsWith('Refresh status could not be confirmed.'))
+      && now - started < 245000 && polls.some(poll => poll === dropped || poll === stalled)
+      && !(polls.at(-1) !== dropped && polls.at(-1) !== stalled && !text.startsWith('Connection lost.'));
+    if (i >= 5 && text !== first && !listening && noticeOf(page).className === 'note-box') break;
+    await wait(5);
+  }
   const words = noticeOf(page).textContent, ended = reads;
   assert.equal(noticeOf(page).className, 'note-box', 'a sentence beside the figures, not the full page');
   assert.equal(page.document.__root.querySelector('[data-stack-said]').textContent, 'Not updated \u00b7', 'the top line says it to everyone');
@@ -101,6 +110,40 @@ async function check(label, fn) { await fn(); passed++; console.log(`  PASS  ${l
   await check('an answer that holds the refresh back keeps its own words', async () => {
     const held = answer(200, { 'X-Atlas-Observation-Qualified': 'false' });
     assert.equal((await press({ force: running(202), polls: [dropped, held] })).words, 'Refresh withheld. This page has not been updated. ');
+  });
+  // Owner Dec 30: even a cold page whose background refresh is running has only the polite status and header arrow.
+  await check('a started cold page has no visible update box or second button, including after failure', async () => {
+    const cold = { ...fixture, liveOverlay: { applied: false, operatingPlan: 'unavailable' } };
+    let failed = false;
+    const page = await loadStackPage({ data: cold, globals: {
+      setTimeout(fn, ms) { return setTimeout(fn, ms >= 500 && ms <= 4000 ? 5 : ms); },
+      fetch(url) {
+        if (String(url) === '/data.json?refresh=status' && failed) return answer(500)();
+        if (String(url).startsWith('/data.json')) return answer(200, { 'X-Atlas-Refresh-State': 'running' }, async () => structuredClone(cold))();
+        return answer(200, {}, async () => null)();
+      },
+    } });
+    const waitFor = async predicate => { for (let i = 0; i < 200 && !predicate(); i++) await wait(5); assert.ok(predicate()); };
+    const notice = noticeOf(page), said = () => page.document.__root.querySelector('[data-stack-said]').textContent;
+    await waitFor(() => /^Updating/.test(said()) && notice.textContent.startsWith('Updating.'));
+    assert.ok(notice.hasAttribute('data-said-above') && notice.getAttribute('role') === 'status', 'the cold status uses the quiet screen-reader-only treatment');
+    assert.equal(buttons(page, 'Check for updated data').length, 0, 'the heading arrow is the only refresh control');
+    const time = page.document.__root.querySelector('[data-stack-updated]').textContent;
+    failed = true;
+    await waitFor(() => /^Not updated/.test(said()));
+    assert.ok(notice.hasAttribute('data-said-above') && notice.className === 'note-box', 'failure on a started page remains polite and quiet');
+    assert.equal(buttons(page, 'Retry').length + buttons(page, 'Check for updated data').length, 0);
+    assert.equal(page.document.__root.querySelector('[data-stack-updated]').textContent, time);
+    const arrow = page.document.created.find(el => 'data-manual-refresh' in el.attributes);
+    assert.equal(arrow.disabled, false);
+    // A retry from the already-started cold page also stays on the page, not on a visible boot box.
+    failed = false;
+    for (const fn of arrow.listeners.click) fn({ preventDefault() {} });
+    await waitFor(() => /^Updating/.test(said()) && /Refresh running in the background|Refreshing/.test(notice.textContent));
+    assert.ok(notice.hasAttribute('data-said-above') && notice.className === 'note-box');
+    assert.equal(buttons(page, 'Retry').length + buttons(page, 'Check for updated data').length, 0);
+    failed = true;
+    await waitFor(() => /^Not updated/.test(said()));
   });
   await check('the first opening, with no figures yet, says what it said: the data could not be loaded', async () => {
     for (const fetch of [dropped, answer(500)]) {

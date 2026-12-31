@@ -1079,7 +1079,9 @@ closed: `Forecast.expandEvents` is the one cash calendar.
 
 | Concept | Incumbent authority |
 |---|---|
-| When a scheduled deposit that has not posted starts to read To confirm | `Forecast.MISSING_DEPOSIT_BUSINESS_DAYS` (2), counted by `Forecast.businessDaysAfter`. The Budget rows and the Surplus hold read this one number; no page or server file keeps its own. |
+| When a sinking-fund commitment enters the dated plan roster | The single internal `savingsPlanAt` projection in `forecast-savings.js` reads optional valid ISO `savingsFrom` against the household observation day (America/Vancouver). Before then the commitment and its own earmark references are absent from the effective plan; an independently proved posted tag on its own occurrence opens it early only while that purchase is proved in the current reading. Lost proof before the date leaves the goal absent; the start day itself opens it without purchase proof. Malformed dates leave the goal visible. The raw plan remains immutable for identity proof; recommendation, funding, cash events, monthly and aggregate publications read this projection, not separate date filters. |
+| Household closed bank days for waiting and proved bill reopening | `Forecast.householdBankHoliday` in `forecast-ledger-reading.js` holds the verified 2027 national and BC closed dates. Only the missing-pay waiting and proof-only bill reopening rules use it; the existing transfer and payroll recognition rules do not. |
+| When a scheduled deposit that has not posted starts to read To confirm | `Forecast.MISSING_DEPOSIT_BUSINESS_DAYS` (2), counted by `Forecast.missingPayBusinessDaysAfter` in `forecast-ledger-reading.js` using the household closed bank days. The Budget rows and the Surplus hold read this one number; no page or server file keeps its own. |
 | Which cards the ledger note on a card payment mentions | `Forecast.cardPaymentNoteMentions`. It only lists the cards a note names. `Forecast.cardPaymentNoteDestination` alone decides whether the note settles the destination, and the observer passes its account labels to the same reader. |
 | Whether an opening balance may already hold a same-day posted debit or transfer | `Forecast.openingMayHoldSameDayCash`: a snapshot, a cutover walk and a carry-forward are cash before that day's flows; any other opening source may already include them. |
 | Saved Budget display during a cold employer-deposit hold (#1713) | `Forecast.budgetIncomeHoldWithoutPicture` consumes the incumbent live income-reconciliation hold and gives a warm retained picture precedence. `Forecast.savedBudgetCloseDisplay` reprints the latest qualifying completed close from the existing private period-history archive, using only the saved figures and period dates, with display trust capped at estimated. A missing, provisional, or unreadable close leaves the current figures unavailable. The authenticated Budget read may briefly wait for the incumbent archive session, and the saved projection is used only for display. Live refresh, replay, capture, and current financial claims retain their existing authority. |
@@ -1267,6 +1269,10 @@ minimum-first walk). The part above the minimum in that card's pay period, or
 the whole payment when no minimum is due there, also left household cash:
 Balance After Deductions and the planned close deduct it once as their own
 named term (`manualCardPaymentBeyondMinimum`), never as To confirm.
+A payment that left in a saved period, but that Lunch Money listed only after the
+last save was read (`firstListedAt`, from the row's `created_at`), is in no
+record. The running period takes it off, once, under the same term
+(`lateListedCents`, `public/forecast-period-waterfall.js`); the record stays.
 `reconcileCardPurchases` is its one authority (`payDownBeyondMinimum`, the
 same allocation that settles the minimum). One source per card per period:
 MBNA is not counted in a pay period whose manual account holds a posted
@@ -2035,6 +2041,7 @@ A configured secret lives in exactly one of:
   The chat with Money has three settings here: `MONEY_WEBHOOK_URL`,
   `MONEY_WEBHOOK_KEY` and `MONEY_REPLY_KEY`. Dale sets both keys himself.
   The address is treated like a key: it is never written down in the repository.
+  A fourth, `JAMES_CHAT_KEY`, is the key of the stand-in; without it there is none.
   Unattended canonical writes remain not authorised;
 - **local development** — an environment variable in the developer's own shell.
   That is how `SITE_PASSWORD`, `SESSION_SECRET` and `ATLAS_ASSISTANT_TOKEN`
@@ -2094,7 +2101,13 @@ and putting it live
 The work is recorded on #2746. The code is `scripts/money-bridge.js` on the server
 and `public/money-bot.js` on the page.
 
-There are two connections:
+When Money does not answer, James does (Dale, 2026-12-30,
+[#821 8230076764](https://github.com/Atlas-Financal/Atlas-Financial/issues/821#issuecomment-8230076764)).
+His key only fetches, counts and answers the messages handed to him. What he
+calls and the rules are in
+[`docs/MONEY_CHAT_STAND_IN.md`](docs/MONEY_CHAT_STAND_IN.md).
+
+There are two connections to Money:
 
 - **Out.** The signed-in page gives a message to the Atlas server. The server
   sends it to Money's webhook with the webhook key. The page never talks to

@@ -41,10 +41,11 @@
   const est = (trust, v) => (window.StackBlocks.estClass ? window.StackBlocks.estClass(trust, v) : '');
 
   // The kicker names the kind and the selected pay period's range ("Bill · Nov 13 – 26"), the shell's one range label.
-  function head(kicker, title) {
-    const v = view(), range = v && window.StackBlocks.rangeLabel ? window.StackBlocks.rangeLabel(v) : '';
+  // A Savings item does not belong to one pay period: only its kind (Dale, December 30, 2026).
+  function head(kicker, title, under = '') {
+    const v = view(), range = kicker !== 'Savings' && v && window.StackBlocks.rangeLabel ? window.StackBlocks.rangeLabel(v) : '';
     return '<div class="stack-sheet-grab" aria-hidden="true"></div><div class="stack-sheet-head"><div>'
-      + `<small class="stack-sheet-kicker">${esc(range ? `${kicker} \u00b7 ${range}` : kicker)}</small><h3 id="stack-sheet-title">${esc(title)}</h3></div>`
+      + `<small class="stack-sheet-kicker">${esc(range ? `${kicker} \u00b7 ${range}` : kicker)}</small><h3 id="stack-sheet-title">${esc(title)}</h3>${under ? `<small class="stack-sheet-due">${esc(under)}</small>` : ''}</div>`
       + '<button class="stack-sheet-close" type="button" data-stack-sheet-close aria-label="Close">'
       + '<svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M3 3l8 8M11 3l-8 8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>'
       + '</button></div>';
@@ -65,6 +66,11 @@
   // amount is still the schedule (amountBasis 'schedule': a pending payment, no actual posted) shows the check with a
   // dash, never the scheduled amount, which beside the check would read as the amount paid (Atlas on #1453). The page
   // joins nothing across periods and reads the basis only to withhold.
+  const dueDay = new Intl.DateTimeFormat('en-CA', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
+  // The day by which an open Savings item has to be funded (Dale, December 30, 2026): the date the plan holds, under the item's name in its row
+  // and in its sheet. A finished or paid item has none, and an item without a date says nothing.
+  const dueText = item => (item && !item.completed && !item.ownerPaid && !item.linkedPaid && /^\d{4}-\d{2}-\d{2}$/.test(item.dueOn || '')
+    ? 'Due ' + dueDay.format(new Date(`${item.dueOn}T12:00:00Z`)) : '');
   const plain = (value, cls = '') => (value ? `<p class="stack-sheet-plain${cls}">${esc(value)}</p>` : '');
   const DASH = '<span role="img" aria-label="not available">\u2014</span>';
   const CHECK = '<span class="stack-sheet-check" role="img" aria-label="Paid">\u2713</span>';
@@ -101,9 +107,17 @@
     const keyed = list.some(e => typeof e.occurrence === 'string');
     const match = keyed ? list.find(e => e.occurrence === identity) : list.find(e => e.date === bill.date);
     const entry = match && match.paidState === bill.paidState && match.date === bill.date ? match : null;
-    const amount = paidAtFirstEvidence(bill) && num(bill.stackBillAmount) ? bill.stackBillAmount
+    // A captured row's own movement is precisely what the Bills card
+    // prints, not a new match. The history list keeps only the latest copy
+    // of an occurrence; it may no longer describe this saved copy at all.
+    // A schedule on a paid occurrence is not a recorded posted amount.
+    const captured = !!view()?.capturedClose;
+    const savedAmount = captured && num(bill.movement)
+      && ['calculated', 'estimated'].includes(bill.displayAmountTrust)
+      && !(paid && bill.displayAmountBasis === 'schedule') ? (bill.movement < 0 ? -bill.movement : bill.movement) : null;
+    const amount = captured ? savedAmount : paidAtFirstEvidence(bill) && num(bill.stackBillAmount) ? bill.stackBillAmount
       : pendingBillEvidence(bill) && !bill.stackBillPaid && entry?.amountBasis === 'schedule' ? null : shownAmount(entry, paid);
-    return { list, identity, keyed, match, entry, amount };
+    return { list, identity, keyed, match, entry, amount, trust: captured ? (savedAmount === null ? null : bill.displayAmountTrust) : entry?.trust };
   }
   // Active fixed bills. Forecast already proved the posting and the
   // balance still due; never substitute today's proof into a saved close:
@@ -147,12 +161,16 @@
     }
     const pending = pendingBillEvidence(bill), payer = payerText(bill);
     const paid = !observed && !showBillSchedule(bill) && bill.paidState === 'paid';
+    // #2742: a saved mortgage's headline reads its own captured proof,
+    // just like a historical row. A PAID status alone does not prove the
+    // whole payment; today's history cannot supply this older tick.
+    const savedMortgage = kicker === 'Mortgage' && !!v.capturedClose;
     // This occurrence's entry, found by identity (a statement may have moved its date; a coinciding date never borrows
     // another occurrence). Only a history that publishes no identity at all falls back to the date. The entry is shown
     // only when it describes this same copy of the occurrence: the row's own date and paid state. A saved close's copy
     // (its old date, or its unpaid state) never shows the current copy's amount; the headline is a dash instead
     // (Atlas on #1455 and #1456).
-    const { list, identity, keyed, match, entry, amount: headAmount } = billHeadline(bill);
+    const { list, identity, keyed, match, entry, amount: headAmount, trust: headlineTrust } = billHeadline(bill);
     const asOf = ctx && ctx.data && ctx.data.meta && typeof ctx.data.meta.asOf === 'string' ? ctx.data.meta.asOf : null;
     const earlier = asOf ? list.filter(e => e !== match && (!keyed || e.occurrence !== identity) && e.date < bill.date && e.date <= asOf) : [];
     const linked = (kicker === 'Bill' || kicker === 'Mortgage') && v.role === 'active' && !v.capturedClose && entry?.paidConfirmed === true
@@ -184,14 +202,15 @@
           + `<div class="stack-sheet-big stack-n${est(observed.plannedTrust, v)}">${amountHtml(observed.planned)}</div>`
           + '<dl>' + row(observed.linkedPosting ? 'Posted payment' : 'Payment\u00a0*', txMoney(observed.amount) + (date(observed.date) ? ' · ' + date(observed.date) : ''), est(observed.trust, v)) + '</dl>'
           : (showBillSchedule(bill) && entry?.amountBasis === 'schedule' && headAmount !== null ? plain('Planned') : '')
-          + `<div class="stack-sheet-big stack-n${headAmount === null ? '' : est(entry?.trust, v)}">${amountHtml(headAmount)}</div>`)
+          + `<div class="stack-sheet-big stack-n${headAmount === null ? '' : est(headlineTrust, v)}">${amountHtml(headAmount)}</div>`)
       + (pending && !paid && headAmount === null && num(bill.planned) ? plain('Planned ' + money(bill.planned)) : '')
       + (!paid && v.role === 'active' && !v.capturedClose && bill.paymentConflict
         ? plain(billConflictText(bill.paymentConflict))
         : '') // CORE1-r4 R30 (M1): no "Payment not observed" or "Payment pending" sentence
       + ''
       + (partial ? dates + plain(payer)
-        : paidAtFirstEvidence(bill) || (paid && (v.capturedClose || entry?.paidConfirmed === true)) ? CHECK
+        : (savedMortgage ? paid && bill.savedBillPaymentProven === true
+          : paidAtFirstEvidence(bill) || (paid && (v.capturedClose || entry?.paidConfirmed === true))) ? CHECK
         : paid ? '' : dates + plain(payer))
       + (paidAtFirstEvidence(bill) && !v.capturedClose && num(bill.actual) && bill.actual > 0
           && num(headAmount) && bill.actual !== headAmount
@@ -250,7 +269,10 @@
       const remainingHtml = funding ? row('Remaining', remainingUnknown ? '\u2014' : txMoney(funding.remaining.amount))
         : lead ? row('Remaining', '\u2014') : '';
       const spentDash = `<div><dt>Spent</dt><dd class="stack-n">${DASH}</dd></div>`;
-      if (spend?.status === 'withheld') return `<dl>${lead}${spentDash}${remainingHtml}</dl>`;
+      const breakdown = spend?.breakdown;
+      const splitHtml = breakdown ? row('From savings', num(breakdown.fromSavings) ? txMoney(breakdown.fromSavings) : '\u2014')
+        + row('Paid by us', num(breakdown.paidByUs) ? txMoney(breakdown.paidByUs) : '\u2014') : '';
+      if (spend?.status === 'withheld') return `<dl>${lead}${spentDash}${splitHtml}${remainingHtml}</dl>`;
       if (spend?.status !== 'known') return lead ? `<dl>${lead}${spentDash}${remainingHtml}</dl>` : '';
       const spent = txMoney(spend.amount);
       const total = spend.retainedAsOf ? `${spent} · as of ${date(spend.retainedAsOf)}` : spent;
@@ -258,7 +280,7 @@
       const over = num(overspend) && overspend > 0 ? plain(`${txMoney(overspend)} over the funded amount`) : '';
       // A pending refund has not settled and is not counted, so it is not listed either.
       const lines = (spend.recon || []).filter(r => !(r && r.pending === true && num(r.amount) && r.amount < 0));
-      return '<dl>' + lead + row('Spent', total) + remainingHtml + '</dl>' + over + transactionList(lines, displayName);
+      return '<dl>' + lead + row('Spent', total) + splitHtml + remainingHtml + '</dl>' + over + transactionList(lines, displayName);
     };
     const cost = item.commitmentCost;
     const linkedPaid = cost.paid?.status === 'known' && cost.observedLinked?.amount === cost.paid.amount;
@@ -272,7 +294,7 @@
     const members = spend?.status === 'known' ? '' : item.memberDetails.map(member =>
       `<h4>${esc(member.label)}</h4>${spendHtml(spendOf(member))}`).join('');
     const paid = item.ownerPaid || item.linkedPaid;
-    return head('Savings', item.label)
+    return head('Savings', item.label, dueText(item))
       + (savings.balanceDates ? plain('From bank balance · ' + savings.balanceDates.map(date).join(' / ')) : '')
       + (paid ? '<dl>' + row('Paid', cost.paid?.status === 'known' ? txMoney(cost.paid.amount) : 'Amount not given')
         + row('Planned', num(planned) ? txMoney(planned) : null) + '</dl>'
@@ -558,12 +580,13 @@
   window.StackSheet = { html: (context, key) => { const saved = ctx; ctx = context; const item = find(key); ctx = saved; return item ? item.html : null; },
     savingsRowLine: (context, item) => { const saved = ctx; ctx = context; try { return savingsRowLine(item); } finally { ctx = saved; } },
     savingsRowFacts: (context, item) => { const saved = ctx; ctx = context; try { return savingsRowFacts(item); } finally { ctx = saved; } },
+    dueText,
     partialBillAmounts,
     close: () => close(false),
     billHeadline: (context, bill) => {
       if (!bill || typeof bill !== 'object' || bill.id == null) return null;
       const saved = ctx; ctx = context;
-      try { const h = billHeadline(bill); return { amount: h.amount, trust: h.entry ? h.entry.trust : null }; } finally { ctx = saved; }
+      try { const h = billHeadline(bill); return { amount: h.amount, trust: h.trust ?? null }; } finally { ctx = saved; }
     } };
 
   window.StackBlocks.register('sheet', (el, context) => {

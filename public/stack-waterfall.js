@@ -73,8 +73,8 @@
   });
   // The Budget line reads the surplus's household term when Forecast published it as a
   // figure; when the surplus itself is withheld but Forecast still published the folded
-  // Budget figure (surplus.budgetReserve), it reads that; otherwise (a saved close, an
-  // unknown residual) it reads the hold itself, as it always has.
+  // Budget figure (surplus.budgetReserve), it reads that; a saved close with money held beside its
+  // Budget reads the two together (surplusBudget); otherwise it reads the hold itself.
   const BUDGET_RESERVE_SOURCE = 'stackSummary.surplus.budgetReserve';
   function minimumGapSource(view, key) {
     const part = key === 'bills' ? 'other' : key === 'mortgage' ? 'mortgage' : null;
@@ -101,10 +101,12 @@
     if (view.capturedClose && key === 'mortgage' && savedSplit(view)) return 'stackSummary.bills.atClose.mortgage';
     const minimumGap = minimumGapSource(view, key);
     if (minimumGap) return minimumGap + '.amount';
+    if (key === 'savingsItem' && view.capturedClose && isAmount(view.stackSummary?.surplusSavingsItem?.amount)) return 'stackSummary.surplusSavingsItem.amount';
     if (key === 'budget') {
+      if (view.stackSummary?.surplus?.basis === 'last-recorded-snapshot' && isAmount(view.stackSummary.surplus.snapshotBudget)) return 'stackSummary.surplus.snapshotBudget';
       if (isAmount(readPath(view, LINE_SOURCES.budget))) return LINE_SOURCES.budget;
       if (isAmount(readPath(view, BUDGET_RESERVE_SOURCE))) return BUDGET_RESERVE_SOURCE;
-      return 'budgetHold';
+      return isAmount(view.stackSummary?.surplusBudget?.amount) ? 'stackSummary.surplusBudget.amount' : 'budgetHold';
     }
     return view.stackSummary?.surplus?.deductions && DEDUCTION_SOURCES[key] || LINE_SOURCES[key];
   };
@@ -162,7 +164,8 @@
     if (view.capturedClose && (key === 'bills' || (key === 'mortgage' && savedSplit(view)))) return 'stackSummary.bills.atClose.trust';
     if (minimumGap) return minimumGap + '.trust';
     if (key === 'credit' && view.stackSummary?.creditBreakdown) return 'stackSummary.creditBreakdown.trust';
-    if (key === 'budget' && isAmount(readPath(view, LINE_SOURCES.budget))) return 'stackSummary.surplus.trust';
+    if (key === 'budget' && (isAmount(readPath(view, LINE_SOURCES.budget)) || isAmount(view.stackSummary?.surplus?.snapshotBudget))) return 'stackSummary.surplus.trust';
+    if (key === 'savingsItem' && view.capturedClose && isAmount(view.stackSummary?.surplusSavingsItem?.amount)) return 'stackSummary.surplusSavingsItem.trust';
     if (key === 'savingsItem' && view.stackSummary?.surplus?.deductions) return 'stackSummary.surplus.deductions.savingsItemSpendingTrust';
     return TRUST_SOURCES[key];
   }
@@ -397,13 +400,15 @@
   <span class="n" data-source="stackSummary.surplus.recordedBalance.amount">${escape(exactMoney(recorded.amount))}</span>
   <span class="wf-asof">As of ${escape(date)}</span></div>`;
     }
-    // A last recorded snapshot is the period's one figure. Today's rebuild never sits beside it: every row reads a dash, so
-    // nothing printed for that period adds up to something else (CLAUDE.md: a contradiction between two figures is a stop).
+    // A last recorded snapshot carries only its own figure and the Budget
+    // deduction when Forecast proves it from the same retained reading.
+    // The rest of today's rebuild never sits beside it.
     const snapshot = amount !== null && surplus.basis === 'last-recorded-snapshot';
     const view = snapshot ? { start: selected.start, stackSummary: { surplus: { ...surplus, deductions: undefined } } } : selected;
     const cell = key => {
       const missing = (view.capturedClose || key === 'credit') && !isAmount(readPath(view, lineSource(view, key)));
-      return amountCell(view, key) + (snapshot || missing ? DASH : '');
+      const knownSnapshotBudget = snapshot && key === 'budget' && isAmount(view.stackSummary.surplus.snapshotBudget);
+      return amountCell(view, key) + (snapshot && !knownSnapshotBudget || missing ? DASH : '');
     };
     const budgetToConfirm = !snapshot && view.budgetHold == null && !isAmount(surplus?.budgetReserve)
       && view.budgetHoldStatus === 'to-confirm';
@@ -435,8 +440,8 @@
     if (!cards && state.creditOpen) state.creditOpen = false;
     const open = state.creditOpen === true;
     // The one amount Surplus takes off for Credit (owner decision, 2026-12-29; it replaces C8 for this line): Forecast's own term, so income
-    // less the lines is the Surplus below, and a dash where the running period has none. A saved period, and a finished one whose Surplus is
-    // the payday transfer, publish no such term: they keep the sum of their rows, paid / total.
+    // less the lines is the Surplus below, and a dash where the running period has none. A saved period has it from its record. One whose
+    // record does not say, and one whose Surplus is the payday transfer, keep the sum of their rows, paid / total.
     const pair = (view.capturedClose || view.role === 'lookback') && !isAmount(readPath(view, lineSource(view, 'credit')))
       ? view.stackSummary?.credit?.totals?.rowTotals : null;
     const creditCell = pair ? '<span class="wf-of">' + ROW_SIDE(pair.paid, pair.total) + ' / ' + ROW_SIDE(pair.total, pair.paid) + '</span>' : cell('credit');

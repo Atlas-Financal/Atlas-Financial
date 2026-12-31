@@ -31,7 +31,7 @@ async function compare(data, expected, served) {
     const browser = await H.openBudget(data, { view: 'stack' });
     try {
       const card = browser.page.locator('[data-stack-card="bills"]');
-      await card.locator('summary').click();
+      await card.locator('summary .sc-go').click();
       assert.equal(await card.locator('ul').isVisible(), true);
       html = await card.innerHTML();
       assert.deepEqual(browser.errors, []);

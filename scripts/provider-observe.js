@@ -16,7 +16,8 @@
  * represented-event candidates are not current-opening corrections.
  * A live current-state posted window stays 14 days unless that same GET
  * must reach either an unresolved once joint-cash posting date or the
- * previous Seaspan cycle start. The extension is capped at 120 days.
+ * previous Seaspan cycle start (at most 120 days back), a dated opening or
+ * a goal's tag start (as far back as that day, #2531).
  * It is settlement lookup plus the two-cycle Road Ahead window, not a
  * historical store. Pending coverage is unchanged.
  * Account timestamps stay distinct: balance_as_of, balance_last_update,
@@ -73,12 +74,11 @@ const SUPPORTED_LIVE_ROLES = {
 const REQUIRED_LIVE_CASH_IDS = Object.freeze(['chequing-a', 'chequing-b', 'savings']);
 const CURRENT_STATE_HISTORY_DAYS = 14;
 const RECONCILE_HISTORY_DAYS = 120;
-// The dated cash opening's gap proof (opening day + 1 through payday - 1)
-// needs the posted read to start on or before that first gap day. That is
-// a different requirement from the 120-day reconcile maximum above, so it
-// gets its own bound: one year. Past it the proof is withheld exactly as
-// before and the page says the opening is not recorded (#2206).
-const CASH_OPENING_HISTORY_DAYS = 366;
+// What a dated opening or a goal's tag start needs is not a number of days:
+// the read reaches back to that day, however long ago it is (#2206, #2531).
+// This is only the end for a date that cannot be meant, three years. Past it
+// the proof is withheld and the page says the opening is not recorded.
+const OPENING_HISTORY_DAYS = 1096;
 // The 200-day history read (owner decision #821, 2026-11-18): one separate,
 // bounded GET of posted history. It feeds the bill sheet's payment history;
 // the fixed-amount derivation names no bill from it (Rule 17, #1832: only a
@@ -268,7 +268,7 @@ function assertSavingsLinks(mapDoc) {
     && Object.keys(row).every(key => allowed.includes(key));
   const identity = value => typeof value === 'string' && value.length > 0 && value === value.trim()
     || typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
-  if (!keys(block, ['version', 'anchorRevision', 'links'])
+  if (!keys(block, ['version', 'anchorRevision', 'links', 'paidByUsTagId'])
       || !Number.isSafeInteger(block.version) || block.version < 1
       || !Number.isSafeInteger(block.anchorRevision) || block.anchorRevision < 1
       || !Array.isArray(block.links)) fail('savings-links-invalid');
@@ -286,6 +286,10 @@ function assertSavingsLinks(mapDoc) {
   const fromPay = block.links.filter(link => Object.hasOwn(link, 'fromPayTagId'));
   if (fromPay.length > 1 || fromPay.some(link => !identity(link.fromPayTagId) || link.goalRef.kind !== 'commitment' || !Object.hasOwn(link, 'tagId')
       || block.links.some(other => Object.hasOwn(other, 'tagId') && String(other.tagId) === String(link.fromPayTagId)))) fail('savings-links-invalid');
+  // #2836: the shared marker is distinct from every item's own and legacy from-pay tag. It never names a goal itself.
+  if (Object.hasOwn(block, 'paidByUsTagId') && (!identity(block.paidByUsTagId)
+      || block.links.some(link => Object.hasOwn(link, 'tagId') && String(link.tagId) === String(block.paidByUsTagId)
+        || Object.hasOwn(link, 'fromPayTagId') && String(link.fromPayTagId) === String(block.paidByUsTagId)))) fail('savings-links-invalid');
 }
 
 function parseAccountMapJson(raw) {
@@ -603,6 +607,8 @@ function normalizeLunchMoneyTransaction(raw, categoriesById, tagsById, opts) {
     providerTransactionId: String(raw.id),
     providerAccountId: accountId != null ? String(accountId) : null,
     date: raw.date || null,
+    // When Lunch Money first listed the row. Internal; the served row carries it only after its pay period (firstListedAt).
+    ...(typeof raw.created_at === 'string' && Number.isFinite(Date.parse(raw.created_at)) ? { createdAt: new Date(raw.created_at).toISOString() } : {}),
     amount: lunchMoneyDebitAmount(raw.amount),
     currency: typeof raw.currency === 'string' ? raw.currency.trim().toLowerCase() : null,
     payee: raw.payee || null,
@@ -613,7 +619,13 @@ function normalizeLunchMoneyTransaction(raw, categoriesById, tagsById, opts) {
     // A4a: bare tag IDs (tags: [501]) resolve through resolveRawTags too.
     ...(opts?.savingsLinks ? { tagIds: [...new Set([...(Array.isArray(raw.tag_ids) ? raw.tag_ids : []),
       ...(Array.isArray(raw.tags) ? (resolveRawTags({ tags: raw.tags }, null) || []).map(tag => tag && tag.id) : [])]
-      .filter(id => isTrustworthyTransactionId(id)).map(String))] } : {}),
+      .filter(id => isTrustworthyTransactionId(id)).map(String))],
+      // #2536: the tag ids of each member a group line carries inside it; null when they were not sent, or when the member's
+      // category is income or kept out of totals or Budget, so it is no purchase or return.
+      ...((raw.is_group_parent === true || raw.is_group === true) && Array.isArray(raw.children) ? { groupChildTagIds: raw.children.map(child => {
+        const own = child && categoriesById?.get(String(child.category_id));
+        return Array.isArray(child?.tag_ids) && !own?.isIncome && !own?.excludeFromTotals && !own?.excludeFromBudget ? child.tag_ids.map(String) : null;
+      }) } : {}) } : {}),
     externalId: raw.external_id || raw.externalId || null,
     pendingTransactionId: raw.pending_transaction_id || raw.pendingTransactionId || null,
     plaidId: raw.plaid_id || raw.plaidId || null,
@@ -1126,6 +1138,44 @@ async function liveParallelReads(tasks, outerSignal) {
   return results;
 }
 
+// #2622: a move the bank itself makes between two of the household's accounts carries no TFR reference. It names the other account by
+// number on each side ("PTS TO: ...8391" out of the account ending 5274, "PTS FRM: ...5274" into the one ending 8391). A pair needs all
+// of it: the bank's own two texts and no other, whole, each ending in the other account's last digits, on one day, for exactly opposite
+// amounts, both posted, and no second row fits either side. Other words with the same endings can be two payments of their own.
+// Known limit: the ledger knows only the last digits, so two outside accounts with the endings of both of ours would pass.
+// Returns transaction id -> the id of its other side, for both rows. Whose accounts they are is asked where the pair is used.
+const BANK_MOVE_TEXT_RE = /^PTS (TO|FRM):\s*(\d+)$/i;
+function bankNamedMoves(accounts, transactions) {
+  const endings = new Map(), moves = new Map(), legs = [];
+  for (const account of accounts || []) {
+    const ending = typeof account?.mask === 'string' ? account.mask.trim() : '';
+    if (account?.id != null && /^\d{3,}$/.test(ending)) endings.set(String(account.id), ending);
+  }
+  for (const raw of transactions || []) {
+    const text = typeof raw?.original_name === 'string' && BANK_MOVE_TEXT_RE.exec(raw.original_name.trim());
+    if (!text || raw.id == null || raw.is_pending !== false || raw.is_group_parent === true || raw.is_group === true || raw.group_parent_id != null) continue;
+    const named = [...endings].filter(([, ending]) => text[2].endsWith(ending));
+    const cents = Math.round(lunchMoneyDebitAmount(raw.amount) * 100), from = raw.plaid_account_id ?? raw.manual_account_id;
+    if (named.length !== 1 || from == null || !cents || (text[1].toUpperCase() === 'TO') !== cents > 0) continue;
+    legs.push({ id: String(raw.id), account: String(from), other: named[0][0], date: raw.date, cents, currency: raw.currency });
+  }
+  const fits = (a, b) => a !== b && a.cents === -b.cents && a.date === b.date && a.currency === b.currency && a.account === b.other && b.account === a.other;
+  for (const leg of legs) {
+    const [other, second] = legs.filter(row => fits(leg, row));
+    if (other && !second && legs.filter(row => fits(other, row)).length === 1) moves.set(leg.id, other.id);
+  }
+  return moves;
+}
+// The mark a bank read leaves on both rows. A kept reading holds no account digits, so it reads the move from there.
+function markBankNamedMoves(accounts, transactions) {
+  const moves = bankNamedMoves(accounts, transactions);
+  return transactions.map(raw => {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return raw;
+    const { atlasNamedMove, ...row } = raw; // never the provider's own word
+    return moves.has(String(raw.id)) ? { ...row, atlasNamedMove: moves.get(String(raw.id)) } : atlasNamedMove === undefined ? raw : row;
+  });
+}
+
 async function fetchLunchMoneyLive(token, now, historyDays, options) {
   if (!token) fail('Live observation has no Lunch Money credential.');
   const env = options && options.env ? options.env : process.env;
@@ -1213,13 +1263,14 @@ async function fetchLunchMoneyLive(token, now, historyDays, options) {
       && !activePlaidIds.has(plaidTransactionIdFromRaw(tx));
     return absent ? { ...tx, atlasPendingAbsentAt: now } : tx;
   });
+  const accounts = accountsFromLivePayloads(plaid, manuals);
   return {
     provider: 'lunchmoney',
     fetchedAt: now,
-    accounts: accountsFromLivePayloads(plaid, manuals),
+    accounts,
     categories: (categoriesPayload && (categoriesPayload.categories || categoriesPayload)) || [],
     tags: (tagsPayload && (tagsPayload.tags || tagsPayload)) || [],
-    transactions,
+    transactions: markBankNamedMoves(accounts, transactions),
     transactionWindow: {
       startDate: txUrl.startDate,
       endDate: txUrl.endDate,
@@ -1245,7 +1296,7 @@ async function fetchLunchMoneyLive(token, now, historyDays, options) {
 // Lunch Money budgets (owner decision, #821, 2026-11-18: budget amounts come
 // from Lunch Money; lead rulings Q1-Q5). Two GET reads per observation:
 // /budgets/settings (period granularity, quantity, anchor) and /summary with
-// occurrences, over a window from BUDGET_READ_LOOKBACK_DAYS before today to
+// occurrences, over a window from budgetReadStart(today) to
 // BUDGET_READ_LOOKAHEAD_DAYS after. A non-aligned range still returns every
 // budget period it fully contains, each with its own dates and `budgeted`.
 // Forecast takes a line's target from it (withLunchMoneyBudgets), so it is a
@@ -1254,12 +1305,18 @@ async function fetchLunchMoneyLive(token, now, historyDays, options) {
 // Surplus was too high wherever the ledger's budget is the larger one. A ledger
 // with no budget set answers with none; that is a good answer. Cancellation
 // still cancels.
-// 400 days covers a budget set any time in the past ~13 months, so one set
-// months ago stays inside the window and carries forward; a shorter window
-// would drop it and leave the row with no ledger budget. Only the small
-// per-period budget fields grow.
+// A budget set once carries forward for as long as nobody changes it, so its
+// month must stay inside the window: one that falls out leaves the row with no
+// ledger budget (#2531). 400 days back, and from February 6, 2027 on always
+// from January 2026: a budget the read holds then is never lost, and one it
+// does not hold never comes back. Only the small per-period budget fields grow.
 const BUDGET_READ_LOOKBACK_DAYS = 400;
+const BUDGET_READ_FROM = '2026-01-01';
 const BUDGET_READ_LOOKAHEAD_DAYS = 200;
+function budgetReadStart(day) {
+  const start = Forecast.addDays(day, -BUDGET_READ_LOOKBACK_DAYS);
+  return start > BUDGET_READ_FROM ? BUDGET_READ_FROM : start;
+}
 async function fetchBudgetEvidence(token, base, now, options) {
   let settings, summary, request;
   try {
@@ -1267,7 +1324,7 @@ async function fetchBudgetEvidence(token, base, now, options) {
     if (!day) fail('No day to ask for.');
     settings = await httpsGetJson(new URL(`${base}/budgets/settings`), token, options);
     const url = new URL(`${base}/summary`);
-    const startDate = Forecast.addDays(day, -BUDGET_READ_LOOKBACK_DAYS);
+    const startDate = budgetReadStart(day);
     const endDate = Forecast.addDays(day, BUDGET_READ_LOOKAHEAD_DAYS);
     url.searchParams.set('start_date', startDate);
     url.searchParams.set('end_date', endDate);
@@ -2971,6 +3028,29 @@ function scheduledDatesForPosting(postingDate, rule) {
     && postingDateRelation(date, posted, rule));
 }
 
+const BANK_REOPENING_RELATION = 'bank-holiday-next-business-day';
+
+function reopeningDueDates(posted, household = false) {
+  const closed = date => [0, 6].includes(new Date(`${date}T12:00:00Z`).getUTCDay()) || Forecast.bankHoliday(date)
+    || (household && Forecast.householdBankHoliday(date));
+  const dates = [];
+  if (!parseIsoDate(posted) || closed(posted)) return dates;
+  for (let due = Forecast.addDays(posted, -1); closed(due); due = Forecast.addDays(due, -1)) dates.push(due);
+  return dates;
+}
+
+// Only dates added by the household calendar; incumbent federal and ordinary dates stay as before.
+function householdOnlyReopeningDate(due, posted) {
+  return !reopeningDueDates(posted).includes(due) && reopeningDueDates(posted, true).includes(due);
+}
+
+function householdReopeningBillProof(tx, rule, plan) {
+  if (billPaidTie(tx, [rule])) return true;
+  const names = billPaidNoteNames(tx?.notes || tx?.note);
+  const bill = [...(plan?.bills || []), ...(plan?.obligations || [])].find(row => row?.id === rule.eventId);
+  return names.length === 1 && !!bill && [bill.id, bill.label].filter(Boolean).map(normalizeItemName).includes(names[0]);
+}
+
 function schedulePlan(plan) {
   return {
     income: (plan && plan.income) || [],
@@ -4104,7 +4184,9 @@ function billAmountRuleExempt(rule) {
   return !rule || rule.direction !== 'debit' || !!rule.settlesWhen || rule.transactionKind === 'transfer';
 }
 function billDebitWithinRange(rule, amount, scheduledAmount, recentPaid) {
-  if (billAmountRuleExempt(rule)) return true;
+  return billAmountRuleExempt(rule) || billAmountWithinRange(rule, amount, scheduledAmount, recentPaid);
+}
+function billAmountWithinRange(rule, amount, scheduledAmount, recentPaid) {
   const need = Math.abs(Number(scheduledAmount));
   if (!(Number.isFinite(need) && need > 0)) return true;
   if (!Number.isFinite(amount) || Math.abs(amount) > need * BILL_IDENTITY_AMOUNT_SHARE + IDENTITY_AMOUNT_EPSILON) return false;
@@ -5063,6 +5145,75 @@ function offDueBankDescription(tx) {
   return name && !/^(?:PAYPAL(?:\s+MSP)?|STRIPE|SQUARE|SHOPIFY|AMAZON PAY)[\s*.-]*$/.test(name) ? name : null;
 }
 
+function addClearLinkedCashBillHits(input, rules, billIds, postedIdCount, eventHits) {
+  const { plan, transactions, accountMap, transactionWindow: window, preCollapseTransactions } = input;
+  // A pending debit, also as the stand-in of the pending pass, may still change or go: it settles nothing here.
+  if (input.pendingToo || !preCollapseTransactions || !postedWindowIsComplete(window)
+    || !realIsoDay(window.startDate) || !realIsoDay(window.endDate)) return;
+  const days = 25;
+  const claimed = new Set([...eventHits.values()].flatMap(hits => hits.flatMap(candidateTransactionIds)).map(String));
+  for (const rule of rules) {
+    if (!ordinaryBillRuleForOwnerWindow(rule, plan, billIds, accountMap)
+      || rule.postingDateRule || rules.filter(other => other.eventId === rule.eventId).length !== 1) continue;
+    const [link, secondLink] = ruleLunchMoneyRecurringIds(rule);
+    if (!link || secondLink || rule[RULE_SET_RECURRING_OWNERS]?.get(link)?.size !== 1) continue;
+    const linked = row => String(row.recurringId ?? '') === link || LM_FOUND_ITEM.get(row) === link;
+    const nearest = row => {
+      if (!realIsoDay(row.date)) return [];
+      const occurrences = scheduledEventsOnRange(plan, Forecast.addDays(row.date, -days), Forecast.addDays(row.date, days))
+        .filter(event => event.kind === 'bill' && event.id === rule.eventId);
+      const distance = event => Math.abs(Forecast.diffDays(row.date, event.date));
+      occurrences.sort((a, b) => distance(a) - distance(b));
+      return occurrences.length > 1 && distance(occurrences[0]) === distance(occurrences[1]) ? [] : occurrences;
+    };
+    for (const tx of transactions) {
+      if (String(tx.recurringId ?? '') !== link || !hasPostedReceipt(tx)
+        || tx.isGroup || tx.isLedgerGroup || tx.parentId != null || tx.splitIdentity) continue;
+      const id = String(tx.providerTransactionId);
+      const mapping = mappingFor(accountMap, tx.providerAccountId);
+      const amount = lunchMoneyDebitAmount(tx.amount);
+      if (postedIdCount.get(id) !== 1 || claimed.has(id) || mapping?.canonical?.id !== rule.atlasAccountId
+        || !ruleCurrencyQualified(tx, rule) || !offDueBillDebit(tx, mapping, amount, plan)
+        || identityEvidenceExcluded(tx, rule) || aboveRangeIdentityConflict(rule, tx)
+        || lastBillVerification(tx.notes) === false
+        || (rulePayeePatterns(rule).length && !payeeMatchesRule(tx, rule))) continue;
+      const [due] = nearest(tx);
+      if (!due || due.date === tx.date || tx.date > window.endDate
+        || window.startDate > Forecast.addDays(due.date, -days)
+        || !(due.amount < 0) || !billDebitWithinRange(rule, amount, due.amount)
+        // Paid after payday with more than the plan: the excess belongs to the period it left in, which the existing path keeps.
+        || (amount > -due.amount && tx.date > due.date && paydayFromPlan(plan, tx.date) !== paydayFromPlan(plan, due.date))
+        || (plan.opening?.representedEvents || []).some(row => row.id === rule.eventId && row.date === due.date)) continue;
+      const key = rule.eventId + '@' + due.date;
+      if (eventHits.has(key) || rules.some(other => other !== rule && billIds.has(other.eventId)
+        && other.direction === 'debit' && payeeMatchesRule(tx, other))) continue;
+      const priorLinked = preCollapseTransactions.some(row => linked(row) && row.date < due.date
+        && hasPostedReceipt(row) && row.amount > 0 && nearest(row)[0]?.date < due.date);
+      if (sourceFrequency(plan, rule.eventId) === 'monthly' && !priorLinked) continue;
+      // The retained transaction window covers every date the new admission considers.
+      const rival = preCollapseTransactions.some(row => {
+        if (String(row.providerTransactionId) === id) return false;
+        const byPayee = payeeMatchesRule(row, rule);
+        if (row.amount < 0 && row.date >= tx.date && row.providerAccountId === tx.providerAccountId) {
+          const returned = /^(?:RETURNED ITEM|NSF RETURN|PAD RETURN|PAYMENT RETURNED)(?:\s|$)/i.test(row.originalName || '');
+          if (linked(row) || byPayee || (returned && -row.amount === amount)) return true;
+        }
+        if (!(row.amount > 0) || !(linked(row) || byPayee)) return false; // Of any amount: two parts can have paid it already.
+        const [otherDue] = nearest(row);
+        return !otherDue || otherDue.date === due.date;
+      });
+      if (rival) continue;
+      eventHits.set(key, [{
+        id: rule.eventId, date: due.date, postingDate: tx.date, postingDateRelation: OFF_DUE_BILL_RELATION,
+        direction: 'debit', providerTransactionId: tx.providerTransactionId, providerAccountId: tx.providerAccountId,
+        payee: tx.payee, identity: ruleIdentityLabel(rule), identityEvidence: 'recurring', amountNotUsed: true,
+        observedAmount: amount, atlasAccountId: mapping.canonical.id, settlesWhen: null, sameAccountSplitLegs: false,
+      }]);
+      claimed.add(id);
+    }
+  }
+}
+
 // #1705, Rule 17 (Plan #6, ts 1795997037.271599). Add only bounded posted
 // claims to the incumbent occurrence graph. A prior receipt must already be
 // uniquely tied to this recurring bill. New claims cannot establish history.
@@ -6004,6 +6155,186 @@ function billHistoryTransactionsFor(payload, normalized) {
   return normalizeLunchMoneyPayload({ transactions: history.transactions, categories: payload.categories || [],
     tags: payload.tags || [] }, normalized.fetchedAt).transactions.filter(tx => hasPostedReceipt(tx));
 }
+
+function reopeningBudgetConflict(tx, rule, plan, accountMap) {
+  const bill = [...(plan.bills || []), ...(plan.obligations || [])].find(row => row?.id === rule.eventId);
+  const owned = bill?.budgetCategory;
+  const managed = accountMap?.categoryRows?.rows?.find(row => row.categoryIds.includes(Number(tx.categoryId)));
+  if (managed) return managed.rowId !== owned;
+  const group = tx.categoryGroupId == null ? null : groupRowIdsForPlan(plan).get(String(tx.categoryGroupId));
+  if (group) return group !== owned;
+  const label = normalizeCategoryName(tx.categoryLabel);
+  return !!label && (plan.budget?.categories || []).some(row => row?.id && row.id !== owned
+    && [row.id, row.label, ...(row.from || [])].some(alias => normalizeCategoryName(alias) === label));
+}
+
+// A visible credit can make a merchant-only debit doubtful. Leave both rows
+// for their ordinary classifications. Explicit bank returns keep their own proof.
+function reopeningHasPossibleReturn(tx, plan, transactions) {
+  const payee = normalizeItemName(tx.payee);
+  const periodStart = paydayFromPlan(plan, tx.date);
+  return !!payee && !!periodStart && transactions.some(credit => credit?.amount === -tx.amount
+    && credit.providerAccountId === tx.providerAccountId && credit.date > tx.date
+    && credit.currency === tx.currency && hasPostedReceipt(credit) && !credit.isIncome && !transactionIsTransfer(credit)
+    && normalizeItemName(credit.payee) === payee && paydayFromPlan(plan, credit.date) === periodStart);
+}
+
+// Make the fallback from the ordinary allocator's answer. A settled pair reserves all of its IDs at any amount;
+// candidates the classifier found insufficient do not reserve an ID merely by adding up to the plan.
+function reopeningSettlements(plan, candidates, ordinary, ambiguous, nameOnly, retained, opening) {
+  const reservedIds = new Set(ordinary.concat(ambiguous.flatMap(group => group.hits), nameOnly)
+    .flatMap(candidateTransactionIds).map(String));
+  for (const [id] of retained) reservedIds.add(id);
+  const keyOf = hit => hit.id + '@' + hit.date;
+  const reservedKeys = new Set([...opening, ...ordinary.concat(nameOnly).map(keyOf),
+    ...ambiguous.flatMap(group => group.hits.map(keyOf).concat(group.key))]);
+  const eligible = new Map(), claims = new Map();
+  for (const [key, hits] of candidates) {
+    if (reservedKeys.has(key)) continue;
+    const free = hits.filter(hit => !reservedIds.has(String(hit.providerTransactionId)));
+    eligible.set(key, free);
+    for (const hit of free) {
+      const id = String(hit.providerTransactionId);
+      claims.set(id, (claims.get(id) || 0) + 1);
+    }
+  }
+  const settlements = [];
+  for (const [key, hits] of eligible) {
+    if (!hits.length || hits.some(hit => claims.get(String(hit.providerTransactionId)) !== 1)) continue;
+    const [event] = scheduledOccurrence(plan, hits[0].id, hits[0].date);
+    const { unique } = classifyOccurrenceHits(key, hits, event?.amount);
+    if (unique) settlements.push(unique);
+  }
+  return settlements;
+}
+
+// #2639/#2619/#2794: one authority for a reviewed native item's uniquely paired
+// payment and due date. The item proves identity, not amount or payer account.
+// Unproved dates, split/contradictory receipts and the old matchers' other cases
+// stay exactly where they were. Never select a nearest occurrence by amount.
+const NATIVE_BILL_CLAIM = Symbol('atlas.nativeBillClaim');
+function nativeBillClaims(input, rules, postedIdCount, returnOnly = new Map()) {
+  const { plan, transactions, accountMap, transactionWindow: window } = input;
+  const read = input.recurringItems?.status === 'read' ? input.recurringItems.read : null;
+  const claims = new Map(), candidates = [];
+  if (input.pendingToo && !input.preCollapseTransactions) return claims;
+  if (!read || !Array.isArray(read.items) || read.unexpectedPaginationEvidence !== false
+    || !postedWindowIsComplete(window) || !realIsoDay(window.startDate) || !realIsoDay(window.endDate)) return claims;
+  const planned = [].concat(plan?.bills || [], plan?.obligations || []).filter(Boolean);
+  const allRules = input.identityRules || rules;
+  const rows = transactions || [], originals = input.preCollapseTransactions || rows;
+  const nativeId = row => String(row?.recurringId ?? '').trim();
+  const foundUnder = row => LM_FOUND_ITEM.get(row);
+  const namesFor = row => [row?.label, row?.payee].map(normalizeItemName).filter(Boolean);
+  const keysByTx = new Map(), txsByKey = new Map();
+  const itemNames = item => [item?.overrides?.payee || item?.criteria?.payee].map(normalizeItemName).filter(Boolean);
+  for (const item of read.items) {
+    const link = String(item?.providerId ?? '').trim();
+    if (!link || item.status !== 'reviewed' || !Array.isArray(item.unavailableFields) || item.unavailableFields.length
+      || read.items.filter(row => String(row?.providerId ?? '').trim() === link).length !== 1) continue;
+    const names = itemNames(item);
+    const explicit = new Set(allRules.filter(rule => ruleLunchMoneyRecurringIds(rule).includes(link)).map(rule => rule.eventId));
+    const byName = planned.filter(row => namesFor(row).some(name => names.includes(name)));
+    const owners = new Set([...explicit, ...byName.map(row => row.id)]);
+    if (owners.size !== 1) continue;
+    const [id] = owners;
+    const bills = planned.filter(row => row.id === id);
+    if (bills.length !== 1 || cardMinimumNeedsConfirmation(plan, id, accountMap)) continue;
+    const bill = bills[0];
+    // Another native item with the same exact name is not a unique mapping.
+    if (!explicit.size && read.items.some(other => other !== item && itemNames(other).some(name => names.includes(name)))) continue;
+    const billRules = allRules.filter(rule => rule?.eventId === id);
+    if (billRules.some(rule => rule.direction !== 'debit' || rule.transactionKind || rule.sameAccountSplitLegs
+      || rule.settlesWhen === SETTLES_WHEN_TWO_LEG_SUM
+      || ruleLunchMoneyRecurringIds(rule).some(other => other !== link))) continue;
+    const source = billRules.find(rule => ruleLunchMoneyRecurringIds(rule).includes(link)) || billRules[0] || { eventId: id, direction: 'debit' };
+    const allowedNames = new Set([...names, ...namesFor(bill), ...billRules.flatMap(ruleLunchMoneyItemNames)]);
+    const m = item.matches;
+    if (!m || !Array.isArray(m.expectedOccurrenceDates) || !Array.isArray(m.missingTransactionDates) || !Array.isArray(m.foundTransactions)) continue;
+    const expected = m.expectedOccurrenceDates, missing = m.missingTransactionDates, found = m.foundTransactions;
+    if (!expected.every(realIsoDay) || !missing.every(realIsoDay) || new Set(expected).size !== expected.length
+      || new Set(missing).size !== missing.length || !missing.every(date => expected.includes(date))) continue;
+    const matched = expected.filter(date => !missing.includes(date));
+    if (matched.length !== found.length || !found.every(row => row?.transactionId != null && realIsoDay(row.date))
+      || new Set(found.map(row => String(row.transactionId))).size !== found.length) continue;
+    // Same-day pairs are unambiguous; only one residual off-day pair may be
+    // inferred from the provider's matched dates. Two off-day pairs do not
+    // tell us which occurrence either payment belongs to.
+    const pairs = [], remaining = new Set(matched), residual = [];
+    for (const row of found) {
+      if (remaining.has(row.date) && found.filter(other => other.date === row.date).length === 1) {
+        remaining.delete(row.date); pairs.push([row, row.date]);
+      } else residual.push(row);
+    }
+    if (residual.length !== remaining.size || residual.length > 1) continue;
+    if (residual.length) pairs.push([residual[0], [...remaining][0]]);
+    for (const [foundRow, due] of pairs) {
+      const txId = String(foundRow.transactionId);
+      const tx = rows.find(row => String(row?.providerTransactionId) === txId);
+      if (!tx || !hasPostedReceipt(tx) || postedIdCount.get(txId) !== 1 || tx.date !== foundRow.date
+        || tx.date < window.startDate || tx.date > window.endDate || due < window.startDate
+        || nativeId(tx) && nativeId(tx) !== link || foundUnder(tx) !== link || LM_FOUND_AMBIGUOUS.has(tx)
+        || input.pendingToo && !originals.some(row => String(row?.providerTransactionId) === txId && hasPostedReceipt(row))) continue;
+      const mapping = mappingFor(accountMap, tx.providerAccountId), role = atlasAccountRole(mapping);
+      const amount = lunchMoneyDebitAmount(tx.amount);
+      if (!mapping?.canonical || !['household-cash', 'revolving-credit'].includes(role)
+        || !(Number.isFinite(amount) && amount > 0) || tx.currency !== 'cad' || tx.coverageCurrencyConflict
+        || tx.currencySettlementUnconfirmed || tx.isIncome || tx.isGroup || tx.isLedgerGroup || tx.parentId != null
+        || tx.splitIdentity || tx.pendingPostedAmbiguous || tx.pendingPostedDuplicate || tx.contradictoryEvidence || tx.minimumCategoryDebt
+        || provedPayerReceiptClaims.has(tx) || transactionIsTransfer(tx) || outgoingETransferDescriptorIdentity(tx.originalName)
+        || /^refund$/i.test(String(tx.kind || '')) || explicitPersonalOwnerFromTagsNotes(tx)
+        || lastBillVerification(tx.notes || tx.note) === false) continue;
+      const flags = provedPayerStandIn(tx, mapping, plan);
+      if (['payment', 'card-payment', 'transfer'].includes(flags.kindHint) || flags.cardPaymentIdentity
+        || flags.tdCardPaymentIdentity || flags.cardPaymentNoteDestination || flags.cardPaymentDestination || flags.internalTransferIdentity) continue;
+      const privateLinks = accountMap?.savingsLinks?.links || [];
+      if (privateLinks.some(marker => (marker.tagId != null && (tx.tagIds || []).some(tag => String(tag) === String(marker.tagId)))
+        || (marker.categoryId != null && String(tx.categoryId) === String(marker.categoryId)))) continue;
+      const notes = tx.notes || tx.note;
+      if ([...noteItemNames(notes), ...billPaidNoteNames(notes)].some(name => !allowedNames.has(name))) continue;
+      if (allRules.some(rule => rule?.eventId !== id && ruleCategoryClaims(rule).includes(String(tx.categoryId ?? '')))) continue;
+      const scheduled = scheduledOccurrence(plan, id, due);
+      if (scheduled.length !== 1 || scheduled[0].date !== due || !(scheduled[0].amount < 0) || !Number.isFinite(scheduled[0].amount)) continue;
+      // A found-list match without a row's native recurring ID is not the
+      // user's link. It may prove only the exact one occurrence/amount, not
+      // confer the linked receipt's changed-price admission. Special amount
+      // rules and the household paying-account boundary still apply.
+      const need = Math.abs(scheduled[0].amount);
+      const exact = Math.abs(amount - need) <= IDENTITY_AMOUNT_EPSILON;
+      if (role === 'household-cash' && !HOUSEHOLD_CHEQUING_ACCOUNT_IDS.has(mapping.canonical.id)) continue;
+      if (!nativeId(tx) && !exact) continue;
+      const exactRemainder = billRules.some(rule => rule.settlesWhen === SETTLES_WHEN_EXACT_SCHEDULED_AMOUNT)
+        && amount + IDENTITY_AMOUNT_EPSILON < need;
+      if (billRules.some(rule => rule.settlesWhen === SETTLES_WHEN_AMOUNT_AT_LEAST) && amount + IDENTITY_AMOUNT_EPSILON < need) continue;
+      // A later receipt must not replace an occurrence already paid at the
+      // admitted opening. That could be an extra payment, not this bill.
+      if ((plan.opening?.representedEvents || []).some(event => event?.id === id && event.date === due
+        && Forecast.representedEventEffectiveBy(event, tx.date)
+        && (event.effectiveAsOf || plan.opening.priorAsOf || plan.opening.asOf || due) < tx.date)) continue;
+      // A potential return is not a paid tie. Preserve its unique native identity
+      // solely for a later exact bank-return pair; a replacement needs its own proof.
+      const possibleReturn = originals.some(other => other && other.providerAccountId === tx.providerAccountId && other.date >= tx.date
+        && lunchMoneyDebitAmount(other.amount) < 0 && (nativeId(other) === link
+          || foundUnder(other) === link || /^(?:RETURNED ITEM|NSF RETURN|PAD RETURN|PAYMENT RETURNED)(?:\s|$)/i.test(String(other.originalName || '').trim())
+            && Math.abs(lunchMoneyDebitAmount(other.amount) + amount) < IDENTITY_AMOUNT_EPSILON));
+      const key = id + '@' + due;
+      const txKeys = keysByTx.get(txId) || new Set(); txKeys.add(key); keysByTx.set(txId, txKeys);
+      const keyTxs = txsByKey.get(key) || new Set(); keyTxs.add(txId); txsByKey.set(key, keyTxs);
+      candidates.push({ key, txId, possibleReturn, hit: {
+        [NATIVE_BILL_CLAIM]: true, nativeExactRemainder: exactRemainder, id, date: due, postingDate: tx.date,
+        postingDateRelation: LM_MATCHED_RELATION, direction: 'debit',
+        providerTransactionId: tx.providerTransactionId, providerAccountId: tx.providerAccountId,
+        payee: tx.payee, identity: ruleIdentityLabel(source), identityEvidence: 'recurring', amountNotUsed: true,
+        observedAmount: amount, atlasAccountId: mapping.canonical.id, settlesWhen: null, sameAccountSplitLegs: false,
+      } });
+    }
+  }
+  for (const { key, txId, hit, possibleReturn } of candidates) {
+    if (keysByTx.get(txId).size === 1 && txsByKey.get(key).size === 1) (possibleReturn ? returnOnly : claims).set(key, hit);
+  }
+  return claims;
+}
+
 function representedEventHitGroups(input) {
   const diagnostic = input.salaryDiagnostic;
   const empty = { unique: [], ambiguous: [], postedBillReceipts: [], retainedBillOverlaps: [], nameOnlyBillPayments: [] };
@@ -6045,6 +6376,7 @@ function representedEventHitGroups(input) {
   function matchBillsAndIncome() {
   const receiptByHit = new WeakMap();
   const eventHits = new Map();
+  const reopeningHits = new Map();
   const nameOnlyByTx = new Map();
   const counterpartAmbiguous = new Map();
   const retainedBillHits = new Map();
@@ -6066,12 +6398,17 @@ function representedEventHitGroups(input) {
     const id = String(tx.providerTransactionId);
     postedIdCount.set(id, (postedIdCount.get(id) || 0) + 1);
   }
+  const nativeReturns = new Map();
+  const firstNativeClaims = nativeBillClaims(input, rules, postedIdCount, nativeReturns);
+  const firstNativeReceipts = new Set([...firstNativeClaims.values()].map(hit => String(hit.providerTransactionId)));
+  for (const [key, hit] of firstNativeClaims) eventHits.set(key, [hit]);
   for (const tx of input.transactions || []) {
-    if (!hasPostedReceipt(tx)) continue;
+    if (!hasPostedReceipt(tx) || firstNativeReceipts.has(String(tx.providerTransactionId))) continue;
     const mapping = mappingFor(mapDoc, tx.providerAccountId);
     if (!mapping || !mapping.canonical || !mapping.canonical.id) continue;
     const amount = lunchMoneyDebitAmount(tx.amount);
     const uniquePosted = postedIdCount.get(String(tx.providerTransactionId)) === 1;
+    let closedDates, legacyClosedDates;
     const linkedTo = tx.recurringId == null ? '' : String(tx.recurringId).trim();
     const foundItem = LM_FOUND_ITEM.get(tx);
     const readRetainedRecurring = linkedTo && input.captureRetainedBillOverlaps === true && provedPayerReceiptClaims.has(tx)
@@ -6159,16 +6496,38 @@ function representedEventHitGroups(input) {
         if (near.length === 1) ownerCoverDate = near[0].date;
       }
       if (ownerCoverDate && !dates.includes(ownerCoverDate)) dates = [ownerCoverDate];
-      for (const scheduledDate of dates) {
+      let fallbackDates = [];
+      // Only a posted payment: a pending one, also as the stand-in of the pending pass, may still change or go.
+      if (!subscription && !input.pendingToo && hasPostedReceipt(tx) && !LM_MATCHED.has(tx) && uniquePosted && rule.direction === 'debit'
+        && rule.postingDateRule === WEEKEND_NEXT_BUSINESS_DAY && isBillOrObligationEvent(input.plan, rule.eventId)
+        && !overlap && !reuse && !rule.transactionKind && !tx.pendingReplacementHit && !tx.pendingPostedAmbiguous
+        && !tx.isGroup && !tx.isLedgerGroup && tx.parentId == null && !tx.splitIdentity && !billTieWithdrawn(tx)) {
+        legacyClosedDates ??= reopeningDueDates(tx.date);
+        closedDates ??= reopeningDueDates(tx.date, true);
+        // Preserve incumbent federal matches even when a provincial closure changes the new opening day.
+        closedDates = [...new Set(legacyClosedDates.concat(closedDates))];
+        fallbackDates = closedDates.filter(date => !dates.includes(date));
+      }
+      for (const scheduledDate of dates.concat(fallbackDates)) {
         if (reuse && scheduledDate !== carry.date) continue;
         const scheduled = scheduledOccurrence(input.plan, rule.eventId, scheduledDate);
         if (scheduled.length !== 1) continue;
         // A native Lunch Money group header is not itself a receipt: it cannot name an income occurrence as received.
         // Bills, card payments and transfers keep their own rules.
         if (tx.isLedgerGroup === true && rule.direction === 'credit' && scheduled[0].kind === 'income') continue;
-        const relation = subscription ? OFF_DUE_BILL_RELATION : markedPayday ? EARLY_PAYROLL_NOTE_RELATION
+        const ordinaryRelation = subscription ? OFF_DUE_BILL_RELATION : markedPayday ? EARLY_PAYROLL_NOTE_RELATION
           : (ownerCoverDate && scheduledDate === ownerCoverDate) ? OFF_DUE_BILL_RELATION
           : postingDateRelation(scheduledDate, tx.date, rule, tx);
+        const reopening = !ordinaryRelation && fallbackDates.includes(scheduledDate);
+        if (reopening) {
+          if (!offDueBillDebit(tx, mapping, amount, input.plan)) continue;
+          const tied = billSpecificLinkForRule(tx, rule) || billNoteNamesPlanBill(tx, rule, input.plan);
+          // New household closure dates require affirmative bill identity. Merchant and amount alone do not settle.
+          if (!legacyClosedDates.includes(scheduledDate) && !householdReopeningBillProof(tx, rule, input.plan)) continue;
+          if (!tied && (reopeningBudgetConflict(tx, rule, input.plan, mapDoc)
+            || reopeningHasPossibleReturn(tx, input.plan, input.transactions))) continue;
+        }
+        const relation = reopening ? BANK_REOPENING_RELATION : ordinaryRelation;
         if (!relation || (rule.earlyPayrollNote === true && rule.eventId === 'payroll' && scheduledDate > tx.date
           && relation !== EARLY_PAYROLL_NOTE_RELATION && relation !== LM_MATCHED_RELATION)) continue;
         // The normal due-day matcher runs before the R46 fallback. Require the same affirmative identity
@@ -6197,6 +6556,7 @@ function representedEventHitGroups(input) {
         const admission = overlap ? undefined : { tx, plan: input.plan, mapping,
           native: uniquePosted && (rule.settlementFrom !== SETTLEMENT_FROM_LM_MATCHED || relation === LM_MATCHED_RELATION) };
         const recentPaid = billRecentPaidIfShort(input, rules, rule, tx, amount, scheduled[0].amount, scheduledDate);
+        if (reopening && !billPieceLinked(rule, tx) && !billAmountWithinRange(rule, amount, scheduled[0].amount, recentPaid)) continue;
         const tiedShort = admission && withKeptNo(input, NOT_TIED, rule.eventId, tx, scheduledDate, from => shortBillTie(rule, tx, amount, scheduled[0], recentPaid, from));
         if (!tiedShort && !billDebitAmountConsistent(rule, amount, scheduled[0].amount, admission, recentPaid)) continue;
         const onceOutsideWindow = onceNameOnly && Math.abs(Forecast.diffDays(tx.date, scheduledDate)) > OFF_DUE_BILL_DAYS;
@@ -6205,6 +6565,7 @@ function representedEventHitGroups(input) {
             !billCandidateConflicts(from, rules, billIds, rule, tx, amount, scheduledDate, scheduled[0].amount, recentPaid))) continue;
           if (labelNoteOnly || onceOutsideWindow
             || !(tiedShort || qualifyingBillPaymentHistory(input, rules, rule, tx, scheduled[0].amount, scheduledDate))) {
+            if (reopening) continue;
             // Owner rule 2 stands: this name-only debit does not settle the bill. It is remembered (below) as that
             // occurrence's name-only payment, so its dollars are counted once, not as the bill and again as spending.
             // Surplus may be low but never high: only a payment of at most the plan is remembered. Anything above the plan
@@ -6241,6 +6602,7 @@ function representedEventHitGroups(input) {
           }
         }
         const key = rule.eventId + '@' + scheduledDate;
+        if (firstNativeClaims.has(key)) continue; // another debit is still ordinary spending
         if (overlap) {
           // Keep these out of every settlement, verification and Paid input.
           const id = String(tx.providerTransactionId);
@@ -6250,7 +6612,8 @@ function representedEventHitGroups(input) {
           retainedBillHits.set(id, candidates);
           continue;
         }
-        const list = eventHits.get(key) || [];
+        const byOccurrence = reopening ? reopeningHits : eventHits;
+        const list = byOccurrence.get(key) || [];
         // The stronger salary packet and its legacy same-day transfer are
         // one credit, not two compatible receipts for the same occurrence.
         const sameTx = list.find(hit => String(hit.providerTransactionId) === String(tx.providerTransactionId));
@@ -6293,7 +6656,7 @@ function representedEventHitGroups(input) {
           if (key) receiptByHit.set(hit, { receipt: key, id: hit.id, date: hit.date });
         }
         list.push(hit);
-        eventHits.set(key, list);
+        byOccurrence.set(key, list);
       }
     }
   }
@@ -6304,6 +6667,7 @@ function representedEventHitGroups(input) {
     if (!(tx.currency === 'cad' && !tx.coverageCurrencyConflict && !tx.currencySettlementUnconfirmed)) continue;
     if (cardMinimumNeedsConfirmation(input.plan, inherited.id, input.accountMap)) continue;
     const key = inherited.id + '@' + inherited.date;
+    if (firstNativeClaims.has(key) || candidateTransactionIds(inherited).some(id => firstNativeReceipts.has(String(id)))) continue;
     const list = eventHits.get(key) || [];
     if (list.some(hit => String(hit.providerTransactionId) === String(inherited.providerTransactionId))) {
       continue;
@@ -6348,6 +6712,14 @@ function representedEventHitGroups(input) {
   addPostedBillChargeHits(input, rules, billIds, postedIdCount, eventHits);
   addFirstWordCardBillHits(input, rules, billIds, postedIdCount, eventHits);
   bindScheduleTrustSoleDebits(input, rules, postedIdCount, eventHits, nameOnlyByTx);
+  addClearLinkedCashBillHits(input, rules, billIds, postedIdCount, eventHits);
+  // All older candidates defer to the same proved receipt and due date only.
+  for (const [key, hits] of eventHits) {
+    if (firstNativeClaims.has(key)) { eventHits.set(key, [firstNativeClaims.get(key)]); continue; }
+    const rest = hits.filter(hit => !candidateTransactionIds(hit).some(id => firstNativeReceipts.has(String(id))));
+    if (rest.length) eventHits.set(key, rest); else eventHits.delete(key);
+  }
+  for (const key of firstNativeClaims.keys()) { offDueShared?.delete(key); ownerShared?.delete(key); }
   const unique = [];
   const ambiguous = [];
   // Q2 (owner decision 6967081727): one near-amount-and-payday credit that qualifies for two or more
@@ -6364,7 +6736,7 @@ function representedEventHitGroups(input) {
   }
   const nearShared = new Set([...nearKeysByTx.values()].filter(keys => keys.size > 1).flatMap(keys => [...keys]));
   // A payment the bank returned pays nothing, alone or beside the payment made again for that due date.
-  const returnsIn = hits => returnedBillPairs(input.transactions || [], hits, input.plan, rules, input.transactionWindow, input.asOf);
+  const returnsIn = hits => returnedBillPairs(input.transactions || [], hits, input.plan, rules, input.transactionWindow, input.asOf, nameOnlyByTx, nativeReturns);
   const billReturns = returnsIn([...eventHits.values()].flat());
   for (const [key, found] of eventHits) {
     const hits = found.filter(hit => !billReturns.has(hit?.providerTransactionId));
@@ -6561,6 +6933,29 @@ function representedEventHitGroups(input) {
   for (const [id, mate] of returnsIn(uniqueOnce)) billReturns.set(id, mate);
   const surviving = billReturns.size
     ? uniqueOnce.filter(hit => !billReturns.has(hit.providerTransactionId)) : uniqueOnce;
+  if (reopeningHits.size) {
+    const fallback = reopeningSettlements(input.plan, reopeningHits, uniqueOnce, ambiguous,
+      nameOnlyBillPayments, retainedBillOverlaps, settledByOpening).filter(hit =>
+      !unsupportedAnnualFee(hit, candidateTransactionIds(hit).map(String), txById, input, rules, reopeningHits));
+    const returned = returnsIn(fallback);
+    for (const hit of fallback) {
+      if (!returned.has(hit.providerTransactionId)) surviving.push(hit);
+    }
+    for (const [id, mate] of returned) if (!billReturns.has(id)) billReturns.set(id, mate);
+  }
+  // One order for every settled or doubtful bill, whichever path found it: after the salaries, which keep the order they have, by the place of its
+  // payment in the reading, then its due date and its name; one without a payment stands last. A replay from the server's own copy can find a bill by
+  // another path, and the strict comparison of both readings (live-plan.js) would refuse the reading for the order alone (#2741).
+  const placeOf = new Map((input.transactions || []).map((tx, index) => [String(tx && tx.providerTransactionId), index]));
+  const place = hits => Math.min(Infinity, ...hits.flatMap(candidateTransactionIds).map(id => placeOf.get(String(id)) ?? Infinity));
+  const inOneOrder = (list, hitsOf) => {
+    const isBill = row => isBillOrObligationEvent(input.plan, row.id), bills = list.filter(isBill)
+      .map(row => ({ row, at: place(hitsOf(row)), name: row.date + ' ' + row.id }));
+    bills.sort((a, b) => (a.at !== b.at ? (a.at < b.at ? -1 : 1) : a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    list.splice(0, list.length, ...list.filter(row => !isBill(row)), ...bills.map(({ row }) => row));
+  };
+  inOneOrder(surviving, hit => [hit]);
+  inOneOrder(ambiguous, group => group.hits || []);
   // The claims that settled nothing (neither their payment nor their due date is settled by another one), where the window alone would not make them.
   const keysOf = hit => [hit.id + '@' + hit.date, ...candidateTransactionIds(hit).map(String)], settledBy = new Set(surviving.flatMap(keysOf));
   const openAnswers = [...eventHits.values()].flat().flatMap(hit => {
@@ -7110,6 +7505,20 @@ function withEarlierBenefitDeposits(payload, plan, accountMap) {
   return early.length ? { ...payload, transactions: early.concat(payload.transactions) } : payload;
 }
 
+// A group in the ledger ties money back to its purchase, also to one from before the read's first day. Of a group with money back in the read, the
+// header and the posted members from before that day join the reading from the 200-day history of the same refresh, as above: the running and the
+// finished period then judge the same return by the same rows. An incomplete history adds nothing.
+function withEarlierGroupMembers(payload) {
+  const start = payload?.transactionWindow?.startDate, { transactions, transactionWindow: window } = payload?.amountHistory || {};
+  if (!start || !Array.isArray(payload.transactions) || !Array.isArray(transactions) || window?.complete !== true || window.truncated === true || window.hasMore === true) return payload;
+  const back = raw => Number(raw?.amount) < 0 && raw.is_pending !== true, read = new Set(payload.transactions.map(raw => String(raw?.id)));
+  const groups = new Set(payload.transactions.flatMap(raw => (raw?.group_parent_id != null && back(raw) ? [String(raw.group_parent_id)]
+    : raw?.is_group_parent === true && Array.isArray(raw.children) && raw.children.some(back) ? [String(raw.id)] : [])));
+  const early = groups.size ? transactions.filter(raw => raw?.date < start && raw.is_pending === false && !read.has(String(raw.id))
+    && (groups.has(String(raw.id)) || raw.group_parent_id != null && groups.has(String(raw.group_parent_id)))) : [];
+  return early.length ? { ...payload, transactions: early.concat(payload.transactions) } : payload;
+}
+
 function postedHistoryDaysForCarriedSettlement(opts) {
   const now = opts && opts.now;
   const ordinary = CURRENT_STATE_HISTORY_DAYS;
@@ -7134,7 +7543,9 @@ function postedHistoryDaysForCarriedSettlement(opts) {
   // the read reaches back to each active link's start. Forecast counts a link
   // only when the read starts on or before it. A link is active until its
   // item leaves the card under Forecast's cutoff or its window ends,
-  // whichever is later. The cap below still bounds the read.
+  // whichever is later, so the read ends with it.
+  let needed = null;
+  const need = day => { if (day < ordinaryStart && (!needed || day < needed)) needed = day; };
   const savingsLinks = Array.isArray(opts && opts.savingsLinks) ? opts.savingsLinks : [];
   for (const link of savingsLinks) {
     if (!link || !parseIsoDate(link.effectiveFrom) || !parseIsoDate(link.effectiveThrough)
@@ -7143,35 +7554,18 @@ function postedHistoryDaysForCarriedSettlement(opts) {
     const cutoff = savingsOccurrenceCutoff(ref?.id + '@' + link.occurrenceDate, link.occurrenceDate,
       ref?.kind === 'commitment' && savingsCommitmentId(plan, ref.id));
     const shown = link.effectiveThrough >= asOf || asOf <= cutoff;
-    if (link.effectiveFrom > asOf || !shown || link.effectiveFrom >= ordinaryStart) continue;
-    if (!earliest || link.effectiveFrom < earliest) earliest = link.effectiveFrom;
+    if (link.effectiveFrom <= asOf && shown) need(link.effectiveFrom);
   }
+  // Card coverage needs the purchases from its confirmed opening day on.
   const coverageOpening = plan.cardPurchaseCoverage && plan.cardPurchaseCoverage.opening;
-  if (coverageOpening && coverageOpening.confirmed === true && parseIsoDate(coverageOpening.asOf)
-    && coverageOpening.asOf < ordinaryStart && (!earliest || coverageOpening.asOf < earliest)) {
-    earliest = coverageOpening.asOf;
-  }
+  if (coverageOpening && coverageOpening.confirmed === true && parseIsoDate(coverageOpening.asOf)) need(coverageOpening.asOf);
   // The dated cash opening: the payday-morning opening is rebuilt from the
   // day after that opening, so the read must start no later than that day
-  // (paydayGapCompleteFromEvidence). Sized separately, with its own bound.
+  // (paydayGapCompleteFromEvidence).
   const cashGapStart = cashOpeningFirstGapDay(plan, asOf);
-  let cashSpan = 0;
-  if (cashGapStart && cashGapStart < ordinaryStart) {
-    // When cash and card coverage share an opening, include that one day in
-    // the same bounded read. Cash only needs the day after it, but card
-    // coverage also needs purchases on the opening day.
-    const sharedOpening = coverageOpening?.confirmed === true && coverageOpening.asOf === plan.opening.asOf;
-    const start = sharedOpening ? coverageOpening.asOf : cashGapStart;
-    cashSpan = readSpanReaching(now, start, ordinary, CASH_OPENING_HISTORY_DAYS);
-  }
-  if (!earliest && !cashSpan) return ordinary;
-  let span = ordinary;
-  if (earliest) {
-    span = readSpanReaching(now, earliest, ordinary, RECONCILE_HISTORY_DAYS);
-  }
-  if (cashSpan > span) span = cashSpan;
-  if (span < ordinary) return ordinary;
-  return span;
+  if (cashGapStart) need(cashGapStart);
+  return Math.max(earliest ? readSpanReaching(now, earliest, ordinary, RECONCILE_HISTORY_DAYS) : ordinary,
+    needed ? readSpanReaching(now, needed, ordinary, OPENING_HISTORY_DAYS) : ordinary);
 }
 
 // First household-cash day the payday-opening proof needs: the day after the
@@ -7813,7 +8207,7 @@ function observe(input) {
 // A posted bank return is different from a merchant credit. Require
 // one unambiguous posted debit, the same account and recurring bill,
 // and a qualified occurrence. A retry must earn its own existing proof.
-function returnedBillPairs(transactions, hits, plan, rules, window, asOf) {
+function returnedBillPairs(transactions, hits, plan, rules, window, asOf, nameOnlyByTx = new Map(), nativeReturns = new Map()) {
   const mates = new Map();
   if (!postedWindowIsComplete(window) || !realIsoDay(window.endDate) || !realIsoDay(asOf) || window.endDate < asOf) return mates;
   const returns = transactions.filter(tx => tx?.amount < 0 && typeof tx.originalName === 'string'
@@ -7821,16 +8215,66 @@ function returnedBillPairs(transactions, hits, plan, rules, window, asOf) {
   if (!returns.length) return mates;
   if (!plan || !Array.isArray(plan.bills)) return mates;
   if (!realIsoDay(window.startDate)) return mates;
-  const eligible = tx => hasPostedReceipt(tx) && realIsoDay(tx.date) && tx.date >= window.startDate && tx.date <= asOf
+  const eligible = (tx, native) => hasPostedReceipt(tx) && realIsoDay(tx.date) && tx.date >= window.startDate && tx.date <= asOf
     && tx.currency === 'cad' && !tx.coverageCurrencyConflict && !tx.currencySettlementUnconfirmed
     && !tx.isGroup && !tx.parentId && !tx.splitIdentity && !tx.pendingPostedAmbiguous
     && !tx.minimumCategoryDebt && !transactionIsTransfer(tx) && !provedPayerReceiptClaims.has(tx)
     && Number.isFinite(tx.amount) && !!tx.providerTransactionId && !tx.pendingPostedDuplicate
     && !LM_FOUND_AMBIGUOUS.has(tx) && !conflictingBillLinks.has(tx)
-    && (!LM_FOUND_ITEM.has(tx) || LM_FOUND_ITEM.get(tx) === tx.recurringId)
+    && (!LM_FOUND_ITEM.has(tx) || LM_FOUND_ITEM.get(tx) === tx.recurringId
+      || native?.[NATIVE_BILL_CLAIM] && native.providerTransactionId === tx.providerTransactionId)
     && transactions.filter(row => row.providerTransactionId === tx.providerTransactionId).length === 1;
   for (const credit of returns) {
-    if (!credit.recurringId || !eligible(credit) || /\b(?:FEE|REFUND|REBATE)\b/i.test(credit.originalName)) continue;
+    if (!eligible(credit) || /\b(?:FEE|REFUND|REBATE)\b/i.test(credit.originalName)) continue;
+    if (!credit.recurringId) {
+      // An unlinked bank return can identify an earlier bill debit by its
+      // entire original bank descriptor, not the common amount or a
+      // user-editable display name. The return prefix must be explicit.
+      // Pair only an exact, unique debit/credit on the same account within
+      // the debit's own period, with a single qualifying bill candidate.
+      // This also cancels an unproved name-only payment, without settling
+      // its bill or using the credit as income. A generic return still
+      // proves nothing about which debit bounced.
+      if (LM_FOUND_ITEM.has(credit) || LM_MATCHED.has(credit)) continue;
+      const normalize = value => typeof value === 'string' ? value.trim().replace(/\s+/g, ' ').toLowerCase() : '';
+      const prefix = /^(?:RETURNED ITEM|NSF RETURN|PAD RETURN|PAYMENT RETURNED)\s+(.+)$/i.exec(credit.originalName.trim());
+      const bankName = normalize(prefix?.[1]);
+      if (!bankName || normalize(credit.payee) !== bankName) continue;
+      const earlier = transactions.filter(tx => tx.providerAccountId === credit.providerAccountId
+        && tx.amount === -credit.amount && tx.date <= credit.date && normalize(tx.originalName) === bankName);
+      if (earlier.length !== 1 || earlier[0].date === credit.date) continue;
+      const debit = earlier[0], start = paydayFromPlan(plan, debit.date);
+      const [native, otherNative] = [...nativeReturns.values()].filter(hit => hit[NATIVE_BILL_CLAIM]
+        && hit.providerTransactionId === debit.providerTransactionId && hit.providerAccountId === debit.providerAccountId
+        && hit.observedAmount === debit.amount && hit.postingDate === debit.date
+        && ['chequing-a', 'chequing-b'].includes(hit.atlasAccountId));
+      if (otherNative || !eligible(debit,native)) continue;
+      if (!start || window.startDate > start || paydayFromPlan(plan, credit.date) !== start
+        || Forecast.diffDays(debit.date, credit.date) > 3 || normalize(debit.payee) !== bankName) continue;
+      const competing = returns.filter(tx => tx.providerAccountId === credit.providerAccountId && tx.amount === credit.amount
+        && normalize(/^(?:RETURNED ITEM|NSF RETURN|PAD RETURN|PAYMENT RETURNED)\s+(.+)$/i.exec(tx.originalName.trim())?.[1]) === bankName);
+      if (competing.length !== 1) continue;
+      const named = nameOnlyByTx.get(String(debit.providerTransactionId)) || [];
+      const ownHits = hits.filter(hit => String(hit.providerTransactionId) === String(debit.providerTransactionId)
+        && candidateTransactionIds(hit).length === 1 && hit.observedAmount === debit.amount
+        && ['chequing-a', 'chequing-b'].includes(hit.atlasAccountId));
+      const qualifying = native ? [native] : ownHits.length ? ownHits : named.filter(hit => hit.postingDate === hit.date && hit.observedAmount === debit.amount);
+      if (qualifying.length !== 1 || named.length > 1 || (native
+        ? [...named, ...ownHits].some(hit => hit.id !== native.id || hit.date !== native.date)
+        : ownHits.length && named.some(hit => hit.id !== ownHits[0].id))) continue;
+      const hit = qualifying[0];
+      const owner = rules.filter(rule => rule?.eventId === hit.id && rule.direction === 'debit' && !rule.transactionKind);
+      if (owner.length !== 1 || !plan.bills.some(row => row?.id === hit.id) || paydayFromPlan(plan, hit.date) !== start
+        || aboveRangeIdentityConflict(owner[0], debit) || aboveRangeIdentityConflict(owner[0], credit)
+        || (!native && (!payeeMatchesRule(debit,owner[0]) || !payeeMatchesRule(credit,owner[0])))) continue;
+      // The same merchant cannot be a second bill or a second claimant.
+      if (rules.some(rule => rule.eventId !== hit.id && rule.direction === 'debit'
+        && (matchesIdentityFields(debit, rule) || matchesIdentityFields(credit, rule))
+        && plan.bills.some(row => row?.id === rule.eventId))) continue;
+      mates.set(debit.providerTransactionId, credit.providerTransactionId);
+      mates.set(credit.providerTransactionId, debit.providerTransactionId);
+      continue;
+    }
     const same = tx => tx.providerAccountId === credit.providerAccountId && tx.recurringId === credit.recurringId;
     const owner = rules.filter(rule => rule && ruleLunchMoneyRecurringIds(rule).includes(credit.recurringId));
     if (owner.length !== 1 || owner[0].direction !== 'debit' || owner[0].transactionKind
@@ -8202,6 +8646,8 @@ function observeOnce(input, capture) {
     asOf: dateOnly(normalized.fetchedAt),
     // N2: account sync fields reach the coverage stamp without joining the public report.
     accounts: normalized.accounts,
+    bankNamedMoves: new Map((input.payload?.transactions || []).filter(raw => raw?.atlasNamedMove != null)
+      .map(raw => [String(raw.id), String(raw.atlasNamedMove)])),
     ambiguousAccountTransactions: normalized.ambiguousAccountTransactions,
     recurringItems: recurringWithoutPrivatePayroll(input.payload?.recurringItems,
       matchingRules !== identityRules ? input.payload.payrollRecurringItemId : null),
@@ -8418,6 +8864,11 @@ function stripRawTransactionMetadata(tx) {
 
 function transactionLooksSanitized(tx) {
   if (!tx || typeof tx !== 'object') return false;
+  if (Object.hasOwn(tx, 'lateListedSecondPay') && (tx.lateListedSecondPay !== true || tx.pending !== false
+      || tx.accountRole !== 'household-cash' || tx.savingsPostingEvidence !== 'posted' || !(tx.amount < 0)
+      || typeof tx.lateSecondPayListedAt !== 'string' || !Number.isFinite(Date.parse(tx.lateSecondPayListedAt))
+      || new Date(tx.lateSecondPayListedAt).toISOString() !== tx.lateSecondPayListedAt)) return false;
+  if (Object.hasOwn(tx, 'lateSecondPayListedAt') && tx.lateListedSecondPay !== true) return false;
   if (Object.hasOwn(tx, 'tfrCounterpartyAccountId')
       && (typeof tx.tfrCounterpartyAccountId !== 'string'
         || !/^[a-z][a-z0-9-]{0,63}$/.test(tx.tfrCounterpartyAccountId))) return false;
@@ -8469,9 +8920,16 @@ function currentPeriodActualsLooksSanitized(packet) {
     if (!receipts || typeof receipts !== 'object' || Array.isArray(receipts)) return false;
     for (const [key, receipt] of Object.entries(receipts)) {
       const parts = /^([a-zA-Z][a-zA-Z0-9_-]*)@(\d{4}-\d{2}-\d{2})$/.exec(key);
-      if (!parts || dateOnly(parts[2]) !== parts[2] || !receipt || Object.keys(receipt).length !== 2
+      if (!parts || dateOnly(parts[2]) !== parts[2] || !receipt || Object.keys(receipt).some(field => !['actual', 'postedOn', 'lateListedParts'].includes(field))
         || !Number.isFinite(receipt.actual) || receipt.actual >= 0 || typeof receipt.postedOn !== 'string'
         || !/^\d{4}-\d{2}-\d{2}$/.test(receipt.postedOn) || dateOnly(receipt.postedOn) !== receipt.postedOn) return false;
+      if (Object.hasOwn(receipt, 'lateListedParts')) {
+        const late = receipt.lateListedParts;
+        if (!Array.isArray(late) || !late.length || late.some(part => !part || Object.keys(part).length !== 2
+          || !Number.isFinite(part.amount) || part.amount <= 0 || typeof part.listedAt !== 'string'
+          || !Number.isFinite(Date.parse(part.listedAt)) || new Date(part.listedAt).toISOString() !== part.listedAt)
+          || Math.round(late.reduce((sum, part) => sum + part.amount, 0) * 100) > Math.round(-receipt.actual * 100)) return false;
+      }
     }
   }
   const txs = packet.transactions;
@@ -9183,6 +9641,21 @@ function linkAnnualFeeCredits(packet, source, localId, plan) {
   }
 }
 
+// A proved posted second-pay credit listed after its assigned pay period: only this purpose may carry a timestamp.
+function secondPayListing(tx, amount, mapping, plan, assignedDate) {
+  if (!tx.createdAt || tx.pending !== false || !(amount < 0) || atlasAccountRole(mapping) !== 'household-cash' || !parseIsoDate(assignedDate)) return {};
+  const date = assignedDate < tx.date ? assignedDate : tx.date;
+  const day = Forecast.financialDate(tx.createdAt), end = day >= tx.date && Forecast.spendingCycle(plan, date)?.end;
+  return end && day > end ? { lateSecondPayListedAt: tx.createdAt, lateListedSecondPay: true } : {};
+}
+// Money that left a cash account in a pay period, or came back to it, and that the ledger listed only after that period had ended: the time it was listed.
+// The period may have been saved without it. Every other row keeps its shape.
+function firstListedAt(tx, amount, mapping, plan) {
+  if (!tx.createdAt || tx.pending !== false || !amount || atlasAccountRole(mapping) !== 'household-cash') return {};
+  const day = Forecast.financialDate(tx.createdAt), end = day > tx.date && Forecast.spendingCycle(plan, tx.date)?.end;
+  return end && day > end ? { firstListedAt: tx.createdAt } : {};
+}
+
 function cardCoverageReference(tx, excess = false) {
   if (!tx || !tx.providerAccountId || !tx.providerTransactionId) return null;
   const native = plaidPendingTransactionIdOf(tx) || plaidTransactionIdOf(tx);
@@ -9829,6 +10302,31 @@ function restampCardMinimumOwnership(packet, join, plan, evidence) {
   return packet;
 }
 
+// #2622: both rows of a move the bank names on each side (bankNamedMoves) get what a transfer with a reference has: one reference of their
+// own and the direction. Forecast's own pairing then decides, by the rules it has for every transfer. Where it does not join the two (a bill,
+// a card note, an account that is not the household's), both rows go back to what they were. A move out of the Bills account is left alone:
+// around a payday Forecast reads such a transfer as the finished period's Surplus, and this small move is not that.
+function stampBankNamedMoves(txs, moves, providerIdOf) {
+  if (!moves?.size) return;
+  const byProviderId = new Map(txs.map(row => [String(providerIdOf(row)), row]));
+  const used = new Set(txs.map(row => row.tfrReference).filter(Boolean));
+  for (const [id, otherId] of moves) {
+    const debit = byProviderId.get(id), credit = byProviderId.get(otherId);
+    if (!debit || !credit || moves.get(otherId) !== id || !(debit.amount > 0) || debit.atlasAccountId === 'chequing-a' || debit.tfrReference || credit.tfrReference) continue;
+    // Steady from one reading to the next: made from the two rows, not from their place in the list.
+    const start = parseInt(crypto.hash('sha256', id + '/' + otherId).slice(0, 8), 16);
+    const reference = Array.from({ length: 1000 }, (_, i) => 'ZZ' + String((start + i) % 1000).padStart(3, '0')).find(code => !used.has(code));
+    if (!reference) continue;
+    const before = [debit, credit].map(row => ({ internalTransferIdentity: row.internalTransferIdentity, tfrReference: row.tfrReference, tfrDirection: row.tfrDirection }));
+    Object.assign(debit, { internalTransferIdentity: true, tfrReference: reference, tfrDirection: 'TO' });
+    Object.assign(credit, { internalTransferIdentity: true, tfrReference: reference, tfrDirection: 'FR', bankTfrReceipt: true });
+    const joined = Forecast.householdInternalMovements(null, { currentPeriodActuals: { transactions: txs.slice() } })
+      .some(move => move.sourceTransactionId === String(debit.id) && move.destinationTransactionId === String(credit.id));
+    if (joined) used.add(reference);
+    else { Object.assign(debit, before[0]); Object.assign(credit, before[1]); delete credit.bankTfrReceipt; }
+  }
+}
+
 function sanitizedCurrentPeriodActuals(report, opts) {
   return sanitizedCurrentPeriodActualsPass(report, opts).packet;
 }
@@ -10068,7 +10566,7 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
       effectiveThrough: link.effectiveThrough })), evidence: [] } : null;
   const linkHits = new Map();
   // #2755: the from-pay tag wins over every goal link. The row stays ordinary spending of its pay period and never is Savings evidence.
-  const fromPayLink = privateLinks.find(link => Object.hasOwn(link, 'fromPayTagId')), paidFromPay = new Set();
+  const fromPayLink = privateLinks.find(link => Object.hasOwn(link, 'fromPayTagId')), paidFromPay = new Map();
   const localByProvider = new Map();
   let localSeq = 0;
   const localIdFor = providerId => {
@@ -10416,8 +10914,22 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
       && tx.date <= link.effectiveThrough && tx.date <= asOf
       && (Object.hasOwn(link, 'categoryId') ? tx.categoryId === String(link.categoryId)
         : (tx.tagIds || []).includes(String(link.tagId)))));
-    if (fromPayLink && (tx.tagIds || []).includes(String(fromPayLink.fromPayTagId))) {
-      paidFromPay.add(localId);
+    const tags = tx.tagIds || [];
+    const legacyPay = fromPayLink && tags.includes(String(fromPayLink.fromPayTagId)) ? fromPayLink : null;
+    let payGoal = legacyPay;
+    // The global tag supplies payment source, never item identity. Only the exact item tag, in its own window, may name it.
+    // A category is not an item tag. Multiple candidate item links (including a conflicting legacy identity) stay with the ordinary
+    // link ambiguity gate; do not put this purchase in any from-pay tally.
+    if (linkBlock?.paidByUsTagId != null && tags.includes(String(linkBlock.paidByUsTagId))) {
+      const hits = linkHits.get(localId) || [], itemTags = hits.filter(link => Object.hasOwn(link, 'tagId'));
+      if (itemTags.length) {
+        const candidates = [...new Set([...itemTags, ...(legacyPay ? [legacyPay] : [])])];
+        payGoal = candidates.length === 1 ? candidates[0] : null;
+        if (!payGoal) linkHits.set(localId, [...new Set([...hits, ...candidates])]);
+      }
+    }
+    if (payGoal) {
+      paidFromPay.set(localId, payGoal);
       linkHits.set(localId, []);
     }
     // Bounded display-only note, computed before the raw note is stripped.
@@ -10433,11 +10945,16 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
     // A note withdrawal still decides. The exact tag qualifies only on a proved posted debit.
     const billVerified = tx.pending !== true && (lastBillVerification(tx.notes || tx.note)
       ?? (savingsPostingEvidence === 'posted' && amount > 0 && exactBillVerifiedTag(derivedInput.tags)));
+    const { lateListingPayerProved, ...payrollEvidence } = opts.unassignedPayroll?.get(tx) || {};
+    const listing = lateListingPayerProved === true && payrollEvidence.salaryDepositAtPayday && savingsPostingEvidence === 'posted'
+      ? secondPayListing(tx, amount, mapping, opts.plan, payrollEvidence.salaryDepositPayday) : {};
     const emittedRow = {
       id: localId,
       coverageRef: cardCoverageReference(tx),
       date: tx.date,
       amount,
+      ...listing,
+      ...firstListedAt(tx, amount, mapping, opts.plan),
       currency: tx.currency || null,
       coverageCurrencyConflict: tx.coverageCurrencyConflict === true,
       pending: tx.pending === true,
@@ -10488,7 +11005,7 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
       ...(amount > 0 && MinimumCategory.namesStatement(tx, flags.cardPaymentNoteDestination) ? { cardMinimumNamed: true } : {}),
       // The note speaks of the minimum in other words: no statement to settle, but not a note that names only the card.
       ...(amount > 0 && flags.cardPaymentNoteDestination && /\bminimum\b/i.test(tx.notes || '') && !MinimumCategory.namesStatement(tx, flags.cardPaymentNoteDestination) ? { cardMinimumMentioned: true } : {}),
-      ...opts.unassignedPayroll?.get(tx),
+      ...payrollEvidence,
       outgoingETransferIdentity,
       ...(eTransferDescriptor ? { eTransferDescriptor: true } : {}),
       ...(flags.tdCardPaymentIdentity === true ? { tdCardPaymentIdentity: true } : {}),
@@ -10746,6 +11263,17 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
       row.transactionId = localIds[0];
       if (localIds.length > 1) row.transactionIds = localIds;
       for (const localId of localIds) linkedLocalIds.add(localId);
+      // Only affirmative second-pay qualification may add a posted credit listing timestamp; ordinary card/debit rows stay byte-shaped as before.
+      if (amt < 0 && ['amandaSalary15', 'amandaSalaryMonthEnd'].includes(candidate.id)
+          && (candidate.lateListingPayerProved === true || candidate.settlesWhen === 'salary-receipt-and-paired-transfer')) {
+        for (const rawId of candidateTransactionIds(candidate)) {
+          const tx = collapsed.find(row => String(row.providerTransactionId) === String(rawId));
+          const emitted = txs.find(row => row.id === existingLocalId(rawId));
+          if (tx && emitted?.savingsPostingEvidence === 'posted' && emitted.pending === false) {
+            Object.assign(emitted, secondPayListing(tx, emitted.amount, mappingFor(mapDoc, tx.providerAccountId), opts.plan, candidate.date));
+          }
+        }
+      }
       if (candidate[RECURRING_VERIFIED_BILL] === true && localIds.length === 1) recurringVerifiedLocalIds.add(localIds[0]);
       // H2-6 (Grok Bot, Plan #6, 2026-11-23; desk adoption): a closed provenance label, set only when this tie is
       // the provider's own matched occurrence: the candidate's relation is Lunch Money's unique, qualified match for
@@ -10758,8 +11286,9 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
       // the posted amount. The existing posted verification marker decides the check (OD-071 rank 1, #1698; #2097).
       // D136: with fewer pieces than the bill usually takes, the rest of the plan stays held (no tie: Forecast keeps the plan).
       const short = candidate.tiedShort;
-      if (short && localIds.length < short.usual && amt + BILL_SETTLE_ROUNDING < short.need) row.morePieces = true;
-      else if (short || (occurrenceBillPaidTie(candidate.id, candidateTransactionIds(candidate), collapsed, opts.identityRules)
+      if (candidate[NATIVE_BILL_CLAIM] === true && candidate.nativeExactRemainder === true
+        || short && localIds.length < short.usual && amt + BILL_SETTLE_ROUNDING < short.need) row.morePieces = true;
+      else if (candidate[NATIVE_BILL_CLAIM] === true || short || (occurrenceBillPaidTie(candidate.id, candidateTransactionIds(candidate), collapsed, opts.identityRules)
         && occurrenceWithinBillRange(candidate.id, candidate.date, candidateTransactionIds(candidate), collapsed,
           opts.plan, opts.identityRules))) row.paidTie = true;
     } else if (candidate.settlesWhen === SETTLES_WHEN_SCHEDULE_TRUST_ON_DUE) {
@@ -10830,6 +11359,16 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
   for (const answer of stored?.values() || []) if (openAnswerKind(answer) === NEAR) {
     const tx = collapsed.find(row => String(row.providerTransactionId) === answer.ids[0]);
     nearDueBills.set(existingLocalId(answer.ids[0]), { id: answer.billId.slice(NEAR.length), date: answer.date, offsetDays: Forecast.diffDays(answer.date, tx.date) });
+  }
+  // A newly admitted holiday date is not evidence to hold an unidentified debit
+  // against a due bill. Apply the same proof gate to the near-due display/hold.
+  const householdBillsPlan = opts.planForIdentity || opts.plan;
+  for (const [localId, held] of nearDueBills) {
+    const row = collapsed.find(tx => existingLocalId(tx.providerTransactionId) === localId);
+    if (!row || !householdOnlyReopeningDate(held.date, row.date)) continue;
+    const rules = (opts.identityRules || []).filter(rule => rule?.eventId === held.id
+      && rule.postingDateRule === WEEKEND_NEXT_BUSINESS_DAY);
+    if (rules.length && !rules.some(rule => householdReopeningBillProof(row, rule, householdBillsPlan))) nearDueBills.delete(localId);
   }
   const pendingBillCopies = pendingBillCopyIds(collapsed, {
     transactionWindow: window,
@@ -11083,6 +11622,7 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
       }
     }
   }
+  stampBankNamedMoves(txs, opts.bankNamedMoves, row => providerRowOfEmitted.get(row)?.providerTransactionId);
   const classifyPacket = { transactions: txs, representedActuals };
   qualifyCashPurchaseReplacements(cashPurchaseRawRows, opts.plan, classifyPacket, {
     window, pendingCoverage: report?.pendingCoverage, asOf, linkHits,
@@ -11125,6 +11665,48 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
     if (held && posted && !hasDifferentPlaidPredecessor(providerRowOfEmitted.get(posted), providerRowOfEmitted.get(held), predecessorChain)) {
       held.supersededByPostedId = pair.postedId; posted.supersedesPendingId = pair.pendingId;
     }
+  }
+  // #2536: a goal tag on a Lunch Money group speaks for the purchases and returns in it (OD-062: Atlas only reads the tag). The group counts
+  // for a goal when the tag is on the group or on ALL its members (tech lead's ruling, December 27, 2026), and no member names another goal.
+  // The list gives a group as its members' rows, which take the tag, or as one posted line that stands for them. Income, transfers and the
+  // like never take it. Any other group is read as before: a member's own tag counts for that member's row alone.
+  // Neither does a member paid to one of the plan's bills: the group hides that it is that bill, and a bill is no goal's.
+  const taggedGroupLines = new Set(), plainName = text => typeof text === 'string' ? text.trim().replace(/\s+/g, ' ').toUpperCase() : '';
+  const billNames = new Set([].concat(opts.plan?.bills || [], opts.plan?.obligations || []).flatMap(bill => [plainName(bill?.payee), plainName(bill?.label)]).filter(Boolean));
+  const paidToBill = (...names) => names.some(name => billNames.has(plainName(name)));
+  // Nor does what the from-pay tag marks (#2755), or the one for every item (#2836): that tag wins over every goal link, and so over the group's.
+  const payTags = [fromPayLink?.fromPayTagId, linkBlock?.paidByUsTagId].filter(id => id != null).map(String), childPaidFromPay = ids => (ids || []).some(id => payTags.includes(String(id)));
+  const goalMovement = row => {
+    if (paidFromPay.has(row.id) || childPaidFromPay(providerRowOfEmitted.get(row)?.tagIds) || paidToBill(row.displayedPayee, row.originalMerchant)) return false;
+    const cls = Forecast.classifyCurrentPeriodTransaction(row, opts.plan, { packet: classifyPacket, currentPeriodActuals: classifyPacket });
+    return row.isIncome !== true && row.currency === 'cad' && !row.excludeFromTotals && !row.excludeFromBudget && !row.representedBill
+      && cls.kind !== 'unmapped' && cls.kind !== 'external' && (row.amount > 0 ? cls.householdSpending || cls.kind === 'savings-paid'
+        : row.amount < 0 && cls.kind === 'refund' && cls.reason === 'refund' && !row.kindHint);
+  };
+  if (savingsLinks) for (const group of txs) {
+    const source = group?.isLedgerGroup === true ? providerRowOfEmitted.get(group) : null;
+    if (!source || paidFromPay.has(group.id) || (source.groupChildTagIds || []).some(childPaidFromPay)) continue;
+    const tagLinks = ids => privateLinks.filter(link => Object.hasOwn(link, 'tagId') && ids.includes(String(link.tagId)));
+    const goals = links => new Set(links.map(link => String(link.tagId)));
+    const inWindow = (links, date) => links.filter(link => savingsLinkDate(date) && date >= link.effectiveFrom && date <= link.effectiveThrough && date <= asOf);
+    const onGroup = tagLinks(source.tagIds || []), members = txs.filter(row => row && row !== group && row.parentId === group.id);
+    if (!members.length) {
+      const own = (source.groupChildTagIds || []).map(ids => ids && tagLinks(ids));
+      if (group.pending || !own.length || own.includes(null) || !onGroup.length && own.some(links => !links.length)) continue;
+      const links = onGroup.length ? onGroup : own[0];
+      if (goals([...links, ...own.flat()]).size !== 1) continue;
+      if (group.amount > 0) {
+        if (!onGroup.length) linkHits.set(group.id, [...(linkHits.get(group.id) || []), ...inWindow(links, group.date)]);
+        taggedGroupLines.add(group.id);
+      }
+      if (group.amount === 0) linkHits.delete(group.id); // bought and wholly returned: nothing moved
+      continue;
+    }
+    const tagged = row => (linkHits.get(row.id) || []).filter(link => Object.hasOwn(link, 'tagId'));
+    if (!onGroup.length || !completeGroupParent(group) || goals([...onGroup, ...members.flatMap(tagged)]).size !== 1) continue;
+    const taking = members.filter(goalMovement);
+    if (taking.reduce((sum, row) => sum + Math.round(row.amount * 100), 0) < 0) continue; // more came back than was bought
+    for (const row of taking) if (!tagged(row).length) linkHits.set(row.id, [...(linkHits.get(row.id) || []), ...inWindow(onGroup, row.date)]);
   }
   // An inbound row with no item link of its own that shares its account and
   // merchant with a linked charge may be that charge's refund (a refund
@@ -11175,7 +11757,7 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
   // A return often carries another bank text than its purchase, or comes back on another account. What a goal tag marks was paid by Savings
   // and never was in the Budget (Amendment 3.5), so its return must not lower a category there. A posted credit that nothing ties to an
   // ordinary purchase of the same shop, and that some shop's tagged purchases before it could cover, may be such a return: it stays out of
-  // the Budget (ownerCategoryCreditShare). The mark says nothing about the goal: neither its Spent nor its funding reads it.
+  // the Budget (moneyBackReading). The mark says nothing about the goal: neither its Spent nor its funding reads it.
   // Where the rows of each shop stand, so that a question about one shop looks at its rows only. The loop below can give a row another
   // shop text, or none: its place is then added under the new one, and each row found here is judged as it stands when it is asked about.
   const shopPlaces = new Map();
@@ -11191,6 +11773,39 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
     if (!linkedChargeRefs.size || !(row.amount < 0) || cls.kind !== 'refund' || row.pending !== false || row.parentId != null || row.isGroup === true) return false;
     const cents = Math.round(-row.amount * 100), own = linkedChargeKey(row);
     return !(own && boughtUntil(own, row.date, false) >= cents) && [...linkedChargeRefs.keys()].some(key => boughtUntil(key, row.date, true) >= cents);
+  };
+  // The one rule for money that comes back (moneyBackReading, public/forecast-ledger-reading.js) needs to know which earlier purchases were made at the
+  // shop a credit comes from. That is read here, where the names still are; Forecast gets the ids of those purchases, never a name. The same shop: the
+  // same payee or, failing that, the same bank text, without store numbers, codes and words such as "refund". Where one payee stands before two different
+  // names in the bank texts (a payment service), those are two shops. A credit in the bank's own words, a transfer, or money from a person is from no shop.
+  // "Thank you" is the bank's own only when the text says nothing else: a shop may end its refund with it, and a card payment says "payment" as well.
+  const PLAIN_WORDS = new Set(['POINT', 'SALE', 'PURCHASE', 'CARD', 'TRANSACTION', 'VISA', 'MASTERCARD', 'DEBIT', 'CREDIT', 'INTERAC', 'RETAIL', 'POS', 'REFUND', 'REFUNDS', 'RETURN', 'RETURNS',
+    'RETURNED', 'ONLINE', 'WEB', 'THE']);
+  const NO_SHOP = /\b(E ?-?(?:TRANSFER|TFR|TRF)S?|TFR|TRANSFERS?|DEPOSIT|PAYROLL|SALARY|WAGES|PAYOUT|NSF|STATEMENT CREDIT|CASH ?BACK)\b/, BANK_WORD = /\b(REWARDS?|REDEMPTION|PAYMENTS?|INTEREST)\b|^[^\p{L}\p{N}]*THANK YOU[^\p{L}\p{N}]*$/u;
+  const filedPayment = Forecast.classifyCurrentPeriodTransaction.filedAsPayment;
+  const shopWords = text => text.replace(/[^\p{L}\p{N}]+/gu, ' ').split(' ').filter(word => word.length > 2 && !/\d/.test(word) && !PLAIN_WORDS.has(word));
+  const shopOf = row => {
+    const texts = [row.displayedPayee, bankDescriptions.get(row.id) || row.originalMerchant].map(text => typeof text === 'string' ? text.normalize('NFD').replace(/\p{M}/gu, '').toUpperCase() : '');
+    return { texts, payee: shopWords(texts[0]), bank: shopWords(texts[1]) };
+  };
+  const sameWords = (a, b) => a.length > 0 && a.join(' ') === b.join(' '), within = (a, b) => a.length > 0 && a.every(word => b.includes(word));
+  const sameShop = (a, b) => {
+    if (sameWords(a.payee, b.payee)) {
+      const beyond = shop => within(shop.payee, shop.bank) ? shop.bank.filter(word => !shop.payee.includes(word)) : [], [mine, other] = [beyond(a), beyond(b)];
+      return !mine.length || !other.length || mine.some(word => other.includes(word));
+    }
+    return sameWords(a.bank, b.bank) && (!a.payee.length || !b.payee.length || within(a.payee, b.payee) || within(b.payee, a.payee));
+  };
+  const shopPurchases = txs.filter(row => row && row.amount > 0 && row.pending === false && row.id != null && !row.provedPayerReceipt && !isSplitParent(row) && !filedPayment(row)).map(row => ({ row, shop: shopOf(row),
+    tagged: (linkHits.get(row.id) || []).some(link => Object.hasOwn(link, 'tagId')) }));
+  // { never } for a credit no shop gave back, or the purchases before it at its shop.
+  const moneyBackShop = row => {
+    const shop = shopOf(row), word = shop.texts.map(text => BANK_WORD.exec(text)?.[0]).find(Boolean);
+    if (shop.texts.some(text => NO_SHOP.test(text))) return { never: true, from: [] };
+    if (filedPayment(row)) return { never: false, from: [] };
+    // A shop may have such a word in its own name: then its purchases carry it too.
+    const from = shopPurchases.filter(buy => buy.row.date <= row.date && sameShop(buy.shop, shop) && (!word || buy.shop.texts.some(text => text.includes(word))));
+    return { never: !!word && !from.length, from };
   };
   const unassignedCashIds = Forecast.classifyCurrentPeriodTransaction.postedUnassignedCashIds(opts.plan, {
     ...classifyPacket, observationAsOf: asOf, cardMinimumOwnership: minimumOwnership.status,
@@ -11209,11 +11824,14 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
     const hits = row.provedPayerReceipt ? [] : (linkHits.get(row.id) || []);
     // Same date bound as the link hits above: Forecast refuses the whole
     // link publication for evidence dated after the observation.
-    const ownPay = paidFromPay.has(row.id);
+    const ownPay = paidFromPay.get(row.id);
     const unlinkedRefundRefs = !hits.length && !ownPay && savingsLinkDate(row.date) && row.date <= asOf
       && !isSplitParent(row) && !isReplacedPending(row) && row.amount < 0 && !row.kindHint && row.isIncome !== true
       && row.excludeFromTotals !== true && !['transfer', 'internal-movement', 'card-payment', 'income'].includes(cls.kind)
       ? linkedChargeRefs.get(linkedChargeKey(row)) : null;
+    const back = row.amount < 0 && cls.kind === 'refund' && row.isIncome !== true && !row.kindHint && row.isGroup !== true ? moneyBackShop(row) : null;
+    if (back?.never && row.pending === false) row.moneyBackNever = true;
+    if (back?.from.length) row.moneyBackFrom = back.from.map(buy => buy.row.id);
     if (!hits.length && !unlinkedRefundRefs && possibleGoalReturn(row, cls)) row.possibleGoalReturn = true;
     if (unlinkedRefundRefs) {
       row.linkedItemRefundUnresolved = true;
@@ -11227,6 +11845,12 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
     // household's own pendingPostedDuplicate pairing) is not evidence; the
     // successor counts once. Ambiguous pairs and childless groups stay
     // unresolved, so their item stays Unknown.
+    // JOB43: a skipped, tagged group header cannot supply settlement or Spent,
+    // but it can identify a competing occurrence for a Savings cash movement.
+    // Preserve only local refs for that ambiguity check, not a second charge.
+    if (savingsLinks && hits.length && row.amount > 0 && isSplitParent(row) && !isReplacedPending(row)) {
+      (savingsLinks.routeClaims ||= []).push({ transactionRef: row.id, date: row.date, linkRefs: hits.map(link => link.ref) });
+    }
     if ((hits.length || ownPay) && !isSplitParent(row) && !isReplacedPending(row)) {
       // One resolution authority; category and tag agreeing is one link.
       const resolution = Forecast.savingsLinkTarget.resolve(hits.map(link => ({
@@ -11238,7 +11862,7 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
       const refund = row.amount < 0 && cls.kind === 'refund' && cls.reason === 'refund' && !row.kindHint;
       let postingReason = null;
       if (!(row.amount > 0 || refund) || row.isIncome === true || row.currency !== 'cad' || row.excludeFromTotals
-          || row.excludeFromBudget || row.isGroup || txs.some(child => child.parentId === row.id)
+          || row.excludeFromBudget || row.isGroup && !taggedGroupLines.has(row.id) || txs.some(child => child.parentId === row.id)
           || row.representedBill || !(cls.householdSpending || cls.kind === 'savings-paid' || refund) || ['unmapped', 'external'].includes(cls.kind))
         postingReason = 'nonconsumption';
       else if (row.pendingPostedAmbiguous || row.pendingPostedDuplicate && row.pending === true) postingReason = 'replacement-unresolved';
@@ -11247,7 +11871,7 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
       // No creation-date or anchor cutoff: a pre-item purchase in the
       // covered history is evidence (blueprint section 3).
       // A from-pay row stands beside that evidence, never in it: only the goal's displayed Spent and list read it (Forecast, displaySpend).
-      if (ownPay) (savingsLinks.fromPay ||= []).push({ transactionRef: row.id, date: row.date, linkRef: fromPayLink.ref,
+      if (ownPay) (savingsLinks.fromPay ||= []).push({ transactionRef: row.id, date: row.date, linkRef: ownPay.ref,
         state: postingReason ? 'unresolved' : row.savingsPostingEvidence });
       else savingsLinks.evidence.push({ transactionRef: row.id, date: row.date,
         linkRefs: hits.map(link => link.ref), direction: row.amount < 0 ? 'refund' : 'charge',
@@ -11329,12 +11953,14 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
         && (unassignedCashIds.has(row.id) || (cls.kind === 'spend' && cls.householdSpending === true) || ['bill', 'savings-item'].includes(cls.kind))) {
         redacted.displayedNote = displayedNote;
       }
-      // Money back that Budget lists in a category says who sent it: its item text, else the ledger's payee. Display only, in a
+      // Money back that Budget lists, in a category or as the return of one purchase (moneyBackExpected), says who sent it: its item
+      // text, else the ledger's payee. Display only, in a
       // field no classifier reads. A group header without its members stays without a name (#2459, below).
       const refundName = cls.kind === 'refund' && Number(row.amount) < 0
         && !(row.isGroup === true && !groupParentsWithMemberRows.has(String(row.id)))
-        && Forecast.classifyCurrentPeriodTransaction.identifiedCategoryRefund(row, cls, opts.plan,
-          { packet: classifyPacket, currentPeriodActuals: classifyPacket })
+        && (Forecast.classifyCurrentPeriodTransaction.moneyBackExpected(row, classifyPacket, opts.plan)
+          || Forecast.classifyCurrentPeriodTransaction.identifiedCategoryRefund(row, cls, opts.plan,
+          { packet: classifyPacket, currentPeriodActuals: classifyPacket }))
         ? displayedNote || boundedDisplayText(typeof displayedPayee === 'string' ? displayedPayee.replace(/\s+/g, ' ').trim() : '') : '';
       if (refundName) redacted.refundName = refundName;
       // Only the exact authorized ledger note may supply this closed label.
@@ -11729,7 +12355,7 @@ const api = {
   DEFAULT_IDENTITY,
   CURRENT_STATE_HISTORY_DAYS,
   RECONCILE_HISTORY_DAYS,
-  CASH_OPENING_HISTORY_DAYS,
+  OPENING_HISTORY_DAYS,
   BILL_PAYMENT_PENDING_DAYS,
   PENDING_COVERAGE_BASIS,
   PENDING_COVERAGE_REQUIRED_EVIDENCE,
@@ -11739,6 +12365,7 @@ const api = {
   historyDaysFromArgs,
   postedHistoryDaysForCarriedSettlement,
   withEarlierBenefitDeposits,
+  withEarlierGroupMembers,
   resolveMapPath,
   lunchMoneyApiBase,
   loadLiveAccountMap,

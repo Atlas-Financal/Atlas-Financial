@@ -15,7 +15,7 @@ const ACCOUNT = 'id name display_name institution_name institution type subtype 
 const CATEGORY = 'id name display_name is_income exclude_from_totals exclude_from_budget is_group is_group_parent archived is_archived group_id'.split(' ');
 // Keep the recurring source identity already consumed by the observer. Dropping
 // it changes replay evidence and defeats exact-input Forecast reuse.
-const TRANSACTION = 'id account_id plaid_account_id manual_account_id date amount currency payee original_name originalName notes note external_id externalId pending_transaction_id pendingTransactionId plaid_id plaidId plaidTransactionId plaidPendingTransactionId is_group is_group_parent has_children parent_id group_parent_id recurring_id is_pending status kind mcc plaid_mcc category_id category_name categoryName is_income exclude_from_totals exclude_from_budget contradictoryEvidence confirmedSettlement'.split(' ');
+const TRANSACTION = 'id account_id plaid_account_id manual_account_id date amount currency payee original_name originalName notes note external_id externalId pending_transaction_id pendingTransactionId plaid_id plaidId plaidTransactionId plaidPendingTransactionId is_group is_group_parent has_children parent_id group_parent_id split_parent_id is_split_parent recurring_id is_pending status kind mcc plaid_mcc category_id category_name categoryName is_income exclude_from_totals exclude_from_budget contradictoryEvidence confirmedSettlement'.split(' ');
 const WINDOW = 'startDate endDate complete hasMore truncated'.split(' ');
 const PENDING = [...WINDOW, 'basis'];
 function pick(row, fields) {
@@ -41,10 +41,12 @@ function category(row) {
 // Lunch Money recurring items (S1): only the schedule fields the observer's
 // sanitizer reads (scripts/provider-observe.js sanitizedRecurringEvidence),
 // plus the match dates stampLunchMoneyMatched reads (S3).
-// No description, payee, overrides, amount or provenance is retained.
+// The item's own payee (overrides.payee, criteria.payee) is kept too: it names the item's bill and ties a card charge to it
+// (recurringItemBillsFrom, addPostedBillChargeHits), so without it the copy differed and the reading was refused (#2741).
+// No description, note, category, served amount or provenance is retained.
 // amount: the item's expected amount per occurrence, which the cadence
 // consistency check reads (#1289); never a served amount.
-const RECURRING_CRITERIA = 'startDate endDate granularity quantity anchorDate currency amount plaidAccountId manualAccountId'.split(' ');
+const RECURRING_CRITERIA = 'payee startDate endDate granularity quantity anchorDate currency amount plaidAccountId manualAccountId'.split(' ');
 function recurring(value) {
   if (value?.status !== 'read') return { status: 'unavailable', reason: 'recurring-read-failed' };
   const read = value.read;
@@ -59,6 +61,7 @@ function recurring(value) {
     items: read.items.map(item => ({ ...pick(item, ['providerId', 'status']),
       unavailableFields: strings(item.unavailableFields),
       criteria: item.criteria === null ? null : pick(item.criteria, RECURRING_CRITERIA),
+      ...(typeof item.overrides?.payee === 'string' ? { overrides: { payee: item.overrides.payee } } : {}),
       matches: item.matches === null ? null : {
         expectedOccurrenceDates: Array.isArray(item.matches.expectedOccurrenceDates)
           ? strings(item.matches.expectedOccurrenceDates) : null,
@@ -175,23 +178,30 @@ function billPieces(value) {
     && /^[a-f0-9]{64}$/.test(row.seal))) throw new Error('observation-input-invalid');
   return value.map(row => ({ billId: row.billId, date: row.date, usual: row.usual, paid: row.paid, ids: row.ids.slice(), seal: row.seal }));
 }
-// A group parent's children: only their ids, account ids and parent id
-// (provider-observe groupParentAccountId). No payee, note, amount or metadata.
-const CHILD_ACCOUNT = ['id', 'plaid_account_id', 'manual_account_id', 'group_parent_id'];
+// A group parent's children: only their ids, account ids, parent id (provider-observe groupParentAccountId),
+// category id and tag ids (groupChildTagIds, #2536). No payee, note, amount or metadata.
+const CHILD_ACCOUNT = ['id', 'plaid_account_id', 'manual_account_id', 'group_parent_id', 'category_id'];
+// `source` says who wrote the row: a credit entered by hand is never an issuer's fee reversal (normalizeLunchMoneyTransaction, #2741).
+const WRITTEN_ROW = [...TRANSACTION, 'source'];
 function transaction(row, fetchedAt) {
-  const out = pick(row, TRANSACTION);
+  const out = pick(row, WRITTEN_ROW);
   // A replay can use the observer's pending absence only on the exact reading
   // it came from. The same stamp on another evidence date never qualifies.
   if (out.is_pending === true && row.atlasPendingAbsentAt === fetchedAt) out.atlasPendingAbsentAt = fetchedAt;
+  // #2622: the other side of a move the bank names on both rows (provider-observe markBankNamedMoves). The account digits stay out.
+  if (typeof row.atlasNamedMove === 'string') out.atlasNamedMove = row.atlasNamedMove;
   // Which purchase this is a part of (split-purchase.js). Kept only on a part, so every other row is kept as before.
   if (row.split_parent_id != null) Object.assign(out, pick(row, ['split_parent_id']));
   if (Object.hasOwn(row, 'children')) {
     if (!Array.isArray(row.children)) throw new Error('observation-input-invalid');
-    out.children = row.children.map(child => pick(child, CHILD_ACCOUNT));
+    out.children = row.children.map(child => ({ ...pick(child, CHILD_ACCOUNT),
+      ...(Array.isArray(child.tag_ids) ? { tag_ids: child.tag_ids.map(tag) } : {}) }));
   }
   for (const field of ['tags', 'tag_ids', 'tagIds']) if (Object.hasOwn(row, field)) {
     out[field] = row[field] === null ? null : row[field].map(tag);
   }
+  // When Lunch Money first listed the row: a period saved before that cannot hold it (provider-observe firstListedAt, secondPayListing).
+  Object.assign(out, pick(row, ['created_at']));
   // Preserve only the settlement source IDs the incumbent observer consumes.
   // Never retain arbitrary provider metadata (including unexpected secrets).
   for (const field of ['plaid_metadata', 'plaidMetadata']) if (Object.hasOwn(row, field)) {
@@ -834,6 +844,34 @@ function itemOpeningsForDisplay(state, current, checkedAt) {
   return rows.length ? { asOf: current.asOf, version: current.version, anchorRevision: current.anchorRevision, rows } : null;
 }
 
+// The saved picture already holds each completed item's exact membership, link scope and dated Spent.
+// Save only its established opening figure, not the live allocation, candidate observations or ledger rows.
+function finishedOpeningState(picture, state) {
+  const display = picture?.savingsDisplay, entries = state?.rows;
+  if (picture?.credentialSource !== 'env' || picture.householdAccountId == null
+      || picture.lastBudgetAccountId !== picture.householdAccountId || !display || !state
+      || typeof picture.checkedAt !== 'string' || state.checkedAt !== picture.checkedAt || state.asOf !== display.asOf
+      || !compatibleSavingsDisplay(state, display) || !Array.isArray(display.held) || !Array.isArray(entries)) return null;
+  const rows = entries.flatMap(entry => {
+    if (!entry || entries.filter(other => other?.key === entry.key).length !== 1) return [];
+    const matches = display.held.filter(row => row && sameSavingsItem(row, entry)
+      && row.asOf === display.asOf && row.observedAt === picture.checkedAt && row.spend?.status === 'known'
+      && !row.spend.retainedAsOf);
+    const row = matches.length === 1 ? matches[0] : null;
+    const opening = entry.opening;
+    if (!row || !Array.isArray(row.members) || !Array.isArray(row.scope) || !row.scope.length
+        || entry.tallyOnly !== true || !opening || !['calculated', 'estimated'].includes(opening.trust)
+        || !Number.isFinite(opening.amount) || opening.amount < 0 || !Number.isSafeInteger(Math.round(opening.amount * 100))
+        || typeof opening.asOf !== 'string' || Forecast.financialDate(opening.asOf) !== opening.asOf
+        || typeof opening.firstPurchase !== 'string' || opening.asOf >= opening.firstPurchase
+        || opening.firstPurchase > display.asOf || opening.firstPurchase !== currentFirstSavingsPurchase(row.spend)) return [];
+    return [{ key: row.key, members: row.members, scope: row.scope, candidates: [], observedActivity: true,
+      opening: { asOf: opening.asOf, amount: opening.amount, trust: opening.trust, firstPurchase: opening.firstPurchase }, tallyOnly: true }];
+  });
+  return rows.length ? { version: display.version, anchorRevision: display.anchorRevision,
+    asOf: display.asOf, checkedAt: picture.checkedAt, rows } : null;
+}
+
 function create() {
   let slot = null;
   // Independent of the display: a qualified incomplete cohort can reach
@@ -1127,12 +1165,20 @@ function create() {
     // Whether this is the picture that was restored at boot, and not one this process has read itself.
     wasRestored(picture) { return restoredAt !== null && picture?.checkedAt === restoredAt; },
     exportClear() {
-      return slot?.clearDisplay && !unconfirmed(slot.clearDisplay) ? structuredClone(slot.clearDisplay) : null;
+      if (!slot?.clearDisplay || unconfirmed(slot.clearDisplay)) return null;
+      const picture = structuredClone(slot.clearDisplay), state = slot.savingsItemOpenings;
+      delete picture.finishedSavingsOpenings;
+      // Never export a carried candidate from a different observation or link revision.
+      const proved = finishedOpeningState(picture, state);
+      if (proved) picture.finishedSavingsOpenings = { ...proved,
+        rows: proved.rows.map(({ key, members, scope, opening, tallyOnly }) => ({ key, members, scope, opening, tallyOnly })) };
+      return picture;
     },
     restoreClear(saved) {
       if (slot?.display || slot?.clearDisplay || !saved || typeof saved !== 'object') return false;
       slot = { context: null, evidence: null, postedBills: null, sourceHouseholdAccountId: null,
-        display: structuredClone(saved), clearDisplay: structuredClone(saved), cardActivity: null, savingsItemOpenings: null };
+        display: structuredClone(saved), clearDisplay: structuredClone(saved), cardActivity: null,
+        savingsItemOpenings: finishedOpeningState(saved, saved.finishedSavingsOpenings) };
       pending = { display: slot.display, clear: slot.clearDisplay, accountId: saved.householdAccountId };
       restoredAt = saved.checkedAt;
       noteSavings(saved);
@@ -1164,6 +1210,7 @@ function create() {
         else {
           if (slot?.display === pending.display) slot.display = null;
           if (slot?.clearDisplay === pending.clear) slot.clearDisplay = null;
+          if (slot) slot.savingsItemOpenings = null;
           pending = null;
         }
       }
@@ -1196,8 +1243,13 @@ function create() {
           // A packet-local row alias cannot identify a row on a later refresh.
           ...(spend.recon ? { recon: spend.recon.map(({ id, ...row }) => row) } : {}),
         } }));
-      const openings = !data.liveOverlay.retainedRefresh && !displayWithheld(data) && clear.checkedAt === checkedAt
-        ? itemOpeningsForDisplay(slot.savingsItemOpenings, current, checkedAt) : null;
+      // The page's exact-picture path has no independently rebuilt rows. Its already observed, finished-only proof
+      // can be joined to the same saved Spent/scope, never to an older or held row or a new allocation.
+      const finished = current === undefined && clear.checkedAt === checkedAt && previous
+        ? { ...previous, rows: previous.held.filter(row => row.observedAt === checkedAt && row.asOf === previous.asOf)
+          .map(row => ({ ...row, tallyOnly: true })) } : null;
+      const openings = !unconfirmed(clear) && !data.liveOverlay.retainedRefresh && !displayWithheld(data) && clear.checkedAt === checkedAt
+        ? itemOpeningsForDisplay(slot.savingsItemOpenings, current || finished, checkedAt) : null;
       if (!rows?.length && !openings) return data;
       return { ...data, liveOverlay: { ...data.liveOverlay,
         ...(rows?.length ? { retainedSavingsSpend: structuredClone({ version: view.version, anchorRevision: view.anchorRevision, rows }) } : {}),

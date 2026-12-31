@@ -109,7 +109,7 @@ const IDENTITY = new Set(['id', 'label', 'rangeLabel', 'start', 'end', 'role', '
 const WITHDRAWN = new Set(['unconfirmedBills', 'unconfirmedBillsTrust', 'leftover', 'extraDebt', 'firstCard', 'otherCards', 'bigPurchases']);
 const SET_BY_REPLAY = new Set(['budgetProgress', 'capturedClose']);
 const KEPT_FROM_TODAY = {
-  stackSummary: 'derived at publication, never saved; for a saved close its income lines, bills split and surplus are withheld (only the saved income total is kept), never taken from today\'s rows or balance',
+  stackSummary: 'derived at publication, never saved; for a saved close its income lines are the record\'s own, and its bills split and surplus are withheld, never taken from today\'s rows or balance',
   spendingCycle: 'the cycle window dates, not a figure',
   spendingCycleLabel: 'the cycle window label, not a figure',
   operatingPlanNote: 'a null note on a completed period (only a current plan can be unavailable)',
@@ -137,14 +137,20 @@ ok(past.bankCheck && past.bankCheck.status === 'unavailable' && past.bankCheck.g
   'a saved close carries no bank-check figure (Unavailable, not saved at close)');
 ok(past.paydayCarryoverKnown === true && past.paydayCarryover === 777, 'the kept payday carryover observation is as recorded');
 {
-  // Stack Wallet A1 (Atlas blocker on 87864228): the archive keeps each income row's amount and trust, not its class, so
-  // a saved close withholds the per-person lines and keeps only its saved total. Re-classing today's stream for the same
-  // id must not move the saved money between lines.
+  // Stack Wallet A1 (Atlas blocker on 87864228): the archive keeps each income row's amount and trust, not its class. The lines are
+  // read from the saved rows' own ids and names (#2742). Re-classing today's stream for the same id must not move the saved money
+  // between lines, and a record without its other income keeps the total alone.
   const split = past.stackSummary && past.stackSummary.income;
   const withheld = s => ['dale', 'amanda', 'other'].every(k => s[k].amount === null && s[k].trust === 'unavailable'
     && /keeps its income total, not whose income it was/.test(s[k].reason || ''));
-  ok(split && withheld(split) && split.total.amount === saved.incomeTotal && split.total.trust === past.incomeTrust,
-    'a saved close keeps its income total and withholds the per-person lines', JSON.stringify(split));
+  ok(split && split.dale.amount === 200 && split.amanda.amount === 0 && split.other.amount === 0
+    && split.total.amount === 200 && saved.incomeTotal === 200 && ['dale', 'amanda', 'other', 'total'].every(k => split[k].trust === past.incomeTrust),
+    'a saved close keeps its income total and whose it was, as saved', JSON.stringify(split));
+  const silent = JSON.parse(JSON.stringify(record));
+  delete silent.content.publication.otherIncome;
+  const total = view([silent]).stackSummary.income;
+  ok(withheld(total) && total.total.amount === 200 && total.total.trust === past.incomeTrust,
+    'a record that does not say keeps its total and withholds the lines', JSON.stringify(total));
   ok(plain.stackSummary.income.dale.amount === plain.incomeTotal && plain.stackSummary.income.dale.trust !== 'unavailable',
     'control: an uncaptured period publishes its split', JSON.stringify(plain.stackSummary.income));
   ok(!Object.hasOwn(saved, 'stackSummary'), 'the saved record carries no stackSummary (it is derived, never saved)');
@@ -176,6 +182,7 @@ ok(past.paydayCarryoverKnown === true && past.paydayCarryover === 777, 'the kept
 const BILL_ROW_DISPLAY = new Set(['informational', 'note']);
 const BILL_ROW_DERIVED = {
   paidState: 'Paid / Not paid, derived last by Forecast.billPaidState from the saved row\'s own status and settlement',
+  savedBillPaymentProven: 'the same payment proof as the saved history entry, from the selected saved row alone',
 };
 // Pre-existing (main): the display amount and its tag, which savedBillDisplay derives from the saved row on replay.
 const BILL_ROW_FROM_SAVED = {
@@ -191,6 +198,10 @@ for (const [i, row] of past.bills.entries()) {
   ok([...Object.keys(BILL_ROW_DERIVED), ...Object.keys(BILL_ROW_FROM_SAVED)].every(k => extra.includes(k)),
     `saved bill row ${row.id}: every classified key is really present (no dead entries)`);
   ok(row.paidState === F.billPaidState(saved.bills[i]), `saved bill row ${row.id}: its word is re-derived from the saved row (${row.paidState})`);
+  const source = saved.bills[i];
+  if (!source || source.status !== 'PAID' || source.settlement !== 'represented' || !Number.isFinite(source.actual)) {
+    ok(row.savedBillPaymentProven === false, `saved bill row ${row.id}: absence of its own posted payment never gains a proof`);
+  }
 }
 for (const stored of [closing.content.publication, saved]) {
   for (const row of stored.bills || []) {

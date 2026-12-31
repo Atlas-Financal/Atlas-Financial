@@ -50,7 +50,7 @@ async function run(browser) {
       };
       App.rerender();
     }, { paid, total });
-    if (opened) await page.locator('[data-stack-credit-toggle]').click();
+    if (opened) await page.locator('[data-stack-credit-toggle]').click({ position: { x: 10, y: 20 } });
     const g = await geometry(page);
     const at = text + ' at ' + width + (opened ? ' open' : ' closed') + ': ' + JSON.stringify(g);
     console.log('  ' + at);

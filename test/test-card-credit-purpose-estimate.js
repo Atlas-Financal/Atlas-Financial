@@ -205,7 +205,7 @@ console.log('2b. The from-today remainder of a row is never below nothing and ne
     checks++;
   }
   // Reviewer probe (#1623, Muse 7132510291): Fuel holds 150 untouched; Groceries has an explicit $0 monthly target, so
-  // it has no row of its own and its purchase 80 and linked refund 120 join Other spending, whose hold is its net -40.
+  // it has no row of its own and its purchase 80 and linked refund 120 join Other spending, whose net is -40.
   // That row holds nothing; Fuel still holds 150 and the unrelated card purchase remains reserved.
   const probeEdit = x => { x.data.plan.budget.categories = [
     { id: 'fuel', label: 'Fuel', class: 'essential', plannedPayday: 150, plannedWeekly: 75, confidence: 'confirmed' },
@@ -226,7 +226,8 @@ console.log('2b. The from-today remainder of a row is never below nothing and ne
   // unrelated purchase without reducing the latter's card reserve.
   const probe = run(world([purchase, ...refundGroup(['card', 120, '2026-09-19', 'purchase'], 120)],
     { asOf: '2026-10-04', edit: probeEdit }));
-  assert.deepEqual(rows(probe), [['fuel', 150, 0], ['other-spending', -40, -40]]);
+  // RE-POINT (#2624, one pot): max(150 planned, 80 - 120 spent) = 150 is held in all, so Other holds 0; it read -40, 40 too little.
+  assert.deepEqual(rows(probe), [['fuel', 150, 0], ['other-spending', 0, -40]]);
   assert.deepEqual([probe.coverage.reservedCash, probe.period.fromTodayFunding.availableNow], [80, 245],
     'a prior refund does not release the current purchase: 500 - 80 - 150 - 25 = 245');
   checks += 6;

@@ -14,7 +14,7 @@ async function proveSavingsLaterShares() {
     assert.equal(goal('kite').terms.Spent, spent);
     assert.deepEqual([totals.balance, goal('loom').item.saved, totals.unallocated], [left, left, 0],
       'later goal gets the observed pot once for debit ' + cents);
-    assert.equal(goal('loom').text, 'Invented loom | ' + line + ' | of $251.85');
+    assert.equal(goal('loom').text, 'Invented loom | Due Dec 11, 2026 | ' + line + ' | of $251.85');
   }
 
   // Same debit, repeated tag and renamed tag; an unrelated purchase is outside the pot.

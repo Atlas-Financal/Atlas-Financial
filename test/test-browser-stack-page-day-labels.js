@@ -9,7 +9,7 @@
 // the household day after its balance day, and on payday morning the ended period must not stay current.
 //
 //   1. Payday: loaded on the last day of the pay period with that day's reading, the clock moves to payday morning.
-//      The "This pay period" chip is hidden, the notice appears, nothing reloads or refetches.
+//      The ended period says "Last pay period" and the new one "This pay period" (#2721), the notice appears, nothing reloads or refetches.
 //   2. Balance: the Bills account card shows "$1,373 now" beside "Bank reading Aug 20". Two household days later the
 //      word "now" is gone and the date and the amount stay.
 //   3. Control (OD-068): one household day after the reading nothing is marked, nothing is hidden, no notice.
@@ -102,7 +102,13 @@ async function pass(page, to) {
       await pass(page, '2026-08-28');
       const after = await look(page);
       ok(after.dayPassed === '2026-08-27', 'on payday morning the page marks itself as from the day it loaded', String(after.dayPassed));
-      ok(after.chipText === 'This pay period' && after.chipShown === false, 'the This pay period chip is no longer visible');
+      ok(after.chipText === 'Last pay period' && after.chipShown, 'the ended period says Last pay period (#2721)', JSON.stringify(after));
+      const marked = () => page.evaluate(() => [...document.querySelectorAll('[data-stack-period][aria-current]')].map(chip => [chip.dataset.stackPeriod, chip.classList.contains('is-now')]));
+      assert.deepEqual(await marked(), [['2026-08-28', true]]);
+      ok(true, 'the row marks the new period, and only that one');
+      await page.click('[data-stack-period="2026-08-28"]');
+      const next = await look(page);
+      ok(next.chipText === 'This pay period' && next.chipShown, 'the new period says This pay period', JSON.stringify(next));
       ok(/^This page is from Aug 27\. Reload for today$/.test(after.noticeText || '') && after.reloadButtons === 1,
         'the notice offers one Reload button', String(after.noticeText));
       ok(requests() === 1, 'nothing reloaded or refetched by itself (one data request, the load)', String(requests()));
