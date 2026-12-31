@@ -82,8 +82,10 @@ function adds(page, start, name) {
 
   // Saved: the same amount as before the save, from the record's own minimums and what the cards were paid beyond them. By hand: minimums of 25, 20
   // and 15 are 60. Bought 312.45 on a card without a minimum in the period, and sent to it 100; 313, so 0.55 too much; 100, and 63 to no card known.
-  const DAYS = ['2026-10-07', '2026-10-20'], to = (date, sum, ref) => [row('chequing-a', date, sum, ref + ' TFR-TO C/C', 'Transfer', 'card payment: Triangle Mastercard'), row('triangle', date, -sum, 'PAYMENT - THANK YOU', 'Transfer')];
+  // Read on the period's last day too: a period nobody read then waits for five more days of the bank (#2781).
+  const DAYS = ['2026-10-07', '2026-10-15', '2026-10-20'], to = (date, sum, ref) => [row('chequing-a', date, sum, ref + ' TFR-TO C/C', 'Transfer', 'card payment: Triangle Mastercard'), row('triangle', date, -sum, 'PAYMENT - THANK YOU', 'Transfer')];
   const other = [row('triangle', '2026-10-04', 21345, 'Invented Grocer', 'Groceries'), row('triangle', '2026-10-05', 9900, 'Invented Trips', 'Travel'), ...to('2026-10-06', 10000, 'QZ204')];
+  assert.equal(adds(await pages([], ['2026-10-07', '2026-10-20'], true, other), RUN, 'not read at its end').view.capturedClose, undefined, 'not saved yet');
   let saved;
   for (const [name, rows, byHand] of [['saved', [], 60], ['saved, more sent than bought', to('2026-10-07', 21300, 'QZ205'), 60.55], ['saved, a payment without a card', [unnamed], 123]]) {
     const before = adds(await pages(rows, DAYS, false, other), RUN, name + ', before it'), page = await pages(rows, DAYS, true, other), after = adds(page, RUN, name);

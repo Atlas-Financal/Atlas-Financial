@@ -22,6 +22,7 @@
 // Forecast remains the only calculator.
 const { Worker, isMainThread, parentPort, workerData } = require('node:worker_threads');
 const SessionGate = require('./period-history-session-gate');
+const OpenRows = require('./period-open-rows');
 
 const FLAG = 'ATLAS_PERIOD_HISTORY_CAPTURE';
 const RETRY_MS = 10 * 60 * 1000;
@@ -64,13 +65,15 @@ const mayHaveWritten = outcome => !outcome || outcome.wrote === true || [outcome
   .some(word => ['appended', YIELDED, 'history-capture-timeout', 'history-commit-uncertain'].includes(word));
 function samePeriod(row, period) { return row.period.start === period.start && row.period.end === period.end; }
 
-// Must a close wait (server-observation-memory closeGap)? 'lost': the reading lacks a purchase the ended period had shown.
+// Must a close wait (server-observation-memory closeGap)? 'lost': the reading lacks a purchase the ended period had shown, or an account has
+// not shown that period's end.
 // 'unseen': nobody can say what it had shown; only an archive that never held a row has nothing to lose by going on.
 function mustWait(closeWaits, rows) { return !!closeWaits && (closeWaits !== 'unseen' || rows.length > 0); }
 
 // Decides and appends against an already-open store. Exported for tests;
 // production reaches it only through the worker below. Never throws.
-async function captureOnce({ input, store, transferPeriods = [], closeWaits = false, olderCheck, now = () => new Date() }) {
+// `decided`: may an earlier period be saved for good (server-observation-memory decided)? Without it nobody has asked.
+async function captureOnce({ input, store, transferPeriods = [], closeWaits = false, olderCheck, decided, stillListed, unpaidAfterWaitEnds = [], now = () => new Date() }) {
   const History = require('./private-period-history');
   const result = { closing: 'history-capture-failed', opening: 'history-capture-failed' };
   let rows, diagnostic = null, wrote = false;
@@ -129,12 +132,16 @@ async function captureOnce({ input, store, transferPeriods = [], closeWaits = fa
     }
     let left = missing.length;
     for (const period of picks) {
+      // A still-listed bank row prevents even a provisional catch-up record, however old the period is.
+      if (stillListed?.(period)) continue;
       let outcome;
       try {
-        const earlier = History.capture({ ...input, kind: 'closing', periodStart: period.start }, { now });
+        const earlier = History.capture({ ...input, kind: 'closing', periodStart: period.start }, { now, unpaidAfterWaitEnds });
         // A period with something missing is not picked above; one picked here lacks nothing the server showed, so it may be provisional.
         if (!saves(earlier.content) || (!complete(earlier.content) && (period === listedOnly
           || earlier.content.sourceCompleteness.reasons.some(reason => reason.startsWith('transport:'))))) continue;
+        // Its age is no answer: without one about its open rows it gets no final record.
+        if (complete(earlier.content) && decided && !decided(period)) continue;
         outcome = await append(earlier, () => false);
         noteFinal(outcome, earlier.content);
       } catch (error) { outcome = code(error, 'history-capture-failed'); }
@@ -148,7 +155,7 @@ async function captureOnce({ input, store, transferPeriods = [], closeWaits = fa
   }
   let latest = null;
   try {
-    const candidate = History.captureClosing(input, { now });
+    const candidate = History.captureClosing(input, { now, unpaidAfterWaitEnds });
     latest = candidate.content.period;
     // What was not good enough to display is not good enough to save (TL rulings
     // D15 and G2, the same guard as period-history-auto-capture.js runOnce): a
@@ -214,7 +221,7 @@ async function captureOnce({ input, store, transferPeriods = [], closeWaits = fa
     }
   } catch (error) { result.opening = code(error, 'history-capture-failed'); }
   try { if (latest) await catchUp(latest); } catch (error) { result.closing = code(error, 'history-capture-failed'); }
-  if (olderCheck) result.finalCloseEnds = [latest?.end, olderCheck.period.end].filter(end => finalEnds.has(end));
+  if (olderCheck) result.finalCloseEnds = [...finalEnds];
   if (diagnostic) result.diagnostic = diagnostic;
   // An earlier period can be saved in a run whose own close is refused: then neither word says so.
   if (wrote && result.closing !== 'appended' && result.opening !== 'appended') result.wrote = true;
@@ -246,12 +253,31 @@ async function runWorker({ canonical, payload, priorPostedBillReceipts, transfer
   let store = null;
   try {
     // Before the archive is opened: the role allows one session.
-    let olderCheck;
+    // A reading that says nothing of the ended periods answers nothing about them.
+    let olderCheck, undecided = null, overdue = false, unpaidAfterWaitEnds = [], decided = closeWaits ? () => false : undefined, stillListed;
     if (closeWaits?.known) {
       const memory = require('./server-observation-memory');
       const stored = await (readShared || require('./retained-picture-store').readShared)(env);
       const older = memory.olderCloseGap(closeWaits, stored);
       if (closeWaits.older) olderCheck = { period: closeWaits.older.period, tracked: older !== undefined, wait: older };
+      const asked = closeWaits;
+      const olderRow = period => [asked.older, ...(asked.earlier || [])].find(row => row?.period.end === period.end);
+      decided = period => {
+        try { return memory.decided(olderRow(period), asked.current, stored, asked.known.scope); }
+        catch (_) { return false; }
+      };
+      stillListed = period => {
+        try { return memory.openJudged(olderRow(period) || { period }, asked.current, stored, asked.known.scope).stillListed; }
+        catch (_) { return false; }
+      };
+      try {
+        const { current, known: { scope }, known: latest } = closeWaits, judged = row => (current && row?.period ? memory.openJudged(row, current, stored, scope) : null);
+        undecided = judged(latest);
+        unpaidAfterWaitEnds = [latest, closeWaits.older, ...(closeWaits.earlier || [])].filter(row => row?.period
+          && OpenRows.unpaidAfterWait(row.period, judged(row), current)).map(row => row.period.end);
+        // The periods before that too: only a refresh still tries to save them.
+        overdue = undecided?.overdue || [closeWaits.older, ...(closeWaits.earlier || [])].some(row => judged(row)?.overdue);
+      } catch (_) { /* Only the log's words. */ }
       closeWaits = memory.closeGap(closeWaits.known, closeWaits.current, stored);
     }
     let input;
@@ -263,7 +289,9 @@ async function runWorker({ canonical, payload, priorPostedBillReceipts, transfer
       const c = code(error, 'history-store-unavailable'); const d = diagnosticOf(error);
       return d ? { closing: c, opening: c, diagnostic: d } : { closing: c, opening: c };
     }
-    return await captureOnce({ input, store, transferPeriods, closeWaits, olderCheck, now });
+    const outcome = await captureOnce({ input, store, transferPeriods, closeWaits, olderCheck, decided, stillListed, unpaidAfterWaitEnds, now });
+    const note = overdue ? OpenRows.NOTES.overdue : outcome.closing === 'appended' && undecided?.without.length ? OpenRows.NOTES.without : null;
+    return note ? { ...outcome, note } : outcome;
   } catch (_) {
     return { closing: 'history-capture-failed', opening: 'history-capture-failed' };
   } finally {
@@ -346,6 +374,7 @@ function create({ log = line => console.log(line), clock = () => Date.now(), spa
           log(JSON.stringify({ type: 'period-history-capture',
             closing: known(outcome?.closing), opening: known(outcome?.opening),
             ...(outcome?.remaining === true ? { remaining: true } : {}),
+            ...(Object.values(OpenRows.NOTES).includes(outcome?.note) ? { note: outcome.note } : {}),
             ...(diagnostic ? { diagnostic } : {}) }));
           if (outcome?.closing !== YIELDED) return;
           lastAttempt = -Infinity;

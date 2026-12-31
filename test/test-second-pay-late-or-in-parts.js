@@ -71,7 +71,7 @@ const CASES = [
     { '2027-01-06': open(900), '2027-01-07': over(950, 600), '2027-01-15': done(950, 1000) }],
   // The bank gives Bills no link between a pending row and the posted one.
   ['a part pending, then posted without a link', { ...YEAR, ...PARTS, rows: [pay('2026-12-31', 200), pay('2027-01-04', 100, { pending: true, gone: '2027-01-06' }),
-    pay('2027-01-04', 100, { seen: '2027-01-06' })] },
+    pay('2027-01-04', 100, { seen: '2027-01-06' })], read: ['07', '08', '09', '10', '11', '12', '13'].map(day => '2027-01-' + day) }, // so the save waits out its days (#2781)
     { '2027-01-04': open(900), '2027-01-06': over(1150, 600), '2027-01-15': done(1150, 1000) }],
   // The wait is over: a first part of more than half is the pay, as it was for a single deposit. 1,000 + 200 - 150 = 1,050.
   ['a first part and nothing after it', { ...YEAR, ...PARTS, rows: [pay('2026-12-31', 200)] },
@@ -188,8 +188,9 @@ const CASES = [
   let failed = 0, checks = 0, played = 0;
   for (const [name, spec, want] of require('./lib/case-share').share(CASES)) {
     if (process.argv[2] && !name.includes(process.argv[2])) continue;
-    const wrong = [], { start, spent = [shop(addDays(start, 3), 150)] } = spec, next = addDays(start, 14);
-    for (const day of await T.play({ ...spec, rows: [...spent, ...spec.rows], days: [addDays(start, 4), ...Object.keys(want)] })) { // one earlier reading, as the app has
+    const wrong = [], { start, spent = [shop(addDays(start, 3), 150)] } = spec, next = addDays(start, 14), until = Object.keys(want).sort().at(-1);
+    const ends = [addDays(start, 13), addDays(next, 13)].filter(day => day < until);
+    for (const day of await T.play({ ...spec, rows: [...spent, ...spec.rows], days: [addDays(start, 4), ...ends, ...(spec.read || []), ...Object.keys(want)] })) { // one earlier reading, and one of each last day, as the app has
       if (!want[day.day]) continue;
       const save = record => (record ? record.surplus ?? 'saved without' : WAIT);
       const got = [start, next].flatMap(p => [day.pages[p]?.surplus ?? 'none', save(day.refresh[p]), save(day.timer[p])]);
