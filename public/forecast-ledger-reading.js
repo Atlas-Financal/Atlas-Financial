@@ -3,7 +3,7 @@
    transfer pairing and current-period classification. Moved from public/forecast.js unchanged; Forecast supplies
    the helpers they use through its registry. */
 (function (root, factory) {
-  factory.publicExports = ['pendingHoldReleases', 'provenPendingSavingsMoves', 'otherIncomeReceiptEligible', 'bankHoliday', 'householdBankHoliday', 'missingPayBusinessDaysAfter', 'provedPostedPaymentSuccessor'];
+  factory.publicExports = ['pendingHoldReleases', 'provenPendingSavingsMoves', 'otherIncomeReceiptEligible', 'bankHoliday', 'householdBankHoliday', 'missingPayBusinessDaysAfter', 'provedPostedPaymentSuccessor', 'pendingInternalMovementLeg'];
   if (typeof module !== 'undefined' && module.exports && typeof require === 'function') module.exports = factory;
   else root.ForecastLedgerReading = factory;
 })(typeof window !== 'undefined' ? window : globalThis, function createForecastLedgerReading(lookup) {
@@ -1663,7 +1663,7 @@
       // held (#1388) or paid to its card (#1394) instead; it is never spending.
       if (state === 'pending' && pendingCardPaymentEncumbers(tx, cls, classifyOpts, asOf)) {
         out.pendingCash = roundCent(out.pendingCash + amt);
-        if (opts?.collectFinishedPendingPayments === true && payingSidePayment(tx)
+        if (opts?.collectFinishedPendingPayments === true && !provedPostedPaymentSuccessor(tx, packet) && payingSidePayment(tx)
             && tx.currency?.toLowerCase() === 'cad' && !tx.coverageCurrencyConflict && !tx.currencySettlementUnconfirmed
             && tx.savingsPostingEvidence === 'pending') {
           (out.finishedPendingPayments ||= []).push(tx);
@@ -2233,6 +2233,6 @@
   return {
     ownTransferName, unassignedDebitKind, otherIncomeReceiptEligible, heldOutflowCycleSpend, postedUnassignedCashIds, pendingPostedDuplicateIdSet, pendingHoldReleases, heldOutflowReader,
     budgetSupportingRowSink, classifyCurrentPeriodTransactionCore, sumCategoryActuals, pairHouseholdInternalMovements, repeatBillPaymentIds, householdRowSpent, ownerAllowanceListing, provenPendingSavingsMoves,
-    moneyBackShare, moneyBackExpected, filedAsPayment, MONEY_BACK_QUESTIONS, lineOfCreditPayments, paidFromPayCategory, bankHoliday, householdBankHoliday, missingPayBusinessDaysAfter, provedPostedPaymentSuccessor,
+    moneyBackShare, moneyBackExpected, filedAsPayment, MONEY_BACK_QUESTIONS, lineOfCreditPayments, paidFromPayCategory, bankHoliday, householdBankHoliday, missingPayBusinessDaysAfter, provedPostedPaymentSuccessor, pendingInternalMovementLeg,
   };
 });

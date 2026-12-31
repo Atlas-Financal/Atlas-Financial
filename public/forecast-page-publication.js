@@ -623,7 +623,7 @@
       const heldPlanTerms = !actual && !planTerms && (view.role === 'active' || (view.role === 'future' && backingOnly)) && !view.capturedClose
         ? planTermsUnderHold.get(view) || null : null;
       keepBesideBudget(view, bills, credit, result?.cardPurchaseCoverage, opts);
-      const saved = actual || closedLessUnidentified(view, lastDaySurplus(view, stackSurplus(view, bills, planTerms || heldPlanTerms, payDownExtraCents(view, credit, result?.cardPurchaseCoverage)), opts), credit, opts);
+      const saved = actual || closedLessUnidentified(view, lastDaySurplus(view, stackSurplus(view, bills, planTerms || heldPlanTerms, payDownExtraCents(view, credit, result?.cardPurchaseCoverage), opts?.waitingEstimateEnds?.includes(view.end)), opts), credit, opts);
       const surplus = revisedBudget(view, saved, opts, asOf) || saved;
       // #1980: a card purchase Forecast cannot match holds the whole operating
       // answer. The page reaches this view only when no earlier reliable picture
@@ -928,7 +928,8 @@
       // A transient finished-page reserve. Keep the canonical figure (and
       // the retained read and both history writers) exactly as before.
       const transient = periodCardCreditByPeriod.get(view)?.finishedPendingPageCents;
-      if (!view.capturedClose && (view.timelineRole === 'past' || view.lookback) && transient > 0
+      const waitingProofCount = opts?.waitingEstimateEnds?.includes(view.end) && periodCardCreditByPeriod.get(view)?.finishedPendingProofCount;
+      if (!view.capturedClose && (view.timelineRole === 'past' || view.lookback) && (transient > 0 || waitingProofCount > 0)
           && Number.isFinite(view.stackSummary.surplus?.amount)) {
         const canonical = view.stackSummary.surplus;
         // A dated snapshot may already contain the named payment from its
@@ -939,9 +940,10 @@
           ? closedLessUnidentified(view, stackSurplus(view, bills, planTerms || heldPlanTerms,
             payDownExtraCents(view, credit, result?.cardPurchaseCoverage), true), credit, opts) : canonical;
         if (!fresh.basis && Number.isFinite(fresh.amount)) {
-          const amount = (stackCents(fresh.amount) - transient) / 100;
+          const amount = (stackCents(fresh.amount) - (transient || 0)) / 100;
           if (amount <= canonical.amount) view.stackSummary.finishedPendingSurplus = { ...fresh,
-            amount, trust: 'estimated', pendingCardPayments: transient / 100,
+            amount, trust: 'estimated', pendingCardPayments: (transient || 0) / 100,
+            ...(waitingProofCount > 0 ? { pendingProofCount: waitingProofCount } : {}),
             ...(Number.isFinite(fresh.terms?.credit) ? { creditDeduction: (stackCents(fresh.terms.credit)
               + stackCents(fresh.unassignedPayments || 0)) / 100 } : {}) };
         }
@@ -2485,9 +2487,10 @@
       // The server has freshly computed this period from the current read
       // plus its private, still-undecided cash holds. A cached figure is
       // never a substitute, and a saved close already took precedence above.
-      const { reason, capturedAt, recordedBalance, snapshotBudget, basis, asOf, ...rest } = surplus || {};
+      const { reason, capturedAt, recordedBalance, snapshotBudget, basis, asOf, deductions, unassignedPayments, ...rest } = surplus || {};
       return isStackFigure(waitingPayment.amount) && waitingPayment.terms
-        ? { ...rest, amount: waitingPayment.amount, terms: waitingPayment.terms, trust: 'estimated', basis: 'period-formula' }
+        ? { ...rest, amount: waitingPayment.amount, terms: waitingPayment.terms, trust: 'estimated', basis: 'period-formula',
+          ...(isStackFigure(waitingPayment.unassignedPayments) && waitingPayment.unassignedPayments > 0 ? { unassignedPayments: waitingPayment.unassignedPayments } : {}) }
         : { amount: null, terms: null, trust: 'unavailable', projected: surplus?.projected === true, reason: STACK_SURPLUS_UNAVAILABLE };
     }
     // With no such reading, the archive's last row of the period, where it says what Budget it set aside.

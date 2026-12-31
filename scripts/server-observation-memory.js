@@ -498,7 +498,7 @@ function closeReading(data, seals) {
   }
   return { start: reading.start, asOf: reading.asOf, present: reading.present, checkedAt, synced, ...(seals ? { purchaseSeals: seals } : {}),
     windowStart: whole ? window.startDate : null, listStart: listed ? window.startDate : null,
-    rows: OpenRows.listed(data), posted: OpenRows.posted(data), pending: OpenRows.pendingRefs(data) };
+    rows: OpenRows.listed(data), posted: OpenRows.posted(data), pending: OpenRows.pendingRefs(data), external: OpenRows.externalRefs(data) };
 }
 
 function wholeForClose(period, current) {
@@ -658,7 +658,7 @@ function decided(row, current, stored, scope) {
 function waitingCashFigures(data, lists, current, start) {
   const waiting = lists.filter(list => list.end < start).map(list => {
     const period = Forecast.spendingCycle(data.plan, list.end);
-    return period ? { period, rows: OpenRows.judge(list, current, period).waitingCashRows } : null;
+    return period ? { period, rows: OpenRows.judge(list, current, period).waitingCashRows, unresolved: list.rows.filter(row => !row.done).length } : null;
   }).filter(item => item?.rows.length);
   if (!waiting.length) return [];
   const packet = data.liveOverlay.currentPeriodActuals, rows = packet.transactions || [];
@@ -668,36 +668,83 @@ function waitingCashFigures(data, lists, current, start) {
     ...(Array.isArray(packet.representedActuals) ? { representedActuals: packet.representedActuals.filter(row => row.pending !== true
       || ![row.transactionId, ...(row.transactionIds || [])].some(id => ids.has(String(id)))) } : {}) };
   const opts = { ...Forecast.budgetRecommendInputs(data), currentPeriodActuals: stripped,
-    closedPeriods: null, periodHistory: null, periodHistoryStatus: null };
+    closedPeriods: null, periodHistory: null, periodHistoryStatus: null, waitingEstimateEnds: waiting.map(item => item.period.end) };
   let fresh;
   try { fresh = Forecast.recommend(data.plan, Forecast.budgetAsOf(data), opts); } catch (_) { /* no supported formula */ }
-  return waiting.map(({ period, rows: held }) => {
+  return waiting.map(({ period, rows: held, unresolved }) => {
     const unavailable = { end: period.end, amount: null };
     if (held.some(row => !row.ref || !Number.isSafeInteger(Math.round(row.amount * 100))
         || Math.round(row.amount * 100) / 100 !== row.amount || row.amount <= 0)) return unavailable;
-    const figure = fresh?.payPeriodViews?.find(view => view.start === period.start && view.end === period.end)?.stackSummary?.surplus;
+    const freshView = fresh?.payPeriodViews?.find(view => view.start === period.start && view.end === period.end), figure = freshView?.stackSummary?.surplus;
     if (!Number.isFinite(figure?.amount) || !figure.terms || figure.basis) return unavailable;
-    // Without a payment's own occurrence proof a vanished hold could
-    // already be reserved in a scheduled bill/minimum. Until its allocation
-    // is known do not double it (or assume it is free). Configured bill
-    // payer is not exclusive: canonical tied household bills can settle from
-    // either operating account, and the vanished list has no rule/category.
+    // A still-listed row carries its present classification. Own movement
+    // is not household cash spent; a named Bills card uses Forecast's
+    // incumbent pending/posted card overlap ledger, not another matcher.
+    // A vanished row has none of this classification: where scheduled
+    // terms could overlap it, do not invent an allocation.
     const overlapPossible = ['bills', 'mortgage', 'credit'].some(key => !Number.isFinite(figure.terms[key]) || figure.terms[key] !== 0);
-    if (overlapPossible) {
-      const ownPacket = data.liveOverlay.currentPeriodActuals;
-      const knownUnplanned = ref => {
-        const debit = excluded.find(row => row.coverageRef === ref);
-        if (!debit || debit.pendingBillLink || debit.representedBill || debit.cardPaymentIdentity || debit.cardPaymentNoteDestination) return false;
-        const cls = Forecast.classifyCurrentPeriodTransaction(debit, data.plan, { packet: ownPacket, currentPeriodActuals: ownPacket });
-        return cls?.kind === 'held-outflow' && ['mortgage-labelled-debit', 'income-category-debit'].includes(cls.reason)
-          || cls?.householdSpending === true && debit.outgoingETransferIdentity === true;
-      };
-      if (held.some(row => !knownUnplanned(row.ref))) return unavailable;
+    // The incumbent last-reading witness can prove a sole vanished row
+    // occupied exactly the ordinary Budget term and nowhere else: its own
+    // with/without-one-ref computation changed only that amount. Require
+    // today's independent no-row equation to agree with the decided witness;
+    // never use the retained Surplus as today's answer.
+    const prior = data.liveOverlay.closedPeriods?.readings?.find(r => r.start === period.start && r.end === period.end);
+    const retainedBudgetOnly = row => {
+      if (unresolved !== 1 || held.length !== 1 || prior?.open?.length !== 1 || prior.open[0] !== row.ref
+          || !prior.decided || !(prior.asOf >= period.start && prior.asOf <= period.end)) return false;
+      const cent = v => Number.isFinite(v) ? Math.round(v * 100) : null, delta = cent(row.amount);
+      const a = prior, b = prior.decided, currentHeld = cent(figure.terms.household) - cent(freshView.budgetHold);
+      const currentBeside = cent(figure.terms.credit) + cent(figure.unassignedPayments || 0) + currentHeld;
+      return Number.isFinite(a.amount) && Number.isFinite(b.amount) && cent(b.amount) - cent(a.amount) === delta
+        && Number.isFinite(a.budget) && Number.isFinite(b.budget) && cent(a.budget) - cent(b.budget) === delta
+        && ['beside','held','unnamed'].every(key => Number.isSafeInteger(a[key]) && a[key] === b[key])
+        && cent(figure.amount) === cent(b.amount) && cent(figure.terms.household) === cent(b.budget)
+        && Number.isFinite(freshView.budgetHold) && currentHeld === b.held
+        && currentBeside === b.beside && cent(figure.unassignedPayments || 0) === b.unnamed;
+    };
+    const cardRows = [];
+    let cents = 0;
+    for (const row of held) {
+      const debit = excluded.find(tx => tx.coverageRef === row.ref);
+      if (!debit) { if (overlapPossible && !retainedBudgetOnly(row)) return unavailable; cents += Math.round(row.amount * 100); continue; }
+      const cls = Forecast.classifyCurrentPeriodTransaction(debit, data.plan, { packet, currentPeriodActuals: packet });
+      if (cls?.kind === 'internal-movement' || Forecast.pendingInternalMovementLeg(debit, { currentPeriodActuals: packet }, Forecast.budgetAsOf(data))) continue;
+      if ((cls?.kind === 'card-payment' || cls?.kind === 'transfer' && ['transfer-label','kind-hint'].includes(cls.reason)) && debit.cardPaymentNoteDestination && ['chequing-a','chequing-b'].includes(row.account)
+          && !debit.pendingPostedAmbiguous && !debit.contradictoryEvidence && !debit.pendingAmountEstimated) {
+        cardRows.push(debit); continue;
+      }
+      // The same native sorted pending occurrence that operating Bills
+      // already reserves: only excess is additional. A note/label alone,
+      // or competing rows under a link, proves no such overlap.
+      const links = (packet.representedActuals || []).filter(link => link?.pending === true && link.sortedPending === true
+        && [link.transactionId, ...(link.transactionIds || [])].some(id => String(id) === String(debit.id)));
+      const link = links.length === 1 ? links[0] : null;
+      const bills = link ? (freshView.bills || []).filter(bill => bill.id === link.id && bill.date === link.date && bill.kind === 'bill') : [];
+      const bill = bills.length === 1 ? bills[0] : null;
+      const same = link && (packet.representedActuals || []).filter(entry => entry?.id === link.id && entry.date === link.date);
+      const uniqueRow = link && [link.transactionId, ...(link.transactionIds || [])].filter(id => id != null).map(String);
+      const reserve = bill && Number.isFinite(bill.planned) && bill.planned > 0 && bill.remaining === bill.planned && bill.actual == null
+        && bill.status === 'planned' && bill.settlement === 'unverified' && bill.cardPaid !== true
+        && figure.terms.bills >= bill.planned && same.length === 1 && new Set(uniqueRow).size === 1 ? Math.round(bill.planned * 100) : 0;
+      cents += Math.max(0, Math.round(row.amount * 100) - reserve);
     }
-    const cents = held.reduce((sum, row) => sum + Math.round(row.amount * 100), 0);
-    if (!Number.isSafeInteger(cents) || !Number.isFinite(figure.terms.household)) return unavailable;
-    return { end: period.end, amount: (Math.round(figure.amount * 100) - cents) / 100,
-      terms: { ...figure.terms, household: (Math.round(figure.terms.household * 100) + cents) / 100 } };
+    let cardCents = 0;
+    if (cardRows.length) {
+      // Add only this period's visible card rows back. The separate display
+      // ledger already computes extra cash after minimum and purchase overlap.
+      try {
+        const display = Forecast.recommend(data.plan, Forecast.budgetAsOf(data), { ...opts, finishedPendingPage: true,
+          currentPeriodActuals: { ...stripped, transactions: [...stripped.transactions, ...cardRows] } });
+        const hold = display.payPeriodViews.find(view => view.start === period.start && view.end === period.end)?.stackSummary?.finishedPendingSurplus;
+        if (hold?.pendingProofCount !== cardRows.length || !Number.isFinite(hold.pendingCardPayments)) return unavailable;
+        cardCents = Math.round(hold.pendingCardPayments * 100);
+      } catch (_) { return unavailable; }
+    }
+    if (!Number.isSafeInteger(cents) || !Number.isSafeInteger(cardCents) || !Number.isFinite(figure.terms.household)) return unavailable;
+    return { end: period.end, amount: (Math.round(figure.amount * 100) - cents - cardCents) / 100,
+      ...(Number.isFinite(figure.unassignedPayments) && figure.unassignedPayments > 0 ? { unassignedPayments: figure.unassignedPayments } : {}),
+      terms: { ...figure.terms, household: (Math.round(figure.terms.household * 100) + cents) / 100,
+        credit: (Math.round(figure.terms.credit * 100) + cardCents) / 100 } };
   });
 }
 
@@ -1462,6 +1509,7 @@ function create() {
         if (next) {
           const since = missing && same(missing, retained.context, who) && missing.start === next.start ? missing.since : new Map();
           retained.data.liveOverlay.closedPeriods = {
+            ...(ended ? structuredClone(ended) : {}),
             lost: Object.fromEntries(refs.map(ref => [ref, since.get(ref) ?? Date.parse(retained.checkedAt)])),
             missing: shownHere(accepted && same(accepted, retained.context, who) ? accepted : null, Forecast.addDays(next.start, -1)) };
           joinClosedPeriods(retained, [slot?.display, slot?.clearDisplay].filter(entry => eligible(entry, retained.context, who)),

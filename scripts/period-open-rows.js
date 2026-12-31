@@ -25,11 +25,22 @@ const OVERDUE_DAYS = 7;
 const ENDED_PERIODS = 6, KEPT_PERIODS = 26;
 
 const inside = (date, period) => date >= period.start && date <= period.end;
+// Explicitly outside household scope (not merely a missing account id).
+const outside = row => row?.accountRole === 'household-external';
+// An old list predated this scope rule. Retire its null-account reference
+// only when the current reading proves that very reference is external,
+// with no contrary row under the same ref. A vanished unknown stays open.
+function externalRefs(data) {
+  const rows = data?.liveOverlay?.currentPeriodActuals?.transactions || [];
+  const refs = new Set(rows.filter(row => outside(row) && typeof row.coverageRef === 'string').map(row => row.coverageRef));
+  for (const row of rows) if (!outside(row)) refs.delete(row?.coverageRef);
+  return refs;
+}
 
 // Every row of a packet that the bank has not decided. A split's header is counted through its parts; what is left of an authorization whose
 // posting the bank has linked (cardPendingExcess) is decided.
 function openRows(packet) {
-  return (Array.isArray(packet?.transactions) ? packet.transactions : []).filter(tx => tx?.pending === true && tx.isGroup !== true
+  return (Array.isArray(packet?.transactions) ? packet.transactions : []).filter(tx => tx?.pending === true && !outside(tx) && tx.isGroup !== true
     && tx.cardPendingExcess !== true && Number(tx.amount) !== 0 && typeof tx.date === 'string'
     && !Forecast.provedPostedPaymentSuccessor(tx, packet));
 }
@@ -63,7 +74,7 @@ function withoutPayeeSeals(data) {
 // Every row the bank still lists as pending, whatever its date or amount: none of these has posted.
 const pendingRefs = data => {
   const packet = data.liveOverlay.currentPeriodActuals;
-  return new Set(packet.transactions.filter(tx => tx?.pending === true && tx.cardPendingExcess !== true
+  return new Set(packet.transactions.filter(tx => tx?.pending === true && !outside(tx) && tx.cardPendingExcess !== true
     && typeof tx.coverageRef === 'string' && !Forecast.provedPostedPaymentSuccessor(tx, packet)).map(tx => tx.coverageRef));
 };
 // A list as this version writes it; any other says nothing.
@@ -125,7 +136,8 @@ function advance(list, reading, period) {
   // Older possible rows were admitted without an exact payee. They cannot
   // extend the original five-day rule after upgrade. An actual current
   // in-period pending row below is still read normally.
-  const rows = new Map((list?.rows || []).filter(row => row.possible !== true || knownSeal(row)).map(row => [row.ref, row]));
+  const rows = new Map((list?.rows || []).filter(row => (row.possible !== true || knownSeal(row))
+    && !(row.account == null && reading.external?.has(row.ref))).map(row => [row.ref, row]));
   const priorRefs = new Set(rows.keys());
   const open = reading.rows.filter(row => row.ref && inside(row.date, period)), here = new Set(open.map(row => row.ref));
   const observed = new Map(reading.rows.filter(row => row.ref).map(row => [row.ref, row]));
@@ -217,6 +229,20 @@ function judge(list, reading, period) {
 }
 
 // Does a list still wait for a row, or did it?
+// A qualified complete new reading of this exact ended period can prove
+// its unresolved payments never posted there. Either the five delivered
+// days were exhausted, or the same tracked reference is now proved posted
+// later. This is period absence proof, not occurrence/payment identity.
+function unpaidAfterWait(period, judgment, reading) {
+  if (!period || !judgment?.known || judgment.waits || !reading?.windowStart
+      || reading.windowStart > period.start) return false;
+  const cash = row => row.amount > 0 && ['chequing-a','chequing-b'].includes(row.account) && inside(row.date, period);
+  if ((judgment.list?.rows || []).some(row => cash(row) && judgment.without.includes(row.ref))) return true;
+  return (judgment.list?.rows || []).some(row => row.done && cash(row)
+    && (reading.posted || []).filter(posted => posted.ref === row.ref).length === 1
+    && reading.posted.some(posted => posted.ref === row.ref && posted.account === row.account && posted.date > period.end));
+}
+
 const undecided = list => !!list && !list.final && list.rows.some(row => !row.done);
 
 // The list once its period is saved for good: what it was saved without, so that a later posting can be named.
@@ -226,4 +252,4 @@ const finish = list => (list.final ? list : { end: list.end, final: true,
 // The two things the log says of it, as fixed codes.
 const NOTES = Object.freeze({ overdue: 'history-closing-row-still-undecided', without: 'history-closing-saved-without-missing-row' });
 
-module.exports = { LIMIT_DAYS, OVERDUE_DAYS, ENDED_PERIODS, KEPT_PERIODS, NOTES, openRows, openIn, listed, posted, withoutPayeeSeals, pendingRefs, readable, join, advance, judge, undecided, finish };
+module.exports = { LIMIT_DAYS, OVERDUE_DAYS, ENDED_PERIODS, KEPT_PERIODS, NOTES, openRows, openIn, listed, posted, withoutPayeeSeals, pendingRefs, externalRefs, readable, join, advance, judge, unpaidAfterWait, undecided, finish };

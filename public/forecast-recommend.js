@@ -2446,9 +2446,10 @@
         || open && uncounted && near(tx, 3) && (cents === left || (!row.payingAccount || tx.atlasAccountId === row.payingAccount)
           && cents * 2 >= left && cents <= left * 2));
     };
-    const unpaidBill = row => {
+    const unpaidBill = (row, obligation) => {
       const left = savingsCents(row.planned);
-      return past && complete && row.kind === 'bill' && row.status === 'planned' && row.settlement === 'unverified' && row.actual == null
+      const provedUnpaidMinimum = opts?.unpaidAfterWaitEnd === period.end && obligation?.effect === 'payment' && !obligation.nonCash;
+      return past && complete && (row.kind === 'bill' || provedUnpaidMinimum) && row.status === 'planned' && row.settlement === 'unverified' && row.actual == null
         && left > 0 && savingsCents(row.remaining) === left && trusted(plannedTrust(row)) && row.notReliedUpon !== true && row.paymentPending !== true
         && !(packet.representedActuals || []).some(entry => entry?.id === row.id && [row.date, row.scheduledDate].includes(entry.date))
         && !couldBePaid(row, left);
@@ -2523,6 +2524,25 @@
             }).filter(paid => paid.cashPaid > 0);
           if (left === 0) sends = parts;
         }
+        // The current receipt may settle this exact old statement only
+        // after its closing day. The earlier qualified reading and decided
+        // wait prove it was unpaid then; never copy today's paid status back.
+        if (past && complete && opts?.unpaidAfterWaitEnd === period.end && scheduledDate && !sends.length
+            && row.cashPaymentStatus === 'sent' && row.issuerMinimumStatus === 'satisfied'
+            && row.cashInclusionStatus === 'included' && savingsCents(row.planned) > 0
+            && !couldBePaid(row, savingsCents(row.planned))) {
+          observedMinimums ||= cardMinimumState(plan, asOf, opts);
+          const late = observedMinimums.payments.filter(item => item.id === row.id && item.scheduledDate === scheduledDate && item.date === row.date);
+          if (observedMinimums.status === 'ready' && late.length && late.every(item => savingsDate(item.cashSentOn)
+              && item.cashSentOn > through && item.cashPaid > 0 && item.cashInclusionStatus === 'included'
+              && item.issuerMinimumStatus === 'satisfied' && item.householdPaymentEvidence !== 'conflict')
+              && late.reduce((sum, item) => sum + savingsCents(item.cashPaid), 0) >= savingsCents(row.planned)) {
+            known++;
+            evidence.push({ id: row.id, date: row.date, scheduledDate, actual: 0, unpaid: row.planned,
+              kind: 'minimum-cash-sent-after-period', cashSentDates: Array.from(new Set(late.map(item => item.cashSentOn))).sort() });
+            continue;
+          }
+        }
         const nativeMinimum = sends.length || obligation && (row.cashPaymentStatus === 'sent'
           || obligation.sentPayments != null && (!Array.isArray(obligation.sentPayments)
             || obligation.sentPayments.some(item => item?.scheduledDate === scheduledDate)));
@@ -2578,7 +2598,7 @@
           evidence.push({ id: row.id, date: row.date, scheduledDate, actual: row.planned, kind: 'minimum-cash-sent-early' });
         } else if (!contradiction && row.date > through && !settled) {
           known++; // no actual receipt/payment after the observation boundary
-        } else if (direction === 'bills' && unpaidBill(row)) {
+        } else if (direction === 'bills' && unpaidBill(row, obligation)) {
           known++;
           evidence.push({ id: row.id || null, date: row.date, actual: 0, unpaid: row.planned });
         } else missing++;

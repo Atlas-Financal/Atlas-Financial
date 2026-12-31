@@ -25,17 +25,17 @@ const cases = [
     payment(D+'31', false, { plaid:'z1', pplaid:'p1', from:pendingUntil })], first:775, next:775, finish:775 },
   { name: 'redated January', rows: [payment(D+'31', true, { plaid:'p2', until:pendingUntil }),
     payment(J+'02', false, { plaid:'z2', pplaid:'p2', from:pendingUntil })], first:775, next:850, finish:850 },
-  { name: 'disappears', rows: [payment(D+'31',true,{plaid:'p3',until:pendingUntil})], first:775, next:850 },
+  { name: 'disappears', rows: [payment(D+'31',true,{plaid:'p3',until:pendingUntil})], first:775, next:775 },
   { name: 'two independent pending', rows: [payment(D+'31',true,{plaid:'p4'}),payment(D+'31',true,{plaid:'p5'})], first:700,next:700 },
-  { name: 'named overlap', rows: [row(D+'30',6000,'travelvisa','Invented card purchase'),payment(D+'31',true,{plaid:'p6',...named})], first:775,next:775,canonical:790 },
+  { name: 'named overlap', rows: [row(D+'30',6000,'travelvisa','Invented card purchase'),payment(D+'31',true,{plaid:'p6',...named})], first:775,next:775 },
   { name: 'named Weekly repayment of a counted purchase', rows: [row(D+'30',6000,'travelvisa','Invented card purchase'),
-    row(D+'31',6000,'chequing-b','Invented card co','Credit Card Payment',{pending:true,plaid:'p-weekly',...named})], first:790,next:790,canonical:790 },
+    row(D+'31',6000,'chequing-b','Invented card co','Credit Card Payment',{pending:true,plaid:'p-weekly',...named})], first:790,next:790 },
   { name: 'linked twin', rows: [payment(D+'31',true,{plaid:'p8'}),payment(D+'31',false,{plaid:'z8',pplaid:'p8',from:pendingUntil})], first:775,next:775,finish:775 },
   { name: 'own transfer', rows: [row(D+'31',7500,'chequing-a','AB321 TFR-TO ACCT','Transfer',{pending:true}), row(D+'31',-7500,'chequing-b','AB321 TFR-FR ACCT','Transfer',{pending:true})], first:850,next:850 },
   { name: 'control', rows: [], first:850,next:850,finish:850 },
-  { name: 'own minimum', min:'travelvisa', rows:[payment(D+'31',true,{plaid:'min1',until:pendingUntil,...named})], first:775,next:825,canonical:775 },
-  { name: 'unrelated minimum', min:'cashback', rows:[payment(D+'31',true,{plaid:'min2',until:pendingUntil,...named})], first:750,next:825,canonical:750 },
-  { name: 'unnamed, unrelated minimum', min:'cashback', rows:[payment(D+'31',true,{plaid:'min3',until:pendingUntil})], first:750,next:825,canonical:825 },
+  { name: 'own minimum', min:'travelvisa', rows:[payment(D+'31',true,{plaid:'min1',until:pendingUntil,...named})], first:775,next:null },
+  { name: 'unrelated minimum', min:'cashback', rows:[payment(D+'31',true,{plaid:'min2',until:pendingUntil,...named})], first:750,next:null },
+  { name: 'unnamed, unrelated minimum', min:'cashback', rows:[payment(D+'31',true,{plaid:'min3',until:pendingUntil})], first:750,next:null },
 ];
 function canonical(c) {
   const d=H.canonical(), p=d.plan;
@@ -67,16 +67,15 @@ const records = s => s.rows.map(r => JSON.parse(r.record).content);
       // A timer's close may already be saved even when the page's own read
       // preceded it. The current calculation has the same canonical amount.
       assert.equal(displayed(v),date===J+'01'?c.first:c.next,label+' display amount');
-      if (date===J+'01' && (c.first!==(c.canonical??850)||c.min)) {
-        assert.equal(v.stackSummary.surplus.amount,c.canonical??850,label+' unchanged base');
-        assert.equal(v.stackSummary.finishedPendingSurplus.trust,'estimated',label+' reserve trust');
-        if (c.min) assert.equal(v.stackSummary.finishedPendingSurplus.terms.credit,25,label+' no minimum released');
-      }
+      // The current qualified waiting equation is now the canonical page
+      // figure, not a separate old-base overlay. It must not be deducted twice.
+      assert.equal(v.stackSummary.surplus.amount,date===J+'01'?c.first:c.next,label+' fresh canonical amount');
+      assert.equal(v.stackSummary.finishedPendingSurplus,undefined,label+' no duplicate overlay');
+      if(date===J+'01'&&c.min) assert.ok(v.stackSummary.surplus.terms.credit>=25,label+' no minimum released');
       if (date===J+'01' && c.name==='posted December') {
         const page=await loadStackPage({data,periods:{monthly:[]}}); await page.selectPeriod(period.start);
         assert.equal(page.status(),'rendered'); assert.deepEqual(page.errors,[]);
-        assert.match(page.blockHtml('waterfall'),/data-source="stackSummary\.finishedPendingSurplus\.pendingCardPayments">\$75/);
-        assert.match(page.blockHtml('waterfall'),/data-source="stackSummary\.finishedPendingSurplus\.amount">\+\$775/);
+        assert.match(page.blockHtml('waterfall'),/data-source="stackSummary\.surplus\.amount">\+\$775/);
       }
     }
     const closing=records(s).filter(r=>r.kind==='closing'&&r.period.start===period.start);

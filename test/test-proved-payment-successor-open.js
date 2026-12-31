@@ -74,3 +74,16 @@ test('waiting period with unavailable fresh aggregate never borrows an archive r
  const v=F.recommend(d.plan,w.asOf,{...d.plan.defaults,debts:d.debts||[],...d.liveOverlay,periodHistory:[],closedPeriods:{waitingPaymentFigures:[{end:'2026-12-31',amount:null}],readings:[{start:'2026-12-04',end:'2026-12-17',asOf:'2026-12-17',amount:900,budget:200}]}}).payPeriodViews.find(p=>p.start===P.start);
  assert.ok(v);assert.equal(v.stackSummary.surplus.amount,null,'no own last-running proof must not show older $900');
 });
+
+test('fresh waiting figure carries its own unassigned debit once and no stale closing deductions',()=>{
+ const H=require('./acceptance/harness'),F=require('../public/forecast');
+ const w=H.baseWorld('2027-01-05');w.income[0].anchor='2026-12-18';w.windowStart='2026-12-04';
+ w.transactions=['2026-12-18','2027-01-01'].map(date=>H.lm({date,account:'chequing-a',amount:-1400,category:'Payroll',payee:'Invented employer'}));
+ const r=H.dataOf(w);assert.equal(r.error,null);const d=r.data;
+ const terms={income:1400,bills:0,household:400,mortgage:0,credit:0};
+ const v=F.recommend(d.plan,w.asOf,{...d.plan.defaults,debts:d.debts||[],...d.liveOverlay,periodHistory:[],
+  closedPeriods:{waitingPaymentFigures:[{end:P.end,amount:960,terms,unassignedPayments:40}]}}).payPeriodViews.find(p=>p.start===P.start);
+ assert.equal(v.stackSummary.surplus.amount,960);assert.deepEqual(v.stackSummary.surplus.terms,terms);
+ assert.equal(v.stackSummary.surplus.unassignedPayments,40);assert.equal(v.stackSummary.surplus.deductions,undefined);
+ assert.equal(v.stackSummary.surplusCredit.amount,40);
+});

@@ -73,7 +73,7 @@ function mustWait(closeWaits, rows) { return !!closeWaits && (closeWaits !== 'un
 // Decides and appends against an already-open store. Exported for tests;
 // production reaches it only through the worker below. Never throws.
 // `decided`: may an earlier period be saved for good (server-observation-memory decided)? Without it nobody has asked.
-async function captureOnce({ input, store, transferPeriods = [], closeWaits = false, olderCheck, decided, stillListed, now = () => new Date() }) {
+async function captureOnce({ input, store, transferPeriods = [], closeWaits = false, olderCheck, decided, stillListed, unpaidAfterWaitEnds = [], now = () => new Date() }) {
   const History = require('./private-period-history');
   const result = { closing: 'history-capture-failed', opening: 'history-capture-failed' };
   let rows, diagnostic = null, wrote = false;
@@ -136,7 +136,7 @@ async function captureOnce({ input, store, transferPeriods = [], closeWaits = fa
       if (stillListed?.(period)) continue;
       let outcome;
       try {
-        const earlier = History.capture({ ...input, kind: 'closing', periodStart: period.start }, { now });
+        const earlier = History.capture({ ...input, kind: 'closing', periodStart: period.start }, { now, unpaidAfterWaitEnds });
         // A period with something missing is not picked above; one picked here lacks nothing the server showed, so it may be provisional.
         if (!saves(earlier.content) || (!complete(earlier.content) && (period === listedOnly
           || earlier.content.sourceCompleteness.reasons.some(reason => reason.startsWith('transport:'))))) continue;
@@ -155,7 +155,7 @@ async function captureOnce({ input, store, transferPeriods = [], closeWaits = fa
   }
   let latest = null;
   try {
-    const candidate = History.captureClosing(input, { now });
+    const candidate = History.captureClosing(input, { now, unpaidAfterWaitEnds });
     latest = candidate.content.period;
     // What was not good enough to display is not good enough to save (TL rulings
     // D15 and G2, the same guard as period-history-auto-capture.js runOnce): a
@@ -254,7 +254,7 @@ async function runWorker({ canonical, payload, priorPostedBillReceipts, transfer
   try {
     // Before the archive is opened: the role allows one session.
     // A reading that says nothing of the ended periods answers nothing about them.
-    let olderCheck, undecided = null, overdue = false, decided = closeWaits ? () => false : undefined, stillListed;
+    let olderCheck, undecided = null, overdue = false, unpaidAfterWaitEnds = [], decided = closeWaits ? () => false : undefined, stillListed;
     if (closeWaits?.known) {
       const memory = require('./server-observation-memory');
       const stored = await (readShared || require('./retained-picture-store').readShared)(env);
@@ -273,6 +273,8 @@ async function runWorker({ canonical, payload, priorPostedBillReceipts, transfer
       try {
         const { current, known: { scope }, known: latest } = closeWaits, judged = row => (current && row?.period ? memory.openJudged(row, current, stored, scope) : null);
         undecided = judged(latest);
+        unpaidAfterWaitEnds = [latest, closeWaits.older, ...(closeWaits.earlier || [])].filter(row => row?.period
+          && OpenRows.unpaidAfterWait(row.period, judged(row), current)).map(row => row.period.end);
         // The periods before that too: only a refresh still tries to save them.
         overdue = undecided?.overdue || [closeWaits.older, ...(closeWaits.earlier || [])].some(row => judged(row)?.overdue);
       } catch (_) { /* Only the log's words. */ }
@@ -287,7 +289,7 @@ async function runWorker({ canonical, payload, priorPostedBillReceipts, transfer
       const c = code(error, 'history-store-unavailable'); const d = diagnosticOf(error);
       return d ? { closing: c, opening: c, diagnostic: d } : { closing: c, opening: c };
     }
-    const outcome = await captureOnce({ input, store, transferPeriods, closeWaits, olderCheck, decided, stillListed, now });
+    const outcome = await captureOnce({ input, store, transferPeriods, closeWaits, olderCheck, decided, stillListed, unpaidAfterWaitEnds, now });
     const note = overdue ? OpenRows.NOTES.overdue : outcome.closing === 'appended' && undecided?.without.length ? OpenRows.NOTES.without : null;
     return note ? { ...outcome, note } : outcome;
   } catch (_) {
