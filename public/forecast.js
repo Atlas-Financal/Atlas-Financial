@@ -13113,16 +13113,13 @@
             if (typeof key === 'string' && key.trim()) byKey.set(key, byKey.has(key) ? null : tx);
           }
         }
-        const cardDebits = new Set();
-        const isCurrent = publication.role === 'current';
+        const cardDebits = new Set(), isCurrent = publication.role === 'current';
         publication.unconfirmedPayments = publication.unconfirmedPayments.filter(payment => {
           if (!(payment.amount > 0)) return true;
           const tx = byKey.get(CardPeriodMovement.payerCoverageRefOf(payment));
           if (!tx || tx.amount <= 0) return true;
-          if (!isCurrent) {
-            return !(tx.accountRole === 'household-reserve' && tx.outgoingETransferIdentity === true
-              && tx.eTransferDescriptor === true && !competingTransferCardEvidence(tx));
-          }
+          if (!isCurrent) return !(tx.accountRole === 'household-reserve' && tx.outgoingETransferIdentity === true
+            && tx.eTransferDescriptor === true && !competingTransferCardEvidence(tx));
           if (!competingTransferCardEvidence(tx)) return false;
           cardDebits.add(tx);
           return true;

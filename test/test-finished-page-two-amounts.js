@@ -78,6 +78,8 @@ async function runScenario(extraRows) {
     return { data, view, page, budgetHtml, budgetHead, budgetRows, creditHtml, creditHead, session };
   };
   const running = await read('2026-09-28', 12, false);
+  // The bank is read on payday, so the period's end is seen and it can be saved (#2841).
+  await read('2026-10-02', 12, true);
   const finished = await read('2026-10-05', 12, true);
   return { running, finished, session };
 }
