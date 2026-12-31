@@ -2041,6 +2041,7 @@ A configured secret lives in exactly one of:
   The chat with Money has three settings here: `MONEY_WEBHOOK_URL`,
   `MONEY_WEBHOOK_KEY` and `MONEY_REPLY_KEY`. Dale sets both keys himself.
   The address is treated like a key: it is never written down in the repository.
+  A fourth, `JAMES_CHAT_KEY`, is the key of the stand-in; without it there is none.
   Unattended canonical writes remain not authorised;
 - **local development** — an environment variable in the developer's own shell.
   That is how `SITE_PASSWORD`, `SESSION_SECRET` and `ATLAS_ASSISTANT_TOKEN`
@@ -2100,7 +2101,13 @@ and putting it live
 The work is recorded on #2746. The code is `scripts/money-bridge.js` on the server
 and `public/money-bot.js` on the page.
 
-There are two connections:
+When Money does not answer, James does (Dale, 2026-12-30,
+[#821 8230076764](https://github.com/Atlas-Financal/Atlas-Financial/issues/821#issuecomment-8230076764)).
+His key only fetches, counts and answers the messages handed to him. What he
+calls and the rules are in
+[`docs/MONEY_CHAT_STAND_IN.md`](docs/MONEY_CHAT_STAND_IN.md).
+
+There are two connections to Money:
 
 - **Out.** The signed-in page gives a message to the Atlas server. The server
   sends it to Money's webhook with the webhook key. The page never talks to
