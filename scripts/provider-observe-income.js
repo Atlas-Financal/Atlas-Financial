@@ -514,6 +514,53 @@ function salarySourceReceipts(input, rules) {
   return receipts;
 }
 
+// The earner's own account pays the household's line of credit and only the rest of the pay is moved to Bills. The whole pay is
+// income already (salarySourceReceipts), so that payment is the household's: it settles the line's minimum and comes off, never one
+// without the other. Read only from an exact picture, all of it in one pay period: one posted debit of the pay account and one posted
+// receipt on the line for the same cents, close in date, no other row of that amount that could be either side, and at least that
+// much of the pay not moved to Bills. Returns the debits' provider ids. Anything else stays as it was.
+const LINE_PAIR_DAYS = 3;
+function keptBackLinePayments(input, rules, receipts) {
+  const window = input.transactionWindow, paid = [];
+  if (!input.accountMap || window?.complete !== true || window.hasMore || window.truncated) return paid;
+  const accountOf = tx => mappingFor(input.accountMap, tx.providerAccountId), cents = tx => Math.round(lunchMoneyDebitAmount(tx.amount) * 100);
+  const rows = (input.transactions || []).filter(tx => tx && parseIsoDate(tx.date) && Number.isFinite(cents(tx)) && cents(tx) !== 0);
+  const clean = tx => hasPostedReceipt(tx) && tx.currency === 'cad' && !tx.isGroup && !tx.isLedgerGroup && tx.parentId == null && !tx.splitIdentity
+    && !tx.contradictoryEvidence && !tx.pendingPostedAmbiguous && !tx.coverageCurrencyConflict && !tx.currencySettlementUnconfirmed
+    && rows.filter(other => String(other.providerTransactionId) === String(tx.providerTransactionId)).length === 1;
+  const flags = tx => Forecast.classifyCurrentPeriodTransaction.derivedFlags({ payee: tx.payee, originalName: tx.originalName, notes: tx.notes });
+  const near = (left, right) => Math.abs(Forecast.diffDays(left.date, right.date)) <= LINE_PAIR_DAYS;
+  for (const rule of (rules || []).filter(nearPaydayRule)) {
+    const source = ruleCounterpartExternalId(rule);
+    if (!source) continue;
+    const inSource = tx => accountOf(tx)?.atlasRole === EXTERNAL_LIVE_ROLE && mappingExternalId(accountOf(tx)) === source;
+    const onLine = tx => accountOf(tx)?.atlasRole === 'heloc', inBills = tx => accountOf(tx)?.canonical?.id === rule.atlasAccountId;
+    for (const [key, receipt] of Object.entries(receipts || {})) {
+      const [id, payday] = key.split('@'), period = Forecast.spendingCycle(input.plan, payday);
+      if (id !== rule.eventId || !period) continue;
+      const inside = tx => tx.date >= period.start && tx.date <= period.end;
+      if (!inside({ date: receipt.postedOn })) continue;
+      // What of the pay reached Bills: each credit there with its own equal debit in the pay account.
+      const sent = rows.filter(tx => inSource(tx) && clean(tx) && cents(tx) > 0 && tx.date >= receipt.postedOn);
+      const moved = rows.filter(tx => inBills(tx) && clean(tx) && cents(tx) < 0 && inside(tx) && sent.some(out => cents(out) === -cents(tx) && near(out, tx)));
+      const keptBack = Math.round(-receipt.actual * 100) + moved.reduce((sum, tx) => sum + cents(tx), 0);
+      if (!moved.length) continue;
+      const debits = rows.filter(tx => inSource(tx) && clean(tx) && cents(tx) > 0 && inside(tx) && rows.some(other => onLine(other) && cents(other) === -cents(tx)));
+      const pairs = debits.filter(debit => {
+        const same = rows.filter(tx => tx !== debit && Math.abs(cents(tx)) === cents(debit) && near(debit, tx));
+        const [other] = same, to = flags(debit), from = other && flags(other);
+        // Exactly one other row of this amount near it, and that is the receipt: a return, a second payer or a repayment is doubt.
+        return same.length === 1 && onLine(other) && clean(other) && cents(other) < 0 && inside(other)
+          && !(to.tfrReference && from.tfrReference && to.tfrReference !== from.tfrReference) && to.tfrDirection !== 'FR' && from.tfrDirection !== 'TO'
+          && (to.cardPaymentNoteDestination == null || to.cardPaymentNoteDestination === 'heloc')
+          && !rows.some(tx => tx !== debit && inSource(tx) && inside(tx) && cents(tx) === -cents(debit));
+      });
+      if (pairs.length === 1 && debits.length === 1 && keptBack >= cents(pairs[0])) paid.push(String(pairs[0].providerTransactionId));
+    }
+  }
+  return [...new Set(paid)];
+}
+
 // A salary receipt and its uniquely paired transfer prove more than a generic
 // transfer of the expected amount. Keep source-account business cash excluded:
 // only configured employer payroll aliases, native CAD and a single scheduled
@@ -675,5 +722,6 @@ return {
   salaryDescriptionEligible,
   salaryReceiptTransferHits,
   salarySourceReceipts,
+  keptBackLinePayments,
 };
 };
