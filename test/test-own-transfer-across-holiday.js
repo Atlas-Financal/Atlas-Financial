@@ -72,7 +72,8 @@ const BILLS = 'chequing-a', WEEKLY = 'chequing-b', SAVINGS = 'savings';
 const sent = (date, amount = 500, ref = 'AB123', from = BILLS) => [date, from, amount, ref + ' TFR-TO 7000004'];
 const got = (date, amount = 500, ref = 'AB123', to = SAVINGS) => [date, to, -amount, ref + ' TFR-FR 7000001'];
 const food = ['2026-12-22', WEEKLY, 100, 'Invented grocer', 'Groceries'];
-const december = (rows, running = '2026-12-30') => places(DEC, running, '2027-01-04', rows);
+// Read on its last day too, so that nothing can have gone unseen (scripts/period-open-rows.js).
+const december = (rows, running = '2026-12-31') => places(DEC, running, '2027-01-04', rows);
 const january = rows => places(JAN, '2027-01-14', '2027-01-18', rows);
 const all = (running, finished) => [running, finished, finished, finished];
 
@@ -83,10 +84,10 @@ const all = (running, finished) => [running, finished, finished, finished];
   check('sent December 24, received Tuesday 29 (Boxing Day is kept on Monday 28)', await december([sent('2026-12-24'), got('2026-12-29')]), all(1700, 2000));
   check('Savings to Bills, the receipt filed as income', await december([sent('2026-12-24', 500, 'AB123', SAVINGS),
     [...got('2026-12-28', 500, 'AB123', BILLS), 'Income']]), all(1700, 2000));
-  // Across the payday: neither period carries the 500. On December 31 itself only one side exists and proves nothing yet, so December is read on the 30th.
+  // Across the payday: neither period carries the 500. On December 31 itself only one side exists and proves nothing yet: 2,000 - 100 - 500 = 1,400.
   for (const [name, day] of [['Saturday January 2', '2027-01-02'], ['Monday January 4', '2027-01-04']]) {
     const rows = [food, sent('2026-12-31'), got(day)];
-    check(`sent December 31, received ${name}: December`, await december(rows), all(1700, 1900));
+    check(`sent December 31, received ${name}: December`, await december(rows), all(1400, 1900));
     check(`sent December 31, received ${name}: January`, await january(rows), all(1700, 2000));
   }
   check('two moves of the same amount, each with its reference', await december([sent('2026-12-24'), got('2026-12-28'),

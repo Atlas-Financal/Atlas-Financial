@@ -1079,6 +1079,8 @@ closed: `Forecast.expandEvents` is the one cash calendar.
 
 | Concept | Incumbent authority |
 |---|---|
+| An already proved posted successor of a lingering pending payment | `Forecast.provedPostedPaymentSuccessor` reads only reciprocal native pointers or both duplicate flags identifying the same stable native reference: a unique posted CAD mate on the same account, exact payee and amount, zero to five days later. It does not match unrelated equal payments or ordinary purchases. The closing wait, held-cash read and last-day display ask that one proof. The server uses the existing close judgment while it waits on household cash to compute a fresh period formula and hold still-undecided debits once, publishing only the aggregate and qualified terms. A missing allocation that may overlap a reserved obligation withholds the waiting figure; no cached or older-period amount stands in. |
+| A pending debit paired to a receiving household account | `Forecast.pendingInternalMovementLeg` is the existing pending encumbrance proof: the native qualified transfer pair has two household cash/reserve locations, one exact source and one receiving leg. A learned destination alone and an outside-account receipt do not exempt cash. The waiting display asks this same proof. |
 | When a sinking-fund commitment enters the dated plan roster | The single internal `savingsPlanAt` projection in `forecast-savings.js` reads optional valid ISO `savingsFrom` against the household observation day (America/Vancouver). Before then the commitment and its own earmark references are absent from the effective plan; an independently proved posted tag on its own occurrence opens it early only while that purchase is proved in the current reading. Lost proof before the date leaves the goal absent; the start day itself opens it without purchase proof. Malformed dates leave the goal visible. The raw plan remains immutable for identity proof; recommendation, funding, cash events, monthly and aggregate publications read this projection, not separate date filters. |
 | Household closed bank days for waiting and proved bill reopening | `Forecast.householdBankHoliday` in `forecast-ledger-reading.js` holds the verified 2027 national and BC closed dates. Only the missing-pay waiting and proof-only bill reopening rules use it; the existing transfer and payroll recognition rules do not. |
 | When a scheduled deposit that has not posted starts to read To confirm | `Forecast.MISSING_DEPOSIT_BUSINESS_DAYS` (2), counted by `Forecast.missingPayBusinessDaysAfter` in `forecast-ledger-reading.js` using the household closed bank days. The Budget rows and the Surplus hold read this one number; no page or server file keeps its own. |
@@ -2041,6 +2043,7 @@ A configured secret lives in exactly one of:
   The chat with Money has three settings here: `MONEY_WEBHOOK_URL`,
   `MONEY_WEBHOOK_KEY` and `MONEY_REPLY_KEY`. Dale sets both keys himself.
   The address is treated like a key: it is never written down in the repository.
+  A fourth, `JAMES_CHAT_KEY`, is the key of the stand-in; without it there is none.
   Unattended canonical writes remain not authorised;
 - **local development** — an environment variable in the developer's own shell.
   That is how `SITE_PASSWORD`, `SESSION_SECRET` and `ATLAS_ASSISTANT_TOKEN`
@@ -2100,7 +2103,13 @@ and putting it live
 The work is recorded on #2746. The code is `scripts/money-bridge.js` on the server
 and `public/money-bot.js` on the page.
 
-There are two connections:
+When Money does not answer, James does (Dale, 2026-12-30,
+[#821 8230076764](https://github.com/Atlas-Financal/Atlas-Financial/issues/821#issuecomment-8230076764)).
+His key only fetches, counts and answers the messages handed to him. What he
+calls and the rules are in
+[`docs/MONEY_CHAT_STAND_IN.md`](docs/MONEY_CHAT_STAND_IN.md).
+
+There are two connections to Money:
 
 - **Out.** The signed-in page gives a message to the Atlas server. The server
   sends it to Money's webhook with the webhook key. The page never talks to
