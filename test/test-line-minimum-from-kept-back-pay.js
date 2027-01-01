@@ -102,6 +102,9 @@ const cases = [
   ['nothing of the pay moved to Bills yet', [pay(), paid(), receipt()], AS_BEFORE],
   ['too much moved for the payment to be out of the pay', [pay(), ...move(704), paid(), receipt()], AS_BEFORE],
   ['the debit names a card', [...KEPT, paid(313, '2026-12-28', { notes: 'card payment: Travel Visa' }), receipt()], AS_BEFORE],
+  // The bank's own text names where the money went: a card. The amount alone never makes it the line's payment.
+  ['the bank text of the debit names another card', [...KEPT, own('2026-12-28', 313, 'MBNA M/C A1B2C3'), receipt()], AS_BEFORE],
+  ['the bank text of the debit is a transfer to a card', [...KEPT, own('2026-12-28', 313, 'AB123 TFR-TO C/C'), receipt()], AS_BEFORE],
   ['two bank references that disagree', [...KEPT, own('2026-12-28', 313, 'ZZ111 TFR-TO 1112223'), receipt()], AS_BEFORE],
 ];
 for (const [label, rows, expected] of cases) test(label, async () => {

@@ -552,7 +552,7 @@ function keptBackLinePayments(input, rules, receipts) {
         // Exactly one other row of this amount near it, and that is the receipt: a return, a second payer or a repayment is doubt.
         return same.length === 1 && onLine(other) && clean(other) && cents(other) < 0 && inside(other)
           && !(to.tfrReference && from.tfrReference && to.tfrReference !== from.tfrReference) && to.tfrDirection !== 'FR' && from.tfrDirection !== 'TO'
-          && (to.cardPaymentNoteDestination == null || to.cardPaymentNoteDestination === 'heloc')
+          && (to.cardPaymentNoteDestination == null || to.cardPaymentNoteDestination === 'heloc') && input.namesCard(debit) === false // its bank text or name says a card: not the line's
           && !rows.some(tx => tx !== debit && inSource(tx) && inside(tx) && cents(tx) === -cents(debit));
       });
       if (pairs.length === 1 && debits.length === 1 && keptBack >= cents(pairs[0])) paid.push(String(pairs[0].providerTransactionId));
