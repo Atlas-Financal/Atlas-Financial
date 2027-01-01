@@ -60,10 +60,11 @@ function cardOf(tx) {
   return card ? { card, ...(payer.cardId ? {} : { guess: true }), ...(tx.cardMinimumStatement ? { statement: tx.cardMinimumStatement } : {}),
     ...(tx.cardMinimumOlderStatement === true ? { older: true } : {}), ...(tx.cardMinimumNamed === true ? { names: true } : {}), ...(tx.cardMinimumMentioned === true ? { mentions: true } : {}) } : null;
 }
+// A named but unsealed row cannot be compared for pending-offset cancellation.
 const bankRow = tx => ({ ref: typeof tx.coverageRef === 'string' ? tx.coverageRef : null,
   account: tx.atlasAccountId || tx.account || null, date: tx.date, amount: Number(tx.amount),
   ...(cardOf(tx) ? { to: cardOf(tx) } : {}),
-  ...(payeeSealOf(tx) ? { payeeSeal: payeeSealOf(tx) } : {}) });
+  ...(payeeSealOf(tx) ? { payeeSeal: payeeSealOf(tx) } : tx.originalDescriptionKnown === true ? { unsealed: true } : {}) });
 // Every card payment of a reading, pending or posted, for cardWaits.
 const cardRows = data => data.liveOverlay.currentPeriodActuals.transactions.filter(tx => tx && tx.isGroup !== true && tx.id != null && typeof tx.coverageRef === 'string'
   && typeof tx.date === 'string' && (tx.pending === true || tx.savingsPostingEvidence === 'posted') && tx.pendingPostedDuplicate !== true && !!cardOf(tx))
@@ -101,6 +102,53 @@ const readable = list => Array.isArray(list?.rows) && (list.final === true || (!
 // Days on which an account delivered, after the day the wait began: each once.
 const counted = (since, ...days) => [...new Set(days.flat())].filter(day => day > since).sort().slice(0, LIMIT_DAYS);
 const least = values => values.reduce((a, b) => (a < b ? a : b));
+// Exact opposite pending sides co-listed on one revolving-credit account
+// and date. No amount-only settlement: both native refs remain open until
+// a later complete reading from that account has neither side. Pairing is
+// unique in the original read, and a new possible matching side (including
+// a posted side without the same ref) defeats cancellation.
+const cents = row => Number.isFinite(row?.amount) && Number.isSafeInteger(Math.round(row.amount * 100))
+  && Math.round(row.amount * 100) / 100 === row.amount ? Math.round(row.amount * 100) : null;
+// Only two sides for which the bank names no payee. Two shops are a purchase
+// and another shop's refund. One shop is no proof either: a hotel or fuel hold
+// is released first, and its real charge posts days later. All of these wait.
+const nameless = row => !knownSeal(row) && !row.unsealed;
+const opposite = (a, b) => a && b && nameless(a) && nameless(b) && a.ref && b.ref && a.ref !== b.ref && a.account != null
+  && a.account === b.account && a.date === b.date && cents(a) && cents(a) === -cents(b);
+function offsetPairs(reading, period) {
+  if (!reading.windowStart || reading.windowStart > period.start) return new Map();
+  const rows = (reading.rows || []).filter(row => row.ref && inside(row.date, period)
+    && reading.creditAccounts?.has(row.account) && reading.synced.get(row.account) === reading.asOf && cents(row));
+  const pairs = new Map();
+  for (const row of rows) {
+    const peers = rows.filter(other => other.account === row.account && other.date === row.date
+      && Math.abs(cents(other)) === Math.abs(cents(row)));
+    if (peers.length !== 2) continue;
+    const other = peers.find(peer => peer !== row);
+    if (opposite(row, other)) pairs.set(row.ref, other.ref);
+  }
+  return pairs;
+}
+function absentOffset(a, b, reading, period) {
+  return opposite(a, b) && a.offset === b.ref && b.offset === a.ref && a.listed === b.listed
+    && a.possible !== true && b.possible !== true && !successorRefs(a).length && !successorRefs(b).length
+    && reading.windowStart && reading.windowStart <= period.start && inside(a.date, period)
+    && reading.creditAccounts?.has(a.account) && reading.synced.get(a.account) === reading.asOf
+    && a.listed < reading.checkedAt && !reading.present.has(a.ref) && !reading.present.has(b.ref)
+    && Array.isArray(reading.creditSides) && !reading.creditSides.some(row => row.account === a.account
+      && row.date >= a.date && Math.abs(cents(row)) === Math.abs(cents(a)));
+}
+function cancelledRefs(list, reading, period) {
+  const rows = new Map((list?.rows || []).map(row => [row.ref, row]));
+  const refs = new Set();
+  for (const row of rows.values()) {
+    const other = rows.get(row.offset);
+    if (row.cancelled && row.cancelled === row.done && other?.cancelled === row.cancelled
+      && other.done === other.cancelled && absentOffset(row, other, reading, period)) refs.add(row.ref);
+  }
+  return refs;
+}
+
 // Independent account-delivery census for proving an unpaid minimum, including accounts whose end was already seen. Each qualified whole read contributes at most one native sync day.
 function mergeDelivery(end, ...sources) {
   const keys = new Set(sources.flatMap(source => Object.keys(source || {})));
@@ -116,8 +164,12 @@ const sameDebitSide = (a, b) => a.account != null && a.account === b.account
 // One row as two servers know it: what was seen last stands, and days that either has counted are counted.
 function joinRow(a, b) {
   const [older, newer] = a.listed > b.listed ? [b, a] : [a, b], { ref, account, date, amount, listed: at } = newer;
-  const done = [older.done, newer.done].filter(time => time > at), gone = [older, newer].filter(row => row.gone > at);
+  const decided = [older, newer].filter(item => item.done > at), done = decided.map(item => item.done), gone = [older, newer].filter(row => row.gone > at);
   const row = { ref, account, date, amount, listed: at };
+  // Only a simultaneous read can declare the mutual offset; a later read
+  // without its opposite or conflicting same-time readings remove it.
+  const offsets = [older, newer].filter(item => item.listed === at && Object.hasOwn(item, 'offset')).map(item => item.offset);
+  if (offsets.length) row.offset = offsets.every(value => value === offsets[0]) ? offsets[0] : null;
   // Coexisting refs are evidence of separate bank rows, not evidence that
   // either paid the other. Preserve that observation through a restart/join.
   const separate = [...new Set([...separateRefs(older), ...separateRefs(newer)])].sort();
@@ -131,7 +183,12 @@ function joinRow(a, b) {
   else if (Object.hasOwn(newer, 'payeeSeal')) row.payeeSeal = null;
   if (newer.to || older.to) row.to = newer.to || older.to; // absence says nothing new of it
   if (older.possible === true || newer.possible === true) row.possible = true;
-  if (done.length) row.done = least(done);
+  if (done.length) {
+    row.done = least(done);
+    // A posted observation (including a legacy done row) supersedes a
+    // cancellation witness. Neither declaration survives a later listing.
+    if (decided.every(item => item.cancelled === item.done)) row.cancelled = row.done;
+  }
   else if (gone.length) Object.assign(row, { gone: least(gone.map(item => item.gone)), since: least(gone.map(item => item.since)) },
     { days: counted(least(gone.map(item => item.since)), ...gone.map(item => item.days)) });
   return row;
@@ -168,16 +225,18 @@ function advance(list, reading, period) {
   const open = reading.rows.filter(row => row.ref && inside(row.date, period)), here = new Set(open.map(row => row.ref));
   const observed = new Map(reading.rows.filter(row => row.ref).map(row => [row.ref, row]));
   const all = [...reading.rows, ...(reading.posted || [])].filter(row => row.ref);
-  const learn = row => rows.set(row.ref, rows.has(row.ref) ? joinRow(rows.get(row.ref), row) : row);
+  const learn = ({ unsealed, ...row }) => rows.set(row.ref, rows.has(row.ref) ? joinRow(rows.get(row.ref), row) : row);
   const seenTogether = row => {
     const separate = [...new Set([...all.filter(other => sameDebitSide(row, other)), ...(reading.cards || []).filter(other => samePayment(row, other))].map(other => other.ref))].sort();
     return separate.length ? { ...row, separate } : row;
   };
-  for (const row of open) learn({ ...seenTogether({ ...row, payeeSeal: row.payeeSeal || null }), listed: at });
+  const offsets = offsetPairs(reading, period);
+  for (const row of open) learn({ ...seenTogether({ ...row, payeeSeal: row.payeeSeal || null }), listed: at,
+    ...(reading.creditAccounts?.has(row.account) ? { offset: offsets.get(row.ref) || null } : {}) });
   for (const { ref, account, date, amount } of [...rows.values()]) if (!here.has(ref) && reading.pending?.has(ref)) {
     here.add(ref);
     const row = { ref, account, date, amount };
-    learn({ ...(observed.has(ref) ? seenTogether({ ...row, payeeSeal: observed.get(ref).payeeSeal || null }) : row), listed: at });
+    learn({ ...(observed.has(ref) ? seenTogether({ ...row, payeeSeal: observed.get(ref).payeeSeal || null }) : row), listed: at, ...(reading.creditAccounts?.has(account) ? { offset: null } : {}) });
   }
   const next = { end: period.end, first: list?.first < at ? list.first : at, at: list?.at > at ? list.at : at, ...(list?.read ? { read: true } : {}), ends: { ...list?.ends } };
   const today = Forecast.financialDate(at);
@@ -196,6 +255,16 @@ function advance(list, reading, period) {
     // A genuinely vanished row with no such item keeps its original limit.
     const delivered = account => reading.synced.has(account)
       ? reading.synced.get(account) === undefined ? today : reading.synced.get(account) : null;
+    // The pair was one pending authorization and its exact pending offset,
+    // neither posted. A whole, newly delivered list misses both: decide
+    // both together, never one leg, never a lone or unequal purchase.
+    for (const row of [...rows.values()]) {
+      const other = rows.get(row.offset);
+      if (!row.done && other && !other.done && absentOffset(row, other, reading, period)) {
+        learn({ ...row, done: at, cancelled: at });
+        learn({ ...other, done: at, cancelled: at });
+      }
+    }
     const missing = [...rows.values()].filter(row => !row.done && row.listed < at && !here.has(row.ref)
       && !reading.present.has(row.ref) && delivered(row.account) && !(row.days?.length >= LIMIT_DAYS)
       && row.possible !== true && !successorRefs(row).length && knownSeal(row)
@@ -322,4 +391,4 @@ const finish = list => (list.final ? list : { end: list.end, final: true, ...(li
 // The two things the log says of it, as fixed codes.
 const NOTES = Object.freeze({ overdue: 'history-closing-row-still-undecided', without: 'history-closing-saved-without-missing-row' });
 
-module.exports = { LIMIT_DAYS, OVERDUE_DAYS, ENDED_PERIODS, KEPT_PERIODS, NOTES, openRows, openIn, listed, posted, cardRows, cardWaits, withoutPayeeSeals, pendingRefs, externalRefs, readable, join, advance, judge, unpaidAfterWait, minimumAbsenceAfterFive, undecided, finish };
+module.exports = { LIMIT_DAYS, OVERDUE_DAYS, ENDED_PERIODS, KEPT_PERIODS, NOTES, openRows, openIn, listed, posted, cardRows, cardWaits, withoutPayeeSeals, pendingRefs, externalRefs, readable, join, advance, judge, cancelledRefs, unpaidAfterWait, minimumAbsenceAfterFive, undecided, finish };

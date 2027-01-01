@@ -351,6 +351,9 @@
   // verified g is that same b. Any other case (no numeric shortfall, a guess
   // out of range, a failed verification) runs the bisection below,
   // unchanged.
+  // One allocation runs a search for the whole path and one more for each protected cost, over the same walk options. What does not depend
+  // on the costs a search leaves out (the card coverage, the held income) is worked out in the first and handed to the others.
+  const paydaySearches = new WeakMap(); // walk options -> { plan, asOf, coverage, held }; gone with the options
   function maxFeasiblePaydayRemoval(plan, asOf, masterOpts, loBound, hiBound, extraDisabled) {
     // Card coverage is identical for every probe of this one search.
     const cardCoverageReuse = {
@@ -364,12 +367,16 @@
     };
     // The held Other Income set is identical for every probe of this one search.
     const heldOtherIncomeReuse = { plan, entries: [] };
+    let shared = paydaySearches.get(masterOpts);
+    if (shared?.plan !== plan || shared.asOf !== asOf) {
+      paydaySearches.set(masterOpts, shared = { plan, asOf, coverage: cardCoverageReuse, held: heldOtherIncomeReuse });
+    }
     const checked = new Map();
     const check = cents => {
       let result = checked.get(cents);
       if (result === undefined) {
         result = paydayPlanCheck(plan, asOf, masterOpts, cents / 100, extraDisabled,
-          cardCoverageReuse, heldOtherIncomeReuse);
+          shared.coverage, shared.held);
         checked.set(cents, result);
       }
       return result;

@@ -1,4 +1,5 @@
 'use strict';
+const workerFree = require('./lib/worker-free');
 // The live fetch's provider GETs: me, plaid and manual accounts, categories, tags,
 // the windowed and pending transactions, and the recurring-items read (S1).
 // Seven reads, the recurring-items read, the two budget reads and the 200-day fixed-amount history read (#1355).
@@ -22,7 +23,7 @@ const helpers = require('./test-server-observation-memory');
 
 const RealWorker = threads.Worker, exits = [];
 threads.Worker = class extends RealWorker {
-  constructor(...args) { super(...args); exits.push(new Promise(resolve => this.once('exit', resolve))); }
+  constructor(...args) { super(...args); exits.push(workerFree(this)); }
 };
 
 let checks = 0;

@@ -1,0 +1,1 @@
+["A second heavy save, refresh or assistant turn waits for the first worker to release its memory; unstarted spare priority, bounded scheduled waits and successful, failed and timed-out capture releases."]

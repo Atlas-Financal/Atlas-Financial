@@ -22,7 +22,7 @@
   normalizeCategoryLabel, obligationMayBePositive, obligationOccurrencePositive, obligationOccurrences,
   otherSpendPayPeriodTarget, otherSpendingEvidenceEligible, parseTdInternalTransferIdentity, payingSidePayment,
   personalSpendOwner, provedPayerReceiptDisagrees, provedPayerReceiptMatches, provenInternalMovementForTx,
-  reconcileCardPurchases, roundCent, skipSplitParent, spendDuplicateKey, spendResult, spendingCycle,
+  recommendationCardAnswers, reconcileCardPurchases, roundCent, skipSplitParent, spendDuplicateKey, spendResult, spendingCycle,
   stackBillPartContext, stackBillPartOf, transactionPendingState, txHasMerchantIdentity,
   txMatchesRepresentedBill, txMerchantExact, withPacketReads,
   } = lookup;
@@ -1316,14 +1316,15 @@
   // Is this credit income, or may it still turn out to be? Asked of the income reader itself (calendarIncomeSections) over the credit's own
   // pay period; nothing is decided here. It is income when the reader lists it on any income row, and it may be while the reader still
   // waits for an income of that period without a receipt it accepts. The reader takes no card credit.
-  function incomeCredits(packet, plan, opts, through) {
-    const periods = new Map();
+  // `asked`: what a recommend already knows of a period, as far into it, from the same rows and plan (moneyBackReading). Without it, only this call's own.
+  function incomeCredits(packet, plan, opts, through, asked = new Map()) {
     const rowsOf = cycle => {
-      if (!periods.has(cycle.start)) {
-        const window = { id: 'period', start: cycle.start, end: cycle.end }, asOf = through && through < cycle.end ? through : cycle.end;
-        periods.set(cycle.start, late('qualifyHistoricalScheduledIncome')(late('calendarIncomeSections')(plan, asOf, [window], opts).period || [], window, opts));
+      const asOf = through && through < cycle.end ? through : cycle.end, key = cycle.start + ' ' + cycle.end + ' ' + asOf;
+      if (!asked.has(key)) {
+        const window = { id: 'period', start: cycle.start, end: cycle.end };
+        asked.set(key, late('qualifyHistoricalScheduledIncome')(late('calendarIncomeSections')(plan, asOf, [window], opts).period || [], window, opts));
       }
-      return periods.get(cycle.start);
+      return asked.get(key);
     };
     return tx => {
       if (tx.accountRole !== 'household-cash') return false;
@@ -1368,7 +1369,22 @@
   // What the ledger files as a payment or a transfer is neither a purchase nor its return, whatever name it carries. The observer asks the same.
   const filedAsPayment = row => /^(payments?|transfers?|payments?, transfers?|credit card payments?|cc payments?)$/i.test(String(row.categoryLabel || '').trim());
   const moneyBackReadings = new WeakMap();
+  // Within one recommend nothing changes the rows, so there each window is read once, whoever asks. Outside one, the stamp below tells.
   function moneyBackReading(packet, plan, opts, from, to) {
+    const answers = recommendationCardAnswers();
+    if (!answers) return stampedMoneyBackReading(packet, plan, opts, from, to);
+    const windows = answers.moneyBack ||= new Map(), window = from + ' ' + to, rows = packet?.transactions;
+    const asked = windows.get(window) || [], known = asked.find(one => one.rows === rows && one.packet === packet && one.plan === plan);
+    if (known) return known.shares;
+    // The windows of one ledger ask the income reader about the same pay periods. Only without options of their own: those may move income.
+    const incomes = answers.moneyBackIncomes ||= [], plain = !Object.keys(opts || {}).length;
+    let income = plain && incomes.find(one => one.rows === rows && one.packet === packet && one.plan === plan);
+    if (plain && !income) incomes.push(income = { rows, packet, plan, periods: new Map() });
+    const shares = stampedMoneyBackReading(packet, plan, opts, from, to, income ? income.periods : undefined);
+    windows.set(window, [...asked, { rows, packet, plan, shares }]);
+    return shares;
+  }
+  function stampedMoneyBackReading(packet, plan, opts, from, to, incomePeriods) {
     const txs = packet && Array.isArray(packet.transactions) ? packet.transactions : [];
     let stamp = txs.length;
     txs.forEach((row, i) => { if (row) stamp += (Number(row.amount) || 0) * (i + 3) + (row.pending === true ? i : 0) + (row.kindHint ? i * 5 : 0) + String(row.categoryLabel || '').length * 7 + (Number(String(row.date).slice(-2)) || 0)
@@ -1421,7 +1437,7 @@
       } else if (cls.kind === 'refund') credits.push({ row, cls, period, due: -cents(amount) });
     }
     const inOrder = (a, b) => String(a.row.date).localeCompare(String(b.row.date)) || String(a.row.id).localeCompare(String(b.row.id));
-    const mayBeIncome = incomeCredits(packet, plan, classifyOpts, to);
+    const mayBeIncome = incomeCredits(packet, plan, classifyOpts, to, incomePeriods);
     const credible = row => !row.kindHint && row.isIncome !== true && row.pendingPostedAmbiguous !== true && row.contradictoryEvidence !== true
       && ['household-cash', 'revolving-credit'].includes(row.accountRole) && (!row.currency || String(row.currency).toLowerCase() === 'cad') && !mayBeIncome(row);
     // Takes up to `limit` out of these purchases, in this order. What it takes is gone for every later credit.

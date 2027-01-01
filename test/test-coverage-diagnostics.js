@@ -1,4 +1,5 @@
 'use strict';
+const workerFree = require('./lib/worker-free');
 // Invented inputs only. Diagnostics name the failed evidence without changing
 // the packet or qualification, and never serialize source fields or identifiers.
 const assert = require('node:assert/strict');
@@ -87,7 +88,7 @@ async function lifecycleProof() {
   const RealWorker = threads.Worker, exits = [], logs = [];
   const oldLog = console.log, oldNow = Date.now;
   threads.Worker = class extends RealWorker {
-    constructor(...args) { super(...args); exits.push(new Promise(resolve => this.once('exit', resolve))); }
+    constructor(...args) { super(...args); exits.push(workerFree(this)); }
   };
   const Refresh = require('../scripts/server-live-refresh');
   Date.now = () => Date.parse(H.CLOCK);

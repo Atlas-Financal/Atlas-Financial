@@ -84,7 +84,8 @@ const P = 'globalThis.__atlasHeldProof';
 const kindOf = holder => holder.replace('{ plan, entries: [] }', holder === PAYDAY_HOLDER
   ? "{ plan, entries: [], __kind: 'payday', __starts: new Set() }" : "{ plan, entries: [], __kind: 'weekly', __starts: new Set() }");
 const COUNTED = SOURCE.replace(COMPUTE, count('fresh')
-    + ` if (reuse && reuse.__kind === 'payday') ${P}.paydayFresh += 1;`
+    + ` if (reuse && reuse.__kind === 'payday') { ${P}.paydayFresh += 1;`
+    + ` if (!reuse.__starts.has(start)) { reuse.__starts.add(start); ${P}.paydayStarts += 1; } }`
     + ` if (reuse && reuse.__kind === 'weekly') { ${P}.weeklyFresh += 1;`
     + ` if (!reuse.__starts.has(start)) { reuse.__starts.add(start); ${P}.weeklyStarts += 1; } } ` + COMPUTE)
   .replace(PAYDAY_HOLDER, kindOf(PAYDAY_HOLDER) + ' ' + count('paydaySearches'))
@@ -128,16 +129,16 @@ assert.ok(new Set([reference, shipped, checking, forgetful, resolvedKey, perProb
   'nine independent engine copies');
 
 const reset = () => { globalThis.__atlasHeldProof = { fresh: 0, paydayFresh: 0, paydaySearches: 0, weeklyFresh: 0, weeklySearches: 0,
-  weeklyStarts: 0, tick: 0, reuses: 0, nonEmptyReuses: 0, mismatches: 0, walkResolves: 0 }; };
+  weeklyStarts: 0, paydayStarts: 0, tick: 0, reuses: 0, nonEmptyReuses: 0, mismatches: 0, walkResolves: 0 }; };
 // The shipped search, holder on (after) versus off (before) on the same
-// searches: inside a payday search the hold set is built at most once per
-// search, inside a weekly search at most once per search and walk start,
+// searches: the payday searches of one allocation share their holder, and the hold
+// set is built at most once per holder and walk start, inside a weekly search at most once per search and walk start,
 // while without the holder this world builds it more often than that. A
 // weekly search can end after one probe (when even zero spending breaches
 // the plan), so the weekly saving is required across the corpus below
 // rather than on every world.
 const paydayWithin = (before, after) => before.paydaySearches === after.paydaySearches && after.paydaySearches > 0
-  && before.paydayFresh > before.paydaySearches && after.paydayFresh <= after.paydaySearches;
+  && before.paydayFresh > before.paydaySearches && after.paydayFresh <= after.paydayStarts;
 const weeklyWithin = (before, after) => before.weeklySearches === after.weeklySearches && after.weeklySearches > 0
   && after.weeklyFresh <= after.weeklyStarts;
 function outcome(F, data, asOf, extra) {

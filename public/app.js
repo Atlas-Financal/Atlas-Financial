@@ -1205,7 +1205,7 @@ const App = (() => {
       const connectionLost = 'Connection lost. This page has not been updated.';
       // A connection loss is not a provider failure. Two consecutive unanswered status reads are enough to stop the arrow;
       // an actual running response resets the count. Retain the page, and never send another refresh to find out.
-      let lastRead = null, missed = 0, checking = false, wakePending = false;
+      let lastRead = null, missed = 0, checking = false, wakePending = false, askedForPicture = false;
       const atDeadline = () => (lastRead === null ? statusUnavailable
         : lastRead === 'lost' ? connectionLost : 'Refresh running in the background. This page has not been updated.');
       const quiet = reason => {
@@ -1270,9 +1270,13 @@ const App = (() => {
           return true;
         };
         let installOutcome = null;
+        // The cold shell takes the picture of a running answer (below), so it asks for one every other time. Any other page asks only to hear
+        // when the refresh is over.
+        const cold = DATA?.liveOverlay?.applied === false && DATA.liveOverlay.operatingPlan === 'unavailable';
         try {
           const response = await fetch('/data.json?refresh=status', {
             credentials: 'same-origin', cache: 'no-store', signal: read.signal,
+            ...(cold && !askedForPicture ? {} : { headers: { 'X-Atlas-Follow': 'figures' } }),
           }).catch(error => {
             // Fetch reports a connection failure before headers as TypeError.
             // Abort and all response/body decisions have their own paths.
@@ -1330,6 +1334,8 @@ const App = (() => {
               }
             }
             missed = 0; lastRead = 'running';
+            askedForPicture = response.headers?.get('X-Atlas-Follow') !== 'held';
+            if (!askedForPicture) delay = 250; // the server did the waiting
             later(); return;
           }
           const qualified = response.headers?.get('X-Atlas-Observation-Qualified');

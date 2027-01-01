@@ -347,9 +347,9 @@ function create({ log = line => console.log(line), clock = () => Date.now(), spa
       if (clock() - lastAttempt < RETRY_MS && (!transferPeriods.length || transfers === lastTransfers)
         && (!ready || ready === lastReady)) return 'throttled';
       if (!evidence || !evidence.payload || !canonical) return 'no-evidence';
-      let worker, finish, ended = null;
+      let worker, finish, ended = null, message = null;
       const end = reason => {
-        ended ||= { closing: reason, opening: reason };
+        ended ||= message || { closing: reason, opening: reason };
         // The stopped worker may still own the only archive session.
         // Wait for termination or exit; rejection itself proves neither.
         if (worker) Promise.resolve().then(() => worker.terminate()).then(() => finish(ended), () => {});
@@ -357,6 +357,8 @@ function create({ log = line => console.log(line), clock = () => Date.now(), spa
       // The archive role allows one session: a read in flight owns it. Skip
       // this offer without spending the retry window; the next refresh offers
       // again.
+      const waiting = gate.beforeSave?.();
+      if (waiting) return later(request, waiting);
       release = gate.tryAcquire(() => end(YIELDED));
       if (!release) return busy(request);
       running = true; lastAttempt = clock(); lastTransfers = transfers; lastReady = ready;
@@ -382,21 +384,26 @@ function create({ log = line => console.log(line), clock = () => Date.now(), spa
           lastAttempt = -Infinity;
           if (!deferred) later(request, gate.afterRefresh() || Promise.resolve());
         };
-        if (ended) return finish(ended);
-        try {
-          worker = start({ periodHistoryCapture: true, canonical, payload: evidence.payload, transferPeriods, ...(closeWaits ? { closeWaits } : {}),
-            priorPostedBillReceipts: evidence.postedBillReceipts }, env);
-          timer = setTimeout(() => end('history-capture-timeout'), WORKER_TIMEOUT_MS);
-          if (timer.unref) timer.unref();
-          worker.once('message', value => { if (!ended) finish(value); });
-          worker.once('error', () => { if (!ended) finish(null); });
-          worker.once('exit', () => finish(ended));
-          // An in-flight capture never holds process shutdown. Its store
-          // write is one BEGIN..COMMIT, so an exit mid-capture keeps nothing
-          // partial, and the next refresh after restart offers the day again.
-          // After the listeners: adding a 'message' listener re-refs a worker.
-          if (typeof worker.unref === 'function') worker.unref();
-        } catch (_) { finish(null); }
+        const begin = () => {
+          if (ended) return finish(ended);
+          try {
+            worker = start({ periodHistoryCapture: true, canonical, payload: evidence.payload, transferPeriods, ...(closeWaits ? { closeWaits } : {}),
+              priorPostedBillReceipts: evidence.postedBillReceipts }, env);
+            timer = setTimeout(() => end('history-capture-timeout'), WORKER_TIMEOUT_MS);
+            if (timer.unref) timer.unref();
+            worker.once('message', value => { if (!ended) message = value; });
+            worker.once('error', () => {});
+            worker.once('exit', () => finish(ended || message));
+            // An in-flight capture never holds process shutdown. Its store
+            // write is one BEGIN..COMMIT, so an exit mid-capture keeps nothing
+            // partial, and the next refresh after restart offers the day again.
+            // After the listeners: adding a 'message' listener re-refs a worker.
+            if (typeof worker.unref === 'function') worker.unref();
+          } catch (_) { finish(null); }
+        };
+        // The worker that stays loaded between refreshes ends first (refresh-engine.js).
+        const room = gate.roomForSave?.();
+        if (room) room.then(begin); else begin();
       });
       return 'started';
     } catch (_) { running = false; if (release) release(); return 'failed'; }
