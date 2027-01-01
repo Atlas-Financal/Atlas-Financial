@@ -1,0 +1,10 @@
+'use strict';
+const assert=require('node:assert/strict');
+const walk=require('../public/forecast-card-rule')({savingsCents:n=>Math.round(n*100),addDays:(s,n)=>new Date(Date.parse(s)+n*864e5).toISOString().slice(0,10)}).walkCards;
+const min={card:'A',row:'m',obligationId:'m',due:'2026-10-21',scheduled:'2026-10-21',close:'2026-10-08',cents:3700,planned:false};
+const p=(start,end,other={})=>({start,end,ended:false,charges:[],uncounted:[],goals:[],returns:[],payments:[],...other});
+const charge={card:'A',cents:1700,postedPurchase:true,carryOverlapProof:true,deductionProved:false,date:'2026-10-15'};
+const previous=p('2026-10-09','2026-10-22',{ended:true,awaited:true,charges:[charge]}),active=p('2026-10-23','2026-11-05');
+const cases=[['exact',[previous,active],[min],2000],['no purchase',[{...previous,charges:[]},active],[min],3700],['unproved',[{...previous,charges:[{...charge,carryOverlapProof:false}]},active],[min],3700],['wrong card',[{...previous,charges:[{...charge,card:'B'}]},active],[min],3700],['older debt',[p('2026-09-25','2026-10-08',{ended:true,charges:[charge]}),previous,active],[min],3700],['new due',[previous,active],[min,{...min,due:'2026-10-30',scheduled:'2026-10-30',obligationId:'m2'}],3700],['planned awaited',[previous,active],[{...min,planned:true}],2000],['current10',[previous,{...active,charges:[{card:'A',cents:1000}]}],[min],1000],['prior60',[{...previous,charges:[{...charge,cents:6000}]},active],[min],0],['prior refund',[{...previous,returns:[{card:'A',cents:500}]},active],[min],3700],['next refund',[previous,{...active,returns:[{card:'A',cents:500}]}],[min],3700],['next partial',[previous,{...active,payments:[{card:'A',date:'2026-10-25',cents:1000}]}],[min],2700],['no minimum',[previous,active],[],0]];
+for(const [name,periods,mins,expected] of cases){const out=walk(periods,mins);assert.equal(out.at(-1).held,expected,name);assert.equal(out[periods.length-2].held,0,name+' previous close unchanged');}
+console.log(cases.length+' carried minimum overlap worlds passed');
