@@ -430,7 +430,9 @@
           if(next.deduction?.potFundedOffset!=null)next.deduction={...next.deduction,potFundedOffset:Math.min(next.deduction.potFundedOffset,before/100)};
           return next;
         });
-        cardCredit={...cardCredit,credit:{...cardCredit.credit,lines}};periodCardCreditByPeriod.set(view,cardCredit);
+        // The heading's sum of the minimums paid is over the same lines.
+        const {minimumsPaidCapped}=CardPeriodMovement.creditHeadTotals(lines,cardCredit.credit.unconfirmedPayments);
+        cardCredit={...cardCredit,credit:{...cardCredit.credit,lines,totals:{...cardCredit.credit.totals,minimumsPaidCapped}}};periodCardCreditByPeriod.set(view,cardCredit);
       }
       // A later period estimated because today's cash is unconfirmed (estimateUnconfirmedOpeningPeriod, OD-022): its card
       // publication is capped the same way, so no figure in it reads more certain than the period allows.
