@@ -72,8 +72,8 @@ const grouped = input => {
   };
   noPlan('kite finished', await world(await day(13)), { trust: 'calculated' }, 0);
   noPlan('kite closed by the owner', await world(await day(8, debit(1, 10000), close)), { trust: 'calculated' }, 100);
-  // Finished in an earlier pay period and still listed for its 100 spent: no Completed fact, and no planned amount either.
-  noPlan('kite finished earlier', await world(await day(29, debit(1, 10000))), null, 100);
+  // Finished in an earlier pay period and still listed for its 100 spent: the Completed fact stands (owner, 2027-01-01), still with no planned amount.
+  noPlan('kite finished earlier', await world(await day(29, debit(1, 10000))), { trust: 'calculated' }, 100);
   noPlan('kite paid by a linked payment', await world(bought, summary => {
     const detail = detailOf(summary, KITE);
     delete detail.fundingBasis;

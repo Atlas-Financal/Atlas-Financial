@@ -189,18 +189,20 @@ async function proveTallyOnlyOpeningAfterPayPeriodRoll() {
   // By hand: this goal is due first, 290 - 27.93 covers its 251.85 - 27.93 = 223.92; Funded = 223.92 + 27.93 = 251.85 (SR2).
   assert.deepEqual(terms(spend), ['$251.85', '$27.93', '$223.92'], 'a warm pre-roll read shows the current share and what was spent');
 
-  // Once the goal's own date has passed it is finished: no share, no Goal and no Remaining; its dated Spent and tagged transactions stay
-  // readable. Its Funded is what had been set aside, 251.85 (SR2), where an earlier reading of the same occurrence proved that. A cold read, a
-  // changed occurrence or a short window has no such proof and shows a dash.
+  // Once the goal's own date has passed it is finished: it takes no share, and it stays Completed in every later pay period (owner, 2027-01-01),
+  // with its dated Spent of its Goal. Its Funded is what had been set aside, 251.85 (SR2), where an earlier reading of the same occurrence proved
+  // that, and its Remaining is 251.85 - 27.93 = 223.92. A cold read, a changed occurrence or a short window has no such proof and shows a dash for both.
   const rolled = await opened(await show(memory, 14));
   assert.deepEqual(rolled.card, [null, null], 'the earlier occurrence is not poured into current Savings');
   const afterRoll = ['—', spend.terms.get('Spent'), '—'];
-  const proved = ['$251.85', spend.terms.get('Spent'), '—'];
-  assert.deepEqual(terms(rolled), proved, 'the finished goal keeps its tally and what had been set aside, and shows no Goal or Remaining');
+  const proved = ['$251.85', spend.terms.get('Spent'), '$223.92'];
+  assert.deepEqual(terms(rolled), proved, 'the finished goal keeps its tally, what had been set aside and what was left of it');
+  assert.equal(rolled.terms.get('Goal'), '$251.85');
   assert.equal(rolled.funding.funded.amount, 251.85);
-  assert.equal(rolled.fundingBasis, undefined, 'display history cannot create a Funded badge');
-  assert.doesNotMatch(rolled.rowHtml, /sc-badge/);
-  assert.equal(rolled.rowText, 'Invented loom | $251.85 | of —', 'the row prints the sheet\u2019s Funded, and no goal');
+  assert.equal(rolled.fundingBasis, undefined, 'display history cannot create a Funded verdict');
+  const completedRow = 'Invented loom | ✓ | Completed | $27.93 spent of $251.85';
+  assert.match(rolled.rowHtml, /sc-badge/);
+  assert.equal(rolled.rowText, completedRow, 'the row is the Completed badge with Spent of its Goal');
   assert.deepEqual(terms(await opened(await show(memory, 24))), proved, 'the tally survives the two weeks');
 
   const afterCutoff = await loadStackPage({ data: await show(memory, 25) });
@@ -209,6 +211,7 @@ async function proveTallyOnlyOpeningAfterPayPeriodRoll() {
 
   const cold = await opened(await show(Memory.create(), 14));
   assert.deepEqual(terms(cold), afterRoll, 'a cold read has no proof of what had been set aside');
+  assert.equal(cold.rowText, completedRow, 'it is Completed all the same');
 
   const reconfigured = Memory.create();
   await show(reconfigured, 0);

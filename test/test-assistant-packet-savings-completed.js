@@ -10,7 +10,7 @@
  * Each served world boots the real Stack page and builds the real packet on the same invented document, and compares the packet
  * with what the card prints. Before this change the packet had no Completed fact, so a goal the card badges Completed read like
  * any other goal. Invented data only (the Ledger simulator's savings fixture): day 12 is the earlier goal's due day, day 13 the
- * day after, day 70 after both goals have left the pour in earlier pay periods.
+ * day after, day 70 after both goals finished in earlier pay periods: a listed one stays Completed (owner, 2027-01-01).
  */
 const assert = require('node:assert/strict');
 const { date } = require('./ledger-simulator/household');
@@ -91,9 +91,13 @@ function keysIn(value, found = new Set()) {
   const unlisted = edited(finished, savings => { savings.items = savings.items.filter(item => item.id !== 'commitment:kite'); });
   assert.deepEqual(unlisted.items.map(item => item.id), ['commitment:loom']);
   const later = await world(await day(70));
-  assert.ok(!later.card.includes('Completed'), 'day 70: goals finished in earlier pay periods are not badged');
-  ok(later.items.status !== 'ok' || later.items.items.every(item => item.completed === null),
-    'not already visible: an unlisted completion adds no row, and goals finished in earlier periods carry no fact');
+  // By hand: loom keeps its tagged 28.99 of its 251.85; the kite has no tally, so it left the card two weeks after its date.
+  assert.ok(later.card.includes('Invented loom | ✓ | Completed | $28.99 spent of $251.85'), 'day 70: the goal finished in an earlier pay period stays Completed');
+  assert.ok(!later.card.includes('Invented kite'), 'day 70: the kite is no longer on the card');
+  assert.equal(later.items.status, 'ok');
+  assert.deepEqual(later.items.items.map(item => [item.id, item.fundedAmount, item.spent.amount, item.remaining.amount, item.completed]),
+    [['commitment:loom', null, 28.99, null, { trust: 'calculated' }]], 'day 70: the fact the card prints; the unproved Funded and Remaining stay withheld');
+  ok(true, 'not already visible: an unlisted completion adds no row, and a listed goal finished in an earlier period keeps its fact');
 
   // 6. Withheld: a held period publishes no Savings items at all, so no Completed fact leaks.
   const held = edited(finished, (_savings, advice) => { advice.currentPeriodAction = { ...advice.currentPeriodAction, scheduledActionsOnly: true }; });
