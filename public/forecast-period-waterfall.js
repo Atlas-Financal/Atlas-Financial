@@ -455,7 +455,7 @@
       const heldOf = heldOutflowReader(plan, packet, opts, through);
       for (const tx of packet.transactions) {
         if (!tx || !tx.date || tx.date < windowStart || (through && tx.date > through)
-          || skipSplitParent(tx, packet) || tx.accountRole !== 'household-cash'
+          || skipSplitParent(tx, packet) || (tx.accountRole !== 'household-cash' && tx.keptBackLinePayment !== true)
           || movedCash.has(tx) || isPossibleReplacementPending(tx, duplicateIds)
           || opts.budgetPayerEvidence?.cardDebits?.has(tx)) continue;
         const amount = Number(tx.amount);
