@@ -103,3 +103,18 @@ for(const found of [false,true]) test('1.5x range boundary preserves exact linke
   assert.deepEqual(plain.ties,[['2026-10-12',120,found?'provider-matched':undefined,true]]);
   assert.deepEqual(noted.first,plain.first); assert.deepEqual(noted.ties,plain.ties);
 });
+
+// Reviewer #2887: exact full descriptor and unique debit link, with or
+// without the recurring-items read; the return itself has no link.
+for(const noList of [false,true]) for(const notes of [null,note]) test('unlinked exact bank return '+[noList,notes].join(' '),()=>{
+  const payee='INVENTED ALPHA NET PAD';
+  const credit={...back(null),payee,raw:{original_name:'PAYMENT RETURNED '+payee}};
+  const got=figures({...opts,noList,payee,raw:{original_name:payee},notes,extra:[credit]});
+  assert.deepEqual(got.first,{surplus:1520,bills:[['alpha','still due',80,null,80]]});
+  assert.equal(got.ties.filter(t=>t[3]===true).length,0);
+});
+test('stronger plain receipt wins over nearer weak note',()=>{
+  const got=figures({...opts,post:'2026-10-16',amount:100,notes:null,extra:[row(note,'2026-10-13')]});
+  assert.deepEqual(got.first,{surplus:1420,bills:[['alpha','PAID',100,100,0]]});
+  assert.deepEqual(got.ties,[['2026-10-12',100,undefined,true]]);
+});

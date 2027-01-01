@@ -5563,12 +5563,15 @@ function addOwnerWindowBillHits(input, rules, billIds, postedIdCount, eventHits)
     }
   }
   for (const [key, hits] of ownerHits) {
-    // A whole payment within two days of the due date goes before one further off.
-    const near = hits.filter(hit => Math.abs(Forecast.diffDays(hit.postingDate, hit.date)) <= OFF_DUE_BILL_DAYS);
-    const eligible = near.some(hit => !hit.tiedShort) ? near : hits;
+    // A weaker note rank cannot displace a stronger receipt merely
+    // by being nearer. Among equally strong candidates retain the
+    // incumbent near-date precedence for whole payments.
     const incumbent = eventHits.get(key) || [];
-    const best = Math.min(...eligible.map(hit => hit[LINKED_NOTE_RANK] ?? 0), ...incumbent.map(() => 0));
-    eventHits.set(key, incumbent.concat(eligible.filter(hit => (hit[LINKED_NOTE_RANK] ?? 0) === best)));
+    const best = Math.min(...hits.map(hit => hit[LINKED_NOTE_RANK] ?? 0), ...incumbent.map(() => 0));
+    const strongest = hits.filter(hit => (hit[LINKED_NOTE_RANK] ?? 0) === best);
+    const near = strongest.filter(hit => Math.abs(Forecast.diffDays(hit.postingDate, hit.date)) <= OFF_DUE_BILL_DAYS);
+    const eligible = near.some(hit => !hit.tiedShort) ? near : strongest;
+    eventHits.set(key, incumbent.concat(eligible));
   }
   return new Set([...keysByDebit.values()].filter(keys => keys.size > 1)
     .flatMap(keys => [...keys]));
@@ -8414,9 +8417,20 @@ function returnedBillPairs(transactions, hits, plan, rules, window, asOf, nameOn
         : ownHits.length && named.some(hit => hit.id !== ownHits[0].id))) continue;
       const hit = qualifying[0];
       const owner = rules.filter(rule => rule?.eventId === hit.id && rule.direction === 'debit' && !rule.transactionKind);
-      if (owner.length !== 1 || !plan.bills.some(row => row?.id === hit.id) || paydayFromPlan(plan, hit.date) !== start
-        || aboveRangeIdentityConflict(owner[0], debit) || aboveRangeIdentityConflict(owner[0], credit)
-        || (!native && (!payeeMatchesRule(debit,owner[0]) || !payeeMatchesRule(credit,owner[0])))) continue;
+      if (owner.length !== 1 || !plan.bills.some(row => row?.id === hit.id) || paydayFromPlan(plan, hit.date) !== start) continue;
+      // An exact, uniquely owned debit link proves the identity of the
+      // debit, not the unlinked credit. The credit still requires the
+      // complete, unique bank-descriptor pair above and no conflicting note.
+      const [occurrence] = scheduledOccurrence(plan, hit.id, hit.date);
+      const exact = occurrence?.kind === 'bill' && Number.isFinite(occurrence.amount) && occurrence.amount < 0 && !hit.aboveRangeTie
+        && (billDebitWithinRange(owner[0], debit.amount, occurrence.amount) || hit.tiedShort);
+      const debitLink = String(debit.recurringId ?? '').trim();
+      const exactLinkedDebit = exact && debitLink && ruleLunchMoneyRecurringIds(owner[0]).includes(debitLink)
+        && owner[0][RULE_SET_RECURRING_OWNERS]?.get(debitLink)?.size === 1
+        && exactLinkedBillNoteRank(owner[0], debit, plan, rules) != null;
+      if (aboveRangeIdentityConflict(owner[0], credit)
+        || aboveRangeIdentityConflict(owner[0], debit) && !exactLinkedDebit
+        || (!native && !exactLinkedDebit && (!payeeMatchesRule(debit,owner[0]) || !payeeMatchesRule(credit,owner[0])))) continue;
       // The same merchant cannot be a second bill or a second claimant.
       if (rules.some(rule => rule.eventId !== hit.id && rule.direction === 'debit'
         && (matchesIdentityFields(debit, rule) || matchesIdentityFields(credit, rule))
