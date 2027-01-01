@@ -715,7 +715,7 @@ it is a phone call worth making [ASK].
 
 | | |
 |---|---|
-| Insurer | **Square One**, policy **#5157890** |
+| Insurer | **Square One** |
 | Renews | **10 February, automatically** |
 | Last paid | **$3,131.76** on **2026-02-10** — **the whole year in one payment** (Square One emails: renewal + payment processed on a credit card) |
 | Next due | **2027-02-10** |
