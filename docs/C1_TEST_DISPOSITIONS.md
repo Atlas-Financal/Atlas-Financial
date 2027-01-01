@@ -2,6 +2,8 @@
 
 Status: **proposal for the lead's bulk review** (C1 S4 batch 2, PR 1 of 2; docs only, light lane). Nothing in this table is executed by this PR. No suite is moved, repointed or deleted here.
 
+**Historical record (November 2026).** The `OPEN` and backlog dispositions below record the C1 retirement work at that time, not today’s work queue. Use [GitHub Issues](https://github.com/Atlas-Financal/Atlas-Financial/issues) for current work and [AGENTS.md](../AGENTS.md) for the working rules. The pinned backlog links are historical evidence only.
+
 Source: the lead's C1 plan (2026-11-21, adopted) and Dale's decision of 2026-11-21: "I think we can delete the old Atlas too. V1. It can be retired. V2 is good enough to troubleshoot and use at the same time." Slice order: S1 (capture observes the Stack page, merged #1513), S4 batch 1 (escaping proofs cover the Stack renderers, merged #1515, #1516 pending), then this table, then the batches below, then S5 (move the settlement gate and boot out of `plan.js`), S6 (remove `?view=classic`), S7 (delete the dead code and its tests).
 
 ## The rule this table enforces
@@ -331,7 +333,7 @@ All three registered suites open the observed bill on Stack with `loadStackPage`
 | `test-bills-partly-paid.js` | The selected variable bill publishes the partial debit and shortfall to the cent, including a one-cent gap. The sheet shows the posted amount. A lone pending debit has no posted actual, contributes zero paid and has a withheld sheet amount. | **RETIRED** for the classic shortfall text. The partial, pending and estimated verdicts, scheduled fee review and settlement controls remain. |
 | `test-bill-payment-excess.js` | The occurrence publishes the excess, including one cent, with the plan's confidence. The card and sheet display the posted amount. Exact and explicitly verified differing payments each count once and show Paid. An exact payment has no excess qualifier. | **RETIRED** for the classic excess marker on the row and in bill detail. **OPEN (6.5)** for the Paid verdict on an accepted overpayment without explicit verification. |
 
-Scenario 6.19 remains OPEN in the [linked posted bill payment backlog entry](https://github.com/Atlas-Financal/Atlas-Financial/blob/65455b8abef4db2088e4bde2befbd3bc6fb4e621/BACKLOG.md#linked-posted-bill-payment). Its classic Paid and total checks remain active.
+The C1 review left scenario 6.19 OPEN in the [historical linked posted bill payment backlog entry](https://github.com/Atlas-Financal/Atlas-Financial/blob/65455b8abef4db2088e4bde2befbd3bc6fb4e621/BACKLOG.md#linked-posted-bill-payment). At that point its classic Paid and total checks remained active.
 
 ## CI suites — Assistant packet (2)
 
@@ -539,7 +541,7 @@ Assertion counts (lines containing `ok(`, before to after): spent-drilldown 48 t
 
 Both registered suites boot the Stack page with `loadStackPage`. Isolated mutations to published Bills, Mortgage, Credit or Surplus by one cent, publishing a withheld amount as zero, and moving, dropping or duplicating a one-off all fail the corresponding replacement. Further controls break the selected period, the printed Bills total, a printed item amount and the Mortgage sheet target.
 
-**OPEN under rule 4 — scenario 6.19. ADDED TO BACKLOG.** A pending copy of a linked, posted bill payment blocks Stack's Paid check. Expected: the bill stays Paid. The posted debit settles the occurrence once. A duplicate collapses into that payment; a genuinely separate charge in the settled cycle goes to To confirm. Forecast's `budgetBillPostedLink` rejects the posted member when it carries `pendingPostedDuplicate`, so Forecast publishes `stackBillPaid: false` before the card renders. The original classic Paid-row, paid-total and remaining-total checks stay active under rule 1. The calendar and surplus checks run on Stack. Keep the Paid claim OPEN until a Stack check fails when the settled occurrence loses its check. [Backlog](https://github.com/Atlas-Financal/Atlas-Financial/blob/65455b8abef4db2088e4bde2befbd3bc6fb4e621/BACKLOG.md#linked-posted-bill-payment)
+**Historical disposition under rule 4 — scenario 6.19 was OPEN and added to the backlog.** A pending copy of a linked, posted bill payment blocks Stack's Paid check. Expected: the bill stays Paid. The posted debit settles the occurrence once. A duplicate collapses into that payment; a genuinely separate charge in the settled cycle goes to To confirm. Forecast's `budgetBillPostedLink` rejects the posted member when it carries `pendingPostedDuplicate`, so Forecast publishes `stackBillPaid: false` before the card renders. The original classic Paid-row, paid-total and remaining-total checks stay active under rule 1. The calendar and surplus checks run on Stack. The C1 review required the Paid claim to stay OPEN until a Stack check failed when the settled occurrence lost its check. [Historical backlog entry](https://github.com/Atlas-Financal/Atlas-Financial/blob/65455b8abef4db2088e4bde2befbd3bc6fb4e621/BACKLOG.md#linked-posted-bill-payment)
 
 ## B2 ledger — calendar waterfalls and payday balance (S4 batch B, sub-family 2)
 

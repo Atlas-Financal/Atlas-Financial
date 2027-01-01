@@ -65,9 +65,10 @@ order the lead states on the Merge line (rule 11). `public/forecast.js` is a slo
 too. A change that touches the core and a module takes the Forecast core line
 (label `slot:core-line`) and also reserves the owning module, so the module's
 other PRs wait for it. Put both in the card, keep the label of the module's lane,
-and respect `needs:answer` where it is set. Check #1620 for claims actually
-posted before you treat a dispatch as staffed. Catch up to `main` before you ask
-for review (B2).
+and respect `needs:answer` where it is set. Check the assigned GitHub issue and the
+[current coordination mailbox](https://github.com/Atlas-Financal/Atlas-Financial/pull/2826)
+for posted claims before you treat a dispatch as staffed. Catch up to `main` before
+you ask for review (B2).
 
 ## Wiring a new export through the registry
 
