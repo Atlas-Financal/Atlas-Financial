@@ -164,27 +164,27 @@ Object.assign(tests, {
     }
   },
   async 'money back on a late purchase, after a restart'() {
-    // Two of 80, then 30 back: 820 + 160 - 30 = 950, 1,948 - 130 = 1,818.
+    // Two late purchases of 80; the 30 refund first seen after save never changes the old 980 Budget or 1,788 Surplus.
     const card = (cents, day, to) => shop(cents, { acct: 'travelvisa', from: at(day, 8), ...to });
     const r = await play(world([card(8000, '2026-10-03'), card(8000, '2026-10-03'), card(-3000, '2026-10-05')], [FIRST, SECOND, ['2026-10-05', 12, 'ok', 'restart'], ['2026-10-16', 12]]));
-    assert.deepEqual(r.map(x => old(x)), [[1948, 820], [1788, 980], [1818, 950], [1818, 950]]);
-    // 30 back on what the record itself holds: 820 - 30 = 790, 1,948 + 30 = 1,978.
+    assert.deepEqual(r.map(x => old(x)), [[1948, 820], [1788, 980], [1788, 980], [1788, 980]]);
+    // 30 back arrives after save; the saved 820 and 1,948 do not change.
     const s = await play(world([shop(-3000, { from: at('2026-10-05', 8) })], [FIRST, SECOND, ['2026-10-05', 12, 'ok', 'restart'], ['2026-10-16', 12]]));
-    assert.deepEqual(s.map(x => old(x)), [[1948, 820], [1948, 820], [1978, 790], [1978, 790]]);
+    assert.deepEqual(s.map(x => old(x)), Array(4).fill([1948, 820]));
   },
-  async 'money back that returns under another number counts once, and not while no whole read holds it'() {
-    // Two of 80 and 30 back: 950 and 1,818. Without the 30: 980 and 1,788. The list is dropped at the next payday, the figure stays.
+  async 'money back that returns under another number leaves its saved period unchanged'() {
+    // Two of 80 and 30 back after save: 980 and 1,788. Changing the refund reference or losing it does not change the saved figure.
     const card = (cents, day, until) => shop(cents, { acct: 'travelvisa', from: at(day, 8), ...(until ? { until: at(until, 8) } : {}) }), two = [card(8000, '2026-10-03'), card(8000, '2026-10-03')];
     for (const restart of [undefined, 'restart']) {
       const r = await play(world([...two, card(-3000, '2026-10-04', '2026-10-05'), card(-3000, '2026-10-05', '2026-10-06'), card(-3000, '2026-10-07', '2026-10-16'), card(-3000, '2026-10-16')],
         [FIRST, SECOND, ['2026-10-04', 12], ['2026-10-05', 12, 'ok', restart], ['2026-10-06', 12, 'ok', restart], ['2026-10-07', 12, 'ok', restart], ['2026-10-16', 12, 'ok', restart], ['2026-10-17', 12]]));
-      assert.deepEqual(r.map(x => old(x)), [[1948, 820], [1788, 980], [1818, 950], [1818, 950], [1788, 980], ...Array(3).fill([1818, 950])], restart);
+      assert.deepEqual(r.map(x => old(x)), [[1948, 820], ...Array(7).fill([1788, 980])], restart);
     }
     // The 30 stands in the record already: 3,100 - 250 - 82 - 790 = 1,978.
     const own = (day, until) => ({ ...base, date: '2026-09-28', cents: -3000, from: at(day, 8), until: at(until, 8) });
     const s = await play(world([own('2026-09-28', '2026-10-03'), own('2026-10-03', '2026-10-04'), own('2026-10-05', '2026-12-01')],
       [FIRST, SECOND, ['2026-10-04', 12], ['2026-10-05', 12, 'ok', 'restart'], ['2026-10-16', 12]]));
-    assert.deepEqual(s.map(x => old(x)), [[1978, 790], [1978, 790], [1948, 820], [1978, 790], [1978, 790]]);
+    assert.deepEqual(s.map(x => old(x)), Array(5).fill([1978, 790]));
   },
   async 'a late purchase beside a saved record whose categories do not add up to its Budget'() {
     // The record: Budget 820 and 1,948, of which 740 stands in a category. 80 more in a category it has no row for: 900 and 1,868.
