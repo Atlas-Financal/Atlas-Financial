@@ -11,20 +11,20 @@ const Cards = require('../public/forecast-card-period');
 driver.setMap(H.accountMap);
 const P='2026-09-18', END='2026-10-01', NEXT='2026-10-02', NEXTEND='2026-10-15';
 const card=(id,date,cents,more={})=>({id,acct:'travelvisa',date,cents,cat:'Household',payee:'Invented Store',from:at(date,8),...more});
-function world({amount=150,paid=150,early=false,extra=0,never=false,wrong=false,lateReceipt=false}) {
+function world({amount=150,paid=150,early=false,extra=0,never=false,wrong=false,lateReceipt=false,sameLine=false}) {
   return rowsFor({rows:()=>[
     {acct:'chequing-b',date:'2026-09-25',cents:82000,from:at('2026-09-25',8)},
     card(9101,'2026-09-20',15000),
     ...(!never?[card(9104,'2026-09-28',-amount*100,{...(wrong?{acct:'cashback'}:{}),from:at(early?'2026-09-28':'2026-10-05',8)})]:[]),
     ...(paid?[{id:9102,acct:'chequing-a',date:'2026-09-22',cents:paid*100,cat:'Transfer',payee:'TV123 TFR-TO C/C',notes:'card payment: Travel Visa',from:at('2026-09-22',8)},card(9103,'2026-09-22',-paid*100,{cat:'Transfer',payee:'PAYMENT - THANK YOU',...(lateReceipt?{from:at('2026-10-05',8)}:{})})]:[]),
-    ...(extra?[{id:9201,acct:'chequing-b',date:END,cents:extra*100,from:at('2026-10-05',8)}]:[])
+    ...(extra?[{id:9201,acct:'chequing-b',date:END,cents:extra*100,...(sameLine?{cat:'Household'}:{}),from:at('2026-10-05',8)}]:[])
   ]});
 }
 const archive=(shared,start)=>shared.rows.filter(row=>{const c=JSON.parse(row.record).content;return c.kind==='closing'&&c.period.start===start;}).map(row=>row.record);
 async function play(saver, mode) {
   const shared={rows:[],picture:null}, session=driver.session(shared), rows=world(mode), list=[];
   let original=null;
-  const reads=[['2026-10-01',20,'no'],...saver==='timer'?[['2026-10-02',7.5,'no'],['2026-10-02',8,'timer']]:[['2026-10-02',7.5]],['2026-10-03',12],['2026-10-05',12],['2026-10-07',12,'restart'],...saver==='timer'?[['2026-10-16',7.5,'no'],['2026-10-16',8,'timer-next']]:[],['2026-10-16',12]];
+  const reads=[['2026-10-01',20,'no'],...saver==='timer'?[['2026-10-02',7.5,'no'],['2026-10-02',8,'timer']]:[['2026-10-02',7.5]],...mode.sparse?[]:[['2026-10-03',12]],['2026-10-05',12],['2026-10-07',12,'restart'],...saver==='timer'?[['2026-10-16',7.5,'no'],['2026-10-16',8,'timer-next']]:[],['2026-10-16',12]];
   for(const [date,hour,what] of reads){
     const now=H.iso(at(date,hour)), bank=H.snapshot(rows,at(date,hour)-600000);
     if(what?.startsWith('timer')){const period=what==='timer'?{start:P,end:END}:{start:NEXT,end:NEXTEND};const result=await session.timed(H.canonical(),now,bank,period);assert.ok(['appended','duplicate'].includes(result),`timed ${period.start}: ${result}`);continue;}
@@ -40,10 +40,15 @@ async function play(saver, mode) {
   return list;
 }
 const cases={
-  // Scope control, NOT acceptance of the old cross-card defect. Main's unrelated, unlinked other-card return already shows
-  // 1,948/820 on refresh and 1,798/970 on timer, with 885 next in both. This same-card cure must not spread the refresh
-  // overstatement to the timer. This fixture still requires a separate cross-card authority decision.
-  wrong:{mode:{wrong:true},before:[1798,970,82],afterBySaver:{refresh:[1948,820,82],timer:[1798,970,82]}},
+  // The card on which the return arrived does not prove the purchase. Both native savers must retain
+  // the same deduction, despite category-only evidence. An additional real charge stays independent.
+  wrong:{mode:{wrong:true},before:[1798,970,82],after:[1798,970,82],sum:2683},
+  wrongSparse:{mode:{wrong:true,sparse:true},before:[1798,970,82],after:[1798,970,82],sum:2683},
+  // A category credit already counted in the saved record belongs to that record. The late correction does not rewrite it.
+  wrongEarly:{mode:{wrong:true,early:true},before:[1948,820,82],after:[1948,820,82],sum:2833},
+  wrongPartial:{mode:{wrong:true,amount:75},before:[1798,970,82],after:[1798,970,82],sum:2683},
+  wrongExtra:{mode:{wrong:true,extra:150},before:[1798,970,82],after:[1648,1120,82],sum:2533},
+  wrongSameLine:{mode:{wrong:true,extra:150,sameLine:true},before:[1798,970,82],after:[1648,1120,82],sum:2533},
   receipt:{mode:{lateReceipt:true},before:[1798,970,82],after:[1798,820,232],sum:2683},
   full:{mode:{},before:[1798,970,82],after:[1798,820,232],sum:2683},
   partial:{mode:{amount:75},before:[1798,970,82],after:[1798,895,157]},

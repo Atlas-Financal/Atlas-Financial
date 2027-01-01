@@ -224,16 +224,20 @@
       const beside = besideByPeriod.get(view), besideHeld = besideHeldByPeriod.get(view), besidePayDown = besidePayDownByPeriod.get(view);
       // The same Budget return rule publishes its proved original purchase. A category-only or cross-card credit proves no movement of a paid purchase into this card's Credit term.
       const packet = data?.liveOverlay?.currentPeriodActuals, byId = new Map((packet?.transactions || []).map(tx => [String(tx.id), tx]));
+      const cardCategoryReturns = [];
       const cardReturnProofs = spentRows.flatMap(item => (item.recon || []).filter(reconRowCounted).flatMap(row => {
         const tx = byId.get(String(row.id)), cents = stackCents(-row.amount);
         if (!(cents > 0) || tx?.accountRole !== 'revolving-credit' || tx.savingsPostingEvidence !== 'posted' || tx.currency !== 'cad'
             || tx.pendingPostedAmbiguous || tx.pendingPostedDuplicate || tx.contradictoryEvidence) return [];
         const share = moneyBackShare(tx, packet, data.plan, {}, view.start, view.end), original = share?.purchases?.length === 1 && share.purchases[0];
+        // The category-only fallback may show money back on a Budget line, but it proves no card purchase.
+        // A late card-side credit must not release cash from a saved period on that answer alone.
+        if (share?.purchases?.length === 0 && !share.linked && !share.parent && stackCents(share.matched) === cents) cardCategoryReturns.push([String(row.id), cents]);
         return original && original.account === tx.atlasAccountId && original.late === false && original.cents === cents && stackCents(share.matched) === cents
           && share.excess === 0 ? [[String(row.id), original.ref, tx.atlasAccountId, cents]] : [];
       }));
       const ownMoves = (drawn?.unconfirmedPayments || []).reduce((sum, row) => sum + (row?.ownMove === true && !row.fromSavings && row.amount > 0 ? stackCents(row.amount) : 0), 0);
-      return { unnamed: unidentifiedPaymentCents(drawn), ...(cardReturnProofs.length ? { cardReturnProofs } : {}), ...(ownMoves > 0 ? { ownMoves } : {}), ...(Number.isSafeInteger(beside) ? { beside, besideHeld, ...(besidePayDown ? { besidePayDown } : {}) } : {}),
+      return { unnamed: unidentifiedPaymentCents(drawn), ...(cardReturnProofs.length ? { cardReturnProofs } : {}), ...(cardCategoryReturns.length ? { cardCategoryReturns } : {}), ...(ownMoves > 0 ? { ownMoves } : {}), ...(Number.isSafeInteger(beside) ? { beside, besideHeld, ...(besidePayDown ? { besidePayDown } : {}) } : {}),
         rows: spentRows.map(({ id, label, spent, recon }) => ({ id, label, spent, entries: (recon || []).filter(reconRowCounted).map(({ id, amount }) => ({ id, amount })) })),
         credit: { paid: drawn?.totals?.rowTotals?.paid ?? null, rows: (drawn?.lines || []).filter(line => line?.creditRow).map(line => [line.id, line.creditRow.paid, line.creditRow.total > (line.minimum?.amount || 0) ? line.creditRow.total : line.spent?.amount || 0, bought(line),
           line.id !== 'heloc' && line.minimumPaidBefore || 0]) } };
@@ -2572,6 +2576,16 @@
           if (then && (!counts || Date.parse(stopped) <= Date.parse(step[1]))) then.set(id, (then.get(id) || 0) + (counts ? cents : -cents));
         }
         if (counts) still.push(ref);
+      }
+      // A late card credit which the existing return rule could assign only to a category has not
+      // proved which purchase was refunded, nor put cash back into Bills. Preserve that deduction
+      // in the closed reading, including if another spending row arrived at the same time.
+      // The last read without this category credit must already be at (or after) the save.
+      for (const [id, cents, after, came] of read.lateCategoryCardReturns || []) {
+        if (!Number.isSafeInteger(cents) || cents <= 0 || !(Date.parse(after) >= close && Date.parse(came) > close && Date.parse(came) <= Date.parse(read.at))) continue;
+        const row = rows.get(id);
+        if (row) rows.set(id, [id, row[1] + cents, row[2]]);
+        if (then && Date.parse(step?.[1]) >= Date.parse(came) && then.has(id)) then.set(id, then.get(id) + cents);
       }
       return { ...read, rows: [...rows.values()], still, ...(then ? { then: [...then] } : {}) }; };
     return (Array.isArray(kept?.list) ? kept.list : []).filter(read => Array.isArray(read?.rows) && read.asOf > view.end)

@@ -187,6 +187,7 @@ function wholeRead(previous, next, there) {
   const seenCardCredits = [...new Set([...(previous?.read.seenCardCredits || []), ...(next.cardCreditRefs || cardCreditRefs(next))])];
   const previouslyListed = Array.isArray(previous?.read.seenCardCredits) ? new Set(previous.read.seenCardCredits) : null;
   const returnProofs = new Map((next.whole?.cardReturnProofs || []).map(row => [row[0], row.slice(1)]));
+  const categoryCardReturns = new Map(next.whole?.cardCategoryReturns || []);
   const labels = new Map((previous?.read.rows || []).concat((next.whole?.rows || []).map(row => [row.id, 0, row.label])).map(([id, , label]) => [id, label]));
   // What this read itself counts of a bill's payment beyond its period (forecast-recommend.js withLateBillRest).
   const beyond = (next.whole?.rows || []).flatMap(row => row.entries).reduce((sum, { id, amount }) => sum + (String(id).endsWith(':beyond') ? Math.round(amount * 100) : 0), 0);
@@ -202,7 +203,12 @@ function wholeRead(previous, next, there) {
       const [originalRef, proofAccount, proofCents] = returnProofs.get(String(local)) || [], original = prior?.get(originalRef);
       const sameOriginal = original?.atStart === true && !original.stopped && !original.hold && original.id === id
         && original.account === proofAccount && proofAccount === tx.atlasAccountId && original.cents >= proofCents && proofCents === -cents;
-      ledger.set(ref, { id, account: tx.atlasAccountId, cents, hold, atStart, ...(cents < 0 && !hold && tx.accountRole === 'revolving-credit' && tx.currency === 'cad' && tx.savingsPostingEvidence === 'posted' && sameOriginal && (was?.cardReturn || !was && previouslyListed && !previouslyListed.has(ref)) ? { cardReturn: true } : {}), ...(atStart ? {} : was ? { after: was.after ?? previous.read.base, ...(was.came ? { came: was.came } : {}) } : { after: previous.read.at, came: next.checkedAt }), ...(hold ? { key } : {}) });
+      const postedCardCredit = cents < 0 && !hold && tx.accountRole === 'revolving-credit' && tx.currency === 'cad' && tx.savingsPostingEvidence === 'posted';
+      const cardReturn = postedCardCredit && sameOriginal && (was?.cardReturn || !was && previouslyListed && !previouslyListed.has(ref));
+      // Once held for lack of purchase evidence, a later edit alone is not a release.
+      // Only the existing proved-return path can change that answer.
+      const categoryCardReturn = postedCardCredit && !cardReturn && (was?.categoryCardReturn || categoryCardReturns.get(String(local)) === -cents);
+      ledger.set(ref, { id, account: tx.atlasAccountId, cents, hold, atStart, ...(cardReturn ? { cardReturn: true } : {}), ...(categoryCardReturn ? { categoryCardReturn: true } : {}), ...(atStart ? {} : was ? { after: was.after ?? previous.read.base, ...(was.came ? { came: was.came } : {}) } : { after: previous.read.at, came: next.checkedAt }), ...(hold ? { key } : {}) });
       if (!hold && !prior?.has(ref)) fresh.add(key);
     }
     sums.set(id, rest);
@@ -227,13 +233,14 @@ function wholeRead(previous, next, there) {
   const beside = Number.isSafeInteger(was?.beside) ? Math.max(now ?? was.beside, was.beside - Math.max(0, spent([...sums]) - spent(was.rows))) : now;
   // The existing whole read has already accepted these negative Budget rows; retain only their anonymous signed amounts and first-listing bounds, even when an older period loses its row ledger.
   const lateCardReturns = [...ledger.values()].filter(row => row.cardReturn && row.cents < 0 && !row.atStart && !row.stopped && row.after && row.came).map(row => [row.id, row.account, -row.cents, row.after, row.came]);
+  const lateCategoryCardReturns = [...ledger.values()].filter(row => row.categoryCardReturn && row.cents < 0 && !row.atStart && !row.stopped && row.after && row.came).map(row => [row.id, -row.cents, row.after, row.came]);
   const baseBeside = previous ? previous.read.baseBeside : now, basePayDown = previous ? previous.read.basePayDown : next.whole.besidePayDown;
   const stopped = [...ledger].filter(([, row]) => row.stopped).map(([ref, row]) => [row.id, row.cents, row.stopped, row.atStart ? null : row.after, row.last || null, row.came || null, ref]);
   // What the reads counted, by category, whenever that changed: [the read before, this read, amounts]. The close can have counted more than the
   // first read after it (forecast-page-publication.js laterSpending). An older version kept only its last amounts: they stand for its reads.
   const amounts = [...sums], seen = !previous ? [] : previous.read.totals || [[previous.read.base, previous.read.at, previous.read.rows.map(([id, cents]) => [id, cents])]];
   const totals = isDeepStrictEqual(seen.at(-1)?.[2], amounts) ? seen : [...seen, [previous?.read.at ?? next.checkedAt, next.checkedAt, amounts]].slice(-40);
-  return { ledger, read: { base: previous?.read.base ?? next.checkedAt, totals, at: next.checkedAt, asOf: next.asOf, unnamed: Math.max(previous?.read.unnamed || 0, next.whole.unnamed), ...(Number.isSafeInteger(beside) ? { beside, besideCurrent: now, besideHeld: next.whole.besideHeld, ...(Array.isArray(next.whole.besidePayDown) ? { besidePayDown: next.whole.besidePayDown } : {}), ...(Number.isSafeInteger(baseBeside) && Array.isArray(basePayDown) ? { baseBeside, basePayDown } : {}) } : {}), seenCardCredits, ...(lateCardReturns.length ? { lateCardReturns } : {}),
+  return { ledger, read: { base: previous?.read.base ?? next.checkedAt, totals, at: next.checkedAt, asOf: next.asOf, unnamed: Math.max(previous?.read.unnamed || 0, next.whole.unnamed), ...(Number.isSafeInteger(beside) ? { beside, besideCurrent: now, besideHeld: next.whole.besideHeld, ...(Array.isArray(next.whole.besidePayDown) ? { besidePayDown: next.whole.besidePayDown } : {}), ...(Number.isSafeInteger(baseBeside) && Array.isArray(basePayDown) ? { baseBeside, basePayDown } : {}) } : {}), seenCardCredits, ...(lateCardReturns.length ? { lateCardReturns } : {}), ...(lateCategoryCardReturns.length ? { lateCategoryCardReturns } : {}),
     ...(next.whole.ownMoves > 0 ? { ownMoves: next.whole.ownMoves } : {}), ...(stopped.length ? { stopped } : {}), ...(beyond > 0 ? { beyond } : {}), rows: [...sums].map(([id, cents]) => [id, cents, labels.get(id) || id]),
     credit: { paid: next.whole.credit.paid, rows: next.whole.credit.rows.map(([id, paid, total, , early]) => [id, paid, Math.max(total, cards.get(id) / 100, (own.get(id) || 0) / 100), early]) } } };
 }

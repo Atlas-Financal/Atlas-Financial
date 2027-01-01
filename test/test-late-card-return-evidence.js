@@ -32,3 +32,24 @@ assert.equal(advance(first,unrelated).whole.read.lateCardReturns,undefined,'unob
 const read=actual.whole.read;
 assert.equal(read.beside,23200);assert.equal(read.besideCurrent,23200);assert.equal(read.besideHeld,0);assert.equal(read.baseBeside,8200);assert.deepEqual(read.basePayDown,[]);assert.deepEqual(read.besidePayDown,[['card-a',15000]]);
 console.log('PASS actual new return, existing category edit, reappearing credit, both cold join cases, three absent/wrong original cases, canonical retained term');
+
+// A late, category-only credit on a card has no proved original. Its category
+// amount is carried with timing evidence, never promoted to the payment proof.
+const categoryOnly=make(5,true,true);
+delete categoryOnly.activity.previousBudget.whole.cardReturnProofs;
+categoryOnly.activity.previousBudget.whole.cardCategoryReturns=[['2',15000]];
+const withheld=advance(first,categoryOnly);
+assert.equal(withheld.whole.read.lateCardReturns,undefined);
+assert.deepEqual(withheld.whole.read.lateCategoryCardReturns,[['household',15000,'2026-10-02T12:00:00Z','2026-10-05T12:00:00Z']]);
+assert.deepEqual(E.follow(advance(null,categoryOnly),keep(first)).read.lateCategoryCardReturns,withheld.whole.read.lateCategoryCardReturns,'cold join retains late fallback timing');
+assert.equal(advance(null,categoryOnly).whole.read.lateCategoryCardReturns,undefined,'a credit in the first category read is not known late');
+const sameAgain=make(6,true,true);
+sameAgain.activity.previousBudget.whole.cardCategoryReturns=[['2',15000]];
+delete sameAgain.activity.previousBudget.whole.cardReturnProofs;
+assert.deepEqual(advance(withheld,sameAgain).whole.read.lateCategoryCardReturns,withheld.whole.read.lateCategoryCardReturns,'repeat preserves original bounds');
+const categoryEdit=make(6,true,true);
+delete categoryEdit.activity.previousBudget.whole.cardReturnProofs;
+assert.deepEqual(advance(withheld,categoryEdit).whole.read.lateCategoryCardReturns,withheld.whole.read.lateCategoryCardReturns,'later edit without accepted original cannot release');
+const gone=advance(withheld,make(6,false,false));
+assert.equal(gone.whole.read.lateCategoryCardReturns,undefined,'a vanished credit no longer lowers the reading and is not added back');
+console.log('PASS category-only late timing, cold join, initial listing, repeat, edit, removal');
