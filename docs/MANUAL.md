@@ -40,7 +40,7 @@ One pay, the other pay and other income make the total income. Bills, Budget, Mo
 
 ### Bills
 
-A paid bill has a check mark. An unpaid bill shows **Due** and its date. Tap a bill to see earlier payments. A bill shows here only in the pay period it is due in, a yearly bill too. The paid amount adds up the bills with a check mark. The mortgage has its own line in the income panel. Its details show the next payment date.
+A paid bill has a check mark. An unpaid bill shows **Due** and its date. Tap a bill to see earlier payments. A bill shows here only in the pay period it is due in, a yearly bill too. The paid amount adds up the bills with a check mark, and the part already paid of a bill that is paid in part. The mortgage has its own line in the income panel. Its details show the next payment date.
 
 ### Budget
 
