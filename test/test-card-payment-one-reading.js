@@ -109,11 +109,12 @@ const KINDS = [['travelvisa', 'noted'], ['mbna', 'no note'], ['triangle', 'no no
       [hand, hand, 1000, hand]);
   }
   // A paid minimum stays paid: 60 sent and on the card early, then 100 late. 160 left Bills for 100 bought: 1,000 - 160 = 840, next 1,000.
-  // Only 40 sent late: running 1,000 - 100 (60 held, the 40 repays the purchase) = 900; ended: no Surplus printed and not saved while 20 is owing (as on live); next 1,000 - 20 = 980.
+  // Only 40 sent late: running 1,000 - 100 (60 held, the 40 repays the purchase) = 900; ended: no Surplus printed and not saved while 20 is owing.
+  // The paired 40 leaves 60 of the already counted purchase, so the next period reserves max(20 - 60, 0) = 0: next 1,000. The minimum stays owing.
   for (const [name, rows, hand] of [
     ['60 paid early, then 100 late', [['travelvisa', -60, { date: '2026-10-13', payee: 'PAYMENT - THANK YOU' }], ['chequing-a', 60, { date: '2026-10-13', payee: 'TV122 TFR-TO C/C', notes: 'card payment: Travel Visa' }],
       ['chequing-a', 100, { date: LAST, payee: 'TV123 TFR-TO C/C', notes: 'card payment: Travel Visa' }], ['travelvisa', -100, { date: '2026-10-24', payee: 'PAYMENT - THANK YOU' }]], [840, 840, 1000, 840]],
-    ['only 40 sent late', [['chequing-a', 40, { date: LAST, payee: 'TV123 TFR-TO C/C', notes: 'card payment: Travel Visa' }], ['travelvisa', -40, { date: '2026-10-24', payee: 'PAYMENT - THANK YOU' }]], [900, null, 980, null]]]) {
+    ['only 40 sent late', [['chequing-a', 40, { date: LAST, payee: 'TV123 TFR-TO C/C', notes: 'card payment: Travel Visa' }], ['travelvisa', -40, { date: '2026-10-24', payee: 'PAYMENT - THANK YOU' }]], [900, null, 1000, null]]]) {
     const all = [['travelvisa', 100, { date: '2026-10-12', category: 'Groceries' }], ...rows], after = reading('travelvisa', all, AFTER, late);
     check('minimum and purchase, ' + name, [await shown(reading('travelvisa', all, LAST, late)), await shown(after, FIRST), await shown(after), saved(after)?.[0] ?? null], hand);
   }
