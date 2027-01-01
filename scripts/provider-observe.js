@@ -3728,7 +3728,11 @@ function bindScheduleTrustSoleDebits(input, rules, postedIdCount, eventHits, nam
           .filter(Boolean).map(normalizeItemName));
         const conflictingNote = [...noteItemNames(tx.notes), ...billPaidNoteNames(tx.notes)]
           .some(name => !allowedNotes.has(name));
+        // Cover the whole due month as well as both usual days. A later-starting
+        // list could conceal an earlier real charge to this same item.
+        const monthStart = row.hit.date.slice(0, 7) + '-01';
         if (input.pendingToo || row.bill.frequency !== 'monthly' || window.startDate > row.from
+          || window.startDate > monthStart
           || row.rule.transactionKind || row.rule.sameAccountSplitLegs || !sameName || !ownLink
           || billTieWithdrawn(tx) || conflictingNote || tx.isLedgerGroup || tx.pendingPostedDuplicate
           || (input.plan.opening?.representedEvents || []).some(event => event?.id === row.hit.id

@@ -95,3 +95,21 @@ for(const [name,o,expected] of cases)test(name,async()=>{
  console.log(name,JSON.stringify(got));
  assert.deepEqual(got.tuple,expected);
 });
+
+// A complete *short* bank list is not a complete month: it cannot establish
+// that the later linked debit was the one planned debit, not a second charge.
+test('short observation window never authorizes a new native binding',()=>{
+ const A=require('./acceptance/harness');
+ const w=A.baseWorld('2026-12-31');
+ w.income=[{...w.income[0],anchor:PERIOD.start,amount:1200}];
+ w.bills=[{id:'alpha',label:NAME,payee:NAME,day:30,frequency:'monthly',amount:28,confidence:'confirmed',payingAccount:BANK,
+   rule:{settlesWhen:'schedule-trust-on-due',postingDateRule:'weekend-next-business-day',lunchMoneyRecurringIds:[String(LINK)]}}];
+ w.windowStart='2026-12-28';
+ w.transactions=[A.lm({id:984011,account:BANK,date:'2026-12-31',amount:28,category:'Groceries',payee:NAME,raw:{recurring_id:LINK}})];
+ A.resetCaptures();
+ const r=A.dataOf(w);if(r.error)throw r.error;
+ const hit=r.packet?.representedActuals?.find(b=>b.id==='alpha'&&b.date===DUE);
+ assert.ok(hit,'schedule-only Paid survives');
+ assert.equal(hit.transactionId,undefined,'the short bank list proves no unique receipt');
+ assert.equal(hit.settlementBasis,'schedule-trust-on-due');
+});
