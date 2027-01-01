@@ -1431,6 +1431,8 @@
       if (tx.amount <= 0 || tx.date < day) continue;
       margin += savingsFigureCents(tx.amount);
     }
+    const earlierMargin = savingsLinkTarget.reportedWithdrawalMargin(stock);
+    if (Number.isSafeInteger(earlierMargin) && earlierMargin > 0) margin = Math.max(margin, earlierMargin);
     return Number.isSafeInteger(margin) && margin > 0 ? margin : null;
   }
 
