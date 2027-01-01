@@ -69,14 +69,43 @@ async function open(browser, second) {
   await page.waitForFunction(() => /^Refresh running/.test(document.querySelector('[data-boot-notice]')?.textContent));
   const touch = await context.newCDPSession(page);
   const finger = (type, y) => touch.send('Input.dispatchTouchEvent', { type, touchPoints: y == null ? [] : [{ x: 120, y }] });
-  const settle = () => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
-  // The page has stood still for ten pictures: a finger's scroll can go on after it.
-  const still = () => page.evaluate(async () => {
-    for (let same = 0, at = scrollY; same < 10; at = scrollY) { await new Promise(requestAnimationFrame); same = scrollY === at ? same + 1 : 0; }
+  // Two frames pace input only. They are not evidence that a scroll or layout has finished.
+  const pace = () => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+  // Wait for the actually rendered geometry to stop changing, including fonts and rows.
+  // A bounded wait fails rather than hanging or treating a perpetually moving page as ready.
+  // No expected row count, row name or position is used to decide when this wait ends.
+  const still = async () => {
+    await page.evaluate(() => { window.__openListQuiet = null; });
+    await page.waitForFunction(() => {
+      const sample = JSON.stringify([scrollY, document.documentElement.scrollHeight, innerHeight, innerWidth,
+        ...[...document.querySelectorAll('.sc-card[open] li, .sc-card[open] summary')].map(node => {
+          const box = node.getBoundingClientRect();
+          return [box.top, box.left, box.width, box.height];
+        })]);
+      const now = performance.now(), prior = window.__openListQuiet;
+      if (document.fonts.status !== 'loaded' || document.readyState !== 'complete' || !prior || prior.sample !== sample) {
+        window.__openListQuiet = { sample, since: now, frames: 0 };
+        return false;
+      }
+      return ++prior.frames >= 4 && now - prior.since >= 150;
+    }, null, { timeout: 5000 });
+  };
+  // Register before the real touch scroll begins. Chromium's scrollend is not a frame count:
+  // it includes inertial movement after touchEnd. Older browsers still get the geometry wait.
+  const watchScrollEnd = () => page.evaluate(() => {
+    const state = window.__openListScrollEnd = { supported: 'onscrollend' in document, seen: false, start: scrollY };
+    const ended = () => {
+      if (scrollY === state.start) return; // a delayed event from the initial instant positioning
+      state.seen = true;
+      document.removeEventListener('scrollend', ended);
+    };
+    if (state.supported) document.addEventListener('scrollend', ended);
   });
+  const waitScrollEnd = () => page.waitForFunction(() => !window.__openListScrollEnd.supported ||
+    window.__openListScrollEnd.seen, null, { timeout: 5000 });
   // The figures of the new reading stand on the page once the new line does (or the taken one is gone).
   const arrive = async () => { land(); await page.waitForFunction(at => App.data.liveOverlay.fetchedAt === at && !document.querySelector('[data-boot-notice]'), second.liveOverlay.fetchedAt); await still(); };
-  return { page, errors, finger, settle, still, arrive, close: () => context.close() };
+  return { page, errors, finger, pace, still, watchScrollEnd, waitScrollEnd, arrive, close: () => context.close() };
 }
 const lineAt = (page, y) => page.evaluate(y => { const line = document.elementFromPoint(120, y)?.closest('li'); return line && line.querySelector('.sc-n').textContent; }, y);
 const placeOf = (page, name) => page.evaluate(name => {
@@ -91,13 +120,18 @@ const near = (a, b, label) => assert.ok(a != null && b != null && Math.abs(a - b
 async function dragTo(s, id, { lift = true } = {}) {
   const line = s.page.locator(`[data-stack-card="${id}"] li`).nth(4);
   await line.evaluate(node => window.scrollBy({ top: node.getBoundingClientRect().top - 560, behavior: 'instant' }));
-  await s.settle();
+  await s.still();
+  if (lift) await s.watchScrollEnd();
   let y = 560;
   await s.finger('touchStart', y);
   const from = await s.page.evaluate(() => scrollY);
-  while (y > 400) { y -= 16; await s.finger('touchMove', y); await s.settle(); }
+  while (y > 400) { y -= 16; await s.finger('touchMove', y); await s.pace(); }
+  await s.page.waitForFunction(from => scrollY > from, from, { timeout: 5000 });
   assert.ok(await s.page.evaluate(() => scrollY) > from, id + ': control: the finger scrolls the page');
-  if (lift) await s.finger('touchEnd');
+  if (lift) {
+    await s.finger('touchEnd');
+    await s.waitScrollEnd();
+  }
   await s.still();
   return y;
 }
@@ -139,9 +173,14 @@ async function dragTo(s, id, { lift = true } = {}) {
         near(await placeOf(s.page, name), place, name + ' is where it was');
         s.step = 5;
         if (lift) return;
-        for (let to = y; to > y - 96;) { to -= 16; await s.finger('touchMove', to); await s.settle(); }
+        const from = await s.page.evaluate(() => scrollY);
+        for (let to = y; to > y - 96;) { to -= 16; await s.finger('touchMove', to); await s.pace(); }
+        await s.page.waitForFunction(from => scrollY > from, from, { timeout: 5000 });
         await s.still();
-        near(await placeOf(s.page, name), place - 96, name + ' goes on with the finger');
+        // Chromium smooths touch input: on a slow machine the page can stand a part of one 16 px step behind the finger when it is
+        // first measured, and has caught up here. One step is allowed; a page that stops (96 off) or jumps is not.
+        const end = await placeOf(s.page, name);
+        assert.ok(end != null && Math.abs(end - (place - 96)) <= 16, `${name} goes on with the finger: ${end} and ${place - 96}`);
         await s.finger('touchEnd');
       });
     }
@@ -149,17 +188,22 @@ async function dragTo(s, id, { lift = true } = {}) {
       await tapOpen(s, 'bills');
       const line = s.page.locator('[data-stack-card="bills"] li', { hasText: 'Invented bill 4' }), y = await dragTo(s, 'bills', { lift: false });
       await s.page.evaluate(by => window.scrollBy({ top: by, behavior: 'instant' }), (await line.boundingBox()).y + 10 - y);
-      await s.settle();
+      await s.still();
       assert.equal(await lineAt(s.page, y), 'Invented bill 4', 'control: the finger is on it');
       const place = await placeOf(s.page, 'Invented bill 5');
       await s.arrive();
       await s.finger('touchEnd');
+      await s.still();
       assert.equal(await line.count(), 0);
       near(await placeOf(s.page, 'Invented bill 5'), place, 'the next line is where it was');
     });
     await check('another pay period opens with its lists closed', more, async s => {
       await tapOpen(s, 'bills');
-      await s.page.locator('[data-stack-period][aria-pressed="false"]').last().evaluate(chip => chip.click());
+      const chip = s.page.locator('[data-stack-period][aria-pressed="false"]').last();
+      const period = await chip.getAttribute('data-stack-period');
+      await chip.evaluate(node => node.click());
+      await s.page.waitForFunction(period => [...document.querySelectorAll('[data-stack-period][aria-pressed="true"]')]
+        .some(node => node.getAttribute('data-stack-period') === period), period, { timeout: 5000 });
       assert.equal(await s.page.locator('.sc-card[open]').count(), 0);
     });
   } finally { await browser.close(); }

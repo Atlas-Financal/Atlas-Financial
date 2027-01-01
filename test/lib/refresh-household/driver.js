@@ -5,7 +5,7 @@ const Path=require('node:path'),fs=require('node:fs'),Module=require('node:modul
 const {EventEmitter}=require('node:events'); const vm=require('node:vm');
 const keep={}; for(const k of ['PATH','HOME','TMPDIR'])if(process.env[k])keep[k]=process.env[k];
 for(const k of Object.keys(process.env))delete process.env[k]; Object.assign(process.env,keep);
-module.exports=function createDriver(root,{identity,displayProbe=false,coldProbe=false}){
+module.exports=function createDriver(root,{identity,displayProbe=false,coldProbe=false,closeConnections=false}){
   const banned=/(^|\/)(data\.json|snapshots(\/|$)|raw(\/|$)|derived(\/|$)|positions\.csv|\.env)/;
   const rd=fs.readFileSync, ex=fs.existsSync, rootS=root+Path.sep;
   fs.readFileSync=function(f,...a){ if(typeof f==='string'){const r=Path.resolve(f); if(r.startsWith(rootS)){const rel=r.slice(rootS.length).split(Path.sep).join('/');
@@ -26,7 +26,10 @@ module.exports=function createDriver(root,{identity,displayProbe=false,coldProbe
   // provider
   let state=null,mode='ok',served=0;
   const server=http.createServer((q,r)=>{ const u=new URL(q.url,'http://x'),e=u.pathname.split('/').slice(2).join('/'); served++;
-    const send=(s,b)=>{r.writeHead(s,{'content-type':'application/json'});r.end(JSON.stringify(b));};
+    // Long figure-only suites may opt out of reusing the loopback mock's sockets:
+    // a reused idle socket can reset after a synchronous page draw while the event loop is busy.
+    // The mock still answers every actual request; no provider reply, retry or timeout is bypassed.
+    const send=(s,b)=>{r.writeHead(s,{'content-type':'application/json',...(closeConnections?{'connection':'close'}:{})});r.end(JSON.stringify(b));};
     if(q.method!=='GET')return send(500,{});
     if(mode==='down')return send(503,{});
     if(e==='me')return send(200,state.me||{id:1,account_id:424242});

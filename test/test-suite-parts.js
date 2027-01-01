@@ -169,7 +169,7 @@ check('the real Savings consumer contract split: every case in one part, every p
 // The suites that go through their own list of cases (test/lib/case-share.js): the split is computed there, and proved here on the real lists.
 const SHARE = path.join(__dirname, 'lib/case-share.js');
 const SHARED = { 'close-waits-for-known-purchase': 3, 'late-purchase-finished-period': 3, 'late-purchase-new-server': 2, 'one-payment-one-job': 2, 'page-waits-for-saved-periods': 3, 'second-pay-late-or-in-parts': 2,
-  'settlement-evidence-confirmation': 2 };
+  'settlement-evidence-confirmation': 2, 'saved-period-keeps-figures': 3 };
 // They were divided because they are long: without its seconds a part starts last and its shard ends late.
 const timed = file => assert.ok(SHARD_SECONDS[file] > 20, `${file} has its seconds in SHARD_SECONDS (test/test.js)`);
 check('case share: the parts run every case once, a new case joins one part, and what could lose a case is red', () => {
@@ -222,6 +222,7 @@ for (const [name, parts] of Object.entries(SHARED)) check(`the real ${name} spli
   assert.strictEqual(listed.status, 0, listed.err);
   const { all, parts: shares } = JSON.parse(listed.out);
   assert.ok(all.length >= parts);
+  if (name === 'saved-period-keeps-figures') assert.ok(all.length >= 8, 'no original saved-period case was lost');
   assert.deepStrictEqual(shares.flat().sort(), [...all].sort(), 'together the parts run exactly the cases of the suite');
 });
 check('every suite split by case share is proved above', () => {
