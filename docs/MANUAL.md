@@ -20,7 +20,7 @@ Below it is a row of pay periods, each with its Surplus. A dot marks the running
 
 ### The income panel
 
-One pay, the other pay and other income make the total income. Bills, Budget, Mortgage and Credit come off. What is left is **Surplus after deductions**. Tap a line with a small arrow to see what is in it. In a finished period, `Transferred <date>: the amount moved to savings` means the Surplus is the actual move to Savings, not the sum of the lines above it. If the period ended short and there was no move, its calculated minus figure shows. In an old record you may see one line, **Bills and debt payments**, instead of separate Bills, Mortgage and Credit lines.
+One pay, the other pay and other income make the total income. Bills, Budget, Mortgage and Credit come off. What is left is **Surplus after deductions**. Tap a line with a small arrow to see what is in it. A finished period may say **Transferred** instead: see [Surplus](#surplus). In an old record you may see one line, **Bills and debt payments**, instead of separate Bills, Mortgage and Credit lines.
 
 ### The cards below
 
@@ -40,7 +40,7 @@ One pay, the other pay and other income make the total income. Bills, Budget, Mo
 
 ### Bills
 
-A paid bill has a check mark. An unpaid bill shows **Due** and its date. Tap a bill to see earlier payments. A bill shows here only in the pay period it is due in, a yearly bill too. The paid amount adds up the bills with a check mark, and the part already paid of a bill that is paid in part. The mortgage has its own line in the income panel. Its details show the next payment date.
+A paid bill has a check mark. An unpaid bill shows **Due** and its date. Tap a bill to see earlier payments. A bill shows here only in the pay period it is due in, a yearly bill too. The paid amount adds up the bills marked with a check or …, and the part already paid of a bill paid in part. In a saved period, a bill paid for less than planned can have a check without being in that amount. The mortgage has its own line in the income panel. Its details show the next payment date.
 
 ### Budget
 
@@ -56,11 +56,11 @@ A category with no row of its own goes into **Other spending**.
 
 ![The Credit line opened: every card with paid back and spent](manual/credit-list.png)
 
-Each card shows what was paid back and what was spent in this period, or the minimum if it is larger. The smaller amount under the name is the whole balance, which can hold older debt. **Still owing** in the card's details is what Atlas counts as left to pay for the period, not that whole balance; it can include unpaid older purchases or money over the limit. Tap a card to see its purchases, its payments and the date its minimum is due. A saved period has no purchase list in a card's details. If its own minimum date is not known, no date is shown.
+Each card shows what was paid back and what was spent in this period, or the minimum if it is larger. The smaller amount under the name is the whole balance, which can hold older debt. **Still owing** in the card's details is what Atlas counts as left to pay for the period, not that whole balance; it can include unpaid older purchases or money over the limit. A saved period usually shows a dash there. Tap a card to see its purchases, its payments and the date its minimum is due. A saved period has no purchase list in a card's details. If its own minimum date is not known, no date is shown.
 
 ![A card opened: spent, paid back, still owing and the minimum's due date](manual/card.png)
 
-A line of credit shows paid back against its **minimum**, not purchases. A card with no purchases and a minimum due also has the minimum as its second figure, even when it has been paid.
+A line of credit shows paid back against its **minimum**, not purchases.
 
 ![A line of credit opened: a dash where the payment is not known](manual/line-of-credit.png)
 
@@ -70,7 +70,7 @@ The big amount is what is really in Savings. Below it are the goals, earliest fi
 
 To change a goal's planned cost, tell the Atlas maintainer which exact goal and its new target. This changes the plan, not its ledger tag or its funded amount. It moves no money.
 
-A finished goal stands under **Completed** on the running period's Savings card from the day after its last day. It normally leaves the card after the 14th day past its last day. If it still has a known positive amount of tagged spending, it stays on the running card under Completed, holding no money. The next period's card may also list a goal whose last day was less than two weeks ago, when the same goal and spending are still shown. A group or an open goal with a pending part does not get that badge just because a date passed.
+A finished goal stands under **Completed** on the running period's Savings card from the day after its last day. It leaves the card after 14 more days. While it still has tagged spending, it stays under Completed on the running card, holding no money. The next period's card may still list it if its last day was less than two weeks before that period starts. A group or an open goal with a pending part does not get that badge just because a date passed.
 
 ![A goal opened: what came from Savings, what the household paid, and what remains](manual/savings-goal.png)
 
@@ -80,7 +80,7 @@ A finished goal stands under **Completed** on the running period's Savings card 
 
 ### Income
 
-Each pay counts once. Before payday it is the expected amount. When the pay arrives, the real deposit takes its place. Other income counts when it arrives and does not repeat by itself. An expected amount on a later period, such as a bonus or child benefit, is a plan, not a deposit.
+Each pay counts once. Before payday it is the expected amount. When the pay arrives, the real deposit takes its place. Other income counts when it arrives and does not repeat by itself. An expected amount on a later period, such as a bonus, is a plan, not a deposit.
 
 Money moved between the household's own accounts is not income. One exception: money one of you earned elsewhere and moves into Bills or Weekly from your own outside account. Filed in the ledger as income other than pay, it counts once as Other income, if the bank's reference is on both sides. Not filed that way, it stays a transfer. Never file a pay that way, or it counts twice.
 
@@ -222,8 +222,8 @@ On payday:
 
 1. Refresh once and check that the pay arrived.
 2. Open the period that just ended. Its Surplus can change, because planned money that was not spent is released.
-3. Wait until its Bills card says **At close**. That means the period has been saved with complete evidence after it ended. A pending row keeps the period open. If its Surplus says Transferred, that is money already moved to Savings, not money to move again.
-4. Look at the Bills account. If the period ended short, make no move from Bills to Savings on payday or in the next three days. If there is a positive Surplus and you have not moved it yet, move it yourself, in your bank, in one transfer. Make other moves to Savings separately, so that they are not taken for the Surplus.
+3. Wait until its Bills card says **At close**. That means the period has been saved with complete evidence after it ended. A pending row keeps the period open.
+4. Look at the Bills account. If the period ended short, make no move from Bills to Savings on payday or in the next three days. If there is a positive Surplus and you have not moved it yet, move it yourself, in your bank, in one transfer. Make any other move from Bills to Savings after payday and the three days that follow, or it counts as Surplus too.
 
 Atlas saves a period only when the evidence is in:
 
