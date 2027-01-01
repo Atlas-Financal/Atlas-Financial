@@ -71,7 +71,8 @@
   // same commitment/earmark projection, never a second visibility list.
   // Early activation is current qualified proof only: losing it before the
   // scheduled start hides the goal again. No onset is inferred from display history.
-  const savingsProjectedPlans = new WeakSet(), savingsProjectionReads = new WeakSet();
+  // Each projected plan keeps the plan it came from: a later pay period's Savings card asks it for the goals that open by then.
+  const savingsProjectedPlans = new WeakMap(), savingsProjectionReads = new WeakSet();
   function savingsPlanAt(plan, asOf, opts) {
     if (!plan || !Array.isArray(plan.commitments) || !asOf
         || savingsProjectedPlans.has(plan) || savingsProjectionReads.has(plan)) return plan;
@@ -103,7 +104,7 @@
         ? { ...revision, pools: revision.pools.map(pool => Array.isArray(pool?.allocations)
           ? { ...pool, allocations: pool.allocations.filter(row => !absent(row?.goalRef)) } : pool) } : revision) } : {}),
     } } : {}) };
-    savingsProjectedPlans.add(projected);
+    savingsProjectedPlans.set(projected, plan);
     return projected;
   }
   function savingsEarmarksEnabled(plan) {
@@ -1373,6 +1374,100 @@
   }
   savingsLinkTarget.poolShare = savingsPoolShare;
   savingsLinkTarget.afterReserves = savingsAfterReserves;
+
+  // Savings of a later pay period (owner, amendment 3.31), part one: which goals stand on that period's card. Today's own items and
+  // rows, plus the goals whose savingsFrom that period has reached, read by the ordinary backing with only that start day lifted.
+  // A yearly bill paid by then is followed by the plan's own next occurrence, chosen as the card chooses it on that day.
+  savingsLinkTarget.rosterAhead = function (plan, asOf, opts, funding, start, cache) {
+    const raw = savingsProjectedPlans.get(plan);
+    const opening = !raw ? [] : raw.commitments.filter(c => c?.sinkingFund === true && savingsDate(c.savingsFrom)
+      && c.savingsFrom <= start && !plan.commitments.includes(c));
+    const opensOn = new Map(opening.map(c => [c.id, c.savingsFrom]));
+    if (!funding) return { funding, plan, opensOn };
+    let own = plan, items = funding.backing?.items || [], unresolved = funding.unresolved || [], rows = funding.rows || [];
+    if (opening.length) {
+      const key = opening.length; // ordered by nothing but their start day, so the count names the set
+      if (!cache.has(key)) {
+        const open = { ...raw, commitments: raw.commitments.map(c => {
+          if (!opening.includes(c)) return c;
+          const { savingsFrom, ...rest } = c;
+          return rest;
+        }) };
+        cache.set(key, { plan: open, derived: savingsPolicyBacking(open, financialDate(asOf), opts) });
+      }
+      const { plan: open, derived } = cache.get(key);
+      own = open; items = derived.items; unresolved = derived.unresolved || []; rows = derived.rows || [];
+    }
+    const later = [];
+    for (const item of items) {
+      if (item?.source !== 'yearly-card-paid-bill' || !savingsDate(item.date) || item.date >= start) continue;
+      const bill = (own.bills || []).find(row => row?.id === item.id);
+      for (let paid = item.date; bill && paid < start;) {
+        const from = addDays(paid, 1), next = firstEligibleYearlyCardPaidOccurrence(bill, own, from, yearlyCardPaidSearchEnd(bill, from));
+        if (!next?.date) break;
+        const confidence = Object.hasOwn(next, 'confidence') ? next.confidence : bill.confidence;
+        later.push({ key: item.id + '@' + next.date, id: item.id, label: item.label, date: next.date, source: item.source,
+          needed: savingsCents(next.need) == null ? null : next.need,
+          trust: confidence === 'confirmed' ? 'calculated' : confidence === 'estimated' ? 'estimated' : 'unknown', follows: item.key });
+        paid = next.date;
+      }
+    }
+    if (later.length) {
+      items = [...items, ...later];
+      rows = rows.map(row => {
+        const more = later.filter(item => row?.members?.includes(item.follows)).map(item => item.key);
+        return more.length ? { ...row, members: [...row.members, ...more] } : row;
+      });
+    }
+    return { plan: own, opensOn, funding: { ...funding, backing: { ...funding.backing, items }, unresolved, rows } };
+  };
+
+  // Part two: the money. `funds` cents today, walked to the first day of the period (`until`), in date order:
+  //   surplus  each period's own Surplus, on the first day after it. A short period adds to the shortage, a later Surplus pays that down
+  //            first, and only the rest is saved. A shortage never lowers Savings.
+  //   bonus    saved whole on its own date, and taken out of its period's Surplus (`counted`) so that it counts once.
+  //   goals    one whose last day is before `until` is paid: its reserve and its nearest-first share of what is there that day leave.
+  // Null when a Surplus, a bonus or the need of a goal on the way is not known: never a zero.
+  savingsLinkTarget.projectAhead = function ({ funds, goals, periods, until, today }) {
+    if (!ledgerInt(funds) || funds < 0 || !Array.isArray(periods) || !periods.length) return null;
+    const moves = [];
+    let short = 0;
+    for (const period of periods) {
+      let surplus = period.surplus;
+      for (const bonus of period.bonuses) {
+        if (!ledgerInt(bonus.counted) || !ledgerInt(bonus.saved)) return null;
+        surplus = ledgerInt(surplus) ? surplus - bonus.counted : null;
+        if (bonus.saved > 0) moves.push({ day: bonus.date < today ? today : bonus.date, cents: bonus.saved });
+      }
+      if (!ledgerInt(surplus)) return null;
+      const paysShortage = Math.min(short, Math.max(0, surplus));
+      short += Math.max(0, -surplus) - paysShortage;
+      if (surplus > paysShortage) moves.push({ day: period.after, cents: surplus - paysShortage });
+    }
+    const open = goals.slice().sort((a, b) => (a.date || '\uffff').localeCompare(b.date || '\uffff'));
+    for (const goal of open) if (goal.lastDay && goal.lastDay < until) moves.push({ day: goal.lastDay < today ? today : goal.lastDay, goal });
+    // Money that arrives on a goal's last day is there for it.
+    moves.sort((a, b) => a.day.localeCompare(b.day) || (a.goal ? 1 : 0) - (b.goal ? 1 : 0));
+    let left = funds;
+    for (const { day, cents, goal } of moves) {
+      if (!goal) { left += cents; continue; }
+      if (goal.opensOn && goal.opensOn > day) { open.splice(open.indexOf(goal), 1); continue; }
+      const reserves = open.map(row => row.reserve);
+      if (!reserves.every(ledgerInt)) return null;
+      let pour = savingsAfterReserves(left, reserves), share = null;
+      for (const row of open) {
+        if (row.opensOn && row.opensOn > day) continue;
+        share = ledgerInt(row.need) ? savingsPoolShare(row.need, pour, 0) : null;
+        if (!share) return null;
+        if (row === goal) break;
+        pour = share.left;
+      }
+      const out = Math.min(left, share.saved + goal.reserve);
+      left -= out;
+      open.splice(open.indexOf(goal), 1);
+    }
+    return { left };
+  };
 
   // F = B - E, then need-date allocation. B is dated observed cash and is
   // never reduced by historic N; each liability ref is deducted once.

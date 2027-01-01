@@ -4,8 +4,10 @@
  * total of what I have in my savings account and it funds each savings item
  * in order. That's all there is to it.").
  *
- * The current and next pay periods publish stackSummary.savings; every other
- * period publishes null (no card).
+ * The current and every upcoming pay period publish stackSummary.savings; a
+ * finished one publishes null (no card). The periods after the next one pour
+ * the balance projected to their first day (amendment 3.31; its arithmetic is
+ * proved by hand in test-savings-later-periods.js).
  *   totals.balance      savingsFunding.stock.reportedStock.amount: both savings
  *                       pool accounts summed (the grand total);
  *   items[] (one per savingsFunding.rows row, in pour order)
@@ -23,7 +25,7 @@
  *      near + far, home): balance covers all; covers some; one goal partly
  *      saved and later ones 0; zero; a dated balance is estimated; a missing
  *      balance withholds every figure and keeps the names; the next period
- *      repeats the pour; no other period publishes a card;
+ *      repeats the pour; a finished period publishes no card;
  *   2. the pure pour on invented packets: equal due dates keep plan order; an
  *      unknown need stops the pour; rows that do not cover the items withhold;
  *      a negative balance withholds; a goal poured after an estimated need is
@@ -73,13 +75,14 @@ function copy(text, name) {
 const mutant = (from, to, label) => copy(replaceOnce(SOURCE, from, to, label), label.replace(/\W+/g, '-'));
 const ORDER = '        return da < db ? -1 : da > db ? 1 : a.rank - b.rank;';
 // WIP-27 switch: the candidate adds `!finishedWithTaggedSpend(item)` to the clause; every mutant below keeps it, so each still changes only its own rule.
-const OFF_CARD = '    const offCard = new Set(!bounded ? [] : allItems.filter(item => dated(item) && !finishedWithTaggedSpend(item)\n'
+const OFF_CARD = '    const offCard = new Set(!bounded ? [] : ahead ? gone : allItems.filter(item => dated(item) && !finishedWithTaggedSpend(item)\n'
   + '      && savingsOccurrenceCutoff(item.key, item.finishDate || item.date, savingsCommitmentId(plan, item.id)) < shownOn).map(item => item.key));';
 const CUTOFF = "    return isCommitment && occurrenceKey === 'christmas-2026@2026-12-25' ? '2027-01-10' : addDays(date, 14);";
 const shipped = copy(SOURCE, 'shipped');
 const copies = {
   shipped,
-  without: { F: compile(replaceOnce(SOURCE, '        { income, bills, surplus, savings,', '        { income, bills, surplus,', 'pass off'), 'without') },
+  without: { F: compile(replaceOnce(replaceOnce(SOURCE, '        { income, bills, surplus, savings,', '        { income, bills, surplus,', 'pass off'),
+    '    publishSavingsAhead(result, plan, asOf, opts);\n', '', 'later periods off'), 'without') },
   farthestFirst: mutant(ORDER, '        return da < db ? 1 : da > db ? -1 : a.rank - b.rank;', 'farthest first'),
   tiesReversed: mutant(ORDER, '        return da < db ? -1 : da > db ? 1 : b.rank - a.rank;', 'ties reversed'),
   noCap: mutant('    const saved = Math.min(unpaid, left);', '    const saved = unpaid;', 'no cap'),
@@ -87,11 +90,11 @@ const copies = {
     '      if (!known) { poured.set(item && item.key, null); continue; }', 'skip unknown'),
   staleCalculated: mutant("    const fresh = { current: 'calculated', dated: 'estimated', carried: 'estimated' };",
     "    const fresh = { current: 'calculated', dated: 'calculated', carried: 'calculated' };", 'stale calculated'),
-  noUnallocated: mutant('        unallocated: !atBalance && complete && left !== null ? left / 100 : null,', '        unallocated: null,', 'no unallocated'),
+  noUnallocated: mutant('        unallocated: (!atBalance || ahead && balance.cents !== null) && complete && left !== null ? left / 100 : null,', '        unallocated: null,', 'no unallocated'),
   oneAccount: mutant('    const stock = funding && funding.stock && funding.stock.reportedStock;',
     "    const first = funding && funding.stock && funding.stock.reportedStock;\n"
     + "    const stock = first && { ...first, amount: first.amount - 24 };", 'one account'),
-  currentOnly: mutant("    if (role !== 'current' && role !== 'next') return null;", "    if (role !== 'current') return null;", 'current only'),
+  currentOnly: mutant("    if (role !== 'current' && role !== 'next' && !ahead) return null;", "    if (role !== 'current' && !ahead) return null;", 'current only'),
   ownTrustOnly: mutant("      running = stackWeakerTrust(running, hold > 0 ? 'estimated' : item.trust);", "      running = stackWeakerTrust(balance.trust, hold > 0 ? 'estimated' : item.trust);", 'own trust only'),
   paidKept: mutant("      .filter(row => row && typeof row.key === 'string' && row.paymentStatus !== 'paid')",
     "      .filter(row => row && typeof row.key === 'string')", 'paid kept'),
@@ -112,8 +115,8 @@ const copies = {
   // A row gone from the pour still counted in the card's totals.
   afterDateCounted: mutant('    const pourOut = out.filter(item => !afterDate.has(item.id));', '    const pourOut = out;', 'after date counted'),
   // The repaired defect (ATLAS REVIEWER 7056773000): an item that has left hands its money onward.
-  handsOnward: mutant("    const items = allItems.filter(item => !gone.has(item?.key) || reserveCents(item.key) !== 0);",
-    "    const items = allItems.filter(item => !offCard.has(item?.key) && (!gone.has(item?.key) || reserveCents(item.key) !== 0));", 'hands onward'),
+  handsOnward: mutant("    const items = allItems.filter(item => !gone.has(item?.key) || !ahead && reserveCents(item.key) !== 0);",
+    "    const items = allItems.filter(item => !offCard.has(item?.key) && (!gone.has(item?.key) || !ahead && reserveCents(item.key) !== 0));", 'hands onward'),
   // The next card pours today's balance, so a current-period item must not count as gone there.
   // #2415 call 2: a passed date alone drops an item whose funding requirement is still unresolved (the pre-fix rule).
   dateOnlyDrop: mutant("    const heldAcrossBoundary = item => item?.source === 'dated-reserve-planning' && !nativeClaimKnownZero(item)\n"
@@ -181,8 +184,9 @@ console.log('1. Hand-derived invented worlds');
     && same(next, { items: [['group:club', 95, 230, 'calculated'], ['yearly-bill:home-cost', 24, 24, 'calculated']], totals: [119, 119, 254, 0, 'calculated'] }),
     'next period: every goal due in it stays on the card (club 95 of 230, home 24 of 24, nothing unallocated)',
     JSON.stringify(next));
-  const others = r.payPeriodViews.filter(v => !['current', 'next'].includes(v.timelineRole));
-  ok(others.length > 2 && others.every(v => v.stackSummary && v.stackSummary.savings === null), `no other period publishes a card (${others.length} periods)`);
+  const past = byRole(r, 'past'), later = byRole(r, 'future');
+  ok(past.length > 0 && past.every(v => v.stackSummary && v.stackSummary.savings === null), `no finished period publishes a card (${past.length} periods)`);
+  ok(later.length > 0 && later.every(v => v.stackSummary.savings?.totals && Array.isArray(v.stackSummary.savings.items)), `every later period publishes one (${later.length} periods)`);
   for (const role of ['current', 'next']) {
     ok(!/future-period|past-period/.test(JSON.stringify(sav(byRole(r, role)[0]))), `the ${role} view carries no later- or past-period code`);
   }
@@ -273,7 +277,7 @@ const UNKNOWN = { backing: { items: [
   ok(call(copies.paidKept, PAID).totals.reasons.includes('rows-items-mismatch'), 'mutant caught: a paid display row blanks the card');
   ok(call(copies.noUnresolved, UNRESOLVED).totals.reasons.includes('rows-items-mismatch'), 'mutant caught: an unresolved goal blanks the card');
   ok(pour({ timelineRole: 'past' }, { savingsFunding: packet({}) }) === null && pour({ timelineRole: 'future' }, { savingsFunding: packet({}) }) === null,
-    'past and later periods publish null (no card)');
+    'a past period publishes null, and a later one has no card without its projection');
   const empty = pour({ timelineRole: 'current' }, {});
   ok(empty && empty.items.length === 0 && empty.totals.trust === 'unavailable', 'no savings packet at all: no figure, no goal');
 }
@@ -292,17 +296,29 @@ for (const inp of INPUTS) for (const shift of [0, 3, 7, 14]) corpus.push(F => ru
 }
 const REASONS = new Set(['owner-rule:balance-poured-nearest-due-first', 'balance-current', 'balance-dated', 'balance-carried', 'balance-unavailable',
   'balance-negative', 'rows-items-mismatch',
-  'pour-stopped-at-unknown-need', 'no-savings-items', 'items-two-weeks-after-date-left', 'period-bounds-unknown']);
+  'pour-stopped-at-unknown-need', 'no-savings-items', 'items-two-weeks-after-date-left', 'period-bounds-unknown',
+  'balance-projected', 'balance-projection-unavailable']);
 const TRUST = new Set(['calculated', 'estimated', 'unavailable']);
 const cents = v => Math.round(v * 100);
 function audit(F) {
-  const r = { periods: 0, cards: 0, poured: 0, roleFail: 0, nameFail: 0, capFail: 0, orderFail: 0, sumFail: 0, balanceFail: 0, trustFail: 0, reasonFail: 0 };
+  const r = { periods: 0, cards: 0, later: 0, poured: 0, roleFail: 0, nameFail: 0, capFail: 0, orderFail: 0, sumFail: 0, balanceFail: 0, trustFail: 0, reasonFail: 0 };
   for (const args of corpus) {
     const res = args(F);
     const funding = res.savingsFunding;
     for (const v of res.payPeriodViews || []) {
       r.periods++;
       const s = v.stackSummary && v.stackSummary.savings;
+      // A later period pours a projected balance: never tagged calculated, never below zero, every cent placed or left over.
+      if (v.timelineRole === 'future') {
+        r.later++;
+        if (!s) { r.roleFail++; continue; }
+        if (s.items.some(x => x.saved !== null && (x.needed === null || x.saved < 0 || x.saved > x.needed))) r.capFail++;
+        if (s.items.some(x => x.trust !== (x.saved === null ? 'unavailable' : 'estimated'))) r.trustFail++;
+        if (s.totals.balance !== null && s.totals.balance < 0 || s.totals.saved !== null && s.totals.unallocated !== null
+          && cents(s.totals.saved) + cents(s.totals.unallocated) !== cents(s.totals.balance)) r.sumFail++;
+        if (!s.totals.reasons.every(c => REASONS.has(c))) r.reasonFail++;
+        continue;
+      }
       if (!['current', 'next'].includes(v.timelineRole)) { if (s !== null) r.roleFail++; continue; }
       if (!s) { r.roleFail++; continue; }
       r.cards++;
@@ -363,8 +379,8 @@ function audit(F) {
   return r;
 }
 const a = audit(shipped.F);
-ok(a.periods > 100 && a.cards > 20 && a.poured >= 5 && a.roleFail === 0,
-  `the card is published on the current and next periods only (${a.cards} cards, ${a.poured} poured, ${a.periods} periods)`, JSON.stringify(a));
+ok(a.periods > 100 && a.cards > 20 && a.poured >= 5 && a.later > 20 && a.roleFail === 0,
+  `the card is published on the current and every upcoming period (${a.cards} cards, ${a.later} later ones, ${a.poured} poured, ${a.periods} periods)`, JSON.stringify(a));
 ok(a.nameFail === 0, 'every card names every savingsFunding goal row, published or withheld', String(a.nameFail));
 ok(a.capFail === 0, 'each goal\'s saved is between 0 and its needed, both published or both withheld', String(a.capFail));
 ok(a.orderFail === 0, 'each goal\'s saved is an independent nearest-due-first pour of the balance', String(a.orderFail));
