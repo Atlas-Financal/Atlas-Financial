@@ -1774,6 +1774,7 @@
       const completedFigure = { plannedCost: costCents == null ? null : costCents / 100,
         funded: completedFunded?.amount ?? null, spent: spentCents == null ? null : spentCents / 100,
         remaining: completionFunding?.remaining?.amount ?? null,
+        remainingTrust: completionFunding?.remaining?.trust ?? 'unknown',
         trust: completedFunded?.amount != null ? completedFunded.trust : savingsLinkTarget.goalTrust(plan, memberKeys) };
       const completed = doneOn && pourStart && periodEnd && shownOn && doneOn >= pourStart && doneOn <= periodEnd && doneOn <= shownOn
         && costCents > 0 ? completedFigure : null;
