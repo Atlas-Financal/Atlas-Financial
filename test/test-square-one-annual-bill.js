@@ -334,9 +334,9 @@ console.log('\n=== Budget Jan 29-Feb 11 keeps Square One in planned savings, not
 
 console.log('\n=== ACCOUNT_FACTS records the standing terms ===');
 {
-  ok(/policy\s+\*\*#5157890\*\*/.test(facts) && /2027-02-10/.test(facts)
+  ok(/Insurer \| \*\*Square One\*\*/.test(facts) && /2027-02-10/.test(facts)
       && /card-paid/i.test(facts) && /jointCash: false/.test(facts),
-    'ACCOUNT_FACTS records policy, next due, and card-paid Forecast home');
+    'ACCOUNT_FACTS records the insurer, next due, and card-paid Forecast home');
   ok(/street address is not restated/i.test(facts),
     'standing facts do not restate the insured street address');
 }
