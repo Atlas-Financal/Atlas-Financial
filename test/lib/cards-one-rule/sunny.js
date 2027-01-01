@@ -32,9 +32,9 @@ for(const [name,prior,options] of [['unpaid other card blocks prior',old,opts({m
 // 3. Equal debits and a single receipt, due three or four days later.
 const ambiguous=[...paid(BILL,'2026-12-27',50,NOTE_D+' (by amount)',false),...paid(BILL,'2026-12-27',50,null,true)];
 for(const due of [30,31])add(3,'one receipt, minimum due Dec '+due,ambiguous,opts({minimums:[[D,due,50]]}),
-  [800,650,700,750,800],[800,700,[750,'not saved','no figure',750],800,800],
-  // Which of the two debits met the 50 is in doubt and the period is not saved: the 50 goes on, 800 - 50 = 750, as by hand.
-  [800,650,[750,'not saved','no figure',750],750,800],true);
+  // Whichever of the two it was, the card's own receipt of 50 proves that its minimum of 50 is met (#2554). 100 left Bills and come off once:
+  // 800 - 100 = 700, and the next period holds nothing. It was 650 and 750: the 50 held as well, in both periods.
+  [800,700,700,800,800],[800,700,[750,'not saved','no figure',750],800,800],undefined,true);
 // 4. A proved later minimum against the same card's already-counted debt.
 // The Savings payment precedes the actual statement cutoff and does not
 // take its forthcoming minimum off. Named Bills after it still may.

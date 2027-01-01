@@ -415,7 +415,16 @@
         // A credit nobody can explain may be a refund: the purchases it could take back do not stand against the minimum, nor does a bill the card has
         // not shown.
         const bought = period.charges.reduce((sum, row) => sum + (row.card === id ? row.cents : 0), 0);
-        line.held = period.ended ? 0 : Math.max(0, most - Math.max(0, card.now - card.expected - Math.min(period.unclear?.get(id) || 0, bought)) - (period.covers?.get(id) || 0));
+        const openRows = open.filter(row => row.card === id && row.due <= period.end && unkept(row) > 0);
+        const overlap = card.carriedPurchaseMinimum;
+        const carriedOverlap = !period.ended && !period.future && overlap && period.start === addDays(overlap.end, 1)
+          && openRows.length === 1 && openRows[0].obligationId === overlap.obligationId && openRows[0].scheduled === overlap.scheduled
+          && openRows[0].due === overlap.due && openRows[0].left === openRows[0].cents
+          && !period.payments.some(pay => !pay.card || pay.card === id)
+          && !(period.external || []).some(pay => pay.card === id)
+          && !period.returns.some(row => row.card === id || row.boughtOn === id)
+          && !(period.unclear?.get(id) > 0) ? Math.min(unkept(openRows[0]), overlap.cents, card.old) : 0;
+        line.held = period.ended ? 0 : Math.max(0, most - carriedOverlap - Math.max(0, card.now - card.expected - Math.min(period.unclear?.get(id) || 0, bought)) - (period.covers?.get(id) || 0));
         // A pay-down-only issuer credit of unknown purpose is not a
         // repayment. With no independently proved payer, hold the whole
         // uncertain purchase portion or the unpaid minimum, whichever is
@@ -454,6 +463,27 @@
       if(period.ended)for(const row of open)if(row.due>=period.start&&row.due<=period.end
         && period.sealedMinimums?.some(saved=>saved.id===row.obligationId && saved.date===row.due
           && (!saved.scheduledDate||saved.scheduledDate===row.scheduled) && savingsCents(saved.planned)===row.cents))row.left=0;
+      // Only the immediately preceding ended period's still-unpaid minimum can share
+      // its reserve with a purchase already counted there; not proof of paid cash.
+      for (const [id, card] of cards) {
+        card.carriedPurchaseMinimum = null;
+        if (!period.ended || period.future || card.old > 0 || card.now <= 0 || card.expected > 0
+          || period.payments.some(pay => !pay.card || pay.card === id)
+          || (period.external || []).some(pay => pay.card === id)
+          || period.returns.some(row => row.card === id || row.boughtOn === id)
+          || period.unclear?.get(id) > 0) continue;
+        const rows = open.filter(row => row.card === id && row.due <= period.end && unkept(row) > 0);
+        if (rows.length !== 1) continue;
+        const row = rows[0];
+        if (row.due < period.start || row.left !== row.cents || row.kept > 0) continue;
+        if (row.planned && !period.awaited && !period.sealedUnpaidMinimums?.some(saved =>
+          saved.id === row.obligationId && saved.date === row.due &&
+          (!saved.scheduledDate || saved.scheduledDate === row.scheduled) && savingsCents(saved.planned) === row.cents
+          && savingsCents(saved.remaining) === row.cents)) continue;
+        const proved = period.charges.filter(charge => charge.card === id && charge.carryOverlapProof).reduce((sum,charge)=>sum+charge.cents,0);
+        if (proved !== card.now) continue;
+        card.carriedPurchaseMinimum = { obligationId: row.obligationId, scheduled: row.scheduled, due: row.due, end: period.end, cents: proved };
+      }
       // A posted pay-down interest charge is inside a physical Bills
       // payment, not another payment purpose. Preserve the published
       // beyond-minimum split while leaving the total cash cost unchanged.
@@ -693,7 +723,13 @@
           // Did the Budget take it off for certain? Its saved close says so, or, while there is none, the period's own settled reading.
           const counts=postedPurchase&&(saved?countedProof(row,tx):!priorMinimumUnsettled)&&Number.isFinite(budget?.hold)&&(budget.items||[]).some(item=>!item.withheldReason&&!item.pendingAllocation&&Number.isFinite(item.hold)
             && (item.recon||[]).some(piece=>piece.id===row.id&&piece.amount===row.amount&&piece.account===row.account));
-          charges.push({card:String(row.account),cents:cents(row.amount),date:tx?.date,postedPurchase,deductionProved:saved?postedPurchase&&countedProof(row,tx):ended&&counts});
+          // Minimum uncertainty does not erase independent exact prior Budget inclusion.
+          const carryOverlapProof = ended && postedPurchase && Number.isFinite(budget?.hold) &&
+            (budget.items || []).some(item => !item.withheldReason && !item.pendingAllocation && Number.isFinite(item.hold)
+              && (item.recon || []).some(piece => piece.id === row.id && String(piece.account) === String(row.account) && cents(piece.amount) === cents(row.amount))
+              && (!saved || savedKnown && saved.publication.householdBudget?.some(old => old.id === item.id && Number.isFinite(old.spent) && cents(old.spent) === cents(item.spent))
+                && (!tx?.firstListedAt || saved.provenance?.fetchedAt && tx.firstListedAt <= saved.provenance.fetchedAt)));
+          charges.push({card:String(row.account),cents:cents(row.amount),date:tx?.date,postedPurchase,carryOverlapProof,deductionProved:saved?postedPurchase&&countedProof(row,tx):ended&&counts});
           if(counts)
             oldCountedByRef.set(tx.coverageRef,{card:String(row.account),date:tx.date,cents:cents(row.amount)});
 

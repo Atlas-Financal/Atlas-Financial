@@ -101,6 +101,12 @@ const readable = list => Array.isArray(list?.rows) && (list.final === true || (!
 // Days on which an account delivered, after the day the wait began: each once.
 const counted = (since, ...days) => [...new Set(days.flat())].filter(day => day > since).sort().slice(0, LIMIT_DAYS);
 const least = values => values.reduce((a, b) => (a < b ? a : b));
+// Independent account-delivery census for proving an unpaid minimum, including accounts whose end was already seen. Each qualified whole read contributes at most one native sync day.
+function mergeDelivery(end, ...sources) {
+  const keys = new Set(sources.flatMap(source => Object.keys(source || {})));
+  return Object.fromEntries([...keys].map(key => [key, counted(end, ...sources.map(source => Array.isArray(source?.[key]) ? source[key].filter(day => Forecast.financialDate(day) === day) : []))]));
+}
+const allDelivered = list => !!list?.deliveryDays && Object.keys(list.deliveryDays).length > 0 && Object.values(list.deliveryDays).every(days => Array.isArray(days) && days.length >= LIMIT_DAYS);
 const separateRefs = row => Array.isArray(row.separate) ? row.separate.filter(ref => typeof ref === 'string') : [];
 const successorRefs = row => Array.isArray(row.successors) ? row.successors.filter(ref => typeof ref === 'string') : [];
 const knownSeal = row => typeof row.payeeSeal === 'string' && /^[0-9a-f]{64}$/.test(row.payeeSeal);
@@ -143,7 +149,8 @@ function join(left, right) {
   const rows = new Map(left.rows.map(row => [row.ref, row])), ends = { ...left.ends };
   for (const row of right.rows) rows.set(row.ref, rows.has(row.ref) ? joinRow(rows.get(row.ref), row) : row);
   for (const [account, end] of Object.entries(right.ends)) ends[account] = joinEnd(ends[account], end);
-  return { end: left.end, first: least([left.first, right.first]), at: left.at > right.at ? left.at : right.at, ...(left.read || right.read ? { read: true } : {}), ends, rows: [...rows.values()] };
+  const deliveryDays = mergeDelivery(left.end, left.deliveryDays, right.deliveryDays);
+  return { end: left.end, first: least([left.first, right.first]), at: left.at > right.at ? left.at : right.at, ...(left.read || right.read ? { read: true } : {}), ...(Object.keys(deliveryDays).length ? { deliveryDays } : {}), ends, rows: [...rows.values()] };
 }
 
 /* The list after one more reading (server-observation-memory closeReading). `whole`: the bank's list reaches back to the period's first day with
@@ -174,6 +181,10 @@ function advance(list, reading, period) {
   }
   const next = { end: period.end, first: list?.first < at ? list.first : at, at: list?.at > at ? list.at : at, ...(list?.read ? { read: true } : {}), ends: { ...list?.ends } };
   const today = Forecast.financialDate(at);
+  const delivery = reading.windowStart && reading.windowStart <= period.start
+    ? Object.fromEntries([...reading.synced].map(([account, day]) => [account, day && day <= today && day > period.end ? [day] : []])) : {};
+  const deliveryDays = mergeDelivery(period.end, list?.deliveryDays, delivery);
+  if (Object.keys(deliveryDays).length) next.deliveryDays = deliveryDays;
   if (reading.listStart && reading.listStart <= period.start) {
     // A missing outgoing debit can acquire a different ref, amount and
     // date while still pending. Another new pending debit on the same
@@ -262,6 +273,15 @@ function unpaidAfterWait(period, judgment, reading) {
     && reading.posted.some(posted => posted.ref === row.ref && posted.account === row.account && posted.date > period.end));
 }
 
+function minimumAbsenceAfterFive(period, judgment, reading) {
+  if (!period || !judgment?.known || judgment.waits || !reading?.windowStart || reading.windowStart > period.start) return false;
+  // A minimum with no pending predecessor needs independently delivered days, not simply a seen period end or the wall clock. A stale, absent or newly missing account and a possible payment still pending cannot establish absence.
+  const list = judgment.list, today = Forecast.financialDate(reading.checkedAt), delivered = list?.deliveryDays || {};
+  if (!allDelivered(list) || !(reading.synced instanceof Map) || reading.synced.size === 0 || reading.synced.size !== Object.keys(delivered).length) return false;
+  if ([...reading.synced].some(([account, day]) => day !== today || !Object.hasOwn(delivered, account))) return false;
+  return true;
+}
+
 /* What the card rule must know of the card payments an ended period waits or waited for, as the list stands after this reading: one entry per row.
  *   listed: the bank still lists it as pending in that period (`by`: the row the page has).
  *   waited: it is no longer listed and not yet proved gone.
@@ -302,4 +322,4 @@ const finish = list => (list.final ? list : { end: list.end, final: true, ...(li
 // The two things the log says of it, as fixed codes.
 const NOTES = Object.freeze({ overdue: 'history-closing-row-still-undecided', without: 'history-closing-saved-without-missing-row' });
 
-module.exports = { LIMIT_DAYS, OVERDUE_DAYS, ENDED_PERIODS, KEPT_PERIODS, NOTES, openRows, openIn, listed, posted, cardRows, cardWaits, withoutPayeeSeals, pendingRefs, externalRefs, readable, join, advance, judge, unpaidAfterWait, undecided, finish };
+module.exports = { LIMIT_DAYS, OVERDUE_DAYS, ENDED_PERIODS, KEPT_PERIODS, NOTES, openRows, openIn, listed, posted, cardRows, cardWaits, withoutPayeeSeals, pendingRefs, externalRefs, readable, join, advance, judge, unpaidAfterWait, minimumAbsenceAfterFive, undecided, finish };

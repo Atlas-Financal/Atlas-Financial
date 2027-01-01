@@ -178,7 +178,7 @@ async function runOnce({ canonical, env, period, windowStart, known, readShared,
     let candidate;
     try {
       const input = buildInput(canonical, check.evidence.payload, env);
-      candidate = History.captureClosing({ ...input, earlierCloses }, { ...(now ? { now } : {}), ...(OpenRows.unpaidAfterWait(period, open, reading) ? { unpaidAfterWaitEnds: [period.end] } : {}), cardWaits });
+      candidate = History.captureClosing({ ...input, earlierCloses }, { ...(now ? { now } : {}), ...(OpenRows.unpaidAfterWait(period, open, reading) ? { unpaidAfterWaitEnds: [period.end] } : {}), ...(OpenRows.minimumAbsenceAfterFive(period, open, reading) ? { fiveDeliveredMinimumEnds: [period.end] } : {}), cardWaits });
     } catch (error) {
       const c = code(error, 'history-capture-failed');
       return { closing: ['history-closing-date-invalid', 'history-closing-period-unavailable'].includes(c) ? 'not-due' : c, provider: true };
