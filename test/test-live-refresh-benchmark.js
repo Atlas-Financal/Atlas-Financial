@@ -40,26 +40,28 @@ const MAIN_MONEY = require('./fixtures/benchmark-money-fields-38dc949bb.json');
 //     the recommendation without it gives the digest from before (`unmarked`).
 // 11. Amendment 3.31 (2027-01-01), every case: the periods after the next one publish their Savings card. Nothing else moves: the
 //     recommendation without those cards (`unmarked`, as rule 10) gives the digest from before.
+// 12. The owner, 2027-01-01, every case: the list of later yearly bills (upcomingAnnualBills, #2093) is gone. It was empty here. Nothing else
+//     moves: with that one field put back after payPeriodViews, `forecast` and `unmarked` both gave the digests from before.
 // Non-money additions (no figure): displayedPayee on each ledger row (cards and history data: stripping it reproduces
 // main's data digest exactly), the payroll payee as the Bills transaction label, income item names, Savings totals
 // fields (null), cashAssessment, creditRow, creditDisplay and the other Credit reasons, holdAffectedCards, eventsToPay.
 const snapshots = {
   budget: {
     data: 'ab30361210938fc7fd200bc1533d4cc5e67548e2c2094fb649680cfdfc7070da',
-    forecast: '4fc896b249bd6a55d216cc8595a54e7c603d40d5851bc2cd6ea6bd22c8e3f9e0',
-    unmarked: '07c6ef389cb52badd1f8e4347835315f60b991187ed2a72facdcf035fc5f6e7a',
+    forecast: 'cc7080f38cc996bff3d10059774a558c96724eddff6d6a8aa9c8cdcc148c31e9',
+    unmarked: 'b8c38a560849514183a7a21c1b6cae4b71f7e4402cc300a49db014312674d6b5',
   },
   cards: {
     data: '73ec9b7e6e4123154c79167ac7899446f958b063c4f922543b543061b9f5ae6c',
     priorData: '84d4da00e29679bfcd4779c5a9357d323871052787d73febb211cbc838bfc5ab',
-    forecast: '2723b090a9d3a8b79c8cab63dea49584e4663cad5d6b6e62074fe6793ae52d0b',
-    unmarked: '0873a3dec33134816966e5c99e097e6d64d4c3a8aa88f59fe73cf764dbe2d5f3',
+    forecast: '4993ea83dfa4c95cb010c39a41541d0f8fc4ce2a4c0a2e8c59fcfeebc5060001',
+    unmarked: '5fa77c1659a09c23e97fd8b806cc674ce42fb2ac3605cd61fbffbd11c49227b8',
   },
   history: {
     data: '7b1d62a6afd961506226b565dfb533403dfc79133c496d70f2748281b951424e',
     priorData: '00a5099f6c978e17ac0cf91b399f0d730b555cfee0f81674fe166d6d23792e67',
-    forecast: 'fb85210574e85cdd6b26ae4cec7102f3cd743003cb6faf829561a09e623b1ff4',
-    unmarked: '2b87e4c949a519fe30543f4f89792a5946bc4fbd1989140b63c1c1dc6603a25f',
+    forecast: '1d5d10e6f69ca80672220ed2a4e0c3dd58783b9e2769750b493e271850149b58',
+    unmarked: '9830b50819f83163a5bb43ec6f9ee5040ddec08d3c671dab71675ccf7e879de5',
   },
 };
 const digest = value => crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
