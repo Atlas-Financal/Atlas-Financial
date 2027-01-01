@@ -446,7 +446,9 @@
       const minimumFacts = open.filter(row => row.due >= period.start && row.due <= period.end)
         .map(row => ({ card: row.card, obligationId: row.obligationId, due: row.due, scheduled: row.scheduled, cents: row.cents, left: row.left, provedSends: row.provedSends.slice(),
           ...(period.payments.some(pay => pay.card === row.card && ['waited', 'later'].includes(pay.state)) ? { waited: true } : {}) }));
-      const reorderedFacts=open.filter(row=>row.reorderedAt&&(row.reorderedAt===period.start||row.due>=period.start&&row.due<=period.end))
+      // A minimum due here that an earlier period's proved payment met, in all or in part, is published the same way: the page shows what this walk holds.
+      const reorderedFacts=open.filter(row=>row.reorderedAt&&(row.reorderedAt===period.start||row.due>=period.start&&row.due<=period.end)
+          ||!period.ended&&!row.reorderedAt&&row.due>=period.start&&row.due<=period.end&&row.provedSends.some(send=>send.date<period.start))
         .map(row=>({card:row.card,obligationId:row.obligationId,due:row.due,scheduled:row.scheduled,cents:row.cents,left:row.left,reorderedAt:row.reorderedAt,provedSends:row.provedSends.slice()}));
 
       if (period.ended) for (const row of open) if (row.planned && row.due<=period.end) {

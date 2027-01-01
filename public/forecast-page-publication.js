@@ -388,6 +388,14 @@
         if(!(due>0)||covered<=0||sends.reduce((sum,send)=>sum+send.cents,0)<covered)continue;
         const before=carried?0:Math.min(covered,sends.filter(send=>send.date<view.start).reduce((sum,send)=>sum+send.cents,0));
         const previous=row.status==='PAID'?0:isStackFigure(row.remaining)?stackCents(row.remaining):null;
+        // Met early and not reordered: only the running period, only where the card's own line is known, and only what does not say so yet.
+        const early=!fact.reorderedAt;
+        if(early) {
+          const line=periodCardCreditByPeriod.get(view).credit?.lines.find(one=>String(one.id)===fact.card);
+          if(view.role!=='active'||row.paymentReversed||row.paymentPending||!isStackFigure(line?.minimumPaid?.amount)||stackCents(line.minimum.amount)!==due)continue;
+          if(stackCents(line.minimumPaid.amount)!==covered)reorderedDisplay.set(fact.card,[{due,left,before,early}]);
+          if(previous===left)continue;
+        }
         if(previous!==null&&isStackFigure(view.remainingBills))view.remainingBills=roundCent(view.remainingBills+(left-previous)/100);
         Object.assign(row,{actual:covered/100,remaining:left/100,status:left?'still due':'PAID',settlement:left?'upcoming':'represented',
           glanceKind:left?'still-due':'paid',householdPaymentStatus:left?'partial':'paid',issuerMinimumStatus:left?'unconfirmed':'satisfied',
@@ -395,6 +403,7 @@
         if(left)delete row.cashPaymentStatus;
         if(row.minimumCoverage)row.minimumCoverage={...row.minimumCoverage,covered:covered/100,due:due/100,status:left?'partial':'covered-by-payment'};
         if(carried)row.carriedRemainder={...carried,covered:covered/100,left:left/100};
+        if(early)continue;
         const items=reorderedDisplay.get(fact.card)||[];items.push({due,left,before});reorderedDisplay.set(fact.card,items);
       }
       if(reorderedDisplay.size)view.paidBills=lookup.periodPaidBillDisclosure(view.bills);
@@ -414,9 +423,10 @@
       if(cardCredit?.credit&&reorderedDisplay.size){
         const lines=cardCredit.credit.lines.map(line=>{
           const pieces=reorderedDisplay.get(String(line.id));if(pieces?.length!==1)return line;
-          const {due,left,before}=pieces[0];
+          const {due,left,before,early}=pieces[0];
           const next={...line,minimum:{...line.minimum,amount:due/100},minimumPaidBefore:before/100,minimumSettledBeforePeriod:before===due,
             minimumRemainder:{...line.minimumRemainder,amount:left/100,trust:line.minimumRemainder?.trust||'estimated',reasons:line.minimumRemainder?.reasons||[]}};
+          if(early)Object.assign(next,{minimumPaid:{amount:(due-left)/100,trust:line.minimum.trust,reasons:[]},minimumCovered:{value:left===0,trust:line.minimum.trust,reasons:[]}});
           if(next.deduction?.potFundedOffset!=null)next.deduction={...next.deduction,potFundedOffset:Math.min(next.deduction.potFundedOffset,before/100)};
           return next;
         });
