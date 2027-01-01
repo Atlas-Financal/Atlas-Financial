@@ -1931,9 +1931,8 @@
         ? groupDisplay?.remaining ?? (retainedMember ? unknownFunded : itemFunding.remaining) : unknownFunded;
       const shownFunding = itemFunding
         ? { ...itemFunding, funded: displayFunded, fundedGross: grossDisplay, remaining } : null;
-      // Completed (owner, #2307 7572227547): a single-goal row whose goal finished THIS pay period (its first day after the effective end
-      // falls inside the shown period and not after the as-of day); SR2 figures are funded/spent (completedFigure below).
-      // tallyOnly or a finished flag alone is not enough: an earlier period's goal also leaves the pour.
+      // Completed (owner, #2307 7572227547): a single-goal row whose goal has finished (its first day after the effective end is not
+      // after the as-of day); SR2 figures are funded/spent (completedFigure below). It stays completed in later pay periods (owner, 2027-01-01).
       const finishedItem = tallyOnly && !ownerPaid && memberKeys.length === 1 && row.members?.length === 1 && finishedKeys.has(memberKeys[0])
         ? allItems.find(item => item?.key === memberKeys[0]) : null;
       const doneOn = finishedItem && dated(finishedItem) ? addDays(finishedItem.finishDate || finishedItem.date, 1) : null;
@@ -1950,7 +1949,7 @@
         remaining: completionFunding?.remaining?.amount ?? null,
         remainingTrust: completionFunding?.remaining?.trust ?? 'unknown',
         trust: completedFunded?.amount != null ? completedFunded.trust : savingsLinkTarget.goalTrust(plan, memberKeys) };
-      const completed = doneOn && pourStart && periodEnd && shownOn && doneOn >= pourStart && doneOn <= periodEnd && doneOn <= shownOn
+      const completed = doneOn && shownOn && doneOn <= shownOn
         && costCents > 0 ? completedFigure : null;
       // An open goal can show the same Spent and Goal as its sheet even when a pending part rules out the badge.
       // Keep that caption separate from spentGoal and never pair the whole tally with a narrower open Goal.

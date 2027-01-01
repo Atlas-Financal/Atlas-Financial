@@ -24,9 +24,10 @@ async function proveSavingsCompletedPeriod() {
     assert.equal(result.goal('loom').text, 'Invented loom | Dec 11, 2026 | $190 | of $251.85');
     assert.deepEqual([result.totals.saved, result.totals.needed, result.totals.unallocated], [190, 251.85, 0]);
   }
+  // The next pay period: a goal that finished in an earlier one stays in the Completed group (owner, 2027-01-01).
   const earlierDate = await read(15);
-  assert.equal(earlierDate.goal('kite').text, 'Invented kite | —');
-  assert.equal(earlierDate.goal('kite').completed, false);
+  assert.equal(earlierDate.goal('kite').text, 'Invented kite | ✓ | Completed | $100 spent of $251.85');
+  assert.equal(earlierDate.goal('kite').completed, true);
   const earlierClose = await read(15, close);
   // OD-062: the tally carries across pay periods until two weeks after the item's date, Oct 21 + 14 = Nov 4. On Oct 24 the
   // closed goal is still on the card with it. (How it leaves is savings-item-two-weeks.)
