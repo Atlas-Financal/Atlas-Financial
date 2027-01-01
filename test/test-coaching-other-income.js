@@ -57,6 +57,10 @@ const CASES = [
   ['10a. coaching into Weekly', { ...OCT, rows: [...salary, ...coaching('2026-10-19', 200, { to: 'weekly' })] }, counted],
   ['10b. coaching in the next period', { ...OCT, rows: [...salary, ...coaching('2026-10-26')] },
     { '2026-10-26': [PLAIN_OVER, '800 / 1200 / none / 200'], '2026-11-06': [PLAIN_OVER, '1200 / 1200 / none / 200'] }],
+  ['11a. one debit cannot prove two receipts straddling it', { ...OCT, rows: [...salary, row('source', '2026-10-23', 200, 'EF789 TFR-TO', 'Transfer'),
+    row('bills', '2026-10-22', -200, 'EF789 TFR-FR', MARK), row('bills', '2026-10-26', -200, 'EF789 TFR-FR', MARK)] }, { '2026-10-26': [PLAIN_OVER, NEXT] }],
+  ['11b. the same debit really split across the two days', { ...OCT, rows: [...salary, row('source', '2026-10-23', 200, 'EF789 TFR-TO', 'Transfer'),
+    row('bills', '2026-10-22', -100, 'EF789 TFR-FR', MARK), row('bills', '2026-10-26', -100, 'EF789 TFR-FR', MARK)] }, { '2026-10-26': ['1800 / 1800 / 700 / 100', '700 / 1100 / none / 100'] }],
 ];
 
 const text = (v, other) => (v ? [v.surplus, v.income, v.second, other ?? v.other].join(' / ') : 'not saved');
