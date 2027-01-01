@@ -1436,9 +1436,18 @@
     for (const goal of open) if (goal.lastDay && goal.lastDay < until) moves.push({ day: goal.lastDay < today ? today : goal.lastDay, goal });
     // Money that arrives on a goal's last day is there for it.
     moves.sort((a, b) => a.day.localeCompare(b.day) || (a.goal ? 1 : 0) - (b.goal ? 1 : 0));
-    let left = funds;
+    let left = funds, catchUp = 0;
     for (const { day, cents, goal } of moves) {
-      if (!goal) { left += cents; continue; }
+      if (!goal) {
+        // EXPERIMENT ONLY: a projected missed goal claims new Savings
+        // inflows before they reach other goals. This is a forecast of
+        // spending, not a recorded transaction or a current balance change.
+        const fill = Math.min(catchUp, cents);
+        catchUp -= fill;
+        left += cents - fill;
+        if (!ledgerInt(left)) return null;
+        continue;
+      }
       if (goal.opensOn && goal.opensOn > day) { open.splice(open.indexOf(goal), 1); continue; }
       const reserves = open.map(row => row.reserve);
       if (!reserves.every(ledgerInt)) return null;
@@ -1452,6 +1461,13 @@
       }
       const out = Math.min(left, share.saved + goal.reserve);
       left -= out;
+      // A due goal's unpaid amount excludes the card reserve already handled
+      // above. A passed date before today's reading cannot establish a new
+      // missed-goal claim: only this walk's future due events can do so.
+      if (goal.lastDay >= today) {
+        catchUp += goal.need - share.saved;
+        if (!ledgerInt(catchUp)) return null;
+      }
       open.splice(open.indexOf(goal), 1);
     }
     return { left };
