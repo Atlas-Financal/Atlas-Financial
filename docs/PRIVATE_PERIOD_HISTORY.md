@@ -796,6 +796,6 @@ is verified for its writer; ChatGPT connector access is not Atlas runtime access
 Only allowlisted aggregates/provenance may leave the private evidence boundary.
 No raw archive belongs in Git, CI artifacts/logs, a PR, browser, or public output.
 
-This schema/private write boundary requires Atlas Contract / Systems Review on
-the completed implementation head under `CLAUDE.md`. This document supplies no
+This schema/private write boundary requires the second look of
+`AGENTS.md`, section 6, on the completed implementation head. This document supplies no
 merge approval and does not weaken existing canonical/provider approval paths.

@@ -1,3 +1,5 @@
+> **History. Not in force since January 2027.** The rules today are in [AGENTS.md](../../AGENTS.md).
+
 # Lead runbook: how Atlas is run, for any agent
 
 This file lets any capable agent, on any model, prepare to take over the **lead** role if the current lead is unavailable. It records practice, not authority.

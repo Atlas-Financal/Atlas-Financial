@@ -6,8 +6,8 @@
  * a PR on a review SHA, PASS/PENDING, or ChatGPT identity. It also proves
  * the check reads the live PR body, not the workflow event body, and fails
  * closed when the live PR is closed, retargeted, or no longer the event head.
- * It proves CLAUDE.md's documented current-state verdict vocabulary matches
- * the workflow CURRENT_STATE list, so a builder following CLAUDE.md verbatim
+ * It proves the verdict vocabulary in the pull request template matches
+ * the workflow CURRENT_STATE list, so a builder following the template verbatim
  * can write a verdict the mechanical check accepts. It deliberately does not
  * test the meaning of prose.
  */
@@ -55,15 +55,11 @@ function workflowCurrentStateValues() {
   return tokens;
 }
 
-function claudeCurrentStateVerdicts() {
-  const text = fs.readFileSync(path.join(__dirname, '..', 'CLAUDE.md'), 'utf8');
-  const gate = /## Before editing — the Current-State Verification Gate[\s\S]*?(?=\n## )/.exec(text);
-  if (!gate) throw new Error('CLAUDE.md Current-State Verification Gate section not found');
-  const verdict = /\*\*Verdict\*\*[\s\S]*?exactly one of([\s\S]*?\.)/.exec(gate[0]);
-  if (!verdict) throw new Error('CLAUDE.md Current-State verdict vocabulary not found');
-  const tokens = [...verdict[1].matchAll(/`([^`]+)`/g)].map((entry) => entry[1]);
-  if (tokens.length === 0) throw new Error('CLAUDE.md Current-State verdict tokens missing');
-  return tokens;
+function templateCurrentStateVerdicts() {
+  const text = fs.readFileSync(path.join(__dirname, '..', '.github/PULL_REQUEST_TEMPLATE.md'), 'utf8');
+  const row = /\*\*Current-state verdict\*\* \| <!-- OPEN with ([^;]+);/.exec(text);
+  if (!row) throw new Error('pull request template current-state verdict vocabulary not found');
+  return row[1].split(' / ').map((token) => token.trim());
 }
 
 const FIELDS = {
@@ -252,21 +248,21 @@ for (const label of Object.keys(FIELDS)) {
 red('a retained HTML placeholder is blank', card({ fields: { Tests: '<!-- exact command -->' } }), /Tests.*blank/i);
 red('the current-state verdict uses a closed opening', card({ fields: { 'Current-state verdict': 'NOT CHECKED' } }), /must open/i);
 
-const documentedVerdicts = claudeCurrentStateVerdicts();
+const documentedVerdicts = templateCurrentStateVerdicts();
 const mechanicalVerdicts = workflowCurrentStateValues();
 ok(
   JSON.stringify(documentedVerdicts) === JSON.stringify(mechanicalVerdicts),
-  'CLAUDE.md current-state verdicts match merge-card-check CURRENT_STATE',
-  `claude=${JSON.stringify(documentedVerdicts)} workflow=${JSON.stringify(mechanicalVerdicts)}`,
+  'the template current-state verdicts match merge-card-check CURRENT_STATE',
+  `template=${JSON.stringify(documentedVerdicts)} workflow=${JSON.stringify(mechanicalVerdicts)}`,
 );
 ok(
   documentedVerdicts.includes('STALE-SUPERSEDED')
     && !documentedVerdicts.includes('STALE / SUPERSEDED'),
-  'CLAUDE.md documents STALE-SUPERSEDED rather than STALE / SUPERSEDED',
+  'the template documents STALE-SUPERSEDED rather than STALE / SUPERSEDED',
 );
 for (const token of documentedVerdicts) {
   green(
-    `a builder following CLAUDE.md can open with ${token}`,
+    `a builder following the template can open with ${token}`,
     card({ fields: { 'Current-state verdict': `${token} — vocabulary proof` } }),
   );
 }

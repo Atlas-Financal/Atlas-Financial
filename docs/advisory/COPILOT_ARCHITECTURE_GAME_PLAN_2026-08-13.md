@@ -2,7 +2,7 @@
 
 **Status:** Dated advisory design proposal; not adopted and not a sequencing authority.
 **Post-B90:** remaining order is
-[`docs/ATLAS_FINANCIAL_BUILD_STRATEGY.md`](../ATLAS_FINANCIAL_BUILD_STRATEGY.md).
+[`docs/ATLAS_FINANCIAL_BUILD_STRATEGY.md`](../archive/ATLAS_FINANCIAL_BUILD_STRATEGY.md).
 Leaf-level source objects, a fact store, workflow engine, event sourcing,
 generated canonical state, and a second planner remain rejected.  
 **Prepared:** August 13, 2026  

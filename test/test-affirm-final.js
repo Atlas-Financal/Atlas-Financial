@@ -19,7 +19,6 @@ const IDENTITY_PATH = path.join(ROOT, 'docs', 'connectivity',
   'transaction-identity.json');
 const POSITIONS_PATH = path.join(ROOT, 'docs', 'positions.csv');
 const FACTS_PATH = path.join(ROOT, 'docs', 'ACCOUNT_FACTS.md');
-const CONTEXT_PATH = path.join(ROOT, 'CONTEXT.md');
 const QUESTIONS_PATH = path.join(ROOT, 'docs', '01_OPEN_QUESTIONS.md');
 
 let failures = 0;
@@ -135,7 +134,6 @@ ok(affirmHits({ currency: undefined }) === 0 && affirmHits({ currency: 'usd' }) 
 
 const positions = read(POSITIONS_PATH);
 const facts = read(FACTS_PATH);
-const context = read(CONTEXT_PATH);
 const questions = read(QUESTIONS_PATH);
 const debtsNote = String(data.debtsNote || '');
 const coverage = Array.isArray(data.coverage) ? data.coverage : [];
@@ -154,7 +152,7 @@ ok(!combinedCoverage && !combinedPosition,
     combinedPosition: combinedPosition || null,
   }));
 ok(!COMBINED.test(debtsNote) && !COMBINED.test(facts)
-    && !COMBINED.test(context) && !COMBINED.test(questions),
+    && !COMBINED.test(questions),
   'current product prose does not combine Affirm and Flexiti as one name');
 
 ok(flexitiCoverage
@@ -197,11 +195,6 @@ ok(/Flexiti — CLOSED/.test(facts)
     && !/\*\*Affirm — CLOSED\*\*/.test(facts)
     && !/Affirm[^\n]{0,40}paid off and closed/i.test(facts),
   'ACCOUNT_FACTS records Flexiti closed and Affirm still pending, never combined');
-ok(/Flexiti is owner-confirmed closed/.test(context)
-    && /Affirm is a different obligation/.test(context)
-    && /\$32\.53 payment due 2026-09-21/.test(context)
-    && !/paid\s+off and closed/.test(context),
-  'CONTEXT.md no longer reports Affirm/Flexiti as paid off and closed');
 ok(/Flexiti is closed/.test(debtsNote)
     && /Affirm is a different obligation/.test(debtsNote)
     && /\$32\.53 payment due 2026-09-21/.test(debtsNote)

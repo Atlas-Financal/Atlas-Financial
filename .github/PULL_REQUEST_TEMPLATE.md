@@ -9,9 +9,9 @@
   reviewer identity, the review outcome value, or review-SHA equality, and it
   authenticates nothing.
 
-  Atlas Contract / Systems Review is required governance when a CLAUDE.md
-  high-risk trigger fires, and not required otherwise. That is not a GitHub
-  status check.
+  Atlas Contract / Systems Review is the second look of AGENTS.md section 6:
+  required for the changes named there, and not required otherwise. That is
+  not a GitHub status check.
 -->
 
 ## 🟦 Atlas Merge Card
@@ -66,23 +66,16 @@
 ### Atlas Contract / Systems Review
 
 <!--
-  `CLAUDE.md` owns the narrow trigger list and review protocol.
+  `AGENTS.md`, section 6, says when this second look is REQUIRED, who does it
+  and how: a fresh session on a different Claude model, never the builder, on
+  the current exact head.
 
-  When a high-risk trigger fires, this review is REQUIRED governance before
-  merge. A reviewer of record performs it on the current exact head:
-  ChatGPT (Atlas) or Muse, whichever did not build the PR (OD-027), including
-  for every figures-moved PR. The builder cannot satisfy it. Request it only
-  on a stable merge candidate, not the first implementation attempt.
+  The reviewer posts factual findings as a PR comment (its model, Reviewed
+  head, Findings). Outcome is BLOCKERS FOUND, NO BLOCKERS FOUND, or INCOMPLETE
+  (PENDING until findings exist). The builder may merge after NO BLOCKERS
+  FOUND on that exact head; the reviewer never merges what it reviewed.
 
-  The reviewer posts factual findings as a PR comment (Reviewed head /
-  Findings) per CLAUDE.md. Outcome is BLOCKERS FOUND, NO BLOCKERS FOUND, or
-  INCOMPLETE (PENDING until findings exist). Findings are not PR approval or
-  merge authorization; a merger other than Atlas (the builder only under
-  OD-083; Muse by default, unless Muse reviewed the PR) makes and records the merge decision.
-
-  When no high-risk trigger fires, it is NOT REQUIRED.
-
-  Decision-desk advice is a separate, optional ChatGPT role.
+  For every other change it is NOT REQUIRED.
 
   This is not a GitHub status check. Closed forms enforced by CI:
   - Required opens REQUIRED or NOT REQUIRED.
@@ -91,9 +84,9 @@
   mechanical check. Historical PASS / BLOCKING cards remain valid history.
 -->
 
-- **Required**: <!-- REQUIRED — trigger; or NOT REQUIRED — why no high-risk trigger fired -->
+- **Required**: <!-- REQUIRED — why; or NOT REQUIRED — why section 6 does not ask for it -->
 - **Exact reviewed head**: <!-- 40-character SHA, or N/A -->
-- **Reviewer**: <!-- non-builder reviewer (ChatGPT (Atlas) or Muse), or N/A -->
+- **Reviewer**: <!-- the reviewing session and its exact model, or N/A -->
 - **Review outcome**: <!-- BLOCKERS FOUND, NO BLOCKERS FOUND, INCOMPLETE, PENDING, or N/A -->
 - **Findings and fix verification**: <!-- link to findings comment; blockers and dispositions; follow-up verification; none; or N/A -->
 

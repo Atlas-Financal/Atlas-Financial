@@ -118,7 +118,7 @@ console.log('6. v2 group_parent_id: a grouped row knows its parent, so children 
   const norm = row => O.normalizeLunchMoneyTransaction(row, new Map(), new Map()).parentId;
   ok(norm({ ...base, group_parent_id: 7001 }) === '7001', 'group_parent_id reads as the parent');
   ok(norm({ ...base, parent_id: 6001, group_parent_id: 7001 }) === '6001', 'v1 parent_id still wins when present');
-  ok(norm({ ...base, split_parent_id: 8001 }) === null, 'split_parent_id is not read (split pieces stay separate: BACKLOG.md)');
+  ok(norm({ ...base, split_parent_id: 8001 }) === null, 'split_parent_id is not read (split pieces stay separate)');
   const kidRow = (id, amount) => ({ ...H.lm({ id, date: '2026-10-11', amount, category: 'Groceries', account: 'chequing-a', payee: 'Invented grocer' }),
     group_parent_id: 7001 });
   const kids = [kidRow(7002, 40), kidRow(7003, 15)];

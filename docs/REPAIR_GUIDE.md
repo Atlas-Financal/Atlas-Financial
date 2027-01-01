@@ -1,9 +1,8 @@
 # Repair guide: something broke
 
-For Dale. Use this when no lead session is running and you want to get one
-problem fixed. It is a guide, not a rule: [`CLAUDE.md`](../CLAUDE.md) still
-holds every rule, and this page changes none of them. Until you adopt simpler
-rules by a direct decision, the steps below follow the current ones.
+For Dale. Use this when you want to get one problem fixed. It is a guide, not a
+rule: [`AGENTS.md`](../AGENTS.md) holds the rules, and this page changes none of
+them.
 
 Adapted from the steady-state audit, Part 6 (#1611 7233219217), with the
 facts since then: your model lineup, OD-065 (any model may build) and OD-045
@@ -46,11 +45,11 @@ needed.
 ## 3. If it needs code: start a builder
 
 Open a fresh session on any model you have (OD-065: any model may build).
-Pick one that will **not** also review or merge this repair. Paste this, and
+It cannot review its own repair. Paste this, and
 replace the brackets with your symptom, for example "past period blank;
 current period works":
 
-> I need one Atlas Financial repair. Read AGENTS.md and the current CLAUDE.md
+> I need one Atlas Financial repair. Read AGENTS.md
 > on the latest main of Atlas-Financal/Atlas-Financial, and tell me the
 > revision you read. My symptom is [plain symptom, which page, whether Refresh
 > changed it, current or past period]. Start read-only. Trace the page, its
@@ -64,37 +63,30 @@ current period works":
 > original cannot be recovered. If code is needed: reproduce it with invented
 > data, show the failing test and the expected answer worked out
 > independently, then open the smallest one-outcome pull request under the
-> current rules. Forecast stays the only calculator. Keep rule 17, the
-> verified/estimated tags, history and every existing check. Add no new labels
+> current rules. Forecast stays the only calculator. Leave ledger work to Grok
+> Bot, and keep the verified/estimated tags, history and every existing check. Add no new labels
 > or explanatory words to Atlas pages. No money movement, no production
 > writes, no setting changes, no weakened tests, and never merge a pull
-> request you reviewed (you may merge your own work only when a different model
-> reviewed that exact head with no blockers and every other Merge gate check
-> passes, OD-083). Tell me the passing checks, what I should check privately,
+> request you reviewed. Merge your own work only as AGENTS.md, sections 5 and 6,
+> allows. Tell me the passing checks, what I should check privately,
 > and the
 > rollback point. Keep all household information out of GitHub.
 
-## 4. Review and merge with your lineup
+## 4. Review and merge
 
-A different model reviews, every time (a merger may share the builder's model, and a builder may merge its own work, OD-082, OD-083):
+[`AGENTS.md`](../AGENTS.md), section 6, holds the rule. In short:
 
-1. **Builder** — the model you started above.
-2. **Reviewer** — a different model reads the pull request at its exact
-   latest version and posts `NO BLOCKERS FOUND` or `BLOCKERS FOUND`. Muse
-   (Muse Code or Meta Muse) is the usual pick. Ask it: "Review Atlas pull
-   request #[number] at head [the long code shown on the pull request] under
-   CLAUDE.md's review contract."
-3. **Merger** — not the reviewer, and not the reviewer's model; it may be
-   the builder's model or the builder itself (OD-082, OD-083) once the
-   different-model review of the exact head found no blockers. Muse cannot
-   merge a pull request it reviewed. Atlas never merges. A Grok coding model
-   can be the merger when it did not review (the lead assigned
-   one on #1686). You, the owner, may always merge. For any other session, nobody merges a
-   pull request they reviewed.
+1. **Builder** — the session you started above.
+2. **Reviewer** — needed when the repair can move a figure or its tag, or
+   touches safety, saved periods, or a test that protects them. Start a fresh
+   session on a **different Claude model** and ask: "Review Atlas pull request
+   #[number] at head [the long code shown on the pull request] under section 6
+   of AGENTS.md." It posts `NO BLOCKERS FOUND` or `BLOCKERS FOUND`.
+3. **Merge** — the builder may merge after `NO BLOCKERS FOUND` on that exact
+   version. The reviewer never merges what it reviewed. You may always merge.
 
-Grok Bot, the ledger app, is never a reviewer or a merger. Grok Build and
-other Grok coding models are separate from it and may build like any other
-model.
+No different model available? The repair waits. A repair that needs no reviewer
+may merge on green checks.
 
 Before anyone merges, the pull request needs:
 
@@ -102,29 +94,16 @@ Before anyone merges, the pull request needs:
   `refresh-isolation`, `Merge card mechanical fields`,
   `Exactly one primary risk label`, `Incumbent privacy guard`,
   `Ledger simulator gate`);
-- the reviewer's `NO BLOCKERS FOUND` on that same version;
-- if the card says `figures-moved`: your own private look at which figures
-  moved ([`docs/PRIVATE_FIGURES_REVIEW.md`](PRIVATE_FIGURES_REVIEW.md)),
-  unless that check, run on the exact base and version, shows no household
-  figure moved and someone other than the builder records that result on
-  the pull request, naming that base and version (rule 16);
-- no new push after the review. If the builder pushes again, the review has
-  to be redone for the new version.
-
-The current rules also give a lead three jobs here: picking the reviewer,
-picking the merger, and listing the pull request and its exact version on the
-"Merge line" (#821). A merger may only merge what that list shows, and it
-cannot add its own entry. So with no lead running, nothing merges until you
-do one of these:
-
-- name one session to act as lead for this repair (not the builder, the
-  reviewer or the merger); it picks the other two and keeps the list; or
-- adopt simpler repair rules by a direct decision, so a lead is no longer
-  needed.
+- if a reviewer is needed, `NO BLOCKERS FOUND` on that same version. A new push
+  needs a new look at what changed;
+- if the card says `figures-moved`: the name of every figure that moves, and
+  why. For work you asked for, you are told right after it goes live, before
+  and after. A figure that moves in other work needs your yes first.
 
 ## 5. After it merges: check, and undo if needed
 
-Render deploys automatically a few minutes after a merge.
+Automatic deploys are off in Render (January 1, 2027): a merge goes live only
+when someone deploys it. See [Going live, and going back](GO_LIVE_AND_BACK.md).
 
 1. In Render, open the service and check that the latest deploy is live and
    names the merge you expect.
@@ -140,9 +119,7 @@ Render deploys automatically a few minutes after a merge.
   version back within minutes. It is temporary: the next merge deploys again.
 - **Lasting:** on GitHub, open the merged pull request and press **Revert**.
   That makes a new pull request that undoes it. It goes through the same
-  rule as any repair (section 4): a builder may merge only after a different
-  exact model cleared that exact head and every other gate passes; nobody
-  merges a pull request they reviewed.
+  steps as any repair (section 4).
 - Tell the builder what you saw, in plain words, with no figures.
 
 ## Quick summary
@@ -150,7 +127,5 @@ Render deploys automatically a few minutes after a merge.
 Look at Budget, press Refresh, and match what you see to one of the five
 problems. Ask Grok Bot first, since many problems are ledger problems and
 need no code. If code is needed, paste the message above into a fresh
-session, then have a different model review it. A builder may merge only
-after that review cleared the exact head and every other gate passed; nobody
-merges what they reviewed. Check the live page afterwards, and roll back in
+session, then follow section 4 for the review and the merge. Check the live page afterwards, and roll back in
 Render if it got worse.

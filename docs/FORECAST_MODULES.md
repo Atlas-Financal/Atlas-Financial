@@ -1,6 +1,6 @@
 # Forecast modules: who owns what, and how to wire a change
 
-Practice, not authority. The rules that bind are in [`CLAUDE.md`](../CLAUDE.md);
+Practice, not authority. The rules that bind are in [`AGENTS.md`](../AGENTS.md);
 this guide says where Forecast's logic lives now that `public/forecast.js` has
 been split (A3 steps 6a to 6e, all merged) and how to build to that layout. The
 module map was posted on #1620 (comment 7293817091); each row below was checked
@@ -23,8 +23,8 @@ passes only with a reasoned entry in `scripts/forecast-size-allowlist.json`,
 reviewed with the PR. A card explanation alone does not satisfy the guard. After
 a split, `node scripts/forecast-size-guard.js --write` lowers the recorded
 baselines to the new file; it never raises one. A PR that edits three or
-more modules needs a stated atomicity reason (see "Branch and scope rules" in
-`CLAUDE.md`), otherwise it is split, and a reviewer may ask for the split.
+more modules needs a stated atomicity reason (see "How to work" in
+`AGENTS.md`), otherwise it is split, and a reviewer may ask for the split.
 A later PR must not overwrite what a split just moved: start from current
 `main`, and a core PR's head must contain the latest merged core change.
 

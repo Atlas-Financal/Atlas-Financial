@@ -1,6 +1,6 @@
 # Running Atlas
 
-For the household owner, one task per page. This is the public guide to the code on main at [`5043a21362787bc09e5a7ced85a6e2aee4cd9245`](https://github.com/Atlas-Financal/Atlas-Financial/commit/5043a21362787bc09e5a7ced85a6e2aee4cd9245). It is not a record of what is enabled or deployed today. Atlas reads the ledger and works out the page; it does not move money. The [current operating rules](../CLAUDE.md) still apply.
+For the household owner, one task per page. This is the public guide to the code on main at [`5043a21362787bc09e5a7ced85a6e2aee4cd9245`](https://github.com/Atlas-Financal/Atlas-Financial/commit/5043a21362787bc09e5a7ced85a6e2aee4cd9245). It is not a record of what is enabled or deployed today. Atlas reads the ledger and works out the page; it does not move money. The [current rules](../AGENTS.md) still apply.
 
 Fill in named blanks privately, never in this public file. No household names, real figures, statements, private screenshots, account identifiers, links to private services, or setting values belong here.
 
@@ -84,7 +84,7 @@ Code: [when pending rows are decided](../scripts/period-open-rows.js), [refresh 
 
 A release pause is not a signal to edit the ledger. Follow the current posted pause, cutoff and allowed work. A history pause is a separate setting (page 8). The [December 30 decision](https://github.com/Atlas-Financal/Atlas-Financial/issues/821#issuecomment-8233452245) removed the blanket wait for the January check or December save; it does not override a later pause, owner-reserved decision, exact-head review, required checks, figures evidence or the backup requirement before a save.
 
-1. On GitHub, the lead or eligible merger checks the exact head, complete Merge Card, attribution, primary risk label, independent review, applicable figures evidence and all required checks. A changed head needs the applicable new review; red, missing, skipped or stale required checks stop it. Review results of **BLOCKERS FOUND** go back for repair; **INCOMPLETE** needs a completed review. **NO BLOCKERS FOUND** is evidence, not permission to merge. Nobody merges what they reviewed; Atlas never merges. High-risk work needs the designated independent Systems Review. Follow the [merge gate](../CLAUDE.md#merge-gate); never weaken it to fill a gap.
+1. On GitHub, whoever merges checks the exact head, complete Merge Card, primary risk label, the second look when [`AGENTS.md`](../AGENTS.md) section 6 requires it, applicable figures evidence and all required checks. A changed head needs the applicable new review; red, missing, skipped or stale required checks stop it. Review results of **BLOCKERS FOUND** go back for repair; **INCOMPLETE** needs a completed review. After **NO BLOCKERS FOUND** on that exact head the builder may merge. Nobody merges what they reviewed. Never weaken a check to fill a gap.
 2. Merge and deployment are different. Render's checked-in configuration requests automatic deploys, but the actual dashboard setting decides what happens. If automatic deploys are off, only an authorized operator starts a deploy of the exact approved version.
 3. Confirm the deployment version on Render, then check the affected case on the live Budget page privately. The owner's own real-figures look happens after deployment. Report the checked revision and status only on the issue. If the check fails, leave the issue open with a next step; if the figures unexpectedly moved, raise a revert. Do not treat a green build or health check as financial proof.
 
@@ -144,4 +144,4 @@ Source: [Render configuration](../render.yaml), [history reader](../scripts/peri
 - **Lead** — assign the current work, choose the review/merge lane, and identify who checks the deployed result.
 - **Owner** — decide household facts, new rules and reserved permissions. A code merge is not an owner decision.
 
-**Owner-only blank:** names/contact channels of current authorized roles, review coverage and handoff details: ____________________. See [Lead runbook](LEAD_RUNBOOK.md).
+**Owner-only blank:** names/contact channels of current authorized roles, review coverage and handoff details: ____________________.
