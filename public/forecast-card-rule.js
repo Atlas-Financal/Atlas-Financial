@@ -549,6 +549,8 @@
     if (!cycles.length) return null;
     // A charge on a card that neither the Budget nor Bills counts (nobody can say what it is): the household owes it, so it comes off when it is charged.
     const bought = (row, tx) => row.kind === 'movement-unconfirmed' && !!tx && !CardPeriodMovement.returnedPayment(row);
+    // Out of pay that is income already, before it reached Bills (provider-observe keptBackLinePayments): it leaves the household as Bills' own money does.
+    const keptBack = tx => tx.keptBackLinePayment === true && tx.accountRole === 'household-external';
     const fromSavings = tx => tx.accountRole === 'household-reserve' || accountOf(tx) === DESIGNATED_RESERVE_ID;
     const accountOf = tx => tx.atlasAccountId || tx.account, byId = new Map(txs.map(tx => [tx.id, tx])), sectionOf = new Map(), chargedAt = new Map(), billedHere = new Map();
     // Reconciler-accepted posted two-sided payer ref, not a guess or a single-sided note.
@@ -769,7 +771,7 @@
       const awaited = ended && !saved && [...waits, ...(opts.closedPeriods?.waitingPaymentFigures || [])].some(row => row?.end === cycle.end) || ended && !saved && [...(opts.closedPeriods?.unsavedEnds || []), ...(opts.closedPeriods?.waitsOver || []), ...(opts.waitingEstimateEnds || [])].includes(cycle.end);
       const waiting = ended && !saved ? waits.filter(row => row.end === cycle.end) : [], listed = new Set(waiting.filter(row => row.state === 'listed').map(row => row.by));
       const sent = txs.filter(tx => tx.amount > 0 && (tx.pending === false || tx.pending === true && listed.has(tx.id) && !provedPostedPaymentSuccessor(tx, packet) || !ended && tx.pending === true && tx.pendingPostedDuplicate !== true && (fromSavings(tx)||householdCashLocationId(tx)===BILLS_ACCOUNT_ID)) && tx.date >= cycle.start && tx.date <= cycle.end && !isCard(accountOf(tx))
-        && ['household-cash', 'household-reserve'].includes(tx.accountRole) && tx.isGroup !== true && !skipSplitParent(tx,packet) && tx.representedBill !== true && !tx.helocRecurringBillOverlap).sort((a, b) => a.date.localeCompare(b.date));
+        && (['household-cash', 'household-reserve'].includes(tx.accountRole) || keptBack(tx)) && tx.isGroup !== true && !skipSplitParent(tx,packet) && tx.representedBill !== true && !tx.helocRecurringBillOverlap).sort((a, b) => a.date.localeCompare(b.date));
       // Preserve the incumbent pending Bills-copy rule: each matching posted
       // payer can replace one pending estimate, not another card's debit.
       const copies=new Set();
@@ -829,7 +831,7 @@
         if (!found && at < 0) continue;
         if (at >= 0) nameless.splice(at, 1);
         if (!found && spentCash.has(tx.id)) { spent.push({ id: tx.id, ref: tx.coverageRef, cents: cents(tx.amount) }); continue; } // the Budget counted it as spending: once is enough
-        const weekly=!savings&&householdCashLocationId(tx)!==BILLS_ACCOUNT_ID;
+        const weekly=!savings&&!keptBack(tx)&&householdCashLocationId(tx)!==BILLS_ACCOUNT_ID;
         const sync=weekly?(packet.syncEvidence||[]).filter(row=>row.id===found):[];
         // A generic Weekly debit can overlap this minimum with an earlier
         // Budget purchase only for its exact accepted payer/receipt's actual
