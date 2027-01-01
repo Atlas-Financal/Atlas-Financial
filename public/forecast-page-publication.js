@@ -2264,7 +2264,8 @@
     };
   }
   // A saved period's Bills head is the open period's: household bills only, no mortgage and no card minimums, each at
-  // the amount the bills load counted (billAssignedAmount). Paid is where that amount is the payment that posted, and
+  // the amount the bills load counted (billAssignedAmount). Paid is where that amount is the payment that posted
+  // (never a bill settled by its schedule alone, which has no check: billPaidState), and
   // the posted piece of a bill that closed part paid.
   // The close keeps no split, so its saved rows are sorted by the same rule (stackBillPartOf), with two marks a saved row
   // loses read back: a credit line's cash minimum (the row's id is that obligation) and a carried card minimum (its id is
@@ -2293,7 +2294,7 @@
       if (!household) continue;
       listed.push(row.id + '@' + row.date);
       total += cents;
-      if (posted === cents) paid += cents;
+      if (posted === cents && billPaidState(row, true) === 'paid') paid += cents;
       // A bill that closed part paid: the close keeps 'still due' with a posted part only where that part is proven.
       if (row.status === 'still due' && row.settlement === 'represented' && isStackFigure(row.actual)
           && stackCents(row.actual) < cents) paid += stackCents(row.actual);

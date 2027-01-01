@@ -255,6 +255,7 @@ same(shown(opening(END), readOn(DAY)), [300, 'estimated', END], 'H11 and an arch
   same(rows(after, [seen('2030-02-05', 87)])[0], 'Invented phone|$88|\u2713', 'H12 no day from a payment of another amount');
   const byPlan = replay(edited(record, publication => { row(publication, 'phone').settlementBasis = 'schedule-trust-on-due'; }));
   same(rows(byPlan)[0], 'Invented phone|Due Feb 5|$88', 'H12 a bill nobody saw paid has no check');
+  same(head(byPlan), { paid: 49.5, total: 167.5 }, 'H12 and the head counts water 49.50 alone as paid');
   same(rows(replay(partPaid))[0], 'Invented phone|Paid $50 \u00b7 Left $38|$88', 'H12 a part payment');
   const nameless = replay(edited(record, publication => { const bill = row(publication, 'phone'); bill.id = 'lm-recurring-0123456789ab'; delete bill.label; }));
   same(rows(nameless, [], [{ start: NEXT, bills: [{ id: 'lm-recurring-0123456789ab', label: 'Invented channel' }] }])[0], 'Invented channel|$88|\u2713', 'H12 its name of today');
