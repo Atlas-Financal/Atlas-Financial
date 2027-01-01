@@ -24,10 +24,8 @@
 name: phone layout
 
 on:
-  push:
-    branches: [main]
-  # Not on a draft (docs/RISK_LABELS.md, "Drafts"). Main keeps its run: this
-  # check does not run in the merge queue.
+  # Not on a draft (docs/RISK_LABELS.md, "Drafts"). The strict up-to-date PR
+  # merge tree is what lands without the queue; do not repeat it on main.
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, labeled]
 
