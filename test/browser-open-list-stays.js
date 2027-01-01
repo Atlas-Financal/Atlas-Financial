@@ -177,7 +177,10 @@ async function dragTo(s, id, { lift = true } = {}) {
         for (let to = y; to > y - 96;) { to -= 16; await s.finger('touchMove', to); await s.pace(); }
         await s.page.waitForFunction(from => scrollY > from, from, { timeout: 5000 });
         await s.still();
-        near(await placeOf(s.page, name), place - 96, name + ' goes on with the finger');
+        // Chromium smooths touch input: on a slow machine the page can stand a part of one 16 px step behind the finger when it is
+        // first measured, and has caught up here. One step is allowed; a page that stops (96 off) or jumps is not.
+        const end = await placeOf(s.page, name);
+        assert.ok(end != null && Math.abs(end - (place - 96)) <= 16, `${name} goes on with the finger: ${end} and ${place - 96}`);
         await s.finger('touchEnd');
       });
     }
