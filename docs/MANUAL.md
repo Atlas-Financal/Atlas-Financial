@@ -2,7 +2,7 @@
 
 This guide is for the household that uses the Atlas page and for whoever keeps it running.
 
-It describes the rules as of January 1, 2027. A rule marked **Planned** is not in use yet. Every amount, date and shop here, in the text and in the pictures, is invented.
+It describes the rules as of January 1, 2027. A change shows on the live page only after the new version has gone live. Every amount, date and shop here, in the text and in the pictures, is invented.
 
 Three things to know first:
 
@@ -40,7 +40,7 @@ One pay, the other pay and other income make the total income. Bills, Budget, Mo
 
 ### Bills
 
-A paid bill has a check mark. An unpaid bill shows **Due** and its date. Tap a bill to see earlier payments. The mortgage has its own line in the income panel. Its details show the next payment date.
+A paid bill has a check mark. An unpaid bill shows **Due** and its date. Tap a bill to see earlier payments. A bill shows here only in the pay period it is due in, a yearly bill too. The mortgage has its own line in the income panel. Its details show the next payment date.
 
 ### Budget
 
@@ -66,7 +66,11 @@ A line of credit shows what was paid against its **minimum**, not against purcha
 
 ### Savings
 
-The big amount is what is really in Savings. Below it are the goals, earliest first. A goal shows its date, what it has and what it costs. **Funded** means its money is all there. A goal can have a start day. Before that day it is not shown and counts in no total.
+The big amount is what is really in Savings. Below it are the goals, earliest first. A goal shows its date, what it has and what it costs. **Funded** means its money is all there. A goal can have a start day. Before that day it is not shown and counts in no total. The next occurrence of a yearly bill paid by card stays hidden until the first day of the month six months before it is due; its date appears on later cards. The first payment of a yearly bill is never held back. The six-month wait applies to the ones after it. A yearly bill that is not paid on its date stays on the card for 14 more days and keeps its money.
+
+To change a goal's planned cost, tell the Atlas maintainer which exact goal and its new target. This changes the plan, not its ledger tag or its funded amount. It moves no money.
+
+A finished goal stands under **Completed** on the running period's Savings card from the day after its last day. It stays there as new pay periods begin, for as long as it is on the card. A group or an open goal with a pending part does not get that badge just because a date passed.
 
 ![A goal opened: what came from Savings, what the household paid, and what remains](manual/savings-goal.png)
 
@@ -78,7 +82,7 @@ The big amount is what is really in Savings. Below it are the goals, earliest fi
 
 Each pay counts once. Before payday it is the expected amount. When the pay arrives, the real deposit takes its place. Other income counts when it arrives and does not repeat by itself.
 
-Money moved between the household's own accounts is not income.
+Money moved between the household's own accounts is not income. One exception: money one of you earned elsewhere and moves into Bills or Weekly from your own outside account. Filed in the ledger as income other than pay, it counts once as Other income, if the bank's reference is on both sides. Not filed that way, it stays a transfer. Never file a pay that way, or it counts twice.
 
 *Example: one pay of $3,000, the other pay of $1,000 and a $200 repayment from a friend make $4,200.*
 
@@ -88,7 +92,7 @@ The whole planned amount for the period comes off at the start. Paying a bill th
 
 A linked payment that arrives up to two days after the bill's planned day pays that bill, once. This holds across a payday too. The payment does not show again as spending.
 
-A bill charged to a card counts as paid once the charge has posted and is known to be that bill. It also shows on the card, but counts once.
+A bill charged to a card counts as paid once the charge is known to be that bill, even while it is still pending. It also shows on the card, but counts once.
 
 *Example: a $120 bill is planned for the 12th. Its linked payment arrives on the 14th. The bill is paid. Nothing more comes off.*
 
@@ -147,7 +151,7 @@ Atlas starts with what is in Savings now and walks forward, one period at a time
 
 - A period's Surplus goes to Savings on the next payday.
 - A short period does not take money out of Savings. The next surpluses make it up first. Only the rest is saved.
-- A bonus goes straight to Savings. It never pays for a short period.
+- A bonus counts once, as Other income: the expected amount, until the real deposit takes its place. On later cards it goes to Savings before a short period is made up. Only the household moves the money; that move is not new income.
 - Money moved to Savings early counts once.
 - A goal that falls due on the way is paid and leaves the card.
 
@@ -162,7 +166,9 @@ Atlas reads four things on a ledger row. A correction shows after the next refre
 - **A tag** says what a purchase was for, or who paid. A goal's tag puts the purchase in that goal. With the goal's tag alone, Savings paid.
 - **A note** says what the bank's text does not, such as which card a payment went to.
 
-None of these moves money or changes a saved period. A note is not proof that a payment arrived.
+None of these moves money or changes a saved period. A note is not proof that a payment arrived. The ledger keeper changes nothing on an earner's own outside account.
+
+When a pending bill row arrives, categorize and link it to the matching recurring bill. Use the original purchase's tags on a pending refund if that purchase was tagged. Pending does not mean posted. But a pending bill payment that the ledger has linked or sorted already counts as paid: the row shows a check mark, or … until it posts.
 
 ### The exact note forms
 
@@ -173,18 +179,26 @@ Put each note on its own line, with no space in front, and keep the lines alread
 | A card was paid, and the card is certain | `card payment: <exact card name>` |
 | A card was paid, and the amount shows which | `card payment: <exact card name> (by amount); seen <date time>` |
 | A bill was paid and the row has no link | `bill paid: <exact name of the recurring bill>` |
+| A pay row | `source: <source of pay>`, without the words coach, business, refund, reversal or reimbursement |
 | Pay came before payday | `early pay for scheduled payday <YYYY-MM-DD>` |
 | The shop's name does not say what was bought | `item: <what it was>` |
 | A goal purchase paid from Savings | `goal: <goal name> \| paid from: Savings` |
 | A goal purchase paid from pay | `goal: <goal name> \| paid from: pay` |
 | Which statement's minimum a payment was for | `minimum: <card>, <YYYY-MM-DD> statement` |
 
+For a PayPal purchase, put these two lines in its note:
+
+```text
+item: <what was bought>
+PayPal: <shop> (receipt <date>)
+```
+
 - Atlas knows only certain spellings of the card names. Keep that list private. An unknown spelling counts as no card.
 - Never name two cards in one note.
 - A `goal:` line only describes the purchase. The tag is what makes it count for the goal, and the tag wins if the two disagree.
 - `card payment:` and `minimum:` each have their own accepted spelling of a card's name. Use the one from the private list for that line.
 - "By amount" is a good guess, not proof. The card's minimum stays held until the card's own side shows the payment.
-- To match by amount, look at charges of the last three days. The payment must equal the charge, or the charge rounded up to the next $5 or $10. If two cards fit, or none does, name the household's default card, still as a guess.
+- To match by amount, look at charges of the last three days, including bill charges and pending charges as well as purchases. The payment must equal the charge, or the charge rounded up to the next $5 or $10. If two cards fit, or none does, name the household's default card, still as a guess.
 - Add a `minimum:` line only when the owner asks for it, and always beside a `card payment:` line.
 - Do not add a `goal:` line to a bill.
 
@@ -194,7 +208,7 @@ Put each note on its own line, with no space in front, and keep the lines alread
 |---|---|
 | The goal's own tag | Puts the purchase, or its refund, in that goal |
 | `Paid by us`, beside the goal's tag | Says it was paid from pay, not from Savings |
-| `bill verified` | Confirms that a linked bill was checked, for example when it cost more than planned |
+| `bill verified` | Confirms every linked bill when it settles; if it cannot be linked, use the exact `bill paid:` note, and add this tag too when it cost much more than planned |
 
 The tag decides who paid. The `goal:` line should say the same. Do not tag a card payment or a transfer as a goal purchase.
 
@@ -222,15 +236,15 @@ Five days of deliveries can take longer than five calendar days. The full steps 
 
 **A saved period is never rewritten.** A later correction in the ledger does not change the record.
 
-**Something that arrives after a save.** The saved record itself never changes. A purchase that the bank sends late still belongs to the finished period, so its page shows that Surplus lower by the amount. **Planned:** a saved period can go down later, but never above the saved Surplus. So a refund that arrives after the save changes nothing there: the money is a lower card debt, and the running period shows it.
+**Something that arrives after a save.** The saved record itself never changes. A purchase that the bank sends late still belongs to the finished period and can lower its shown Surplus. It never rises above the saved amount. A refund that arrives after the save can only make up for purchases that arrived late. The card debt is lower either way, and the running period shows it.
 
-*Example of the planned rule: a $60 purchase is in a saved period. A $60 refund arrives a week later. The saved period keeps the $60. The card owes $60 less now.*
+*Example: a $60 purchase is in a saved period. A $60 refund arrives a week later. The saved period keeps the $60. The card owes $60 less now.*
 
 ## 5. What the signs mean
 
 | Sign | What it means | What to do |
 |---|---|---|
-| A dash (—) | Atlas does not know this amount. It does not mean zero. | Refresh once. If it stays, ask what is missing. |
+| A dash (—) | Atlas does not know this amount. It does not mean zero. A last-known value is used only when the same period and its evidence still qualify; if required evidence or history is unavailable, the figure may be a dash until it is read. | Refresh once. If it stays, ask what is missing for that period and row. |
 | `$0` in the Credit list | No activity is known. | Open the card. A dash there means unknown. |
 | `*` beside a card's name | The bank's news about this card is late, or its connection failed. | Check the connection in the ledger. Do not pay again because of it. |
 | `*` beside an amount in a goal | The household paid this from pay. | Nothing. |
