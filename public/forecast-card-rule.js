@@ -422,7 +422,7 @@
         const overlap = card.carriedPurchaseMinimum;
         const carriedOverlap = !period.ended && !period.future && overlap && period.start === addDays(overlap.end, 1)
           && openRows.length === 1 && openRows[0].obligationId === overlap.obligationId && openRows[0].scheduled === overlap.scheduled
-          && openRows[0].due === overlap.due && openRows[0].left === openRows[0].cents
+          && openRows[0].due === overlap.due && openRows[0].left === overlap.left
           && !period.payments.some(pay => !pay.card || pay.card === id)
           && !(period.external || []).some(pay => pay.card === id)
           && !period.returns.some(row => row.card === id || row.boughtOn === id)
@@ -466,26 +466,39 @@
       if(period.ended)for(const row of open)if(row.due>=period.start&&row.due<=period.end
         && period.sealedMinimums?.some(saved=>saved.id===row.obligationId && saved.date===row.due
           && (!saved.scheduledDate||saved.scheduledDate===row.scheduled) && savingsCents(saved.planned)===row.cents))row.left=0;
-      // Only the immediately preceding ended period's still-unpaid minimum can share
+      // Only the immediately preceding ended period's remaining minimum can share
       // its reserve with a purchase already counted there; not proof of paid cash.
+      // If paid in part, the actual matched payer must have consumed only that
+      // period's proved purchases and met exactly this statement, once.
       for (const [id, card] of cards) {
         card.carriedPurchaseMinimum = null;
         if (!period.ended || period.future || card.old > 0 || card.now <= 0 || card.expected > 0
-          || period.payments.some(pay => !pay.card || pay.card === id)
+          || period.payments.some(pay => !pay.card)
           || (period.external || []).some(pay => pay.card === id)
           || period.returns.some(row => row.card === id || row.boughtOn === id)
           || period.unclear?.get(id) > 0) continue;
         const rows = open.filter(row => row.card === id && row.due <= period.end && unkept(row) > 0);
         if (rows.length !== 1) continue;
         const row = rows[0];
-        if (row.due < period.start || row.left !== row.cents || row.kept > 0) continue;
+        if (row.due < period.start || row.kept > 0) continue;
         if (row.planned && !period.awaited && !period.sealedUnpaidMinimums?.some(saved =>
           saved.id === row.obligationId && saved.date === row.due &&
           (!saved.scheduledDate || saved.scheduledDate === row.scheduled) && savingsCents(saved.planned) === row.cents
           && savingsCents(saved.remaining) === row.cents)) continue;
-        const proved = period.charges.filter(charge => charge.card === id && charge.carryOverlapProof).reduce((sum,charge)=>sum+charge.cents,0);
-        if (proved !== card.now) continue;
-        card.carriedPurchaseMinimum = { obligationId: row.obligationId, scheduled: row.scheduled, due: row.due, end: period.end, cents: proved };
+        const purchases = period.charges.filter(charge => charge.card === id);
+        const proved = purchases.filter(charge => charge.carryOverlapProof).reduce((sum,charge)=>sum+charge.cents,0);
+        const paid = row.cents - row.left, payments = period.payments.filter(pay => pay.card === id);
+        if (paid > 0) {
+          if (row.planned || !row.directPaid || !payments.length || of(id).off !== 0
+            || !purchases.every(charge => charge.carryOverlapProof && savingsDate(charge.date))
+            || !payments.every(pay => pay.pairedPosted && pay.plainNote && !pay.pending && !pay.savings && !pay.weekly
+              && !pay.disputed && !pay.bounced && !pay.guessedOnly && !pay.minimumHeld && !pay.state
+              && savingsDate(pay.date) && purchases.every(charge => charge.date <= pay.date))
+            || paid !== payments.reduce((sum,pay)=>sum+pay.cents,0) || paid !== card.nowConsumed
+            || paid !== row.provedSends.reduce((sum,send)=>sum+send.cents,0)) continue;
+        } else if (payments.length) continue;
+        if (proved !== card.now + paid) continue;
+        card.carriedPurchaseMinimum = { obligationId: row.obligationId, scheduled: row.scheduled, due: row.due, end: period.end, left: row.left, cents: card.now };
       }
       // A posted pay-down interest charge is inside a physical Bills
       // payment, not another payment purpose. Preserve the published
