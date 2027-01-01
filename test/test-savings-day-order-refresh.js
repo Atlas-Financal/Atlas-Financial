@@ -17,10 +17,28 @@ const NOT_IN = { nobal: true };
 // Several rows as the feed has them on one day: [day, cents, days on which the balance lacks it, first day in the feed].
 const several = (...list) => day => rowsFor({ rows: () => list.map(([date, cents, lacks = [], seen = date], i) => ({ acct: 'savings', date, cents, payee: 'Invented movement ' + i, from: at(seen, 8), nobal: lacks.includes(day) })) });
 const SAT = '2026-09-26', SUN = '2026-09-27', MON = '2026-09-28', FRI = '2026-09-25', OCT_SAT = '2026-10-03', OCT_SUN = '2026-10-04', OCT_MON = '2026-10-05';
+// Clean pre-movement reserve reading, with distinct native IDs for each of seven posted withdrawals.
+const partialRows = lacks => day => rowsFor({
+  drop: event => event.rows.some(row => /^savings/.test(row.acct || '')),
+  rows: () => [10,20,30,40,50,60,400].map(amount => ({
+    acct: 'savings', date: SAT, cents: amount * 100, cat: 'Misc',
+    payee: 'Invented movement ' + amount, plaid: 'partial-' + amount, from: at(SAT,8),
+    nobal: amount === 400 && lacks.includes(day),
+  })),
+});
 const OLD_ROW = several(['2026-09-24', 40000, ['2026-09-30', '2026-10-02', OCT_SAT, OCT_SUN]], [OCT_MON, 40000, [OCT_MON]]);
 // [name, rows, readings: [day, hour, what comes before it, day of the bank's data], second goal at each reading]
 const CASES = [
   ['in the balance', rows('2026-09-29'), [['2026-09-28', 12], ['2026-09-29', 12], ['2026-09-29', 18]], [1000, 600, 600]],
+  // #2559 case 1: 3000 + 500, seven debits sum to 610; the reported balance
+  // moves by 210 only. The second goal is backed by 390, not 790.
+  ['partial balance movement persists on a later day',
+    partialRows([SAT,SUN]),
+    [[FRI,12],[SAT,12],[SUN,12],[MON,12]], [1000,null,null,390], [2500,2500,2500,2500]],
+  ['partial balance control: every debit already reflected',
+    partialRows([]),
+    [[FRI,12],[SAT,12],[SUN,12],[MON,12]], [1000,390,390,390], [2500,2500,2500,2500]],
+
   ['not in the balance yet', rows('2026-09-29', NOT_IN), [['2026-09-28', 12], ['2026-09-29', 12]], [1000, 600]],
   // A weekend's balance can lack what the feed already shows: Monday's balance may then hold Saturday's row and not Monday's.
   ['400 on Saturday that Sunday lacks, 400 on Monday that Monday lacks', several([SAT, 40000, [SAT, SUN]], [MON, 40000, [MON]]), [[SUN, 12], [MON, 12]], [1000, null]],
@@ -58,9 +76,9 @@ async function main() {
   await driver.session().refresh(household(), H.iso(at('2026-09-28', 12)), H.snapshot(rows('2026-09-29'), at('2026-09-28', 11)));
   const [part, parts] = /^\d\/\d$/.test(process.argv[2] || '') ? process.argv[2].split('/').map(Number) : [];
   const mine = (name, i) => parts ? i % parts === part - 1 : !process.argv[2] || name.includes(process.argv[2]);
-  for (const [i, [name, list, readings, want]] of CASES.entries()) {
+  for (const [i, [name, list, readings, want, wantFirst]] of CASES.entries()) {
     if (!mine(name, i)) continue;
-    const shared = { rows: [], picture: null }, s = driver.session(shared), got = [], notes = [];
+    const shared = { rows: [], picture: null }, s = driver.session(shared), got = [], first = [], notes = [];
     for (const [day, hour, step, bank = day] of readings) {
       const t = at(day, hour), before = step === 'cut' ? 'restart' : step, held = shared.picture;
       if (step === 'cut') { const saved = JSON.parse(held.record); delete saved.picture.data.liveOverlay.currentPeriodActuals.savingsFetchCoverage; shared.picture = { ...held, record: JSON.stringify(saved) }; }
@@ -76,10 +94,12 @@ async function main() {
       if (step === 'off') { shared.picture = held; s.saving = true; }
       const view = driver.advise(data).payPeriodViews.find(v => v.timelineRole === 'current'), summary = view.stackSummary, savings = summary.savingsAtBalance || summary.savings;
       got.push(savings.items.find(item => /gifts/.test(item.id))?.saved ?? null);
+      first.push(savings.items.find(item => /trip/.test(item.id))?.saved ?? null);
       notes.push([day, ...data.plan.savingsPoolObservation.accounts.filter(a => a.accountId === 'savings').map(a => a.evidenceDate + ' ' + a.value + ' / ' + ([].concat(a.earlier || []).map(e => e.date + ' ' + e.value + ' since ' + e.since).join(', ') || 'nothing earlier'))].join(': '));
     }
     const wrong = [];
     try { assert.deepEqual(got, want); } catch (_) { wrong.push(`second goal ${JSON.stringify(got)} for ${JSON.stringify(want)}`); }
+    if (wantFirst) try { assert.deepEqual(first, wantFirst); } catch (_) { wrong.push(`first goal ${JSON.stringify(first)} for ${JSON.stringify(wantFirst)}`); }
     if (shared.picture.record.includes('"earlier"')) wrong.push('the saved picture carries the earlier balance');
     if (shared.rows.some(row => String(row.record).includes('"earlier"'))) wrong.push('a saved period carries it');
     if (wrong.length) failed++;

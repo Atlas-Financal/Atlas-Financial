@@ -2279,7 +2279,8 @@
       && typeof policy.source === 'string' && !!policy.source.trim() && policy.source.length <= 200;
   }
   const savingsDailyBackingContexts = new WeakMap();
-  const savingsReportBeforeTaggedDebit = new WeakMap();
+  const savingsReportBeforeTaggedDebit = new WeakMap(), savingsReportWithdrawalMargins = new WeakMap();
+  savingsLinkTarget.reportedWithdrawalMargin = reported => savingsReportWithdrawalMargins.get(reported);
   savingsLinkTarget.reportedFundsAfterTaggedDebit = reported =>
     reported ? savingsReportBeforeTaggedDebit.get(reported) : undefined;
   // One account boundary: qualify posted evidence and compare its own cutoff.
@@ -2431,6 +2432,45 @@
       const cutoff = balanceDate(accountId);
       return !savingsDate(cutoff) || cutoff === row.date ? null : cutoff > row.date;
     };
+    // A dated reading may move without incorporating every new debit. Only
+    // a complete prior reading before ALL of the account's listed movements
+    // can witness this narrow contradiction: no inferred opening stock,
+    // deposits, split heads, transfers, pending or linked goal/card debits.
+    // Do not infer which of the debits the bank actually included.
+    const reserveRows = transactions.filter(tx => tx?.accountRole === 'household-reserve'
+      || accounts.has(householdCashLocationId(tx)));
+    const positive = reserveRows.filter(tx => tx.amount !== 0);
+    if (positive.length > 1 && !plan.savingsPoolObservation?.carried) {
+      const id = householdCashLocationId(positive[0]), cutoff = balanceDate(id);
+      const reading = plan.savingsPoolObservation?.accounts?.find(row => row.accountId === id);
+      if (accounts.has(id) && savingsDate(cutoff) && reading && Array.isArray(reading.earlier)
+          && positive.every(tx => qualified(tx, id) && savingsCents(tx.amount, true) > 0
+            && tx.date < cutoff && !tx.isGroup && tx.parentId == null && !tx.isLedgerGroup
+            && !tx.contradictoryEvidence && !tx.pendingPostedAmbiguous && !tx.pendingPostedDuplicate
+            && !tx.coverageCurrencyConflict && !pendingHoldReleaseLeg(tx, packet)
+            && !isInternalHouseholdTransfer(tx) && !isTdCardPaymentIdentity(tx)
+            && !payingSidePayment(tx) && !tx.provedPayerReceipt
+            && !savingsItemMember(tx, plan, { packet }) && !savingsItemMember(tx, plan, { packet }, true))) {
+        const total = positive.reduce((sum, tx) => sum + savingsCents(tx.amount), 0);
+        const anchor = reading.earlier.find(row => savingsDate(row.date) && row.date >= packet.coverageStart
+          && Array.isArray(row.rows) && row.rows.length === 0 && positive.every(tx => tx.date > row.date)
+          && savingsCents(row.value, true) != null);
+        const value = savingsCents(reading.value, true);
+        if (anchor && value != null && ledgerInt(total)) {
+          const moved = savingsCents(anchor.value, true) - value;
+          // Partial movement, and more than the existing unlisted interest
+          // allowance: the account cannot prove its reported amount backs
+          // every listed debit. The range uses ALL candidates, not the
+          // amount difference as a guessed missing single withdrawal.
+          if (moved > 0 && moved < total - SAVINGS_INTEREST_CENTS) {
+            withdrawals.reason = uncertain;
+            savingsReportBeforeTaggedDebit.set(reported, 'savings-balance-withdrawal-order-unconfirmed');
+            savingsReportWithdrawalMargins.set(reported, total);
+            return uncertain;
+          }
+        }
+      }
+    }
     // Keep the bank reading and the proved purchase. A same-day date does
     // not say whether the reading includes the debit, so no current share
     // can use either ordering as fact, unless an earlier balance proves it
