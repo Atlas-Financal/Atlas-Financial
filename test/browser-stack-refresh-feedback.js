@@ -31,7 +31,7 @@ const types = { '.js': 'application/javascript', '.css': 'text/css', '.html': 't
         d.liveOverlay.fetchedAt = checkedAt; // one reading, one time: the top line prints when it was made
         if (result === 'retained') d.liveOverlay.retainedRefresh = {
           observedAt: checkedAt,
-          attempt: { checkedAt: '2026-08-20T12:00:00.000Z', qualified: false, reason: 'current-plan-withheld' },
+          attempt: { source: 'provider', checkedAt: '2026-08-20T12:00:00.000Z', qualified: false, reason: 'current-plan-withheld' },
         };
         return route.fulfill({ json: d });
       }
@@ -79,9 +79,14 @@ const types = { '.js': 'application/javascript', '.css': 'text/css', '.html': 't
         await ready();
         assert.equal(await asOf.textContent(), originalAsOf, 'the attempt does not masquerade as new sync evidence');
         if (outcome === 'retained') {
-          // Owner's decision of Dec 23, 2026: no status sentence for a kept picture.
+          // No status sentence for a kept picture; the existing small refusal cue survives the ordinary reload.
           assert.equal(await status.textContent(), '');
-        } else assert.equal(await status.textContent(), '', 'qualified response clears withheld status');
+          assert.equal(await page.locator('[data-stack-said]').innerText(), 'Not updated \u00b7');
+          assert.equal(await page.locator('[data-stack-refresh] svg').evaluate(el => el.getAnimations().length), 0);
+        } else {
+          assert.equal(await status.textContent(), '', 'qualified response clears withheld status');
+          assert.equal(await page.locator('[data-stack-said]').innerText(), '', 'qualified reading clears the old refusal cue');
+        }
       }
     }
     assert.equal(forced, 3, 'each action uses exactly one incumbent provider refresh');

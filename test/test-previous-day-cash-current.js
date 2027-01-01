@@ -1,4 +1,5 @@
 'use strict';
+const workerFree = require('./lib/worker-free');
 // OD-068 (Dale, direct, 2026-11-28; #821 7244263113): Lunch Money gives one bank
 // update a day, so a complete, coherent required-cash cohort dated TODAY or the
 // PREVIOUS household day (America/Vancouver) is current. Anything older, future,
@@ -50,7 +51,7 @@ let providerReadAt;
 threads.Worker = class extends RealWorker {
   constructor(file, options) {
     super(file, providerReadAt ? { ...options, env: { ...options.env, ATLAS_LIVE_OVERLAY_NOW: providerReadAt } } : options);
-    exits.push(new Promise(resolve => this.once('exit', resolve)));
+    exits.push(workerFree(this));
   }
 };
 const helpers = require('./test-server-observation-memory');

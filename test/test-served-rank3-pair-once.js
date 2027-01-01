@@ -1,4 +1,5 @@
 'use strict';
+const workerFree = require('./lib/worker-free');
 // #2005: the observer pairs a held card charge with its exactly equal posting (rank 3: the bank's identical original
 // description, same account, 0 to 3 days, one candidate each side) and then redacts the held row's bank description
 // before delivery. The served page reader paired only on that description, so the pair counted twice in Budget ->
@@ -31,7 +32,7 @@ const card = (id, date, amount, pending, extra = {}) => ({ id, account_id: 2001,
   const Fixture = require('./fixtures/budget-surface-data');
   const exits = [], RealWorker = threads.Worker;
   threads.Worker = class extends RealWorker {
-    constructor(...args) { super(...args); exits.push(new Promise(resolve => this.once('exit', resolve))); }
+    constructor(...args) { super(...args); exits.push(workerFree(this)); }
   };
   const originalNow = Date.now;
   Date.now = () => Date.parse(Helpers.CLOCK);

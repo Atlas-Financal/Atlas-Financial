@@ -153,7 +153,8 @@ async function worker(o, identity = true) {
 function controller(o) {
   const mem = Memory.create(), offers = [], queue = [];
   class LocalWorker extends EventEmitter {
-    constructor() { super(); queue.push(this); }
+    // A worker that only waits for a later question (server-live-refresh.js askLast) brings no reading, so no test hands it one.
+    constructor(_file, options) { super(); if (!options?.workerData?.waits) queue.push(this); }
     postMessage() {}
     async terminate() { this.emit('exit', 0); }
   }

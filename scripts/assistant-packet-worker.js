@@ -164,9 +164,13 @@ function createBuilder({ workerFile = __filename, timeoutMs = 60000, rss = proce
         finally { setImmediate(pump, retry); }
       },
       fail() {
-        void turn.worker?.terminate().catch(() => {});
+        if (turn.failing) return;
+        turn.failing = true;
         try { refuse(turn.job, unavailable()); }
-        finally { turn.back(); }
+        finally {
+          if (turn.worker) void turn.worker.terminate().then(() => turn.back(), () => {});
+          else turn.back();
+        }
       },
       on: run => (...args) => {
         if (turn.over) return;
@@ -175,7 +179,7 @@ function createBuilder({ workerFile = __filename, timeoutMs = 60000, rss = proce
     turn.on(() => {
       turn.release = gate.ask(() => {
         turn.stopped = true;
-        void turn.worker?.terminate().catch(() => {});
+        try { void turn.worker?.terminate().catch(() => {}); } catch { /* Keep the turn until exit. */ }
       });
       if (!turn.release) {
         turn.over = true;
@@ -239,6 +243,7 @@ function createBuilder({ workerFile = __filename, timeoutMs = 60000, rss = proce
     worker.on('error', () => { failed = true; });
     worker.once('exit', turn.on(code => {
       clearTimeout(turn.timer);
+      if (turn.failing) return turn.back();
       // A clean null is the calculator's error signal. A missing response,
       // failed worker or deadline only says the worker could not do the job.
       const answered = !failed && code === 0 && result !== undefined;

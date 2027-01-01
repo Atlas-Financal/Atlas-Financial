@@ -246,7 +246,18 @@ function assertLiveMap(mapDoc, opts) {
 
 // Optional private-map extension only. No amounts, names, allocation policy or
 // provider writes. Missing links preserve the incumbent packet byte shape.
+const linkDates = new Map(); // pure: a text is a real day or it is not
 function savingsLinkDate(value) {
+  let known = linkDates.get(value);
+  if (known === undefined) {
+    known = readSavingsLinkDate(value);
+    if (typeof value !== 'string' || value.length > 10) return known;
+    if (linkDates.size >= 8192) linkDates.clear();
+    linkDates.set(value, known);
+  }
+  return known;
+}
+function readSavingsLinkDate(value) {
   return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)
     && Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value;
 }
@@ -7013,16 +7024,18 @@ function representedEventHitGroups(input) {
     .filter(row => row && row.frequency === 'once').map(row => row.id));
   // Any other debit, pending or posted, that names the same bill near the same occurrence (a pending twin, a sorted pending
   // row, a second payment): the evidence is then not one clean payment, so nothing is held and every dollar stays counted.
-  const hasRival = row => (input.transactions || []).some(other => {
+  const hasRival = row => { const nearDay = new Map(); return (input.transactions || []).some(other => {
     if (!other || String(other.providerTransactionId) === String(row.providerTransactionId)) return false;
     if (other.isGroup || other.parentId != null) return false;
     const otherAmount = lunchMoneyDebitAmount(other.amount);
     if (!(Number.isFinite(otherAmount) && otherAmount > 0)) return false;
     const near = date => parseIsoDate(date) && (Math.abs(Forecast.diffDays(date, row.date)) <= 2 || Math.abs(Forecast.diffDays(date, row.postingDate)) <= 2);
-    if (!near(other.date)) return false;
+    let close = nearDay.get(other.date); // the rows lie on a few dozen days
+    if (close === undefined) nearDay.set(other.date, close = !!near(other.date));
+    if (!close) return false;
     return rules.some(rule => rule.eventId === row.id
       && (matchesIdentityFields(other, rule) || billNoteNamesPlanBill(other, rule, input.plan)));
-  });
+  }); };
   const nameOnlyBillPayments = [];
   for (const [txId, rows] of nameOnlyByTx) {
     if (rows.length !== 1 || claimedTx.has(txId)) continue;
@@ -10666,8 +10679,9 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
   const cardMinimumMark = tx => minimumOwnership.mark(tx && tx.providerTransactionId);
   const retainedBillOverlaps = new Map(opts.retainedBillOverlaps);
   const linkBlock = mapDoc?.savingsLinks;
+  const linksOnce = {};
   const privateLinks = (linkBlock?.links || []).map((link, i) => ({ ...link, ref: 'link-' + (i + 1),
-    target: Forecast.savingsLinkTarget(opts.plan, link.goalRef, link.occurrenceDate, linkBlock.anchorRevision, asOf) }));
+    target: Forecast.savingsLinkTarget(opts.plan, link.goalRef, link.occurrenceDate, linkBlock.anchorRevision, asOf, linksOnce) }));
   const savingsLinks = privateLinks.length ? { source: 'provider-observe:lunchmoney', mode: 'foundation',
     asOf, version: linkBlock.version, anchorRevision: linkBlock.anchorRevision,
     links: privateLinks.map(link => ({ ref: link.ref, type: Object.hasOwn(link, 'categoryId') ? 'category' : 'tag',

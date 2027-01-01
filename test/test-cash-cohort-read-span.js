@@ -1,4 +1,5 @@
 'use strict';
+const workerFree = require('./lib/worker-free');
 // #1716 (adversarial read of #1695, F3): the check that the required cash balances were read together compared
 // their DAYS only. Bills read in the morning before a transfer out, the spending account read late that night after
 // it arrived: both carry the same household day, so they passed as one reading and the transfer was counted on one
@@ -104,7 +105,7 @@ async function proveServedCashReadSpan() {
   threads.Worker = class extends Worker {
     constructor(file, options) {
       super(file, { ...options, execArgv: [...process.execArgv, '--require', __filename] });
-      exits.push(new Promise(resolve => this.once('exit', resolve)));
+      exits.push(workerFree(this));
     }
   };
   Date.now = () => Date.parse(request);
