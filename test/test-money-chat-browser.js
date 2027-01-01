@@ -592,6 +592,30 @@ const stop = s => new Promise(resolve => { s.close(resolve); s.closeAllConnectio
       assert.equal(await s.tap(), false, 'one tap loads it'); assert.deepEqual(s.asked, []); assert.equal(await s.field(), ''); await s.context.close();
     });
 
+    await check('the horizontal period strip can centre without moving the idle figure out of reach', async () => {
+      await anew(); const s = await open(phone), { page } = s, bot = page.locator('#money-bot'), row = page.locator('[data-stack-chips]');
+      await page.waitForFunction(() => document.getElementById('money-bot').getBoundingClientRect().right <= innerWidth);
+      const before = await bot.boundingBox();
+      // The strip scrolls as the selected period is centred, independently of the page. Keep moving it while a finger lands.
+      await row.evaluate(e => {
+        window.chipSamples = []; window.chipY = scrollY;
+        e.addEventListener('scroll', () => { const b = document.getElementById('money-bot').getBoundingClientRect(); chipSamples.push([b.x, b.y, b.right, scrollY]); });
+        window.chipSlide = setInterval(() => { e.scrollLeft = e.scrollLeft > 10 ? 0 : 100; }, 50);
+      });
+      try {
+        await page.waitForFunction(() => chipSamples.length >= 4);
+        const samples = await page.evaluate(() => ({ boxes: chipSamples, y: chipY }));
+        assert.ok(samples.boxes.every(([x, y, right, pageY]) => x === before.x && y === before.y && right <= 390 && pageY === samples.y), JSON.stringify(samples));
+        await page.touchscreen.tap(before.x + before.width / 2, before.y + before.height / 2);
+        await page.locator('#money-comp').waitFor();
+      } finally { await page.evaluate(() => clearInterval(chipSlide)); }
+      // The ordinary sign-in path remains reachable after that one tap.
+      await s.context.clearCookies(); await s.write('Hello');
+      await page.locator('.money-note', { hasText: 'You are signed out.' }).waitFor();
+      await page.locator('.money-note button', { hasText: 'Sign in' }).tap(); await page.waitForURL('**/login');
+      await s.context.close();
+    });
+
     await check('signed out: the chat offers the way to the sign-in, not a button an app has not got', async () => {
       await anew(); const s = await open(phone), { page } = s; await page.locator('#money-bot').tap(); await s.context.clearCookies(); await s.write('Hello');
       await page.locator('.money-note', { hasText: 'You are signed out.' }).waitFor(); await page.locator('.money-note button', { hasText: 'Sign in' }).tap(); await page.waitForURL('**/login'); await s.context.close();
