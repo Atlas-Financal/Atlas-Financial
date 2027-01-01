@@ -10947,8 +10947,7 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
     return categoryId && categoryId !== 'uncategorised' && categoryId !== 'other-spend' && named
       ? categoryId : null;
   };
-  const outsideMoves = mapDoc ? outsideIncomeMoves({ transactions: collapsed, accountMap: mapDoc, plan: opts.planForIdentity || opts.plan },
-    opts.identityRules) : new Set();
+  const outsideMoves = mapDoc ? outsideIncomeMoves({ transactions: collapsed, accountMap: mapDoc }) : new Set();
   for (const tx of collapsed) {
     if (!tx) continue;
     const mapping = mapDoc ? mappingFor(mapDoc, tx.providerAccountId) : null;

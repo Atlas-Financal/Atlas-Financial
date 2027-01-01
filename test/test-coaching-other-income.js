@@ -1,23 +1,24 @@
 'use strict';
 /* Owner's wish of 2027-01-01: money the second earner moves from the outside account to Bills or Weekly, and that the ledger files under
- * an income category such as "Other income", is Other income once, in the period it reaches the household. The pay itself, known at its
- * source, never counts a second time. Played through the real refresh, the page and both savers. Everything invented.
+ * an income category such as "Other income", is Other income once, in the period it reaches the household. The ledger
+ * decides: a salary transfer filed so by mistake counts too, until it is filed back. Played through the real refresh, the page and both savers. Everything invented.
  *
  * Hand arithmetic. Main pay 1,000 a period, second pay 700 on Oct 16, coaching 200. Groceries: 400 planned, nothing spent, so the Budget
  * takes 400 while the period runs and 0 once it is over. Figures: Surplus / total income / second pay / Other income.
  *   Without coaching: 1,000 + 700 = 1,700, running 1,300, finished 1,700. With it: 1,900, running 1,500, finished 1,900.
  *   Coaching 400: 2,100, running 1,700, finished 2,100. The next period: 1,000, running 600, with coaching 200 there 1,200 and 800.
+ *   The salary transfer of 700 itself filed as Other income: 1,700 + 700 = 2,400, running 2,000.
  * `node test/test-coaching-other-income.js [part of a name]` */
 const T = require('./lib/second-pay-timeline');
 const { atSource, moved, row } = T;
 const MARK = 777, categories = [{ id: MARK, name: 'Other income', is_income: true }];
 const OCT = { start: '2026-10-09', payday: '2026-10-16', plan: 700, categories, reserve: true };
-const YEAR = { start: '2026-12-18', payday: '2026-12-31', plan: 700, categories, reserve: true };
 // One bank transfer, both sides. `credit`: what the ledger did with the receiving side.
 const transfer = (from, to, date, amount, ref, category, credit = {}) => [row(from, date, amount, ref + ' TFR-TO', 'Transfer'),
   row(to, date, -amount, ref + ' TFR-FR', category, credit)];
 const coaching = (date, amount = 200, { to = 'bills', ref = 'AB123', category = MARK, ...credit } = {}) => transfer('source', to, date, amount, ref, category, credit);
 const salary = [atSource('2026-10-16', 700), ...moved('2026-10-16', 700, 'QX731')];
+const [paidOut, paidIn] = moved('2026-10-16', 700, 'QX731');
 const split = raw => [atSource('2026-10-16', 700), row('source', '2026-10-19', 900, 'AB123 TFR-TO', 'Transfer'),
   row('bills', '2026-10-19', -700, 'AB123 TFR-FR', 'Transfer', { raw }), row('bills', '2026-10-19', -200, 'AB123 TFR-FR', MARK, { raw })];
 const back = row('bills', '2026-10-20', 150, 'CD456 TFR-TO', 'Transfer'), backIn = row('source', '2026-10-20', -150, 'CD456 TFR-FR', 'Transfer');
@@ -38,7 +39,6 @@ const CASES = [
   ['2. coaching not marked', { ...OCT, rows: [...salary, ...coaching('2026-10-19', 200, { category: 'Transfer' })] }, nothing],
   ['3a. one transfer split in two, one part marked', { ...OCT, rows: split({ split_parent_id: 990001 }) }, counted],
   ['3b. the same in the older ledger shape', { ...OCT, rows: split({ parent_id: 990001 }) }, counted],
-  ['4. the same transfer marked whole, not split', { ...OCT, rows: [atSource('2026-10-16', 700), ...coaching('2026-10-19', 900)] }, nothing],
   // 150 back to the outside account leaves Bills: the Surplus is 150 lower, as it was before, with or without coaching.
   ['5a. money back to the outside account', { ...OCT, rows: [...salary, back, backIn] }, { [running]: ['1150 / 1700 / 700 / 0'], [over]: ['1550 / 1700 / 700 / 0', NEXT] }],
   ['5b. the same beside marked coaching', { ...OCT, rows: [...salary, ...coaching('2026-10-19'), back, backIn] }, { [running]: ['1350 / 1900 / 700 / 200'], [over]: ['1750 / 1900 / 700 / 200', NEXT] }],
@@ -51,11 +51,9 @@ const CASES = [
   ['8b. Bills to Savings, marked', { ...OCT, rows: [...salary, ...transfer('bills', 'savings', '2026-10-19', 250, 'AB123', MARK)] }, nothing],
   ['8c. Weekly to Bills, marked', { ...OCT, rows: [...salary, ...transfer('weekly', 'bills', '2026-10-19', 250, 'AB123', MARK)] }, nothing],
   ['8d. marked, its other side not in the ledger', { ...OCT, rows: [...salary, coaching('2026-10-19')[1]] }, nothing],
-  ['9a. the pay itself marked by mistake', { ...OCT, rows: [atSource('2026-10-16', 700), ...coaching('2026-10-16', 700)] }, nothing],
-  ['9b. the same, moved in the next period', { ...YEAR, rows: [atSource('2026-12-31', 700), ...coaching('2027-01-02', 700)] },
-    { '2027-01-04': [PLAIN_OVER, NEXT], '2027-01-15': [PLAIN_OVER, '1000 / 1000 / none / 0'] }],
-  ['9c. the same, on a read that starts after the deposit', { ...YEAR, rows: [atSource('2026-12-31', 700), ...coaching('2027-01-02', 700)],
-    windowStart: day => (day >= '2027-01-15' ? '2027-01-01' : '2026-09-01') }, { '2027-01-04': [PLAIN_OVER, NEXT], '2027-01-15': [null, '1000 / 1000 / none / 0'] }],
+  ['9. the salary transfer filed as Other income by mistake counts as Other income; filed back as a transfer on Oct 21, the figures are restored',
+    { ...OCT, rows: [atSource('2026-10-16', 700), paidOut, { ...paidIn, category: MARK, gone: '2026-10-21' }, { ...paidIn, seen: '2026-10-21' }] },
+    { [running]: ['2000 / 2400 / 700 / 700'], '2026-10-21': [PLAIN], [over]: [PLAIN_OVER, NEXT] }],
   ['10a. coaching into Weekly', { ...OCT, rows: [...salary, ...coaching('2026-10-19', 200, { to: 'weekly' })] }, counted],
   ['10b. coaching in the next period', { ...OCT, rows: [...salary, ...coaching('2026-10-26')] },
     { '2026-10-26': [PLAIN_OVER, '800 / 1200 / none / 200'], '2026-11-06': [PLAIN_OVER, '1200 / 1200 / none / 200'] }],
