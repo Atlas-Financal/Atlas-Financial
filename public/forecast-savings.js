@@ -1383,10 +1383,28 @@
         || !firstEligibleYearlyCardPaidOccurrence(bill, plan, bill.firstDue, addDays(date, -1))) return false;
     return day < new Date(Date.UTC(Number(date.slice(0, 4)), Number(date.slice(5, 7)) - 7, 1)).toISOString().slice(0, 10);
   };
+  // A name or a pending purchase does not release a yearly bill: only a posted bill tie or complete tally tied to this occurrence.
+  const yearlyBillPaid = (plan, bill, occurrence, day, opts) => {
+    const packet = currentPeriodActualsPacket(opts);
+    if ((packet?.representedActuals || []).some(row => row.id === bill.id && row.date === occurrence.date
+        && row.pending !== true && row.paidTie === true && row.transactionId && row.actual > 0
+        && savingsDate(row.postedOn) && row.postedOn <= day)) return true;
+    const tally = savingsTaggedTalliesFor(plan, day, packet)?.tallies?.get(bill.id + '@' + occurrence.date);
+    const need = savingsCents(occurrence.need);
+    return need != null && need > 0 && tally && !tally.withheld
+      && tally.cents - (tally.pendingCents || 0) >= need;
+  };
+  savingsLinkTarget.yearlyCardSelection = function (bill, plan, day, end, opts) {
+    const recent = bill.savingsGoal === false ? null : firstEligibleYearlyCardPaidOccurrence(bill, plan, addDays(day, -14), addDays(day, -1));
+    if (recent?.date && recent.date < day && !yearlyBillPaid(plan, bill, recent, day, opts)) return recent;
+    return firstEligibleYearlyCardPaidOccurrence(bill, plan, day, end);
+  };
+  const yearlyBillFinish = (plan, bill, occurrence, day, opts) => yearlyBillPaid(plan,bill,occurrence,day,opts)
+    ? occurrence.date : addDays(occurrence.date, 14);
   const yearlyBillItem = (bill, next) => {
     const confidence = Object.hasOwn(next, 'confidence') ? next.confidence : bill.confidence;
     return { key: bill.id + '@' + next.date, id: bill.id, label: bill.label, date: next.date, source: 'yearly-card-paid-bill',
-      needed: savingsCents(next.need) == null ? null : next.need,
+      finishDate: addDays(next.date, 14), needed: savingsCents(next.need) == null ? null : next.need,
       trust: confidence === 'confirmed' ? 'calculated' : confidence === 'estimated' ? 'estimated' : 'unknown' };
   };
   // A yearly bill held back today (yearlyNotYetOpen) is in no roster of today: a card that starts on or after its opening day adds it.
@@ -1396,7 +1414,7 @@
     const taken = new Set([...(opts?.disabled || []), ...[...items, ...(funding.unresolved || []), ...(plan.commitments || [])].map(row => row?.id)]);
     const opened = (plan.bills || []).flatMap(bill => {
       if (!isYearlyCardPaidBill(bill, plan) || taken.has(bill.id)) return [];
-      const next = firstEligibleYearlyCardPaidOccurrence(bill, plan, day, yearlyCardPaidSearchEnd(bill, day));
+      const next = savingsLinkTarget.yearlyCardSelection(bill, plan, day, yearlyCardPaidSearchEnd(bill, day), opts);
       return next?.date && yearlyNotYetOpen(bill, plan, next.date, day) && !yearlyNotYetOpen(bill, plan, next.date, start)
         ? [yearlyBillItem(bill, next)] : [];
     });
@@ -2972,7 +2990,8 @@
       // Provenance: the row's date came from the recognised month wording (no exact date of its own), the same reading the plan uses.
       const monthEnd = goal ? savingsMonthOnlyFinish(goal.commitment, row.date) : null;
       const monthOnly = monthEnd != null;
-      const finishDate = monthOnly ? monthEnd : row.date;
+      const annual = row.source === 'yearly-card-paid-bill' && savingsDate(row.date) && (plan.bills || []).find(bill => bill.id === row.id);
+      const finishDate = annual ? yearlyBillFinish(plan, annual, { date: row.date, need: row.need }, day, opts) : monthOnly ? monthEnd : row.date;
       const finished = !!goal && savingsDate(row.date) && finishDate < day && need != null
         && (row.confidence === 'confirmed' || row.confidence === 'estimated');
       const goalCents = goal?.cost.originalCost?.status === 'known' ? savingsCents(goal.cost.originalCost.amount) : null;
@@ -2993,7 +3012,7 @@
         ...(row.commitmentCost ? {commitmentCost:row.commitmentCost} : finished ? {commitmentCost:goal.cost}
           : taggedOnly ? {commitmentCost:taggedOnly} : {}),
         ...(row.paymentStatus ? {paymentStatus:row.paymentStatus,paidOn:row.paidOn,paymentRetired:false} : {}),
-        ...(monthOnly ? { finishDate } : {}),
+        ...(monthOnly || annual ? { finishDate } : {}),
         ...(finished ? { finished: true } : claimsFromSpend ? { claimsFromSpend: true } : {}),
         saved:null,inactive:false,trust,poolId:'combined-savings',needCents:need,savedCents:0,
         event:matches.length===1?matches[0]:null,dateBasis:'cash-planning-date'};
@@ -3032,7 +3051,7 @@
     for (const bill of plan.bills || []) {
       if (!isYearlyCardPaidBill(bill,plan) || disabled.has(bill.id) || notSavingsGoal.has(bill.id) || competing.has(bill.id)
           || seq.some(row => row.id === bill.id)) continue;
-      const selected = firstEligibleYearlyCardPaidOccurrence(bill,plan,day,end);
+      const selected = savingsLinkTarget.yearlyCardSelection(bill,plan,day,end,opts);
       if (!selected || yearlyNotYetOpen(bill,plan,selected.date,day)) continue;
       append({id:bill.id,label:bill.label,date:selected.date,need:selected.need,
         confidence:Object.hasOwn(selected,'confidence')?selected.confidence:bill.confidence,source:'yearly-card-paid-bill'});

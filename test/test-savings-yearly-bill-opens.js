@@ -1,5 +1,5 @@
 'use strict';
-// A yearly bill that Savings pays (asked for by the owner, January 1, 2027; six months is the lead's choice): once it has come, the next one is on no Savings card until the first day of
+// A yearly bill that Savings pays (asked for by the owner, January 1, 2027; six months is the lead's choice): once its grace ends (or paid), the next one is on no Savings card until the first day of
 // the month six months before it is due. Invented household: a cover of 300 every February 20, first in 2027, so the one of 2028 opens on
 // August 1, 2027; and a boat of 900,000, due after both, that takes every other dollar. Every expected figure is worked by hand.
 const test = require('node:test');
@@ -62,14 +62,14 @@ test('the later cards: this year\'s bill to its date, then nothing, then the nex
   const starts = r.advice.payPeriodViews.filter(row => row.timelineRole === 'future').map(row => row.start);
   for (const start of ['2027-02-12', '2027-02-26', '2027-07-30', '2027-08-13']) assert.ok(starts.includes(start), start);
   for (const start of starts) {
-    if (start <= '2027-02-20') withCover(r.card(start), '2027-02-20', start);
+    if (start <= '2027-03-06') withCover(r.card(start), '2027-02-20', start);
     else if (start < '2027-08-01') withoutCover(r.card(start), start);
     else withCover(r.card(start), '2028-02-20', start);
   }
-  // This year's 300 leaves Savings once: 300 less than the Surplus alone would make it. The next one takes nothing on the way.
+  // This year's 300 leaves the projected Savings once after grace: 300 less than the Surplus alone would make it. The next one takes nothing on the way.
   const grows = (from, to) => cents(r.card(to).totals.balance) - cents(r.card(from).totals.balance) - cents(r.view(from).stackSummary.surplus.amount);
-  assert.equal(grows('2027-02-12', '2027-02-26'), -30000);
-  assert.equal(grows('2027-02-26', '2027-03-12'), 0);
+  assert.equal(grows('2027-02-12', '2027-02-26'), 0);
+  assert.equal(grows('2027-02-26', '2027-03-12'), -30000);
   assert.equal(grows('2027-07-30', '2027-08-13'), 0);
 
   const page = await loadStackPage({ data: r.data });
@@ -90,12 +90,12 @@ test('a later card that starts on the opening day has it, one that starts the da
 });
 
 test('the same on the real card, by the day asked', () => {
-  for (const day of ['2027-02-19', '2027-02-20']) {
+  for (const day of ['2027-02-19', '2027-02-20', '2027-02-21']) {
     const r = read(day);
     withCover(r.now('current'), '2027-02-20', day);
     withCover(r.now('next'), '2027-02-20', day + ' next');
   }
-  for (const day of ['2027-02-21', '2027-07-31']) {
+  for (const day of ['2027-03-07', '2027-07-31']) {
     const r = read(day);
     withoutCover(r.now('current'), day);
     // The next card goes by its own first day: on July 31 that is August 13.
@@ -118,7 +118,7 @@ test('the next and the later cards are the same whatever day they are asked on',
       const text = day + ' for ' + start;
       // The next card keeps this year's bill through its own period, as it did.
       if (start >= '2027-08-01') withCover(r.card(start), '2028-02-20', text);
-      else if (day === '2027-02-19' && r.view(start).timelineRole === 'next') withCover(r.card(start), '2027-02-20', text);
+      else if (start <= '2027-03-06') withCover(r.card(start), '2027-02-20', text);
       else withoutCover(r.card(start), text);
     }
   }
@@ -128,13 +128,15 @@ test('the first occurrence is told by the bill\'s own dates, also over February 
   // Every March 1, first on or after March 2, 2027: the first one is March 1, 2028, 365 days later.
   const leap = { month: 3, day: 1, firstDue: '2027-03-02' };
   withCover(read('2027-03-03', { bill: leap }).now('current'), '2028-03-01', 'March 1, 2028 is the first');
-  withoutCover(read('2027-03-03', { bill: { ...leap, firstDue: '2027-03-01' } }).now('current'), 'March 1, 2028 is the second');
+  withCover(read('2027-03-03', { bill: { ...leap, firstDue: '2027-03-01' } }).now('current'), '2027-03-01', 'first is unpaid');
+  withoutCover(read('2027-03-16', { bill: { ...leap, firstDue: '2027-03-01' } }).now('current'), 'March 1, 2028 is the second');
 });
 
 test('a bill that names the card it is paid with waits the same way', () => {
   const on = day => read(day, { card: true, bill: { jointCash: undefined, payingAccount: 'inv-card' } });
   assert.equal(due(on('2027-02-19').now('current')), '2027-02-20', 'this year\'s');
-  for (const day of ['2027-02-21', '2027-07-31']) assert.equal(due(on(day).now('current')), undefined, day + ': next year\'s waits');
+  assert.equal(due(on('2027-02-21').now('current')), '2027-02-20');
+  for (const day of ['2027-03-07', '2027-07-31']) assert.equal(due(on(day).now('current')), undefined, day + ': next year\'s waits');
   assert.equal(due(on('2027-08-01').now('current')), '2028-02-20', 'open');
 });
 test('unpaid after its date, or bought with its tag: the payment is read as before, only the next goal is held back', () => {
@@ -149,7 +151,8 @@ test('unpaid after its date, or bought with its tag: the payment is read as befo
     assert.deepEqual(facts(after), facts(before), 'tag ' + tag);
     assert.deepEqual(facts(after).evidence, tag ? [['cover@2027-02-20', '2027-02-18', 'posted']] : null);
     assert.equal(facts(after).bill.length, 1);
-    withoutCover(after.now('current'), 'tag ' + tag);
+    if (tag) withoutCover(after.now('current'), 'paid');
+    else withCover(after.now('current'), '2027-02-20', 'unpaid');
   }
 });
 
@@ -157,7 +160,18 @@ test('the first occurrence, a bill without a first date and a bill that is no sa
   // First due ten months ahead: on the card at once. Without firstDue the next one follows at once.
   withCover(read('2027-02-21', { bill: { firstDue: '2028-02-20' } }).now('current'), '2028-02-20', 'first occurrence');
   withCover(read('2027-02-21', { bill: { firstDue: '2027-03-01' } }).now('current'), '2028-02-20', 'first occurrence after an uneven first date');
-  withCover(read('2027-02-21', { bill: { firstDue: undefined } }).now('current'), '2028-02-20', 'no first date');
+  withCover(read('2027-02-21', { bill: { firstDue: undefined } }).now('current'), '2027-02-20', 'no first date still keeps the recent occurrence through grace');
+  withCover(read('2027-03-07', { bill: { firstDue: undefined } }).now('current'), '2028-02-20', 'no first date follows at once after grace');
   const fee = read('2027-02-21', { bill: { savingsGoal: false } });
   assert.deepEqual(F.fundingSequence(fee.data.plan, '2027-02-21', fee.opts).filter(row => row.id === 'cover').map(row => row.date), ['2028-02-20']);
+});
+
+test('a posted tie for this exact bill occurrence can release it; pending, unmatched or other occurrences cannot', () => {
+  const r = read('2027-02-21'), bill = r.data.plan.bills.find(x => x.id === 'cover');
+  const tied = { id: 'cover', date: '2027-02-20', postedOn: '2027-02-21', actual: 300, transactionId: 'invented', paidTie: true };
+  const date = row => F.savingsLinkTarget.yearlyCardSelection(bill,r.data.plan,'2027-02-21','2028-12-31',
+    { ...r.opts, currentPeriodActuals: { ...r.opts.currentPeriodActuals, representedActuals: [row] } }).date;
+  assert.equal(date(tied),'2028-02-20');
+  for (const row of [{...tied,pending:true},{...tied,paidTie:false},{...tied,date:'2026-02-20'},{...tied,id:'someone-else'},{...tied,transactionId:null}])
+    assert.equal(date(row),'2027-02-20');
 });

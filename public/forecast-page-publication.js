@@ -1658,7 +1658,7 @@
     // On a later period's card a goal whose last day has passed by its first day has been paid: it is in neither the pour nor the rows.
     const paidBefore = item => finishedKeys.has(item?.key) || dated(item) && (item.finishDate || item.date) < shownOn;
     const gone = new Set(!bounded ? [] : ahead ? allItems.filter(paidBefore).map(item => item.key) : allItems.filter(item => finishedKeys.has(item?.key)
-      || dated(item) && (item.finishDate || item.date) < pourStart && !heldAcrossBoundary(item)).map(item => item.key));
+      || dated(item) && (item.finishDate || item.date) < (item.source === 'yearly-card-paid-bill' ? shownOn : pourStart) && !heldAcrossBoundary(item)).map(item => item.key));
     // SG2 owner rule: a finished goal leaves the card 14 days after its date UNLESS it carries a known
     // positive tagged tally, which stays shown (tally-only) against the completed goal regardless of age.
     // No/zero/withheld tally, and every non-finished item: the incumbent leaving is unchanged.
@@ -1666,7 +1666,7 @@
       && item.commitmentCost?.taggedSpend?.status === 'known' && isSavingsFigure(item.commitmentCost.taggedSpend.amount)
       && item.commitmentCost.taggedSpend.amount > 0;
     const offCard = new Set(!bounded ? [] : ahead ? gone : allItems.filter(item => dated(item) && !finishedWithTaggedSpend(item)
-      && savingsOccurrenceCutoff(item.key, item.finishDate || item.date, savingsCommitmentId(plan, item.id)) < shownOn).map(item => item.key));
+      && (item.source === 'yearly-card-paid-bill' ? item.finishDate || item.date : savingsOccurrenceCutoff(item.key, item.finishDate || item.date, savingsCommitmentId(plan, item.id))) < shownOn).map(item => item.key));
     const readReserves = () => savingsLinkTarget.cardReserves(plan, asOf, opts, funding?.stock?.reportedStock);
     const cardReserves = ahead ? ahead.shared.reserves ??= readReserves() : readReserves();
     // A finished goal holds no reserve of its own, but a proved Savings payment for its card purchase made after the balance date is
