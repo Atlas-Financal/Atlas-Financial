@@ -878,7 +878,28 @@
         const noted = definiteNotedCard(cash.tx);
         return !!(noted && noted !== card.account);
       };
-      const fits = (card, cash) => near(card, cash)
+      // A posted receipt can take longer over a weekend. Extend only the
+      // same-period, exact named Bills payer lane; mutual uniqueness below
+      // still applies across short and delayed matches. No unnamed, guessed,
+      // Savings, grouped or pending leg acquires a longer pairing window.
+      const lateNamedRaw = (card, cash) => {
+        const lag = diffDays(cash.tx.date, card.tx.date);
+        return card.cents === cash.cents && lag > CARD_PAYMENT_PAIR_DAYS && lag <= 7
+          && periodOf(card.tx.date) === periodOf(cash.tx.date)
+          && !payDownOnly.has(card.account) && billsNoteCard(cash.tx) === card.account
+          && cash.tx.tdCardPaymentIdentity === true && card.tx.pending === false
+          && card.tx.savingsPostingEvidence === 'posted' && cash.tx.parentId == null && card.tx.parentId == null
+          && !cash.tx.pendingPostedDuplicate && !card.tx.pendingPostedDuplicate
+          && !card.tx.contradictoryEvidence && !card.tx.pendingPostedAmbiguous
+          && !cash.tx.cardMinimumMentioned && !cash.tx.cardMinimumNamed && !cash.tx.minimumCategoryDebt
+          && isTdCardPaymentCredit(card.tx);
+      };
+      const lateNamed = (card, cash) => lateNamedRaw(card, cash)
+        && legs.cardCredit.filter(other => other.account === card.account
+          && (near(other, cash) || lateNamedRaw(other, cash))).length === 1
+        && [...legs.cashDebit, ...legs.reserveDebit].filter(other => !notedElsewhere(other, card)
+          && !cardPaymentDestinationConflict(other.tx) && (near(card, other) || lateNamedRaw(card, other))).length === 1;
+      const fits = (card, cash) => (near(card, cash) || lateNamed(card, cash))
         && !notedElsewhere(cash, card) && !cardPaymentDestinationConflict(cash.tx)
         && (!tdPaymentCreditOnly(card.tx) || (cash.tx.tdCardPaymentIdentity === true
           && (cash.tx.cardPaymentNoteDestination == null || cash.tx.cardPaymentNoteDestination === card.account)));
