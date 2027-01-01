@@ -69,6 +69,7 @@ async function serveInvented(history) {
     setTimeout(() => {
       released = true;
       worker.emit('message', { closing: 'already-captured', opening: 'history-forecast-capture-failed' });
+      worker.emit('exit', 0); // as the real worker: its turn ends with its exit, not with its message
     }, SESSION_MS);
     return worker;
   } });

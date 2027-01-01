@@ -18,7 +18,19 @@ const CARD_IDS = new Set(Object.values(CATEGORIES));
 // issuer receipt is the card's own posted PAYMENT - THANK YOU credit. Triangle
 // and MBNA have no card feed and stay To confirm (lead dispatch U4, option A).
 const NOTE_CARD_IDS = new Set(['cashback', 'travelvisa', 'tdcc']);
-const iso = value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)
+// Asked of the same few hundred dates hundreds of thousands of times in one observation. Pure, and only true or false is kept.
+const isoRead = new Map();
+const iso = value => {
+  let known = isoRead.get(value);
+  if (known === undefined) {
+    known = isoText(value);
+    if (typeof value !== 'string' || value.length > 10) return known;
+    if (isoRead.size >= 8192) isoRead.clear();
+    isoRead.set(value, known);
+  }
+  return known;
+};
+const isoText = value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)
   && Number.isFinite(Date.parse(value + 'T00:00:00Z'))
   && new Date(value + 'T00:00:00Z').toISOString().slice(0, 10) === value;
 const cents = value => typeof value === 'number' && Number.isFinite(value)
@@ -116,6 +128,10 @@ function observe(input) {
     if (linked.length === 1) verifiedIndependentOwnerDebitIds.push(owner.debitId);
   }
   const hits = [], pendingHits = [];
+  // Posted rows up to the day read, for the two searches for a return below. Which of them are dated on or after a payment is asked there.
+  let settledRows = null;
+  const settledFrom = tx => (settledRows ||= transactions.filter(other => other.pending !== true
+    && other.currency === 'cad' && iso(other.date) && other.date <= asOf)).filter(other => other !== tx && other.date >= tx.date);
   for (const tx of transactions) {
     // An exact minimum category is household confirmation (Dale 2026-10-07).
     // Otherwise a note naming exactly one TD card is a candidate, kept only if
@@ -213,12 +229,9 @@ function observe(input) {
       verifiedIndependentOwnerDebitIds })) continue;
     // A posted reversal of this categorized movement withdraws derived proof.
     // A generic purchase refund is not silently interpreted as a payment reversal.
-    const issuerReturns = transactions.filter(other => other !== tx && other.pending !== true
-      && other.currency === 'cad' && iso(other.date) && other.date >= tx.date && other.date <= asOf
-      && paymentReversal(other) && mapping(other)?.canonical?.id === debtId);
-    const fundingReturns = transactions.filter(other => other !== tx && other.pending !== true
-      && other.currency === 'cad' && iso(other.date) && other.date >= tx.date && other.date <= asOf
-      && ((other.minimumCategoryDebt === debtId && other.amount < 0
+    const since = settledFrom(tx);
+    const issuerReturns = since.filter(other => paymentReversal(other) && mapping(other)?.canonical?.id === debtId);
+    const fundingReturns = since.filter(other => ((other.minimumCategoryDebt === debtId && other.amount < 0
         && mapping(other)?.canonical?.id === map.canonical.id)
         || (other.amount < 0 && /revers/i.test(`${other.payee || ''} ${other.originalName || ''}`)
           // Several cards share bank aliases. An explicitly resolved different

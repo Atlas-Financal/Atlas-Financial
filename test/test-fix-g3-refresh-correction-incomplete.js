@@ -331,6 +331,7 @@ async function served(archive) {
     eq(owner.offer(request), 'started', 'owner: first offer starts a worker');
     await new Promise(r => setImmediate(r));
     spawned[0].emit('message', { closing: 'history-closing-incomplete', opening: 'already-captured' });
+    spawned[0].emit('exit', 0);
     clockMs += Capture.RETRY_MS + 1;
     eq(owner.offer(request), 'started', 'owner: the refused-correction result is not terminal; the day is offered again');
   }

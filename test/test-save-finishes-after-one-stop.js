@@ -101,7 +101,7 @@ test('a stopped scheduled save costs its own window, not the day, when the refre
 test('a save that had finished when the stop came, one that failed and a reader leave no count behind', async t => {
   const w = writers(t);
   w.offer(); await turns();
-  w.last().emit('message', DONE); w.gate.refreshStarted()(); await turns();
+  w.last().answer(DONE); w.gate.refreshStarted()(); await turns();
   assert.equal(w.lines[0].closing, 'appended');
   const stop = () => {}, held = w.gate.tryAcquire(stop);
   assert.equal(w.gate.finishingSave(), null);
@@ -196,7 +196,8 @@ const answer = (worker, checkedAt) => {
 test('the served page during a save that may not be stopped', async t => {
   t.mock.method(Date, 'now', () => Date.parse(NOW));
   const asked = options => Refresh.serve(canonical, env, options).then(data => data.liveOverlay.retainedRefresh || 'current', error => error.code);
-  const stops = [], save = () => gate.tryAcquire(() => stops.push(1));
+  // As with the real writers, a stopped save gives the archive back when its worker has ended, a moment later.
+  const stops = [], save = () => { const back = gate.tryAcquire(() => { stops.push(1); setImmediate(back, true); }); return back; };
   // Nothing to show yet: the refresh does not begin and the caller hears that at once.
   let release = save(); release(true);
   release = save();
@@ -211,7 +212,6 @@ test('the served page during a save that may not be stopped', async t => {
   release = save();
   const second = asked({ forceRefresh: true }); await turns();
   assert.deepEqual([refreshes.length, stops.length], [2, 1], 'the refresh stops the first try and does not wait');
-  release(true);
   answer(refreshes[1], '2026-08-21T17:30:00.000Z');
   assert.equal(await second, 'current'); await turns();
   release = save();

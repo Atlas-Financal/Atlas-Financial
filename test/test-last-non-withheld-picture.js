@@ -1,4 +1,5 @@
 'use strict';
+const workerFree = require('./lib/worker-free');
 // Dale, 2026-11-18: "If we have a failure where the whole page goes down we
 // should just keep it at the last full picture." A whole-plan hold can also be
 // raised on a COMPLETE refresh (for example an early deposit to confirm makes
@@ -101,7 +102,7 @@ if (threads.isMainThread && require.main === module) (async () => {
     const flag = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-withhold-')), 'withhold');
     const workerExits = [], RealWorker = threads.Worker;
     threads.Worker = class extends RealWorker {
-      constructor(...args) { super(...args); workerExits.push(new Promise(resolve => this.once('exit', resolve))); }
+      constructor(...args) { super(...args); workerExits.push(workerFree(this)); }
     };
     const drain = () => Promise.all(workerExits);
     const originalNow = Date.now;
@@ -179,7 +180,7 @@ if (threads.isMainThread && require.main === module) (async () => {
     const flag = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'atlas-withhold-')), 'withhold');
     const workerExits = [], RealWorker = threads.Worker;
     threads.Worker = class extends RealWorker {
-      constructor(...args) { super(...args); workerExits.push(new Promise(resolve => this.once('exit', resolve))); }
+      constructor(...args) { super(...args); workerExits.push(workerFree(this)); }
     };
     const drain = () => Promise.all(workerExits);
     const originalNow = Date.now; let now = Helpers.CLOCK;

@@ -2888,7 +2888,7 @@
   // object, the same start and options identical in every other field is
   // reused. This is not a cache across forecasts: the holder lives only for
   // that one search, any differing option (an income override, a scenario,
-  // a disabled id, a different packet) is a miss and recomputes, and a call
+  // a different packet) is a miss and recomputes, and a call
   // without a holder computes exactly as before.
   // What is matched is the options as the walk's caller passed them (`callerOpts`), before expandEvents resolves
   // `dalePayrollWalk`: that resolution is a function of the caller's options alone (the walk data,
@@ -2902,8 +2902,11 @@
   // search, so it matches by identity. test/test-weekly-search-held-income.js
   // varies weeklyVariable alone and checks the expansion and the hold set
   // are unchanged.
+  // The searches of one allocation share a holder. They differ in `disabled`,
+  // which expandEvents reads for bills, commitments and lump sums only, never
+  // for an income event.
   const HELD_OTHER_INCOME_PROBE_ONLY = new Set(
-    ['plannedFlows', 'injections', 'cardCoverageReuse', 'heldOtherIncomeReuse', 'weeklyVariable']);
+    ['plannedFlows', 'injections', 'disabled', 'cardCoverageReuse', 'heldOtherIncomeReuse', 'weeklyVariable']);
   function heldOtherIncomeInputsMatch(a, b) {
     if (a === b) return true;
     if (!a || !b) return false;
@@ -2912,9 +2915,6 @@
       if (HELD_OTHER_INCOME_PROBE_ONLY.has(key)) continue;
       const x = a[key], y = b[key];
       if (x === y) continue;
-      // Each probe builds its own `disabled` array; compare what it lists.
-      if (key === 'disabled' && Array.isArray(x) && Array.isArray(y)
-          && x.length === y.length && x.every((id, i) => id === y[i])) continue;
       return false;
     }
     return true;
@@ -10079,10 +10079,10 @@
   // evidence: a savings credit, debit, or internal-transfer savings leg
   // must not change the reconstructed payday-morning opening. Completeness
   // of the household-cash gap is a separate fail-closed question.
-  function gapMovementAffectsSpendableOpening(mov, plan) {
+  function gapMovementAffectsSpendableOpening(mov, plan, once) { // `once`: shared by the movements of one gap
     if (!gapMovementAffectsJointCash(mov)) return false;
     const id = gapMovementAccountId(mov);
-    if (isRecognizedHouseholdReserve(plan, id)) return false;
+    if (isRecognizedHouseholdReserve(plan, id, once)) return false;
     if (!id) return true;
     const rows = ((plan && plan.startingCash && plan.startingCash.breakdown) || []);
     const hasChequing = rows.some(
@@ -10155,7 +10155,7 @@
     if (!Number.isFinite(Number(openingCash))) return null;
     if (openingAsOf === morningDate) return roundCent(openingCash);
     if (!paydayGapCashComplete(plan, morningDate, opts)) return null;
-    const packet = paydayGapCashPacket(opts);
+    const packet = paydayGapCashPacket(opts), once = {};
     const inGap = [];
     for (const mov of packet.movements) {
       if (!mov || !mov.date) continue;
@@ -10177,7 +10177,7 @@
     }
     let balance = roundCent(openingCash);
     for (const mov of inGap) {
-      if (!gapMovementAffectsSpendableOpening(mov, plan)) continue;
+      if (!gapMovementAffectsSpendableOpening(mov, plan, once)) continue;
       const amt = Number(mov.amount);
       if (!Number.isFinite(amt)) return null;
       balance = roundCent(balance + amt);
@@ -13275,11 +13275,11 @@
     return ids;
   }
 
-  function isRecognizedHouseholdReserve(plan, accountId) {
+  function isRecognizedHouseholdReserve(plan, accountId, once = {}) {
     const id = accountId == null ? '' : String(accountId).trim();
     if (!id) return false;
     if (id === DESIGNATED_RESERVE_ID) return true;
-    return configuredPurposeReserveAccountIds(plan).indexOf(id) !== -1;
+    return (once.reserves ||= configuredPurposeReserveAccountIds(plan)).indexOf(id) !== -1;
   }
 
   function householdCashLocationLabel(plan, id) {

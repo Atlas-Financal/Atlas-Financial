@@ -207,9 +207,9 @@ async function home(env = ENV) {
     assert.equal(await w.james(m.id, 'Done after all.'), 200); assert.deepEqual([(await w.of(m.id)).state, (await w.of(m.id)).overdue], ['answered', undefined]);
   });
 
-  await check('a typed no before James has fetched the yes takes it back; after it, the no follows', async () => {
+  await check('a typed no before James claims the yes takes it back, even when fetched; the no still follows', async () => {
     let w = await home(); await w.silence(); let yes = await w.say('Yes', await w.asksJames()); const no = await w.say('No wait'); assert.equal(no.by, 'james'); assert.equal((await w.of(yes.id)).state, 'changed'); assert.deepEqual((await w.fetch()).map(m => m.text), ['No wait']);
-    w = await home(); await w.silence(); yes = await w.say('Yes', await w.asksJames()); await w.fetch(); await w.say('No wait'); assert.equal((await w.of(yes.id)).state, 'sent'); assert.deepEqual((await w.fetch()).map(m => m.text), ['No wait']);
+    w = await home(); await w.silence(); yes = await w.say('Yes', await w.asksJames()); await w.fetch(); await w.say('No wait'); assert.equal((await w.of(yes.id)).state, 'changed'); assert.equal(await w.claim(yes.id, 'james'), 400); assert.deepEqual((await w.fetch()).map(m => m.text), ['No wait']);
   });
 
   await check('a restart in between: nothing is known, James is given nothing and no old question can be answered', async () => {

@@ -81,6 +81,10 @@ message: `"text": "Yes"`, with `question` holding his sentence word for word and
 - For the next 30 minutes new messages go to James at once. Then Money is tried
   again.
 - A Yes or No goes to whoever asked and is never handed on.
+- A No that reaches Atlas before the claim wins over an earlier Yes, fetched or
+  not: the claim is then refused. A tapped No takes back only the Yes under its
+  own question; a typed No or stop that names no question takes back every
+  unclaimed Yes. After the claim it is too late, and the outcome is still shown.
 - A late answer of Money is visible as text and cannot ask for a Yes.
 - **A Yes to one of them ends what the other had asked before.** Atlas cannot see
   whether both are about the same change, so it must be asked anew.
