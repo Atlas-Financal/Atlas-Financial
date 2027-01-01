@@ -502,7 +502,8 @@ function proveStackSavings(view, savings) {
   }
   assert.ok(savings && Array.isArray(savings.items) && savings.totals, 'authorized addition: stackSummary.savings lists items and totals');
   for (const item of savings.items) {
-    assert.ok(item.saved === null ? item.needed === null && item.trust === 'unavailable'
+    // A later period keeps a goal's amount where only its share is unknown: the order of today's withdrawals is not proved.
+    assert.ok(item.saved === null ? (item.needed === null || view.timelineRole === 'future') && item.trust === 'unavailable'
       : isFigure(item.saved) && isFigure(item.needed) && item.saved >= 0 && item.saved <= item.needed && ['calculated', 'estimated'].includes(item.trust),
     'authorized addition: a goal\'s saved is between 0 and its needed with a trust word, or both null and unavailable');
   }
@@ -519,7 +520,7 @@ function proveStackSavings(view, savings) {
     if (t.reasons.includes('items-two-weeks-after-date-left')) assert.ok(cents(t.saved) + cents(t.unallocated) <= cents(t.balance),
       'authorized addition: with items that left, saved + unallocated is at most the balance');
     else assert.equal(cents(t.saved) + cents(t.unallocated), cents(t.balance), 'authorized addition: saved + unallocated is the balance');
-  } else assert.ok(t.needed === null && t.unallocated === null && t.trust === 'unavailable', 'authorized addition: a withheld pour publishes no head');
+  } else assert.ok((t.needed === null || view.timelineRole === 'future') && t.unallocated === null && t.trust === 'unavailable', 'authorized addition: a withheld pour publishes no head');
   assert.ok(Array.isArray(t.reasons) && t.reasons.every(r => SAVINGS_REASONS.has(r)), 'authorized addition: savings totals reasons are closed');
 }
 // The Bills account card (Dale's decision on #821; lead brief #1620 7181064255): only the active view carries it; its

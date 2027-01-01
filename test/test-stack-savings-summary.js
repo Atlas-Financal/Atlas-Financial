@@ -90,7 +90,7 @@ const copies = {
     '      if (!known) { poured.set(item && item.key, null); continue; }', 'skip unknown'),
   staleCalculated: mutant("    const fresh = { current: 'calculated', dated: 'estimated', carried: 'estimated' };",
     "    const fresh = { current: 'calculated', dated: 'calculated', carried: 'calculated' };", 'stale calculated'),
-  noUnallocated: mutant('        unallocated: !atBalance && complete && left !== null ? left / 100 : null,', '        unallocated: null,', 'no unallocated'),
+  noUnallocated: mutant('        unallocated: (!atBalance || ahead && balance.cents !== null) && complete && left !== null ? left / 100 : null,', '        unallocated: null,', 'no unallocated'),
   oneAccount: mutant('    const stock = funding && funding.stock && funding.stock.reportedStock;',
     "    const first = funding && funding.stock && funding.stock.reportedStock;\n"
     + "    const stock = first && { ...first, amount: first.amount - 24 };", 'one account'),
@@ -312,7 +312,7 @@ function audit(F) {
       if (v.timelineRole === 'future') {
         r.later++;
         if (!s) { r.roleFail++; continue; }
-        if (s.items.some(x => (x.saved === null) !== (x.needed === null) || x.saved !== null && (x.saved < 0 || x.saved > x.needed))) r.capFail++;
+        if (s.items.some(x => x.saved !== null && (x.needed === null || x.saved < 0 || x.saved > x.needed))) r.capFail++;
         if (s.items.some(x => x.trust !== (x.saved === null ? 'unavailable' : 'estimated'))) r.trustFail++;
         if (s.totals.balance !== null && s.totals.balance < 0 || s.totals.saved !== null && s.totals.unallocated !== null
           && cents(s.totals.saved) + cents(s.totals.unallocated) !== cents(s.totals.balance)) r.sumFail++;

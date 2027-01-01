@@ -174,9 +174,51 @@ test('the walk itself: a bonus already received is in today\'s balance and is no
   // Surplus 500 holds a 300 bonus received on the 10th: only 200 is added. 1,000 + 200 = 1,200.
   const period = { surplus: 50000, after: '2026-10-23', bonuses: [{ date: '2026-10-10', saved: 0, counted: 30000 }] };
   const input = { funds: 100000, goals: [], periods: [period], until: '2026-10-23', today: DAY };
-  assert.deepEqual(walk(input), { left: 120000, paid: 0 });
+  assert.deepEqual(walk(input), { left: 120000 });
   assert.equal(walk({ ...input, periods: [{ ...period, bonuses: [{ date: '2026-10-10', saved: null, counted: 30000 }] }] }), null);
   assert.equal(walk({ ...input, periods: null }), null);
+});
+
+test('a withdrawal that may or may not be in today\'s balance: no balance later on, unless an earlier reading proves it', () => {
+  // The bank says 1,000 on the day 400 leaves Savings. A and B leave nothing. Kite, due Nov 2, takes its 500 before C.
+  //   the 1,000 already has the withdrawal   1,000 - 500 = 500 on C's first day
+  //   the 400 is still to leave              1,000 - 400 - 500 = 100
+  const at = (earlier, goals = [goal('kite', '2026-11-02', 500), BOAT]) => {
+    const w = world({ bills: { A: 1000, B: 1000 }, goals });
+    w.windowStart = '2026-09-01';
+    w.transactions.push(H.lm({ date: DAY, amount: 400, account: 'savings', payee: 'Invented withdrawal' }));
+    H.resetCaptures();
+    const { data, error } = H.dataOf(w);
+    assert.ifError(error);
+    if (earlier != null) data.plan.savingsPoolObservation.accounts.find(a => a.accountId === 'savings').earlier =
+      [{ value: earlier, date: '2026-10-13', since: '2026-10-13', rows: [] }];
+    const advice = F.recommend(data.plan, DAY, { ...data.plan.defaults, debts: data.debts || [], ...data.liveOverlay });
+    const view = key => advice.payPeriodViews.find(row => row.start === START[key]);
+    assert.deepEqual(['A', 'B'].map(key => view(key).stackSummary.surplus.amount), [0, 0]);
+    return { card: key => view(key).stackSummary.savings, next: view('B').stackSummary.savingsAtBalance };
+  };
+  const open = at(null);
+  assert.ok(open.next, 'the order of that day is not known');
+  assert.deepEqual(rows(open.card('C')), [['boat', null, 9000]]);
+  for (const key of ['C', 'D']) for (const figure of ['balance', 'saved', 'unallocated', 'stillToFund'])
+    assert.equal(open.card(key).totals[figure], null, key + ' ' + figure);
+  // 1,400 the day before less 400 is 1,000: it is in the balance. 1,000 the day before: it is still to leave.
+  for (const [earlier, left] of [[1400, 500], [1000, 100]]) {
+    const proved = at(earlier);
+    assert.deepEqual(rows(proved.card('C')), [['boat', left, 9000]]);
+    assert.deepEqual([proved.card('C').totals.balance, proved.card('D').totals.balance], [left, left + 1000]);
+  }
+  // With nothing else to save for, 500 or 100 is no Unallocated either.
+  const spare = at(null, [goal('kite', '2026-11-02', 500)]).card('C').totals;
+  assert.deepEqual([spare.balance, spare.unallocated], [null, null]);
+  // Both readings give lamp its 50 (Nov 20), so its share stands; what is left, 450 or 50, does not.
+  const lamp = at(null, [goal('kite', '2026-11-02', 500), goal('lamp', '2026-11-20', 50)]).card('C');
+  assert.deepEqual(rows(lamp), [['lamp', 50, 50]]);
+  assert.deepEqual([lamp.totals.balance, lamp.totals.unallocated], [null, null]);
+  // Kite at 1,200 takes everything either way: nothing is left, and that is known.
+  const all = at(null, [goal('kite', '2026-11-02', 1200), BOAT]);
+  assert.deepEqual(rows(all.card('C')), [['boat', 0, 9000]]);
+  assert.deepEqual([all.card('C').totals.balance, all.card('D').totals.balance], [0, 1000]);
 });
 
 test('the current, next and finished periods are as they were', () => {

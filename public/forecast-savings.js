@@ -1436,7 +1436,7 @@
     for (const goal of open) if (goal.lastDay && goal.lastDay < until) moves.push({ day: goal.lastDay < today ? today : goal.lastDay, goal });
     // Money that arrives on a goal's last day is there for it.
     moves.sort((a, b) => a.day.localeCompare(b.day) || (a.goal ? 1 : 0) - (b.goal ? 1 : 0));
-    let left = funds, paid = 0;
+    let left = funds;
     for (const { day, cents, goal } of moves) {
       if (!goal) { left += cents; continue; }
       if (goal.opensOn && goal.opensOn > day) { open.splice(open.indexOf(goal), 1); continue; }
@@ -1451,10 +1451,10 @@
         pour = share.left;
       }
       const out = Math.min(left, share.saved + goal.reserve);
-      left -= out; paid += out;
+      left -= out;
       open.splice(open.indexOf(goal), 1);
     }
-    return { left, paid };
+    return { left };
   };
 
   // F = B - E, then need-date allocation. B is dated observed cash and is

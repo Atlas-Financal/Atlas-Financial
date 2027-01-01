@@ -1585,8 +1585,8 @@
       : ahead ? ahead.shared.balance ??= readBalance() : readBalance();
     const margin = atBalance ? datedBadgeMargin(funding?.stock?.reportedStock, asOf, opts) : null;
     // A later period: the money this card pours today, walked to its first day (a withdrawal the bank's balance lacks is gone by then).
-    // When the order of that day's debits is unknown, the walk that has them all still to leave must end the same, or pay the same for every
-    // goal on the way; else the balance is not known.
+    // When the order of that day's debits is unknown there are two walks, without them and with all of them still to leave. The balance
+    // is known only where both end the same; the shares below are poured from each end, and one stands where both give it.
     const walk = funds => savingsLinkTarget.projectAhead({ funds, periods: ahead.periods, until: view.start, today: financialDate(asOf),
       goals: allItems.map(item => ({ date: dated(item) ? item.date : null, lastDay: dated(item) ? item.finishDate || item.date : null,
         need: isSavingsFigure(item?.needed) && item.needed >= 0 && Object.hasOwn(STACK_TRUST_RANK, item.trust) ? savingsFigureCents(item.needed) : null,
@@ -1595,10 +1595,10 @@
     if (ahead) {
       const walked = reported.cents === null ? null : walk(atBalance ? reported.cents : reported.pourCents);
       const low = lowFunds === null ? null : walk(lowFunds);
-      const known = walked && (!atBalance || (low ? low.left === walked.left || low.paid === walked.paid : walked.paid === 0));
-      lowFunds = known && low ? low.left : null;
-      balance = { cents: known ? walked.left : null, pourCents: known ? walked.left : null,
-        trust: known ? 'estimated' : 'unavailable', reason: known ? 'balance-projected' : 'balance-projection-unavailable',
+      const known = walked && (!atBalance || low?.left === walked.left);
+      lowFunds = walked && low ? low.left : null;
+      balance = { cents: known ? walked.left : null, pourCents: walked ? walked.left : null, trust: walked ? 'estimated' : 'unavailable',
+        reason: known ? 'balance-projected' : 'balance-projection-unavailable',
         ...(reported.pourReason ? { pourReason: reported.pourReason } : {}) };
     }
     const reasons = ['owner-rule:balance-poured-nearest-due-first', balance.reason,
@@ -1623,7 +1623,7 @@
     const balanceDates = atBalance ? funding?.stock?.reportedStock?.balanceDates?.map(row => row.date) : null;
     if (atBalance && (!coherent || !balanceDates?.length || !balanceDates.every(savingsDate)
         || !SAVINGS_ORDER_UNKNOWN.includes(balance.pourReason))) return null;
-    let left = coherent ? (atBalance ? balance.cents : balance.pourCents) : null;
+    let left = coherent ? (atBalance && !ahead ? balance.cents : balance.pourCents) : null;
     // Each tagged card charge leaves the pot before the first share. A share cut short that way is an estimate, as the charge's own is.
     const reserves = order.map(({ item }) => item ? reserveCents(item.key) : 0);
     const reservesHeld = left === null ? 0 : left - savingsLinkTarget.afterReserves(left, reserves);
@@ -1942,14 +1942,14 @@
       ...(details.length ? role !== 'current' ? { rowDetails: details } : { details } : {}),
       totals: {
         balance: coherent && balance.cents !== null ? balance.cents / 100 : null,
-        ...(allDue || ownerClosedRoster ? { balanceHeadTrust: balance.trust } : {}),
+        ...(allDue || ownerClosedRoster ? { balanceHeadTrust: ahead && balance.cents === null ? 'unavailable' : balance.trust } : {}),
         saved: complete ? pourOut.reduce((s, item) => s + savingsFigureCents(item.saved), 0) / 100 : null,
         needed: complete || atBalance && pourOut.length > 0 && pourOut.every(item => item.needed !== null) ? pourOut.reduce((s, item) => s + savingsFigureCents(item.needed), 0) / 100 : null,
         fundedGross: headingTotals.fundedGross,
         goal: headingTotals.goal,
         spent: headingTotals.spent,
         stillToFund: headingTotals.stillToFund,
-        unallocated: !atBalance && complete && left !== null ? left / 100 : null,
+        unallocated: (!atBalance || ahead && balance.cents !== null) && complete && left !== null ? left / 100 : null,
         trust: complete ? running : 'unavailable',
         reasons,
       },
