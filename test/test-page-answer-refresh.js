@@ -42,7 +42,7 @@ if (threads.isMainThread) {
     const create = PageAnswer.create, serve = Refresh.servePage, stat = fs.statSync, readFile = fs.readFileSync;
     const file = path.resolve(__dirname, '..', 'data.json');
     const stalled = Object.assign(new (require('node:events').EventEmitter)(), {
-      unref() {}, postMessage() { this.started = true; }, terminate() { this.stopped = true; },
+      unref() {}, postMessage() { this.started = true; }, terminate() { this.stopped = true; if (this.threadId !== -1) { this.threadId = -1; this.emit('exit', 1); } return Promise.resolve(1); },
     });
     let answers, site, cancelledAtRead, requests = 0;
     try {

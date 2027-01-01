@@ -1005,6 +1005,8 @@ if (!isMainThread) {
       else if (job.unchangedFrom) { terminate(); over({ unchangedFrom: job.unchangedFrom, at: job.check.checkedAt }); }
       else {
         // A save or another refresh starts as if this worker were gone, and ends it.
+        const retired = saves.retiringWorker?.();
+        if (retired) job.worker.once('exit', retired);
         active.delete(job.worker);
         job.ended();
         emitTiming(job);
@@ -1055,7 +1057,7 @@ if (!isMainThread) {
   }
   function startJob(job, canonical, env) {
     if (job.settled) return;
-    job.timer = setTimeout(() => {
+    job.timer ||= setTimeout(() => {
       // A job-level timeout is a failed live attempt: the hold must be
       // recorded before the job settles, like every other path.
       if (!job.evidence) replayHeld = true;
@@ -1076,14 +1078,17 @@ if (!isMainThread) {
         if (current) return publishResult(job, canonical, env, result);
         replayReuse.clear();
         job.reused = null;
-        clearTimeout(job.timer);
+        clearTimeout(job.timer); job.timer = null;
         // A reuse took no worker slot; a fallback compute respects the cap.
         if (noRoom()) return finishJob(job, unavailable('live-refresh-busy'));
         startJob(job, canonical, env);
       });
       return;
     }
-    const ended = job.ended = saves.refreshStarted(); // a running save gives way, once, until this worker has exited
+    const waiting = saves.beforeRefresh?.();
+    if (waiting) { void waiting.then(() => startJob(job, canonical, env), () => finishJob(job, unavailable('live-refresh-unavailable'))); return; }
+    if (active.size >= MAX_ACTIVE_LIVE_REFRESHES) return finishJob(job, unavailable('live-refresh-busy'));
+    let ended;
     try {
       const data = { canonical, evidence: job.evidence,
         liveContext: job.liveContext, previousKey: job.previous?.liveKey, previousComparison: job.previous?.comparison,
@@ -1096,7 +1101,11 @@ if (!isMainThread) {
       if (!job.acquire) lastWorker = { settings, worker: () => new Worker(__filename, { workerData: { waits: true }, env }) };
       engine.interrupt();
       const loan = job.acquire ? null : engine.take(settings);
-      engine.end(); // never two that wait, and none beside a private acquisition
+      if (!loan) {
+        const leaving = engine.beforeNew();
+        if (leaving) { void leaving.then(() => startJob(job, canonical, env)); return; }
+      }
+      ended = job.ended = saves.refreshStarted();
       const worker = job.worker = loan?.worker || new Worker(__filename, { workerData: data, env });
       active.add(worker);
       if (loan) { job.online = performance.now(); worker.ref?.(); worker.postMessage({ job: data }); }
@@ -1190,7 +1199,7 @@ if (!isMainThread) {
     } catch (_) {
       // A constructor failure is a failed live attempt too: record the hold
       // before settling the job.
-      if (!job.worker) ended();
+      if (!job.worker) ended?.();
       if (!job.evidence) replayHeld = true;
       finishJob(job, unavailable('live-refresh-unavailable'));
     }

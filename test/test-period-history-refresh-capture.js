@@ -119,12 +119,15 @@ test('C6 offer() is fire-and-forget: never throws, single-flight, throttled, don
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(spawned, 1);
   worker.emit('message', { closing: 'history-store-unavailable', opening: 'history-store-unavailable' });
+  assert.equal(lines.length, 0, 'a receipt is not the end of the live worker');
+  worker.emit('exit', 0);
   assert.deepEqual(lines.at(-1), { type: 'period-history-capture', closing: 'history-store-unavailable', opening: 'history-store-unavailable' });
   assert.equal(owner.offer({ canonical: {}, evidence: ev, env, day: 'd1' }), 'throttled', 'a failure is retried later, not on every load');
   now += Capture.RETRY_MS;
   assert.equal(owner.offer({ canonical: {}, evidence: ev, env, day: 'd1' }), 'started');
   await new Promise(resolve => setImmediate(resolve));
   worker.emit('message', { closing: 'appended', opening: 'already-captured' });
+  worker.emit('exit', 0);
   now += Capture.RETRY_MS;
   assert.equal(owner.offer({ canonical: {}, evidence: ev, env, day: 'd1' }), 'done', 'a captured day is not re-attempted');
   assert.equal(owner.offer({ canonical: {}, evidence: ev, env, day: 'd2' }), 'started');

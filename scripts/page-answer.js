@@ -201,7 +201,7 @@ function create({ build, views = () => [], periodsFile = PERIODS, gate = Session
     let worker = lent, loan = null, timer = null, over = false, batch = null;
     if (requests || quiet) { wanted = true; lent?.terminate(); return; }
     const stop = () => { wanted = true; end(); };
-    const free = cancel ? null : gate.spare(stop);
+    const free = cancel ? null : gate.spare(stop, !!lent);
     const failedWorker = () => end(true);
     const end = (failed, reads = null) => {
       if (over) return;
@@ -209,12 +209,13 @@ function create({ build, views = () => [], periodsFile = PERIODS, gate = Session
       batch = null;
       clearTimeout(timer);
       worker?.off?.('exit', failedWorker);
-      if (!loan) worker?.terminate();
-      else if (reads) loan.giveBack(reads);
-      else loan.stop();
-      free(); cancel = null;
       if (failed) { asked = null; wanted = false; } // the page calculates; the next refresh or opening asks again
-      if (wanted || asked) later();
+      let released = false;
+      const release = () => { if (released) return; released = true; free(); cancel = null; if (wanted || asked) later(); };
+      if (loan && reads) { loan.giveBack(reads); return release(); }
+      if (!worker || worker.threadId === -1) return release();
+      worker.once('exit', release);
+      try { Promise.resolve(loan ? loan.stop() : worker.terminate()).then(release, () => {}); } catch { /* Keep turn until exit. */ }
     };
     if (!free) { wanted = true; lent?.terminate(); return later(); }
     cancel = stop; wanted = false;

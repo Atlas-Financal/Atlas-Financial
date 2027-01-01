@@ -224,10 +224,11 @@ function validateOffThread(operation, input, report, waitMs = VALIDATION_WAIT_MS
     try {
       worker = loan?.worker || new Worker(workerFile, { workerData: asked, env: {}, execArgv: [] });
     } catch (_) { try { report?.('unavailable'); } catch (__) { /* Diagnostics only. */ } resolve(null); return; }
-    let settled = false;
-    const exited = () => finish(null, 'unavailable');
-    const finish = (result, why, reads) => {
+    let settled = false, answer = null;
+    const exited = () => { if (settled) resolve(answer); else finish(null, 'unavailable', null, true); };
+    const finish = (result, why, reads, exitedAlready = false) => {
       if (settled) return;
+      answer = result;
       settled = true;
       clearTimeout(timer);
       if (loan) worker.off('exit', exited);
@@ -241,10 +242,10 @@ function validateOffThread(operation, input, report, waitMs = VALIDATION_WAIT_MS
           onTiming(timing);
         } catch (_) { /* Diagnostics only. */ }
       }
-      if (!loan) void worker.terminate().catch(() => {});
-      else if (why) loan.stop();
-      else loan.giveBack(reads);
-      resolve(result);
+      if (exitedAlready) return resolve(answer);
+      if (!loan) void worker.terminate().then(() => resolve(answer), () => {});
+      else if (why) Promise.resolve(loan.stop()).then(() => resolve(answer));
+      else { loan.giveBack(reads); resolve(answer); }
     };
     const timer = setTimeout(() => finish(null, 'timeout'), waitMs);
     if (onTiming) {
@@ -516,6 +517,8 @@ function create({ env: baseEnv = process.env, observations, clock = Date.now, op
   }
   async function saveNewest(wait) {
     if (!enabled(env) || !observations) return false;
+    for (let waiting; (waiting = gate.beforeSave?.());) await waiting;
+    if (!enabled(env)) return false;
     const picture = observations.exportClear();
     // Nothing clear to save (every read since boot was held or incomplete) is now said, not silent. A picture that is not
     // newer than the saved one is the ordinary quiet case.

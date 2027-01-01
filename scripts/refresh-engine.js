@@ -15,15 +15,25 @@ function create({ gate, current, stays = () => process.env.ATLAS_CALCULATOR_STAY
   function stop(worker) {
     quiet(worker);
     worker.on('error', () => {});
-    const gone = Promise.resolve(worker.terminate()).catch(() => {}).then(() => { leaving.delete(gone); });
+    const retired = gate.retiringWorker?.();
+    const { promise: gone, resolve } = Promise.withResolvers();
+    let ended = false;
+    const release = () => { if (ended) return; ended = true; worker.off('exit', release); leaving.delete(gone); retired?.(); resolve(); };
     leaving.add(gone);
+    if (worker.threadId === -1) release();
+    else {
+      worker.once('exit', release);
+      try { Promise.resolve(worker.terminate()).then(release, () => { if (worker.threadId === -1) release(); }); }
+      catch { if (worker.threadId === -1) release(); }
+    }
+    return gone;
   }
   function end() {
     const had = idle;
     idle = null;
     if (!had) return;
     had.worker.off('exit', had.gone);
-    stop(had.worker);
+    return stop(had.worker);
   }
   // It will be kept, but has not said yet that it is free: a save that begins now ends it as well.
   function expect(worker) {
@@ -56,7 +66,7 @@ function create({ gate, current, stays = () => process.env.ATLAS_CALCULATOR_STAY
   function loanOf(worker, settings) {
     quiet(worker);
     let over = false;
-    const once = act => (...given) => { if (!over) { over = true; if (lent === loan) lent = null; act(...given); } };
+    const once = act => (...given) => { if (!over) { over = true; if (lent === loan) lent = null; return act(...given); } };
     const loan = { worker, settings, giveBack: once(reads => keep(worker, settings, reads)), stop: once(() => stop(worker)) };
     return loan;
   }
@@ -98,6 +108,11 @@ function create({ gate, current, stays = () => process.env.ATLAS_CALCULATOR_STAY
     if (!lent && !leaving.size) return null;
     return (async () => { await lent?.over; while (leaving.size) await Promise.all(leaving); })();
   });
-  return Object.freeze({ stays, expect, keep, take, ask, interrupt, end });
+  function beforeNew() {
+    end();
+    for (const worker of [...coming]) { coming.delete(worker); stop(worker); }
+    return leaving.size ? Promise.allSettled([...leaving]) : null;
+  }
+  return Object.freeze({ stays, expect, keep, take, ask, interrupt, end, beforeNew });
 }
 module.exports = { create };
