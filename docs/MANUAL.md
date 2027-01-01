@@ -40,7 +40,7 @@ One pay, the other pay and other income make the total income. Bills, Budget, Mo
 
 ### Bills
 
-A paid bill has a check mark. An unpaid bill shows **Due** and its date. Tap a bill to see earlier payments. A bill shows here only in the pay period it is due in, a yearly bill too. The paid amount adds up the bills marked with a check or …, and the part already paid of a bill paid in part. In a saved period, a bill paid for less than planned can have a check without being in that amount. The mortgage has its own line in the income panel. Its details show the next payment date.
+A paid bill has a check mark. An unpaid bill shows **Due** and its date. Tap a bill to see earlier payments. A bill shows here only in the pay period it is due in, a yearly bill too. The paid amount adds up the bills with a check mark and the part already paid of a bill paid in part. A bill showing … is pending and may or may not be in it yet. In a saved period, a bill paid for less than planned can have a check without being in that amount. The mortgage has its own line in the income panel. Its details show the next payment date.
 
 ### Budget
 
@@ -168,7 +168,7 @@ Atlas reads four things on a ledger row. A correction shows after the next refre
 
 None of these moves money or changes a saved period. A note is not proof that a payment arrived. The ledger keeper changes nothing on an earner's own outside account.
 
-When a pending bill row arrives, categorize and link it to the matching recurring bill. Use the original purchase's tags on a pending refund if that purchase was tagged. Pending does not mean posted. But a pending bill payment that the ledger has linked or sorted already counts as paid: the row shows a check mark, or … until it posts.
+When a pending bill row arrives, categorize and link it to the matching recurring bill. Use the original purchase's tags on a pending refund if that purchase was tagged. Pending does not mean posted. But Atlas may already count a pending bill payment as paid: the row then shows a check mark, or … until it posts. The … alone does not show that it is counted.
 
 ### The exact note forms
 
@@ -223,7 +223,7 @@ On payday:
 1. Refresh once and check that the pay arrived.
 2. Open the period that just ended. Its Surplus can change, because planned money that was not spent is released.
 3. Wait until its Bills card says **At close**. That means the period has been saved with complete evidence after it ended. A pending row keeps the period open.
-4. Look at the Bills account. If the period ended short, make no move from Bills to Savings on payday or in the next three days. If there is a positive Surplus and you have not moved it yet, move it yourself, in your bank, in one transfer. Make any other move from Bills to Savings after payday and the three days that follow, or it counts as Surplus too.
+4. Look at the Bills account. If the period ended short, make no move from Bills to Savings on payday or in the next three days. If there is a positive Surplus and you have not moved it yet, move it yourself, in your bank, in one transfer. Make any other move from Bills to Savings after payday and the three days that follow, or it can be counted as Surplus.
 
 Atlas saves a period only when the evidence is in:
 
