@@ -187,8 +187,8 @@ ok(sport.sinking > 0, 'the season fees are tracked as a sinking fund instead', m
   // have owner cash dates. Hand-sum the newly dated non-sport amounts.
   const monthsInWindow = (plan.windowDays || 91) / (365.25 / 12);
   const HAND_NONSPORT_SINKING = 1500 + 1500 + 500 + 4300 + 3000 // seattle-nov, seattle-dec, linden-birthday, christmas-2026, san-diego
-    + 3500 + 1500 + 1500 // the three summer 2027 tournaments (owner request, 2026-12-30)
-    + 650; // logan-birthday-2027 (owner request, 2026-12-30)
+    + 5000 + 1500 + 1500 // the three summer 2027 tournaments (owner, 2026-12-30; Legends changed 2027-01-01)
+    + 700; // logan-birthday-2027 (owner, 2027-01-01)
   ok(near(budget.sinkingMonthly, sport.sinking + HAND_NONSPORT_SINKING / monthsInWindow),
     'sinkingMonthly is sport sinking plus independently dated travel/Christmas smears',
     money(budget.sinkingMonthly));
