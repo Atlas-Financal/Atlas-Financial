@@ -665,9 +665,11 @@
     return (tx, cls) => {
       const base = cls || classifyCurrentPeriodTransaction(tx, plan, classifyOpts);
       if (!base || base.kind === 'held-outflow') return base;
-      // The minimum it settles is off as a minimum; what goes beyond that is off here.
-      if (base.kind === 'external' && tx.keptBackLinePayment === true) {
+      // The minimum it settles is off as a minimum; what goes beyond that is off here. Where no single minimum of its period takes any
+      // of it (due in another period, two of them, or the payments cannot be read), all of it is off here, as when Bills pays.
+      if (base.kind === 'external' && tx.keptBackLinePayment === true && Number(tx.amount) > 0) {
         const beyond = remainingHelocHold(tx);
+        if (beyond == null) return heldOutflowResult('transfer-debit-unproven', null);
         return beyond > 0 ? heldOutflowResult('heloc-payment-above-minimum', { heldAmount: beyond }) : base;
       }
       const held = unprovenTransferDebit(tx, base, plan, classifyOpts, pairedToCard, remainingHelocHold);

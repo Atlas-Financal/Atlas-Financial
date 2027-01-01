@@ -6,7 +6,7 @@
 // Invented hand, Dec 18 to 31: pay 2,003 + second pay 1,007 = 3,010; groceries 211, mortgage 317, line of credit minimum 293.
 //   Paid 313 from the pay account, 694 moved to Bills:  3,010 - 211 - 317 - 313 = 2,169, running, finished and both saves.
 //   Not proved: running holds the 293: 2,189. The same money must never read 2,482 (nothing off) or 1,876 (off twice).
-//   Next period, Jan 1 to 14: 2,003 - 211 = 1,792 in every case.
+//   Next period, Jan 1 to 14: 2,003 - 211 = 1,792 where no minimum falls in it.
 const assert = require('node:assert/strict'), path = require('node:path');
 const { test, before, after } = require('node:test');
 process.env.REFRESH_HOUSEHOLD_START = '2026-12-04';
@@ -26,7 +26,7 @@ driver.setMap(map);
 before(() => driver.ready);
 after(() => driver.close());
 
-function canonical() {
+function canonical(minimums = [['2026-12-21', 293]]) {
   const data = H.canonical(), { plan } = data;
   plan.income = [{ ...plan.income[0], amount: 2003 },
     { id: 'amandaSalaryMonthEnd', label: 'Invented second pay', frequency: 'once', date: '2026-12-31', amount: 1007, confidence: 'confirmed' }];
@@ -34,8 +34,8 @@ function canonical() {
   plan.bills = []; plan.commitments = [];
   plan.obligations = [{ id: 'mortgage-pay', label: 'Invented mortgage', debtId: 'mortgage', effect: 'payment', frequency: 'once', date: '2026-12-20',
     amount: 317, confidence: 'confirmed', payingAccount: 'chequing-a' },
-  { id: 'heloc-min', label: 'HELOC minimum', debtId: 'heloc', effect: 'payment', frequency: 'once', date: '2026-12-21', amount: 293,
-    confidence: 'confirmed', payingAccount: 'chequing-a' }];
+  ...minimums.map(([date, amount], at) => ({ id: 'heloc-min' + (at || ''), label: 'HELOC minimum', debtId: 'heloc', effect: 'payment', frequency: 'once', date, amount,
+    confidence: 'confirmed', payingAccount: 'chequing-a' }))];
   return data;
 }
 let id = 960000;
@@ -62,8 +62,8 @@ function shows(result) {
   const views = driver.advise(result.data).payPeriodViews, of = start => views.find(view => view.start === start)?.stackSummary?.surplus?.amount ?? null;
   return [of(P.start), of(NEXT)];
 }
-async function play(extra) {
-  const rows = HOUSE.concat(extra), args = (day, hour) => { const clock = at(day, hour); return [canonical(), H.iso(clock), shot(rows, clock - 60000)]; };
+async function play(extra, minimums) {
+  const rows = HOUSE.concat(extra), args = (day, hour) => { const clock = at(day, hour); return [canonical(minimums), H.iso(clock), shot(rows, clock - 60000)]; };
   const press = driver.session(), timer = driver.session();
   for (const session of [press, timer]) {
     await session.refresh(...args(B.end, 12), 'ok', false);
@@ -107,6 +107,28 @@ const cases = [
   ['the bank text of the debit is a transfer to a card', [...KEPT, own('2026-12-28', 313, 'AB123 TFR-TO C/C'), receipt()], AS_BEFORE],
   ['two bank references that disagree', [...KEPT, own('2026-12-28', 313, 'ZZ111 TFR-TO 1112223'), receipt()], AS_BEFORE],
 ];
+// The money leaves once, in its own period, whether or not one minimum there takes it. Each figure is also what the same 313 paid from
+// Bills shows, in the same household: that second play stands beside it. 3,010 - 211 - 317 - 313 = 2,169.
+const fromBills = [pay(), ...move(1007), row('chequing-a', '2026-12-28', 313, { cat: 'Transfer', payee: 'GH777 TFR-TO 1112223', notes: 'card payment: HELOC' }),
+  receipt(313, '2026-12-29', { payee: 'GH777 TFR-FR 1112223' })];
+const NOW = '2026-12-21', LATER = '2027-01-05';
+// Money back to Bills noted for the line: its direction is not settled, so the line's payments of that period cannot be read.
+const unread = row('chequing-a', '2026-12-22', -43, { cat: 'Transfer', payee: 'KL444 TFR-FR 1112223', notes: 'card payment: HELOC' });
+const places = [
+  // The next period holds its own minimum again, 2,003 - 211 - 293: a minimum paid early is not carried on there. Known for Bills (#2588).
+  ['the minimum is due in the next period', [[LATER, 293]], [], { ...RIGHT, next: 1499 }],
+  ['a minimum now and the next one later', [[NOW, 293], [LATER, 293]], [], { ...RIGHT, next: 1499 }],
+  ['no minimum planned', [], [], RIGHT],
+  // Two minimums: neither is settled, both stay held beside the payment, and nothing is saved. 2,169 - 293 - 97.
+  ['two minimums in the period', [[NOW, 293], ['2026-12-28', 97]], [], { running: 1779, finished: 1779, next: 1792, saved: [[], []] }],
+  // 2,169 - 293: the minimum stays held too, and nothing is saved.
+  ['the payments of the line cannot be read', [[NOW, 293]], [unread], { running: 1876, finished: 1876, next: 1792, saved: [[], []] }],
+  ['they cannot be read, the minimum is due later', [[LATER, 293]], [unread], { ...RIGHT, next: 1499 }],
+];
+for (const [label, minimums, more, expected] of places) test('comes off once: ' + label, async () => {
+  assert.deepEqual(await play([...KEPT, paid(), receipt(), ...more], minimums), expected, 'from the pay account');
+  assert.deepEqual(await play([...fromBills, ...more], minimums), expected, 'from Bills');
+});
 for (const [label, rows, expected] of cases) test(label, async () => {
   const shown = await play(rows);
   if (expected) assert.deepEqual(shown, expected);
