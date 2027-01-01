@@ -388,6 +388,14 @@
         if(!(due>0)||covered<=0||sends.reduce((sum,send)=>sum+send.cents,0)<covered)continue;
         const before=carried?0:Math.min(covered,sends.filter(send=>send.date<view.start).reduce((sum,send)=>sum+send.cents,0));
         const previous=row.status==='PAID'?0:isStackFigure(row.remaining)?stackCents(row.remaining):null;
+        // Met early and not reordered: only the running period, only where the card's own line is known, and only what does not say so yet.
+        const early=!fact.reorderedAt;
+        if(early) {
+          const line=periodCardCreditByPeriod.get(view).credit?.lines.find(one=>String(one.id)===fact.card);
+          if(view.role!=='active'||row.paymentReversed||row.paymentPending||!isStackFigure(line?.minimumPaid?.amount)||stackCents(line.minimum.amount)!==due)continue;
+          if(stackCents(line.minimumPaid.amount)!==covered)reorderedDisplay.set(fact.card,[{due,left,before,early}]);
+          if(previous===left)continue;
+        }
         if(previous!==null&&isStackFigure(view.remainingBills))view.remainingBills=roundCent(view.remainingBills+(left-previous)/100);
         Object.assign(row,{actual:covered/100,remaining:left/100,status:left?'still due':'PAID',settlement:left?'upcoming':'represented',
           glanceKind:left?'still-due':'paid',householdPaymentStatus:left?'partial':'paid',issuerMinimumStatus:left?'unconfirmed':'satisfied',
@@ -395,6 +403,7 @@
         if(left)delete row.cashPaymentStatus;
         if(row.minimumCoverage)row.minimumCoverage={...row.minimumCoverage,covered:covered/100,due:due/100,status:left?'partial':'covered-by-payment'};
         if(carried)row.carriedRemainder={...carried,covered:covered/100,left:left/100};
+        if(early)continue;
         const items=reorderedDisplay.get(fact.card)||[];items.push({due,left,before});reorderedDisplay.set(fact.card,items);
       }
       if(reorderedDisplay.size)view.paidBills=lookup.periodPaidBillDisclosure(view.bills);
@@ -414,13 +423,16 @@
       if(cardCredit?.credit&&reorderedDisplay.size){
         const lines=cardCredit.credit.lines.map(line=>{
           const pieces=reorderedDisplay.get(String(line.id));if(pieces?.length!==1)return line;
-          const {due,left,before}=pieces[0];
+          const {due,left,before,early}=pieces[0];
           const next={...line,minimum:{...line.minimum,amount:due/100},minimumPaidBefore:before/100,minimumSettledBeforePeriod:before===due,
             minimumRemainder:{...line.minimumRemainder,amount:left/100,trust:line.minimumRemainder?.trust||'estimated',reasons:line.minimumRemainder?.reasons||[]}};
+          if(early)Object.assign(next,{minimumPaid:{amount:(due-left)/100,trust:line.minimum.trust,reasons:[]},minimumCovered:{value:left===0,trust:line.minimum.trust,reasons:[]}});
           if(next.deduction?.potFundedOffset!=null)next.deduction={...next.deduction,potFundedOffset:Math.min(next.deduction.potFundedOffset,before/100)};
           return next;
         });
-        cardCredit={...cardCredit,credit:{...cardCredit.credit,lines}};periodCardCreditByPeriod.set(view,cardCredit);
+        // The heading's sum of the minimums paid is over the same lines.
+        const {minimumsPaidCapped}=CardPeriodMovement.creditHeadTotals(lines,cardCredit.credit.unconfirmedPayments);
+        cardCredit={...cardCredit,credit:{...cardCredit.credit,lines,totals:{...cardCredit.credit.totals,minimumsPaidCapped}}};periodCardCreditByPeriod.set(view,cardCredit);
       }
       // A later period estimated because today's cash is unconfirmed (estimateUnconfirmedOpeningPeriod, OD-022): its card
       // publication is capped the same way, so no figure in it reads more certain than the period allows.
@@ -1612,7 +1624,8 @@
   function stackSavings(view, result, asOf, plan, opts, atBalance = false, ahead = null) {
     const role = view.timelineRole;
     if (role !== 'current' && role !== 'next' && !ahead) return null;
-    const funding = ahead ? ahead.funding : result && result.savingsFunding && typeof result.savingsFunding === 'object' ? result.savingsFunding : null;
+    const today = result && result.savingsFunding && typeof result.savingsFunding === 'object' ? result.savingsFunding : null;
+    const funding = ahead ? ahead.funding : role === 'next' ? savingsLinkTarget.openedBy(plan, asOf, opts, today, view.start) : today;
     // When an item leaves the card (OD-062, Dale 2026-11-26; #1802): it stays
     // on the card, with its tally and list, through the tally's own cutoff
     // (savingsOccurrenceCutoff: its date plus 14 days inclusive), then leaves.
@@ -1828,7 +1841,11 @@
       const tallyOnly = role === 'current' && coherent && afterDate.has(row.key) && memberKeys.length === row.members?.length;
       const itemFunding = taggedSpend && !ownerPaid ? savingsLinkTarget.itemFunding({ key: row.key, members: memberKeys, tallyOnly, goal: originalCost && { ...originalCost, trust: savingsLinkTarget.goalTrust(ahead ? ahead.plan : plan, memberKeys) }, unpooled: savingsLinkTarget.unpooled(ahead ? ahead.plan : plan, asOf, memberKeys) },
         taggedSpend, out.find(item => item.id === row.key), asOf, opts) : null;
-      if (role !== 'current' && !itemFunding) return [];
+      // The day the item has to be funded by (owner, December 30, 2026): its first date still open. A finished or closed one has none.
+      const dueOn = ownerPaid || tallyOnly ? null : memberKeys.filter(key => !finishedKeys.has(key)).map(key => allItems.find(item => item?.key === key)?.date)
+        .filter(savingsDate).sort()[0] || null;
+      // A yearly bill's next occurrence has no tag of its own yet, so no tally: its row still says when it is due.
+      if (role !== 'current' && !itemFunding) return dueOn && row.key.startsWith('yearly-bill:') ? [{ key: row.key, members: memberKeys, dueOn }] : [];
       const costCents = originalCost?.status === 'known' && isSavingsFigure(originalCost.amount)
         ? savingsFigureCents(originalCost.amount) : null;
       const fundedAmount = itemFunding?.fundedNet.amount;
@@ -1904,9 +1921,6 @@
       // A separately published unpooled share can still be shown when there is no current tally.
       const displayFunded = groupDisplay || retainedMember || isSavingsFigure(grossDisplay?.amount)
         ? grossDisplay : itemFunding?.fundedNet;
-      // The day the item has to be funded by (owner, December 30, 2026): its first date still open. A finished or closed one has none.
-      const dueOn = ownerPaid || tallyOnly ? null : memberKeys.filter(key => !finishedKeys.has(key)).map(key => allItems.find(item => item?.key === key)?.date)
-        .filter(savingsDate).sort()[0] || null;
       if (role !== 'current') return [{ key: row.key, members: memberKeys, ...(dueOn ? { dueOn } : {}), itemFunding: { funded: displayFunded }, ...goalOnly,
         ...(fundingBasis ? { fundingBasis } : {}),
         commitmentCost: { taggedSpend: { status: displaySpend.status, amount: displaySpend.amount,
