@@ -468,7 +468,7 @@ jobs:
             const live = (await github.rest.pulls.get({ ...context.repo,
               pull_number: context.payload.pull_request.number })).data;
             if (live.head.sha !== headSha || live.base.sha !== baseSha)
-              throw new Error('stale-review-revisions');
+              return core.setFailed('Published figures summary stale: base or head changed; a fresh exact-revision check is required.');
             body += `\nComparison revisions: base \`${baseSha}\`; head \`${headSha}\`.\n`;
 
             // One comment per PR, updated in place — a new comment on every push
