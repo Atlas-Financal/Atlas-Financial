@@ -526,8 +526,8 @@ function outsideIncomeMoves({ transactions, accountMap }) {
   const receipt = tx => cents(tx) < 0 && role(tx) === 'household-cash' && flags(tx).bankTfrReceipt === true;
   return new Set(rows.filter(tx => {
     if (tx.isIncome !== true || NEAR_PAYDAY_SALARY_CATEGORY.test(String(tx.categoryLabel || '')) || !receipt(tx)) return false;
-    const sides = rows.filter(other => businessDaysApart(other.date, tx.date) <= 1 && flags(other).tfrReference === flags(tx).tfrReference);
-    const [debit, second] = sides.filter(other => cents(other) > 0);
+    const [debit, second] = rows.filter(other => cents(other) > 0 && businessDaysApart(other.date, tx.date) <= 1 && flags(other).tfrReference === flags(tx).tfrReference);
+    const sides = debit ? rows.filter(other => businessDaysApart(other.date, debit.date) <= 1 && flags(other).tfrReference === flags(tx).tfrReference) : [];
     return !!debit && !second && role(debit) === EXTERNAL_LIVE_ROLE && flags(debit).tfrDirection === 'TO'
       && sides.reduce((total, other) => total + cents(other), 0) === 0
       && sides.every(other => other === debit || (receipt(other) && String(other.providerAccountId) === String(tx.providerAccountId)));
