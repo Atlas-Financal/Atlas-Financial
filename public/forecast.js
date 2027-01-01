@@ -318,7 +318,6 @@
     get withDalePayrollWalkAdjustment() { return withDalePayrollWalkAdjustment; },
     get withholdCommitmentCost() { return withholdCommitmentCost; },
     get yearlyCardPaidSearchEnd() { return yearlyCardPaidSearchEnd; },
-    get yearlyCardPaidNotYetOpen() { return yearlyCardPaidNotYetOpen; },
     get CALENDAR_PERIOD_BUDGET_IDS() { return CALENDAR_PERIOD_BUDGET_IDS; }, get SHOPPING_ROW_ID() { return SHOPPING_ROW_ID; },
     get CARD_CLOSE_REASONS() { return CARD_CLOSE_REASONS; },
     get CARD_MATCH_UNKNOWN_TEXT() { return CARD_MATCH_UNKNOWN_TEXT; },
@@ -5572,13 +5571,6 @@
     }
     return null;
   }
-  // Once a yearly bill has come, its next occurrence is no savings item until the first day of the month six months before it is due
-  // (asked for by the owner, January 1, 2027; the six months are the lead's choice: one due in February opens on August 1). The first occurrence, or a bill without firstDue, is never held back.
-  function yearlyCardPaidNotYetOpen(bill, date, day) {
-    if (bill.savingsGoal === false || !savingsDate(date) || !savingsDate(bill.firstDue)
-        || !outflowDates(bill, bill.firstDue, addDays(date, -1)).length) return false;
-    return day < new Date(Date.UTC(Number(date.slice(0, 4)), Number(date.slice(5, 7)) - 7, 1)).toISOString().slice(0, 10);
-  }
   function yearlyCardPaidFundingRows(plan, asOf, opts) {
     opts = opts || {};
     if (!plan || !asOf) return [];
@@ -5590,7 +5582,7 @@
     for (const b of plan.bills || []) {
       if (!isYearlyCardPaidBill(b, plan) || !b.id || commitmentIds.has(b.id)) continue;
       const selected = firstEligibleYearlyCardPaidOccurrence(b, plan, asOf, horizon.end);
-      if (!selected || !selected.date || yearlyCardPaidNotYetOpen(b, selected.date, asOf)) continue;
+      if (!selected || !selected.date || savingsLinkTarget.yearlyNotYetOpen(b, selected.date, asOf)) continue;
       const date = selected.date;
       const need = selected.need;
       if (!(need > 0) || !isFinite(need)) continue;

@@ -32,7 +32,7 @@
   seaspanPayPeriodsIntersecting, serialFundingAllocations, settlementReliefIndex, settlementRowRelief,
   simulate, simulationCashFloor, skipSplitParent, spendableHouseholdCash, spendingCycle,
   timelinePayPeriodWindows, transactionCoverageStatus, txMatchesScheduledIncome,
-  unavailableCommitmentCost, withholdCommitmentCost, yearlyCardPaidNotYetOpen, yearlyCardPaidSearchEnd,
+  unavailableCommitmentCost, withholdCommitmentCost, yearlyCardPaidSearchEnd,
   } = lookup;
 
   function savingsCents(value, signed) {
@@ -1375,13 +1375,21 @@
   savingsLinkTarget.poolShare = savingsPoolShare;
   savingsLinkTarget.afterReserves = savingsAfterReserves;
 
+  // Once a yearly bill has come, its next occurrence is no savings item until the first day of the month six months before it is due
+  // (asked for by the owner, January 1, 2027; the six months are the lead's choice: one due in February opens on August 1).
+  // The first occurrence, or a bill without firstDue, is never held back. Forecast's funding rows ask here too.
+  const yearlyNotYetOpen = savingsLinkTarget.yearlyNotYetOpen = function (bill, date, day) {
+    if (bill.savingsGoal === false || !savingsDate(date) || !savingsDate(bill.firstDue)
+        || !occurrences(bill, bill.firstDue, addDays(date, -1)).length) return false;
+    return day < new Date(Date.UTC(Number(date.slice(0, 4)), Number(date.slice(5, 7)) - 7, 1)).toISOString().slice(0, 10);
+  };
   const yearlyBillItem = (bill, next) => {
     const confidence = Object.hasOwn(next, 'confidence') ? next.confidence : bill.confidence;
     return { key: bill.id + '@' + next.date, id: bill.id, label: bill.label, date: next.date, source: 'yearly-card-paid-bill',
       needed: savingsCents(next.need) == null ? null : next.need,
       trust: confidence === 'confirmed' ? 'calculated' : confidence === 'estimated' ? 'estimated' : 'unknown' };
   };
-  // A yearly bill held back today (yearlyCardPaidNotYetOpen) is in no roster of today: a card that starts on or after its opening day adds it.
+  // A yearly bill held back today (yearlyNotYetOpen) is in no roster of today: a card that starts on or after its opening day adds it.
   savingsLinkTarget.openedBy = function (plan, asOf, opts, funding, start) {
     const day = financialDate(asOf), items = funding?.backing?.items || [];
     if (!funding || !savingsCombinedPolicy(plan?.savingsEarmarks?.allocationPolicy, day)) return funding;
@@ -1389,7 +1397,7 @@
     const opened = (plan.bills || []).flatMap(bill => {
       if (!isYearlyCardPaidBill(bill, plan) || taken.has(bill.id)) return [];
       const next = firstEligibleYearlyCardPaidOccurrence(bill, plan, day, yearlyCardPaidSearchEnd(bill, day));
-      return next?.date && yearlyCardPaidNotYetOpen(bill, next.date, day) && !yearlyCardPaidNotYetOpen(bill, next.date, start)
+      return next?.date && yearlyNotYetOpen(bill, next.date, day) && !yearlyNotYetOpen(bill, next.date, start)
         ? [yearlyBillItem(bill, next)] : [];
     });
     return !opened.length ? funding : { ...funding, backing: { ...funding.backing, items: [...items, ...opened] },
@@ -1427,7 +1435,7 @@
       const bill = (own.bills || []).find(row => row?.id === item.id);
       for (let paid = item.date; bill && paid < start;) {
         const from = addDays(paid, 1), next = firstEligibleYearlyCardPaidOccurrence(bill, own, from, yearlyCardPaidSearchEnd(bill, from));
-        if (!next?.date || yearlyCardPaidNotYetOpen(bill, next.date, start)) break;
+        if (!next?.date || yearlyNotYetOpen(bill, next.date, start)) break;
         later.push({ ...yearlyBillItem(bill, next), follows: item.key });
         paid = next.date;
       }
@@ -3025,7 +3033,7 @@
       if (!isYearlyCardPaidBill(bill,plan) || disabled.has(bill.id) || notSavingsGoal.has(bill.id) || competing.has(bill.id)
           || seq.some(row => row.id === bill.id)) continue;
       const selected = firstEligibleYearlyCardPaidOccurrence(bill,plan,day,end);
-      if (!selected || yearlyCardPaidNotYetOpen(bill,selected.date,day)) continue;
+      if (!selected || yearlyNotYetOpen(bill,selected.date,day)) continue;
       append({id:bill.id,label:bill.label,date:selected.date,need:selected.need,
         confidence:Object.hasOwn(selected,'confidence')?selected.confidence:bill.confidence,source:'yearly-card-paid-bill'});
     }
