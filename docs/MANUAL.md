@@ -40,7 +40,7 @@ One pay, the other pay and other income make the total income. Bills, Budget, Mo
 
 ### Bills
 
-A paid bill has a check mark. An unpaid bill shows **Due** and its date. Tap a bill to see earlier payments. A bill shows here only in the pay period it is due in, a yearly bill too. The mortgage has its own line in the income panel. Its details show the next payment date.
+A paid bill has a check mark. An unpaid bill shows **Due** and its date. Tap a bill to see earlier payments. A bill shows here only in the pay period it is due in, a yearly bill too. The paid amount adds up the bills with a check mark. The mortgage has its own line in the income panel. Its details show the next payment date.
 
 ### Budget
 
@@ -56,7 +56,7 @@ A category with no row of its own goes into **Other spending**.
 
 ![The Credit line opened: every card with paid back and spent](manual/credit-list.png)
 
-Each card shows what was paid back and what was spent in this period, or the minimum if it is larger. The smaller amount under the name is the whole balance, which can hold older debt. **Still owing** in the card's details is what Atlas counts as left to pay for the period, not that whole balance; it can include unpaid older purchases or money over the limit. Tap a card to see its purchases, its payments and the date its minimum is due. A finished period has no purchase list in a card's details. If its own minimum date is not known, no date is shown.
+Each card shows what was paid back and what was spent in this period, or the minimum if it is larger. The smaller amount under the name is the whole balance, which can hold older debt. **Still owing** in the card's details is what Atlas counts as left to pay for the period, not that whole balance; it can include unpaid older purchases or money over the limit. Tap a card to see its purchases, its payments and the date its minimum is due. A saved period has no purchase list in a card's details. If its own minimum date is not known, no date is shown.
 
 ![A card opened: spent, paid back, still owing and the minimum's due date](manual/card.png)
 
