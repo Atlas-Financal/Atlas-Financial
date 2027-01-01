@@ -42,8 +42,8 @@ A plausible wrong figure is worse than a crash. Two things must always be right:
 
 1. Read, when someone opens or refreshes the page or a permitted assistant asks.
 2. Read once by itself after each server start.
-3. Read by itself after a pay period ends, to save it in the private archive: at most six tries a day, none once saved.
-4. Change the category of one exact transaction, when Dale or Amanda picks an existing category and confirms that one change. The page has no control for this today.
+3. Read by itself after a pay period ends, to save the latest ended period only, never an older one, in the private archive: at most six tries a day, none once saved.
+4. Change only the category of one exact transaction, when Dale or Amanda picks an existing category under Household Budget → Other Spending and confirms that one change. The page has no control for this today.
 5. Through the separately authorised assistant connection: correct the category or note of one transaction, or split it without changing its total. The person first sees and confirms the exact change. Never repeat a write whose result is uncertain.
 
 The chat with Money on the page writes nothing itself. Money makes the edit, after a clear yes from Dale or Amanda to one named change. Automatic ledger clean-up is built but not permitted.
@@ -83,7 +83,7 @@ If code and a rule here disagree, first find out which is right.
 - Spending without a budget category goes to Other spending.
 - A pending purchase counts at once, and the posted copy does not count again.
 - A bill is paid when money tied to it by one good piece of evidence leaves the paying account.
-- A bill paid at another amount than planned is still paid in full.
+- An ordinary bill tied to its payment is paid in full at what was really paid. The mortgage, a fixed bill and a bill paid in pieces keep the unpaid rest due.
 - Equal amounts alone never prove that two rows belong together.
 
 **Cards**
@@ -102,7 +102,7 @@ Exceptions: `test/lib/cards-one-rule/RULE.md` and the comments in `public/foreca
 
 **What the page shows**
 
-- An unknown figure is a dash, never $0.
+- An unknown figure is a dash, never $0. One exception: a card with no known activity shows $0 in the Credit list.
 - A figure Atlas once knew keeps its last known value until a better one arrives.
 - The page carries no notes, warnings or certainty labels about its figures.
 
@@ -114,7 +114,7 @@ Exceptions: `test/lib/cards-one-rule/RULE.md` and the comments in `public/foreca
 
 ## 5. Going live, and going back
 
-What Dale asked for goes live once checked, without asking him again, also when figures move. So does a change that moves no figure. **A figure that moves in work he did not ask for, or a rule he decided, needs his yes first.** Automatic deploys are switched off in Render (January 1, 2027), so a merge goes live only when someone deploys it; check that the setting is still off. Before you go live:
+What Dale asked for goes live once checked, without asking him again, also when figures move. So does a change that moves no figure. **A figure that moves in work he did not ask for, or a change to a rule he decided, needs his yes before it merges.** Automatic deploys are switched off in Render (January 1, 2027), so a merge goes live only when someone deploys it; check that the setting is still off. Before you go live:
 
 1. All six required checks are green on the exact version; missing, skipped or cancelled is not green.
 2. The second look in section 6 is done.

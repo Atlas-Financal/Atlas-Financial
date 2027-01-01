@@ -36,8 +36,9 @@ or raw logs in GitHub.
   A builder cannot review its own candidate. The mechanical Merge Card
   check is not that review. If a required review is unavailable, hold the
   release even when you are operating alone.
-- [ ] Backup verified (below), previous working deployment identified,
-  and no old period waiting for a complete save. Pick a quiet time away
+- [ ] Backup verified (below) and previous working deployment identified.
+  If an ended period still waits for its save, a restart can delay that save:
+  tell Dale, but do not wait for it (`AGENTS.md`, section 5). Pick a quiet time away
   from rollover and plan to test before the next release.
 
 The [Risk labels and review gates](RISK_LABELS.md) document these six required
