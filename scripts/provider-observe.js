@@ -3690,7 +3690,7 @@ function bindScheduleTrustSoleDebits(input, rules, postedIdCount, eventHits, nam
     const bills = (input.plan.bills || []).filter(row => row && row.id === hit.id);
     const need = Math.abs(Number(hit.observedAmount));
     if (own.length !== 1 || bills.length !== 1 || !bills[0].payingAccount || !(need > 0) || !realIsoDay(hit.date)) continue;
-    open.push({ key, hit, rule: own[0], payer: bills[0].payingAccount, need,
+    open.push({ key, hit, rule: own[0], bill: bills[0], payer: bills[0].payingAccount, need,
       from: Forecast.addDays(hit.date, -OFF_DUE_BILL_DAYS), to: Forecast.addDays(hit.date, OFF_DUE_BILL_DAYS) });
   }
   if (!open.length) return;
@@ -3699,8 +3699,10 @@ function bindScheduleTrustSoleDebits(input, rules, postedIdCount, eventHits, nam
   for (const tx of input.transactions || []) {
     if (!tx || tx.providerTransactionId == null) continue;
     const id = String(tx.providerTransactionId);
-    if (claimed.has(id) || (nameOnlyByTx && nameOnlyByTx.has(id)) || postedIdCount.get(id) !== 1 || tx.recurringId || LM_MATCHED.has(tx) || LM_FOUND_ITEM.has(tx)
-      || LM_FOUND_AMBIGUOUS.has(tx) || !realIsoDay(tx.date) || tx.date < window.startDate || tx.date > window.endDate) continue;
+    const directLink = String(tx.recurringId ?? '').trim(), foundItem = LM_FOUND_ITEM.get(tx);
+    if (claimed.has(id) || (nameOnlyByTx && nameOnlyByTx.has(id)) || postedIdCount.get(id) !== 1 || LM_MATCHED.has(tx)
+      || (foundItem && foundItem !== directLink) || LM_FOUND_AMBIGUOUS.has(tx)
+      || !realIsoDay(tx.date) || tx.date < window.startDate || tx.date > window.endDate) continue;
     const mapping = mappingFor(input.accountMap, tx.providerAccountId);
     const amount = lunchMoneyDebitAmount(tx.amount);
     if (!offDueBillDebit(tx, mapping, amount, input.plan) || !scheduleTrustDebitIsSpending(tx, mapping, amount, input.plan)) continue;
@@ -3708,6 +3710,30 @@ function bindScheduleTrustSoleDebits(input, rules, postedIdCount, eventHits, nam
     for (const row of open) {
       if (mapping.canonical.id !== row.payer || Math.abs(amount - row.need) > IDENTITY_AMOUNT_EPSILON
         || tx.date < row.from || tx.date > row.to || identityEvidenceExcluded(tx, row.rule)) continue;
+      // A specific link can prove the receipt of a schedule-only Paid bill even when a
+      // narrower posting-date rule or absent native occurrence pairing missed it.
+      // No new due date or amount is inferred: only the exact posted receipt of the
+      // one already-counted monthly occurrence, within the usual two days. A genuine
+      // earlier opening-attested payment may already exist, so do not grant this
+      // exception there. All competing present rows stay in the existing graph.
+      if (directLink) {
+        const sameName = rulePayeePatterns(row.rule).length
+          ? payeeMatchesRule(tx, row.rule)
+          : [row.bill.payee, row.bill.label].filter(Boolean).some(name =>
+            normalizeItemName(name) === normalizeItemName(tx.payee));
+        const ownLink = ruleLunchMoneyRecurringIds(row.rule).includes(directLink)
+          && row.rule[RULE_SET_RECURRING_OWNERS]?.get(directLink)?.size === 1
+          && transactionIdentityEvidence(tx, row.rule) === 'recurring';
+        const allowedNotes = new Set([row.bill.payee, row.bill.label, ...ruleLunchMoneyItemNames(row.rule)]
+          .filter(Boolean).map(normalizeItemName));
+        const conflictingNote = [...noteItemNames(tx.notes), ...billPaidNoteNames(tx.notes)]
+          .some(name => !allowedNotes.has(name));
+        if (input.pendingToo || row.bill.frequency !== 'monthly' || window.startDate > row.from
+          || row.rule.transactionKind || row.rule.sameAccountSplitLegs || !sameName || !ownLink
+          || billTieWithdrawn(tx) || conflictingNote || tx.isLedgerGroup || tx.pendingPostedDuplicate
+          || (input.plan.opening?.representedEvents || []).some(event => event?.id === row.hit.id
+            && event.date === row.hit.date && Forecast.representedEventEffectiveBy(event, tx.date))) continue;
+      }
       // R46b (HIGH-2): another occurrence of the same amount in the debit's window, or another bill's rule naming it: it fits two.
       const rival = nearby.some(event => event && event.id !== row.hit.id && Number(event.amount) < 0
         && Math.abs(Math.abs(Number(event.amount)) - amount) <= IDENTITY_AMOUNT_EPSILON)
@@ -3720,10 +3746,27 @@ function bindScheduleTrustSoleDebits(input, rules, postedIdCount, eventHits, nam
   }
   for (const row of open) {
     const list = found.get(row.key) || [];
-    if (list.length !== 1 || fits.get(String(list[0].providerTransactionId)) !== 1) continue;
-    const tx = list[0];
+    if (!list.length || list.some(tx => fits.get(String(tx.providerTransactionId)) !== 1)) continue;
+    // Two independently posted, exact native links to this one already-counted
+    // monthly occurrence cannot both consume its reserve. When every candidate
+    // is equally specific, from the same spending period and month, choosing
+    // one leaves all other real debits in spending. The earliest date wins;
+    // a same-day id order only stabilizes an economically interchangeable tie.
+    // No name-only candidate, mixed evidence, duplicated id or cross-period
+    // competition acquires this exception.
+    if (list.length > 1) {
+      const link = String(list[0].recurringId ?? '').trim();
+      const cycle = Forecast.spendingCycle(input.plan, list[0].date);
+      if (!link || !cycle || new Set(list.map(tx => String(tx.providerTransactionId))).size !== list.length
+        || !list.every(tx => String(tx.recurringId ?? '').trim() === link
+          && tx.providerAccountId === list[0].providerAccountId
+          && tx.date.slice(0, 7) === list[0].date.slice(0, 7)
+          && Forecast.spendingCycle(input.plan, tx.date)?.start === cycle.start)) continue;
+    }
+    const tx = list.slice().sort((a, b) => a.date.localeCompare(b.date)
+      || String(a.providerTransactionId).localeCompare(String(b.providerTransactionId)))[0];
     const tier = transactionIdentityEvidence(tx, row.rule);
-    if (!billNoteNamesPlanBill(tx, row.rule, input.plan) && !(
+    if (!String(tx.recurringId ?? '').trim() && !billNoteNamesPlanBill(tx, row.rule, input.plan) && !(
       billMerchantEvidenceTier(tier)
       && qualifyingBillPaymentHistory(input, rules, row.rule, tx, row.need, row.hit.date)
     )) continue;
