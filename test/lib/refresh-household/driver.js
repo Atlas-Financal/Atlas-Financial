@@ -70,7 +70,7 @@ module.exports=function createDriver(root,{identity,displayProbe=false,coldProbe
       setImmediate(()=>{self.emit('online');const wd=structuredClone(o.workerData);
         const roFs=new Proxy(fs,{get:(t,k)=>k==='promises'?{...t.promises}:t[k],set:()=>true});
         load({'node:worker_threads':{isMainThread:false,parentPort:pp,workerData:wd},'node:fs':roFs});});}
-    postMessage(m){this.pp.emit('message',m);} async terminate(){if(!this.dead){this.dead=true;this.emit('exit',0);}} }
+    postMessage(m){this.pp.emit('message',structuredClone(m));} async terminate(){if(!this.dead){this.dead=true;this.emit('exit',0);}} }
   const env=()=>({...(displayProbe?{ATLAS_LAST_DISPLAY_CACHE:'on'}:{}),ATLAS_LIVE_OVERLAY:'live',ATLAS_PERIOD_HISTORY_CAPTURE:'on',ATLAS_PERIOD_HISTORY_DATABASE_URL:'invented-local-double',ATLAS_LUNCHMONEY_API_BASE:process.env.ATLAS_LUNCHMONEY_API_BASE,ATLAS_PROVIDER_ACCOUNT_MAP_JSON:process.env.ATLAS_PROVIDER_ACCOUNT_MAP_JSON});
   // One household archive across restarts. Two sessions over one `shared` are two servers; `shared.down`: its picture cannot be read.
   function session(shared={rows:[],picture:null}){
