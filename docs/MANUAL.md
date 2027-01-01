@@ -2,7 +2,7 @@
 
 This guide is for the household that uses the Atlas page and for whoever keeps it running.
 
-It describes the rules as of January 1, 2027. A rule marked **Planned** has not yet merged. Changes on main need a separate deployment before they appear on the live page. Every amount, date and shop here, in the text and in the pictures, is invented.
+It describes the rules as of January 1, 2027. A change shows on the live page only after the new version has gone live. Every amount, date and shop here, in the text and in the pictures, is invented.
 
 Three things to know first:
 
@@ -40,7 +40,7 @@ One pay, the other pay and other income make the total income. Bills, Budget, Mo
 
 ### Bills
 
-A paid bill has a check mark. An unpaid bill shows **Due** and its date. Tap a bill to see earlier payments. The mortgage has its own line in the income panel. Its details show the next payment date.
+A paid bill has a check mark. An unpaid bill shows **Due** and its date. Tap a bill to see earlier payments. A bill shows here only in the pay period it is due in, a yearly bill too. The mortgage has its own line in the income panel. Its details show the next payment date.
 
 ### Budget
 
@@ -68,9 +68,9 @@ A line of credit shows what was paid against its **minimum**, not against purcha
 
 The big amount is what is really in Savings. Below it are the goals, earliest first. A goal shows its date, what it has and what it costs. **Funded** means its money is all there. A goal can have a start day. Before that day it is not shown and counts in no total. The next occurrence of a yearly bill paid by card stays hidden until the first day of the month six months before it is due; its date appears on later cards. The rule does not change when its first occurrence appears.
 
-To change a goal’s planned cost, tell the Atlas maintainer which exact goal and its new target. This changes the plan, not its ledger tag or its funded amount. It moves no money.
+To change a goal's planned cost, tell the Atlas maintainer which exact goal and its new target. This changes the plan, not its ledger tag or its funded amount. It moves no money.
 
-**Planned:** a finished single goal stays under **Completed** from the day after its last day, including in later pay periods. A group or an open goal with a pending part does not get that badge just because a date passed.
+A finished goal stands under **Completed** from the day after its last day and stays there in later pay periods, for as long as it is on the card. A group or an open goal with a pending part does not get that badge just because a date passed.
 
 ![A goal opened: what came from Savings, what the household paid, and what remains](manual/savings-goal.png)
 
@@ -82,7 +82,7 @@ To change a goal’s planned cost, tell the Atlas maintainer which exact goal an
 
 Each pay counts once. Before payday it is the expected amount. When the pay arrives, the real deposit takes its place. Other income counts when it arrives and does not repeat by itself.
 
-Money moved between the household’s own accounts is not income. **Planned:** a transfer from an earner’s own outside account into Bills or Weekly, filed in the ledger as income other than pay and proved on both sides by the bank reference, counts once as Other income. An unfiled transfer is still a transfer.
+Money moved between the household's own accounts is not income. One exception: money one of you earned elsewhere and moves in from your own outside account. Filed in the ledger as income other than pay, it counts once as Other income, if the bank's reference is on both sides. Not filed that way, it stays a transfer.
 
 *Example: one pay of $3,000, the other pay of $1,000 and a $200 repayment from a friend make $4,200.*
 
@@ -166,9 +166,9 @@ Atlas reads four things on a ledger row. A correction shows after the next refre
 - **A tag** says what a purchase was for, or who paid. A goal's tag puts the purchase in that goal. With the goal's tag alone, Savings paid.
 - **A note** says what the bank's text does not, such as which card a payment went to.
 
-None of these moves money or changes a saved period. A note is not proof that a payment arrived. The ledger keeper leaves the Tennis account alone.
+None of these moves money or changes a saved period. A note is not proof that a payment arrived. The ledger keeper changes nothing on an earner's own outside account.
 
-When a pending bill row arrives, categorize and link it to the matching recurring bill. Use the original purchase’s tags on a pending refund if that purchase was tagged. Pending does not mean posted or paid.
+When a pending bill row arrives, categorize and link it to the matching recurring bill. Use the original purchase's tags on a pending refund if that purchase was tagged. Pending does not mean posted or paid.
 
 ### The exact note forms
 
@@ -236,9 +236,9 @@ Five days of deliveries can take longer than five calendar days. The full steps 
 
 **A saved period is never rewritten.** A later correction in the ledger does not change the record.
 
-**Something that arrives after a save.** The saved record itself never changes. A purchase that the bank sends late still belongs to the finished period and can lower its shown Surplus. **Planned:** the shown Surplus of a saved period can go down when later evidence arrives, but can never rise above its original saved amount. Later purchases and refunds are compared together. A refund on its own cannot raise the saved period above that amount: the money is a lower card debt, and the running period shows it.
+**Something that arrives after a save.** The saved record itself never changes. A purchase that the bank sends late still belongs to the finished period and can lower its shown Surplus. It never rises above the saved amount. A refund that arrives after the save changes nothing there: the money is a lower card debt, and the running period shows it.
 
-*Example of the planned rule: a $60 purchase is in a saved period. A $60 refund arrives a week later. The saved period keeps the $60. The card owes $60 less now.*
+*Example: a $60 purchase is in a saved period. A $60 refund arrives a week later. The saved period keeps the $60. The card owes $60 less now.*
 
 ## 5. What the signs mean
 
