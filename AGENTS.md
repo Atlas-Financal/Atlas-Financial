@@ -90,7 +90,7 @@ If code and a rule here disagree, first find out which is right.
 
 - A card payment lowers Surplus once, in the period it leaves, unless the Budget or Bills already counted what it repays.
 - A running period also holds back the part of an open minimum that exceeds the purchases already counted on that card.
-- A minimum nobody paid comes off once. Paying it later takes nothing more off.
+- A minimum nobody paid comes off once. Paying it later takes nothing more off. Statements of the same minimum do not add up; two separately planned minimums on one card do.
 - The ledger note decides which card was paid; without a note, a payment counts for a card only if exactly one card fits.
 
 Exceptions: `test/lib/cards-one-rule/RULE.md` and the comments in `public/forecast-card-rule.js`.

@@ -842,7 +842,7 @@
             // one still withholds.
             else if (tx.pending === false) purposeUnconfirmed.push({ tx, account, cents: -cents });
             // A pending one from a shop with purchases before it is that shop's return: no payment, and it counts nowhere until it posts.
-            else if (!moneyBackExpected(tx, packet, plan)) issue('coverage-payment-or-credit-purpose-unconfirmed', tx.coverageRef);
+            else if (!moneyBackExpected(tx, packet, plan, { pendingPurposeOnly: true })) issue('coverage-payment-or-credit-purpose-unconfirmed', tx.coverageRef);
           }
           continue;
         }
