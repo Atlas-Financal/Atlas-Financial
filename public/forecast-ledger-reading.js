@@ -1360,10 +1360,20 @@
       && (asked.otherAccountOrLine || !!line && line === normalizeCategoryLabel(buy.categoryLabel || '') && account != null && account === (buy.atlasAccountId ?? buy.account));
   };
   // A credit that has not posted yet: does its shop already say which purchase it gives back?
-  function moneyBackExpected(tx, packet, plan) {
+  function moneyBackExpected(tx, packet, plan, { pendingPurposeOnly = false } = {}) {
     const start = spendingCycle(plan, tx.date)?.start, ids = new Set((tx.moneyBackFrom || []).map(String));
     const fits = start ? packet.transactions.filter(buy => buy && buy.id != null && ids.has(String(buy.id)) && moneyBackFits(tx, buy, start)) : [];
-    return fits.length === 1 || fits.length > 1 && MONEY_BACK_QUESTIONS.severalPurchases;
+    // A pending, unallocated shop credit moves no money. Several same-account,
+    // same-line purchases suffice to identify its possible purpose, not to
+    // choose an original or allocate a posted refund. Keep the posted rule.
+    return fits.length === 1 || fits.length > 1 && (MONEY_BACK_QUESTIONS.severalPurchases
+      || pendingPurposeOnly && tx.pending === true && tx.parentId == null && !tx.isGroup && !tx.isLedgerGroup
+        && !tx.pendingPostedDuplicate && !tx.pendingPostedAmbiguous && !tx.contradictoryEvidence
+        && new Set(fits.map(buy => String(buy.id))).size === fits.length
+        && fits.reduce((sum, buy) => sum + Math.round(Number(buy.amount) * 100), 0) >= -Math.round(Number(tx.amount) * 100)
+        && fits.every(buy =>
+        buy.pending === false && Number(buy.amount) > 0 && !buy.isGroup
+        && !buy.pendingPostedDuplicate && !buy.pendingPostedAmbiguous && !buy.contradictoryEvidence));
   }
   // What the ledger files as a payment or a transfer is neither a purchase nor its return, whatever name it carries. The observer asks the same.
   const filedAsPayment = row => /^(payments?|transfers?|payments?, transfers?|credit card payments?|cc payments?)$/i.test(String(row.categoryLabel || '').trim());
