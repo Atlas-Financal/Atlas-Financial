@@ -239,7 +239,7 @@ function create({ env = process.env, loadCanonical, closeKnown, noteOpenRows, cl
       worker.once('exit', finish);
     } catch (_) { finish(); }
   }));
-  async function tick() {
+  async function tick(mayWait = true) {
     let release = null, mine = false, yielded = false, wrote = false;
     try {
       if (!enabled(env)) return 'disabled';
@@ -257,12 +257,29 @@ function create({ env = process.env, loadCanonical, closeKnown, noteOpenRows, cl
       if (bootedAt > slot.opened) return 'started-mid-window';
       if (slot.key === triedSlot) return 'window-used';
       if (gate.afterRefresh?.()) return 'busy';
-      release = gate.tryAcquire(() => stop && stop(YIELDED));
+      let refreshBegan = false; // while the save still waits for its turn in memory
+      const waiting = gate.beforeSave?.();
+      if (waiting) {
+        if (!mayWait) return 'busy';
+        running = mine = true;
+        let timer;
+        let ready;
+        try { ready = await Promise.race([waiting.then(() => true), new Promise(resolve => {
+          timer = setTimeout(() => resolve(false), BUSY_MS);
+        })]); }
+        finally { clearTimeout(timer); running = mine = false; }
+        return ready ? tick(false) : 'busy';
+      }
+      release = gate.tryAcquire(() => { refreshBegan = true; if (stop) stop(YIELDED); });
       if (!release) return 'busy';
       running = mine = true;
       triedSlot = slot.key;
       let outcome = null;
-      try { outcome = await launch({ canonical, period, windowStart: new Date(slot.opened).toISOString(),
+      // The worker that stays loaded between refreshes ends first (refresh-engine.js).
+      const room = gate.roomForSave?.();
+      if (room) await room;
+      if (refreshBegan) outcome = { closing: YIELDED, provider: false };
+      else try { outcome = await launch({ canonical, period, windowStart: new Date(slot.opened).toISOString(),
         ...(closeKnown ? { known: closeKnown(canonical, env, period.end) } : {}) }); } catch (_) { outcome = null; }
       const provider = !outcome || outcome.provider !== false;
       const closing = known(outcome?.closing);

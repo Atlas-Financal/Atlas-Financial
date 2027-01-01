@@ -13,7 +13,7 @@
   },
   {
    "kind": "arrows",
-   "count": 55,
+   "count": 54,
    "reason": "Calculator-core switch (owner direction 2026-12-18): the single-owner calculation repair landed in this file; to be moved into modules as the first cleanup after the live walk."
   },
   {

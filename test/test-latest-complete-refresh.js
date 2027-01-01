@@ -1,4 +1,7 @@
 'use strict';
+// Counts the workers a refresh starts and ends, so each must end with its refresh: the way back, ATLAS_CALCULATOR_STAYS=off.
+// The calculator that stays loaded has its own test (test-refresh-engine.js).
+process.env.ATLAS_CALCULATOR_STAYS = 'off';
 // Invented provider/household inputs only. Node proof never requires Playwright.
 // Retained-cohort memory, the live-refresh controller and the served route, with the dated view read back from the Stack page.
 const { loadStackPage } = require('./lib/budget-page-harness');

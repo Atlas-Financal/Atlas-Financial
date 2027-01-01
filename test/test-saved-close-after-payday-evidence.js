@@ -73,6 +73,7 @@ const surplus = book => book.closes(PERIOD.start).map(r => [r.content.publicatio
     eq(owner.offer(request), 'started', 'payday morning');
     await new Promise(r => setImmediate(r));
     worker.emit('message', { closing: (await visit(morning(early[2]), archive())).closing, opening: 'appended' });
+    worker.emit('exit', 0);
     now += Capture.RETRY_MS;
     eq(owner.offer(request), 'started', 'later the same payday: tried again');
   }
