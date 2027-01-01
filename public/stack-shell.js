@@ -677,7 +677,14 @@ try {
     if (line && line.textContent !== text) line.textContent = text;
     // The same line says that a refresh is under way, or that it brought nothing: then the time is that of older figures.
     const says = typeof refreshSays === 'undefined' ? null : refreshSays, said = el.querySelector('[data-stack-said]');
-    const newer = typeof newerWaits !== 'undefined' && newerWaits, word = says === 'failed' ? 'Not updated' : says ? 'Updating' : newer ? 'New version' : '', words = word && text ? word + ' \u00b7' : word;
+    // A retained browser reading also carries the refused provider attempt when the tab is reopened or returned to.
+    // Keep the existing small sign beside the earlier time even though no refresh is running in this tab. Only a
+    // dated, explicitly unqualified later provider check proves this; a retained picture alone does not.
+    const retained = state.data?.liveOverlay?.retainedRefresh, attempt = retained?.attempt;
+    const checked = instant(attempt?.checkedAt), observed = instant(retained?.observedAt);
+    const refused = !!text && attempt?.source === 'provider' && attempt.qualified === false
+      && checked && observed && Date.parse(checked) > Date.parse(observed);
+    const newer = typeof newerWaits !== 'undefined' && newerWaits, word = says === 'failed' ? 'Not updated' : says ? 'Updating' : newer ? 'New version' : refused ? 'Not updated' : '', words = word && text ? word + ' \u00b7' : word;
     if (said && said.textContent !== words) said.textContent = words;
     if (said) said.className = says === 'updating' && text ? 'stack-said is-turning' : 'stack-said'; // the turning arrow says it too
     const arrow = el.querySelector('[data-stack-refresh]');
