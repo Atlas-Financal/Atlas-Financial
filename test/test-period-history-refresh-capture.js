@@ -1,4 +1,5 @@
 'use strict';
+const workerFree = require('./lib/worker-free');
 // Capture-on-refresh writer (#818, PR-A). Invented finances and identities
 // only; no data.json, live credential or provider write.
 //   C1 off by default: no flag, no worker, nothing captured
@@ -118,12 +119,15 @@ test('C6 offer() is fire-and-forget: never throws, single-flight, throttled, don
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(spawned, 1);
   worker.emit('message', { closing: 'history-store-unavailable', opening: 'history-store-unavailable' });
+  assert.equal(lines.length, 0, 'a receipt is not the end of the live worker');
+  worker.emit('exit', 0);
   assert.deepEqual(lines.at(-1), { type: 'period-history-capture', closing: 'history-store-unavailable', opening: 'history-store-unavailable' });
   assert.equal(owner.offer({ canonical: {}, evidence: ev, env, day: 'd1' }), 'throttled', 'a failure is retried later, not on every load');
   now += Capture.RETRY_MS;
   assert.equal(owner.offer({ canonical: {}, evidence: ev, env, day: 'd1' }), 'started');
   await new Promise(resolve => setImmediate(resolve));
   worker.emit('message', { closing: 'appended', opening: 'already-captured' });
+  worker.emit('exit', 0);
   now += Capture.RETRY_MS;
   assert.equal(owner.offer({ canonical: {}, evidence: ev, env, day: 'd1' }), 'done', 'a captured day is not re-attempted');
   assert.equal(owner.offer({ canonical: {}, evidence: ev, env, day: 'd2' }), 'started');
@@ -234,7 +238,7 @@ test('C7 a qualified refresh is served while capture is still running', async ()
         super("require('node:worker_threads').parentPort.once('message', m => require('node:worker_threads').parentPort.postMessage(m))", { eval: true });
       } else super(file, options);
       if (capture) captures.push(this);
-      workers.push(new Promise(r => this.once('exit', r)));
+      workers.push(workerFree(this));
     }
   };
   const fresh = () => {

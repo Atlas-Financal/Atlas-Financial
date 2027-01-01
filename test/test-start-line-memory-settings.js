@@ -13,6 +13,8 @@ const path = require('node:path');
 const ROOT = path.join(__dirname, '..');
 const read = file => fs.readFileSync(path.join(ROOT, file), 'utf8');
 const ARENA = 'MALLOC_ARENA_MAX=2';
+// The engine's own tidying borrows up to 100 MB for a moment. These two give it back to the host at once; without them it stays taken.
+const RETURNED = ['MALLOC_TRIM_THRESHOLD_=65536', 'MALLOC_MMAP_THRESHOLD_=32768'];
 const SEMI = '--max-semi-space-size=8';
 const ENGINE = ['--no-turbofan'];
 
@@ -22,7 +24,7 @@ const start = JSON.parse(read('package.json')).scripts.start;
 const words = start.split(/\s+/);
 const node = words.indexOf('node'), entry = words.indexOf('server.js');
 assert.ok(node >= 0 && entry > node, 'the start line runs node server.js: ' + start);
-assert.ok(words.slice(0, node).includes(ARENA), ARENA + ' stands before node in the start line');
+for (const setting of [ARENA, ...RETURNED]) assert.ok(words.slice(0, node).includes(setting), setting + ' stands before node in the start line');
 for (const flag of [SEMI, ...ENGINE]) {
   assert.ok(words.slice(node + 1, entry).includes(flag), flag + ' stands between node and server.js');
 }

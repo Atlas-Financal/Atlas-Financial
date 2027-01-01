@@ -15,13 +15,13 @@ const http = require('node:http');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { performance } = require('node:perf_hooks');
+const workerFree = require('./lib/worker-free');
 
 // Count workers before the refresh module captures the constructor.
 const workers = [];
 const RealWorker = threads.Worker;
 threads.Worker = class extends RealWorker {
-  constructor(file, options) { super(file, options); const record = { ended: false };
-    record.exit = new Promise(resolve => this.once('exit', () => { record.ended = true; resolve(); })); workers.push(record); }
+  constructor(file, options) { super(file, options); workers.push({ exit: workerFree(this) }); } // ended, or kept loaded for the next refresh
 };
 const Warmup = require('../scripts/live-refresh-warmup.js');
 const Refresh = require('../scripts/server-live-refresh.js');

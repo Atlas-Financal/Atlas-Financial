@@ -22,8 +22,13 @@ function heldPictures() {
   const publish = (memory, data, minutes = 0) => {
     const at = new Date(Date.parse(payload.fetchedAt) + minutes * 60000).toISOString(), copy = structuredClone(data);
     copy.liveOverlay.fetchedAt = at;
-    return counted(() => memory.publish('invented', { schema: Memory.SCHEMA, payload: { ...payload, fetchedAt: at } },
-      { data: copy, context: {}, credentialSource: 'env', checkedAt: at, householdAccountId: '7', lastBudgetAccountId: '7' }));
+    return counted(() => {
+      memory.publish('invented', { schema: Memory.SCHEMA, payload: { ...payload, fetchedAt: at } },
+      { data: copy, context: {}, credentialSource: 'env', checkedAt: at, householdAccountId: '7', lastBudgetAccountId: '7' });
+      // Asked after the publication, by whoever has Forecast at hand (refresh-engine.js).
+      const waiting = memory.waiting();
+      if (waiting) waiting.settle(Memory.figuresFor(waiting.question));
+    });
   };
   const data = Fixture.served(), memory = Memory.create();
   let without = 0;
@@ -98,6 +103,7 @@ function listsMoveNothing(data) {
   const refresh = async (session, day, hour, rows, synced) => {
     count = 0;
     const got = await session.refresh(H.canonical(), H.iso(at(day, hour)), H.snapshot(rows, at(day, synced)), 'ok', false);
+    for (let i = 0; i < 200; i++) await new Promise(resolve => setImmediate(resolve)); // what is asked once the page has its figures
     return { count, data: got.data, unchanged: got.logs.some(line => /"live-refresh-stages"/.test(line) && /"normalizeMs":null/.test(line)) };
   };
   const rows = G.generate(1, { mode: 'clean', buys: 1 }).events.flatMap(event => event.rows);

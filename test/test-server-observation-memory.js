@@ -1,4 +1,7 @@
 'use strict';
+// Counts the workers a refresh starts and ends, so each must end with its refresh: the way back, ATLAS_CALCULATOR_STAYS=off.
+// The calculator that stays loaded has its own test (test-refresh-engine.js). Tests that only borrow the helpers here keep it.
+if (require.main === module) process.env.ATLAS_CALCULATOR_STAYS = 'off';
 // The live fetch's provider GETs: me, plaid and manual accounts, categories, tags,
 // the windowed and pending transactions, the recurring-items read (S1), the
 // budget settings and budget summary reads (Lunch Money budgets, PR A), and the

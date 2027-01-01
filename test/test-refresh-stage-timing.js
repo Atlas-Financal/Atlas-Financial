@@ -1,4 +1,8 @@
 'use strict';
+const workerFree = require('./lib/worker-free');
+// Counts the workers a refresh starts and ends, so each must end with its refresh: the way back, ATLAS_CALCULATOR_STAYS=off.
+// The calculator that stays loaded has its own test (test-refresh-engine.js).
+process.env.ATLAS_CALCULATOR_STAYS = 'off';
 // Invented inputs, localhost GETs and real production workers. Implicit identity
 // and period reads are substituted in memory, never household data or secrets.
 const fs = require('node:fs'), path = require('node:path');
@@ -145,7 +149,7 @@ if (!threads.isMainThread) {
     threads.Worker = class extends RealWorker {
       constructor(file, options) {
         super(file, { ...options, execArgv: ['--require', __filename] });
-        workers.push({ worker: this, exit: new Promise(resolve => this.once('exit', resolve)) });
+        workers.push({ worker: this, exit: workerFree(this) });
       }
     };
     console.log = (...args) => {

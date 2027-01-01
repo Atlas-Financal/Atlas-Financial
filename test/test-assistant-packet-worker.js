@@ -236,7 +236,8 @@ if (!isMainThread) {
     }
     // Spare work gives its turn to somebody who waits, and has it again afterwards.
     let gave = 0;
-    gate.spare(() => { gave++; });
+    let spareEnd;
+    spareEnd = gate.spare(() => { gave++; setImmediate(spareEnd); }); // the stopped spare worker now reports its exit
     assert.equal(JSON.stringify(await build(a)), first);
     assert.equal(gave, 1);
     await gate.afterWork();
@@ -244,7 +245,11 @@ if (!isMainThread) {
     const count = starts(), pending = build({ ...b, now: later });
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(live.size, 1);
+    const waiting = gate.beforeSave();
+    assert.ok(waiting, 'the saver has to wait for the stopped packet worker');
+    await waiting;
     const end = gate.tryAcquire(() => {});
+    assert.ok(end, 'the save begins after actual exit');
     const older = await pending;
     assert.equal(live.size, 0);
     assert.equal(starts(), count, 'the packet was not finished beside the save');
