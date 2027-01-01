@@ -1,4 +1,5 @@
 'use strict';
+const workerFree = require('./lib/worker-free');
 // A pending card charge exceeds the cash backing it. The last complete
 // reading is scoped, with cash permissions withheld on every repeat.
 const assert = require('node:assert/strict');
@@ -22,7 +23,7 @@ if (threads.isMainThread) {
   threads.Worker = class extends Worker {
     constructor(file, options) {
       super(file, { ...options, execArgv: ['--require', __filename] });
-      exits.push(new Promise(resolve => this.once('exit', resolve)));
+      exits.push(workerFree(this));
     }
   };
   const Refresh = require('../scripts/server-live-refresh');

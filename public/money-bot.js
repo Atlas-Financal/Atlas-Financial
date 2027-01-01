@@ -858,7 +858,9 @@ const Bot = (() => {
   const play = kind => { bot.classList.remove('money-tip', 'money-lean'); void bot.offsetWidth; bot.classList.add(kind); clearTimeout(timers.t); timers.t = setTimeout(() => bot.classList.remove('money-tip', 'money-lean'), kind === 'money-tip' ? 2950 : 1950); };
   const trick = () => { if (lively() && bot.dataset.mood === 'idle') play(Math.random() < .6 ? 'money-tip' : 'money-lean'); setTimeout(trick, 9000 + Math.random() * 9000); };
   function start() {
-    addEventListener('scroll', () => { if (ui.comp) return; if (still) { still = false; place(); } clearTimeout(timers.p); timers.p = setTimeout(() => { still = true; place(); }, 250); }, { passive: true, capture: true });
+    // The horizontal period strip centres itself during a render and when fonts settle; the page itself has not moved.
+    // A bot that steps aside on that scroll can lose a tap aimed at its visible corner.
+    addEventListener('scroll', e => { if (ui.comp || e.target instanceof Element && e.target.matches('[data-stack-chips]')) return; if (still) { still = false; place(); } clearTimeout(timers.p); timers.p = setTimeout(() => { still = true; place(); }, 250); }, { passive: true, capture: true });
     // A drawer that opens, a card that unfolds, a period that changes.
     document.addEventListener('click', () => { if (!ui.comp) for (const ms of [30, 450]) setTimeout(place, ms); });
     addEventListener('pointermove', e => { wake(); if (e.pointerType !== 'mouse' || busy() || performance.now() < rest) return; lastPointer = performance.now(); if (moving()) point(e.clientX, e.clientY); }, { passive: true });

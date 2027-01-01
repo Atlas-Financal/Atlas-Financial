@@ -163,8 +163,8 @@ ok(newExportProblems.includes('newFinancialAuthority'),
   'adding a new Forecast export without an authority row makes the guard fail',
   newExportProblems.join(', '));
 
-const secondOnLine = forecastSource.replace('get cardStatementDateForDue() { return cardStatementDateForDue; },',
-  'get cardStatementDateForDue() { return cardStatementDateForDue; }, get newSecondAuthority() { return newSecondAuthority; },');
+const secondOnLine = forecastSource.replace('get addDays() { return addDays; },',
+  'get addDays() { return addDays; }, get newSecondAuthority() { return newSecondAuthority; },');
 const secondOnLineProblems = forecastCoverageProblems(secondOnLine, incumbentTable);
 ok(secondOnLineProblems.length === 1 && secondOnLineProblems[0] === 'newSecondAuthority',
   'a new Forecast export behind another one on the same line without an authority row makes the guard fail',

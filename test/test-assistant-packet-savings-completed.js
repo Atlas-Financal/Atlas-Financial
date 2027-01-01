@@ -5,7 +5,7 @@
  * Dale, 2026-12-10 21:54 UTC (#821 7601774220): "#2430: no to totals and planned amounts. The assistant gets the Completed fact
  * only, plus the funded and spent it already has." Dot's FINISH (#2307 7602278518): on a Savings row the packet already lists,
  * return only the page-qualified Completed fact at its existing trust; no planned amount (not even a null field), no totals, no
- * new rows, no trust upgrade; funded, spent and remaining unchanged.
+ * new rows, no trust upgrade; funded and spent unchanged. The later lead ruling requires the already-qualified Remaining from the completed sheet, not a new fund or an extra field.
  *
  * Each served world boots the real Stack page and builds the real packet on the same invented document, and compares the packet
  * with what the card prints. Before this change the packet had no Completed fact, so a goal the card badges Completed read like
@@ -114,15 +114,29 @@ function keysIn(value, found = new Set()) {
   }
   ok(true, 'trust: estimated, unavailable and unknown pass through; a missing or malformed word is null, never calculated');
 
-  // 8. Nothing else moves: removing every published completion from the same view gives the same rows, ids and order, apart from
-  //    completed, so funded, spent, remaining and row eligibility are unchanged byte for byte.
+  // 8. Only the already-qualified Remaining on a completed sheet changes.
+  //    Removing completion leaves row order, funded, spent and all other fields unchanged, and open rows retain their exact presentation.
   for (const w of [finished, owner]) {
     const bare = edited(w, savings => { for (const d of savings.details || []) delete d.completed; });
-    assert.equal(JSON.stringify(bare.items.map(without)), JSON.stringify(w.items.items.map(without)));
+    const details = w.advice.payPeriodViews.find(view => view.timelineRole === 'current').stackSummary.savings.details;
+    assert.deepEqual(bare.items.map(item => item.id), w.items.items.map(item => item.id));
+    for (const [i, item] of w.items.items.entries()) {
+      const original = bare.items[i];
+      if (!item.completed) { assert.deepEqual(without(original), without(item)); continue; }
+      const fact = details.find(d => d.key === item.id).completed;
+      const { remaining: oldRemaining, ...oldRest } = without(original);
+      const { remaining, ...rest } = without(item);
+      assert.deepEqual(rest, oldRest);
+      assert.deepEqual(remaining, {
+        status: Number.isFinite(fact.remaining) ? 'known' : 'withheld',
+        amount: Number.isFinite(fact.remaining) ? fact.remaining : null,
+        trust: fact.remainingTrust
+      });
+    }
     assert.ok(bare.items.every(item => item.completed === null));
     assert.deepEqual(Object.keys(w.items), ['status', 'source', 'items']);
   }
-  ok(true, 'unchanged: funded, spent, remaining, row selection and order are identical with or without the completion');
+  ok(true, 'unchanged funded, spent, row selection and order; Remaining mirrors the completed sheet only');
 
   // 9. The field set: each row gains exactly one key, and the fact holds exactly one key (no planned amount, not even null).
   for (const w of [open, finished, owner]) {

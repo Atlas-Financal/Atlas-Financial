@@ -81,7 +81,8 @@ async function proveExtraOnOldFeed() {
   const paid = (amount, date) => [['bills', amount, date, 'cash', named], ['card', -amount, date, 'credit', receipt]];
   const bought = ['card', 500, '2026-09-10', 'purchase'];
   for (const [name, rows, hand] of [
-    ['500 for 500 of them', [bought, ...paid(500, '2026-09-20')], 790],
+    // All 500 repay what came off already, and they meet the 60: 1,000 - 150 = 850. With 600, 100 more: 750.
+    ['500 for 500 of them', [bought, ...paid(500, '2026-09-20')], 850],
     ['600 for 500 of them', [bought, ...paid(600, '2026-09-20')], 750],
     ['500 for 500 of which 200 was repaid then', [bought, ...paid(200, '2026-09-15'), ...paid(500, '2026-09-20')], 650],
   ]) {

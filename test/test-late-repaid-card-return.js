@@ -1,0 +1,65 @@
+'use strict';
+// #2890. Real refresh and timed capture against the same invented provider. Sep18-Oct1:
+// 3,100 received - 250 Bills - 82 minimums - (820 + 150 card purchase) = 1,798.
+// The 150 left Bills before the save. A card-only return lowers Budget to 820, moves
+// 150 into the canonical Credit term, and must never increase cash. Oct2-Oct15
+// closes at 885 in the same fixture; the two finished figures sum to 2,683.
+const assert = require('node:assert/strict'), path = require('node:path');
+const { H, at, rowsFor, identity } = require('./lib/refresh-household/scenario');
+const driver = require('./lib/refresh-household/driver')(path.join(__dirname, '..'), { identity, closeConnections: true });
+const Cards = require('../public/forecast-card-period');
+driver.setMap(H.accountMap);
+const P='2026-09-18', END='2026-10-01', NEXT='2026-10-02', NEXTEND='2026-10-15';
+const card=(id,date,cents,more={})=>({id,acct:'travelvisa',date,cents,cat:'Household',payee:'Invented Store',from:at(date,8),...more});
+function world({amount=150,paid=150,early=false,extra=0,never=false,wrong=false,lateReceipt=false,sameLine=false}) {
+  return rowsFor({rows:()=>[
+    {acct:'chequing-b',date:'2026-09-25',cents:82000,from:at('2026-09-25',8)},
+    card(9101,'2026-09-20',15000),
+    ...(!never?[card(9104,'2026-09-28',-amount*100,{...(wrong?{acct:'cashback'}:{}),from:at(early?'2026-09-28':'2026-10-05',8)})]:[]),
+    ...(paid?[{id:9102,acct:'chequing-a',date:'2026-09-22',cents:paid*100,cat:'Transfer',payee:'TV123 TFR-TO C/C',notes:'card payment: Travel Visa',from:at('2026-09-22',8)},card(9103,'2026-09-22',-paid*100,{cat:'Transfer',payee:'PAYMENT - THANK YOU',...(lateReceipt?{from:at('2026-10-05',8)}:{})})]:[]),
+    ...(extra?[{id:9201,acct:'chequing-b',date:END,cents:extra*100,...(sameLine?{cat:'Household'}:{}),from:at('2026-10-05',8)}]:[])
+  ]});
+}
+const archive=(shared,start)=>shared.rows.filter(row=>{const c=JSON.parse(row.record).content;return c.kind==='closing'&&c.period.start===start;}).map(row=>row.record);
+async function play(saver, mode) {
+  const shared={rows:[],picture:null}, session=driver.session(shared), rows=world(mode), list=[];
+  let original=null;
+  const reads=[['2026-10-01',20,'no'],...saver==='timer'?[['2026-10-02',7.5,'no'],['2026-10-02',8,'timer']]:[['2026-10-02',7.5]],...mode.sparse?[]:[['2026-10-03',12]],['2026-10-05',12],['2026-10-07',12,'restart'],...saver==='timer'?[['2026-10-16',7.5,'no'],['2026-10-16',8,'timer-next']]:[],['2026-10-16',12]];
+  for(const [date,hour,what] of reads){
+    const now=H.iso(at(date,hour)), bank=H.snapshot(rows,at(date,hour)-600000);
+    if(what?.startsWith('timer')){const period=what==='timer'?{start:P,end:END}:{start:NEXT,end:NEXTEND};const result=await session.timed(H.canonical(),now,bank,period);assert.ok(['appended','duplicate'].includes(result),`timed ${period.start}: ${result}`);continue;}
+    if(what==='restart')session.restart();
+    const {data}=await session.refresh(H.canonical(),now,bank,'ok',what!=='no');
+    const advice=driver.advise(data), view=advice.payPeriodViews.find(row=>row.start===P), next=advice.payPeriodViews.find(row=>row.start===NEXT);
+    if(!view?.capturedClose)continue;
+    const bytes=archive(shared,P);assert.equal(bytes.length,1);original??=bytes[0];assert.equal(bytes[0],original,'saved record is immutable');
+    const credit=view.stackSummary.surplusCredit?.amount, line=Cards.creditDisplayView(view).stackSummary.credit.lines.find(row=>row.id==='travelvisa').creditRow;
+    list.push({date,old:view.stackSummary.surplus.amount,budget:view.budgetHold,credit,paid:line.paid,next:next?.stackSummary.surplus.amount,nextSaved:!!next?.capturedClose});
+  }
+  assert.ok(list.length>=3,'captured close and rereads');
+  return list;
+}
+const cases={
+  // The card on which the return arrived does not prove the purchase. Both native savers must retain
+  // the same deduction, despite category-only evidence. An additional real charge stays independent.
+  wrong:{mode:{wrong:true},before:[1798,970,82],after:[1798,970,82],sum:2683},
+  wrongSparse:{mode:{wrong:true,sparse:true},before:[1798,970,82],after:[1798,970,82],sum:2683},
+  // A category credit already counted in the saved record belongs to that record. The late correction does not rewrite it.
+  wrongEarly:{mode:{wrong:true,early:true},before:[1948,820,82],after:[1948,820,82],sum:2833},
+  wrongPartial:{mode:{wrong:true,amount:75},before:[1798,970,82],after:[1798,970,82],sum:2683},
+  wrongExtra:{mode:{wrong:true,extra:150},before:[1798,970,82],after:[1648,1120,82],sum:2533},
+  wrongSameLine:{mode:{wrong:true,extra:150,sameLine:true},before:[1798,970,82],after:[1648,1120,82],sum:2533},
+  receipt:{mode:{lateReceipt:true},before:[1798,970,82],after:[1798,820,232],sum:2683},
+  full:{mode:{},before:[1798,970,82],after:[1798,820,232],sum:2683},
+  partial:{mode:{amount:75},before:[1798,970,82],after:[1798,895,157]},
+  extra:{mode:{extra:150},before:[1798,970,82],after:[1648,970,232]},
+  early:{mode:{early:true},before:[1798,820,232],after:[1798,820,232],sum:2683},
+  none:{mode:{never:true},before:[1798,970,82],after:[1798,970,82],sum:2683},
+  unpaid:{mode:{paid:0},before:[1798,970,82],after:[1948,820,82]},
+};
+(async()=>{await driver.ready;let failures=0,run=0;
+ for(const [name,x] of Object.entries(cases))for(const saver of ['refresh','timer']){
+  const label=`${name} ${saver}`;if(process.argv[2]&&!label.includes(process.argv[2]))continue;run++;
+  try{const rows=await play(saver,x.mode);console.log(label,JSON.stringify(rows));for(const read of rows){assert.deepEqual([read.old,read.budget,read.credit],read.date<'2026-10-05'?x.before:(x.afterBySaver?.[saver]||x.after),`${label} ${read.date}`);}const last=rows.at(-1);assert.ok(last.nextSaved);assert.equal(last.next,885,`${label} next close remains independent`);if(x.sum!==undefined)assert.equal(last.old+last.next,x.sum,`${label} two-period total`);for(const row of rows.filter(row=>!row.nextSaved)){const late=['full','partial','extra','receipt'].includes(name)&&row.date>='2026-10-05';assert.equal(row.next,name==='unpaid'||late?95:120,`${label} running next period ${row.date}`);}console.log('PASS '+label);}catch(e){console.error('FAIL '+label,e.message);failures++;}
+ }assert.ok(run);console.log(`${run-failures}/${run} passed`);process.exitCode=failures?1:0;
+})().catch(e=>{console.error(e);process.exitCode=1;}).finally(()=>driver.close());

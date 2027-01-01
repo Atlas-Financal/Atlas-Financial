@@ -71,7 +71,8 @@
   // same commitment/earmark projection, never a second visibility list.
   // Early activation is current qualified proof only: losing it before the
   // scheduled start hides the goal again. No onset is inferred from display history.
-  const savingsProjectedPlans = new WeakSet(), savingsProjectionReads = new WeakSet();
+  // Each projected plan keeps the plan it came from: a later pay period's Savings card asks it for the goals that open by then.
+  const savingsProjectedPlans = new WeakMap(), savingsProjectionReads = new WeakSet();
   function savingsPlanAt(plan, asOf, opts) {
     if (!plan || !Array.isArray(plan.commitments) || !asOf
         || savingsProjectedPlans.has(plan) || savingsProjectionReads.has(plan)) return plan;
@@ -103,7 +104,7 @@
         ? { ...revision, pools: revision.pools.map(pool => Array.isArray(pool?.allocations)
           ? { ...pool, allocations: pool.allocations.filter(row => !absent(row?.goalRef)) } : pool) } : revision) } : {}),
     } } : {}) };
-    savingsProjectedPlans.add(projected);
+    savingsProjectedPlans.set(projected, plan);
     return projected;
   }
   function savingsEarmarksEnabled(plan) {
@@ -549,17 +550,23 @@
   }
   // PR1 attribution only. The native goal/schedule and confirmed history remain
   // the authorities. This never returns an allocation, paid amount or relief.
-  function savingsLinkTarget(plan, ref, occurrenceDate, anchorRevision, asOf) {
+  // `once`: an empty object that the links of one publication share. What depends on the plan and the day alone is then worked out for the
+  // first of them, not for each: the configuration, and which goals it names, in the order they are named and only as far as needed.
+  function savingsLinkTarget(plan, ref, occurrenceDate, anchorRevision, asOf, once = {}) {
     const unresolved = reason => ({ status: 'unresolved', reason, goalRef: null,
       goalKey: null, occurrenceKey: null, anchorConfirmedAt: null });
     if (!savingsKeys(ref, ['kind', 'id']) || !['commitment', 'group', 'yearly-bill', 'budget-reserve'].includes(ref.kind)
         || !SAVINGS_ALIAS.test(ref.id || '') || !savingsDate(asOf) || !savingsDate(occurrenceDate)) return unresolved('native-target-unresolved');
-    const goal = savingsGoal(plan, ref, asOf), config = savingsEarmarksState(plan, asOf);
+    const goal = savingsGoal(plan, ref, asOf), config = once.config ||= savingsEarmarksState(plan, asOf);
     if (!goal.resolved || goal.members.length !== 1 || config.status !== 'ready') return unresolved('native-target-unresolved');
     const id = goal.members[0].slice(5);
-    const refs = [...config.pools.flatMap(pool => pool.goalRefs || []),
+    const refs = once.refs ||= [...config.pools.flatMap(pool => pool.goalRefs || []),
       ...config.history.flatMap(anchor => anchor.pools.flatMap(pool => pool.allocations.map(a => a.goalRef)))];
-    if (!refs.some(item => savingsGoal(plan, item, asOf).members.includes('goal:' + id))) return unresolved('native-target-unresolved');
+    const named = once.named ||= new Set();
+    for (once.read ??= 0; !named.has('goal:' + id) && once.read < refs.length; once.read++) {
+      for (const member of savingsGoal(plan, refs[once.read], asOf).members) named.add(member);
+    }
+    if (!named.has('goal:' + id)) return unresolved('native-target-unresolved');
     const canonical = { goalRef: { kind: ref.kind, id: ref.id }, goalKey: goal.key,
       occurrenceKey: null, anchorConfirmedAt: null };
     // A4a: the mapping names its confirmed anchor revision. A later anchor
@@ -749,12 +756,13 @@
     const windowComplete = !!window && window.complete === true && window.hasMore === false
       && window.truncated === false && packet.transactionCoverage === 'complete'
       && savingsDate(window.startDate) && savingsDate(window.endDate);
+    const once = {};
     for (const link of raw.links) {
       if (!/^link-[1-9][0-9]*$/.test(link?.ref) || result.links.some(row => row.ref === link.ref)
           || !['category', 'tag'].includes(link.type) || !savingsDate(link.effectiveFrom)
           || !savingsDate(link.effectiveThrough) || link.effectiveThrough < link.effectiveFrom
           || !savingsDate(link.occurrenceDate)) return result;
-      const target = savingsLinkTarget(plan, link.goalRef, link.occurrenceDate, raw.anchorRevision, asOf);
+      const target = savingsLinkTarget(plan, link.goalRef, link.occurrenceDate, raw.anchorRevision, asOf, once);
       // A current-period window cannot establish an item's lifetime totals.
       const through = link.effectiveThrough < raw.asOf ? link.effectiveThrough : raw.asOf;
       const history = windowComplete && window.startDate <= link.effectiveFrom && window.endDate >= through
@@ -762,8 +770,13 @@
       result.links.push({ ref: link.ref, type: link.type, ...target, occurrenceDate: link.occurrenceDate,
         effectiveFrom: link.effectiveFrom, effectiveThrough: link.effectiveThrough, history });
     }
+    let byId = null;
     for (const row of raw.evidence) {
-      const txs = (packet.transactions || []).filter(tx => tx.id === row?.transactionRef);
+      if (!byId) {
+        byId = new Map();
+        for (const tx of packet.transactions || []) byId.has(tx.id) ? byId.get(tx.id).push(tx) : byId.set(tx.id, [tx]);
+      }
+      const txs = byId.get(row?.transactionRef) || [];
       const cents = txs.length === 1 ? savingsCents(txs[0].amount, true) : null;
       if (!/^tx-[1-9][0-9]*$/.test(row?.transactionRef) || txs.length !== 1 || txs[0].date !== row.date
           || !savingsDate(row.date) || row.date > raw.asOf || cents == null
@@ -1361,6 +1374,100 @@
   }
   savingsLinkTarget.poolShare = savingsPoolShare;
   savingsLinkTarget.afterReserves = savingsAfterReserves;
+
+  // Savings of a later pay period (owner, amendment 3.31), part one: which goals stand on that period's card. Today's own items and
+  // rows, plus the goals whose savingsFrom that period has reached, read by the ordinary backing with only that start day lifted.
+  // A yearly bill paid by then is followed by the plan's own next occurrence, chosen as the card chooses it on that day.
+  savingsLinkTarget.rosterAhead = function (plan, asOf, opts, funding, start, cache) {
+    const raw = savingsProjectedPlans.get(plan);
+    const opening = !raw ? [] : raw.commitments.filter(c => c?.sinkingFund === true && savingsDate(c.savingsFrom)
+      && c.savingsFrom <= start && !plan.commitments.includes(c));
+    const opensOn = new Map(opening.map(c => [c.id, c.savingsFrom]));
+    if (!funding) return { funding, plan, opensOn };
+    let own = plan, items = funding.backing?.items || [], unresolved = funding.unresolved || [], rows = funding.rows || [];
+    if (opening.length) {
+      const key = opening.length; // ordered by nothing but their start day, so the count names the set
+      if (!cache.has(key)) {
+        const open = { ...raw, commitments: raw.commitments.map(c => {
+          if (!opening.includes(c)) return c;
+          const { savingsFrom, ...rest } = c;
+          return rest;
+        }) };
+        cache.set(key, { plan: open, derived: savingsPolicyBacking(open, financialDate(asOf), opts) });
+      }
+      const { plan: open, derived } = cache.get(key);
+      own = open; items = derived.items; unresolved = derived.unresolved || []; rows = derived.rows || [];
+    }
+    const later = [];
+    for (const item of items) {
+      if (item?.source !== 'yearly-card-paid-bill' || !savingsDate(item.date) || item.date >= start) continue;
+      const bill = (own.bills || []).find(row => row?.id === item.id);
+      for (let paid = item.date; bill && paid < start;) {
+        const from = addDays(paid, 1), next = firstEligibleYearlyCardPaidOccurrence(bill, own, from, yearlyCardPaidSearchEnd(bill, from));
+        if (!next?.date) break;
+        const confidence = Object.hasOwn(next, 'confidence') ? next.confidence : bill.confidence;
+        later.push({ key: item.id + '@' + next.date, id: item.id, label: item.label, date: next.date, source: item.source,
+          needed: savingsCents(next.need) == null ? null : next.need,
+          trust: confidence === 'confirmed' ? 'calculated' : confidence === 'estimated' ? 'estimated' : 'unknown', follows: item.key });
+        paid = next.date;
+      }
+    }
+    if (later.length) {
+      items = [...items, ...later];
+      rows = rows.map(row => {
+        const more = later.filter(item => row?.members?.includes(item.follows)).map(item => item.key);
+        return more.length ? { ...row, members: [...row.members, ...more] } : row;
+      });
+    }
+    return { plan: own, opensOn, funding: { ...funding, backing: { ...funding.backing, items }, unresolved, rows } };
+  };
+
+  // Part two: the money. `funds` cents today, walked to the first day of the period (`until`), in date order:
+  //   surplus  each period's own Surplus, on the first day after it. A short period adds to the shortage, a later Surplus pays that down
+  //            first, and only the rest is saved. A shortage never lowers Savings.
+  //   bonus    saved whole on its own date, and taken out of its period's Surplus (`counted`) so that it counts once.
+  //   goals    one whose last day is before `until` is paid: its reserve and its nearest-first share of what is there that day leave.
+  // Null when a Surplus, a bonus or the need of a goal on the way is not known: never a zero.
+  savingsLinkTarget.projectAhead = function ({ funds, goals, periods, until, today }) {
+    if (!ledgerInt(funds) || funds < 0 || !Array.isArray(periods) || !periods.length) return null;
+    const moves = [];
+    let short = 0;
+    for (const period of periods) {
+      let surplus = period.surplus;
+      for (const bonus of period.bonuses) {
+        if (!ledgerInt(bonus.counted) || !ledgerInt(bonus.saved)) return null;
+        surplus = ledgerInt(surplus) ? surplus - bonus.counted : null;
+        if (bonus.saved > 0) moves.push({ day: bonus.date < today ? today : bonus.date, cents: bonus.saved });
+      }
+      if (!ledgerInt(surplus)) return null;
+      const paysShortage = Math.min(short, Math.max(0, surplus));
+      short += Math.max(0, -surplus) - paysShortage;
+      if (surplus > paysShortage) moves.push({ day: period.after, cents: surplus - paysShortage });
+    }
+    const open = goals.slice().sort((a, b) => (a.date || '\uffff').localeCompare(b.date || '\uffff'));
+    for (const goal of open) if (goal.lastDay && goal.lastDay < until) moves.push({ day: goal.lastDay < today ? today : goal.lastDay, goal });
+    // Money that arrives on a goal's last day is there for it.
+    moves.sort((a, b) => a.day.localeCompare(b.day) || (a.goal ? 1 : 0) - (b.goal ? 1 : 0));
+    let left = funds;
+    for (const { day, cents, goal } of moves) {
+      if (!goal) { left += cents; continue; }
+      if (goal.opensOn && goal.opensOn > day) { open.splice(open.indexOf(goal), 1); continue; }
+      const reserves = open.map(row => row.reserve);
+      if (!reserves.every(ledgerInt)) return null;
+      let pour = savingsAfterReserves(left, reserves), share = null;
+      for (const row of open) {
+        if (row.opensOn && row.opensOn > day) continue;
+        share = ledgerInt(row.need) ? savingsPoolShare(row.need, pour, 0) : null;
+        if (!share) return null;
+        if (row === goal) break;
+        pour = share.left;
+      }
+      const out = Math.min(left, share.saved + goal.reserve);
+      left -= out;
+      open.splice(open.indexOf(goal), 1);
+    }
+    return { left };
+  };
 
   // F = B - E, then need-date allocation. B is dated observed cash and is
   // never reduced by historic N; each liability ref is deducted once.
@@ -2267,7 +2374,61 @@
       && typeof policy.source === 'string' && !!policy.source.trim() && policy.source.length <= 200;
   }
   const savingsDailyBackingContexts = new WeakMap();
-  const savingsReportBeforeTaggedDebit = new WeakMap();
+  const savingsReportBeforeTaggedDebit = new WeakMap(), savingsReportWithdrawalMargins = new WeakMap();
+  savingsLinkTarget.reportedWithdrawalMargin = reported => savingsReportWithdrawalMargins.get(reported);
+  // Private, transient proof for the authenticated due-day Savings page. A
+  // same-day stock date is not proof that its posted debits are in it: only
+  // the existing movement/order reader can establish that. No canonical
+  // backing, settlement or saved record consumes this map.
+  const savingsDueDayDebitsIncluded = new WeakMap();
+  savingsLinkTarget.pageDueDayPaid = function (plan, day, opts, funding) {
+    const result = new Set(), stock = funding?.stock?.reportedStock;
+    const packet = currentPeriodActualsPacket(opts), included = stock && savingsDueDayDebitsIncluded.get(stock);
+    if (!included?.size || stock.status !== 'ready' || stock.freshness !== 'current' || stock.pendingState !== 'clear'
+        || stock.checkedAsOf !== day || packet?.observationAsOf !== day || packet.savingsLinks?.asOf !== day
+        || packet.transactionCoverage !== 'complete' || packet.pendingCoverage !== 'complete'
+        || packet.savingsFetchCoverage?.complete !== true || packet.savingsFetchCoverage.startDate !== packet.coverageStart
+        || packet.savingsFetchCoverage.endDate !== day || packet.coverageThrough !== day
+        || !Array.isArray(packet.savingsMovementUnconfirmed) || packet.savingsMovementUnconfirmed.length
+        || !Array.isArray(packet.transactions) || savingsReportBeforeTaggedDebit.has(stock)) return result;
+    // The native yearly cost's tally is still sheet-only. Release its DISPLAY
+    // claim only for the one confirmed occurrence due today, fully paid by
+    // its own directly posted Savings debit(s) in these very balances. An
+    // attributed payment through a card/transfer, partial, refund, pending,
+    // wrong or unknown tag, or a before/after timing ambiguity cannot qualify.
+    for (const item of funding?.backing?.items || []) {
+      const cost = item?.commitmentCost, spend = cost?.taggedSpend;
+      const cents = savingsCents(cost?.originalCost?.amount), rows = spend?.recon;
+      if (item?.source !== 'yearly-card-paid-bill' || item.date !== day || item.trust !== 'calculated'
+          || item.finished || item.inactive || item.paymentStatus === 'paid' || item.key !== item.id + '@' + day
+          || !Number.isSafeInteger(cents) || cents <= 0 || cost.originalCost.status !== 'known'
+          || savingsCents(item.needed) !== cents || spend?.sheetOnly !== true || spend.status !== 'known'
+          || spend.retainedAsOf || spend.pendingAmount || spend.pendingRefundAmount || spend.fromPay
+          || savingsCents(spend.amount) !== cents || !Array.isArray(rows) || !rows.length
+          || new Set(rows.map(row => String(row?.id))).size !== rows.length) continue;
+      const bills = (plan.bills || []).filter(bill => bill?.id === item.id);
+      if (bills.length !== 1 || bills[0].frequency !== 'yearly' || bills[0].jointCash !== false) continue;
+      let sum = 0;
+      const proved = rows.every(row => {
+        const matches = packet.transactions.filter(tx => String(tx?.id) === String(row?.id));
+        const tx = matches[0], account = householdCashLocationId(tx), amount = savingsCents(row?.amount);
+        if (matches.length !== 1 || !tx || !(amount > 0) || row.pending !== false || row.date !== day
+            || tx.date !== day || savingsCents(tx.amount, true) !== amount || tx.pending !== false
+            || tx.savingsPostingEvidence !== 'posted' || tx.currency !== 'cad' || tx.accountRole !== 'household-reserve'
+            || !included.has(account) || !tx.coverageRef || packet.transactions.filter(other => other?.coverageRef === tx.coverageRef).length !== 1
+            || [tx.atlasAccountId, tx.accountId, tx.account].some(alias => alias != null && alias !== '' && alias !== account)
+            || tx.contradictoryEvidence || tx.coverageCurrencyConflict || tx.pendingPostedAmbiguous || tx.pendingPostedDuplicate
+            || tx.isGroup || tx.parentId != null || tx.isLedgerGroup || tx.representedBill || tx.provedPayerReceipt
+            || isTdCardPaymentIdentity(tx) || isInternalTransferIdentity(tx) || isInternalHouseholdTransfer(tx)
+            || payingSidePayment(tx) || pendingHoldReleaseLeg(tx, packet) || provenInternalMovementForTx(tx, { currentPeriodActuals: packet })) return false;
+        sum += amount;
+        return Number.isSafeInteger(sum);
+      });
+      if (proved && sum === cents) result.add(item.key);
+    }
+    return result;
+  };
+
   savingsLinkTarget.reportedFundsAfterTaggedDebit = reported =>
     reported ? savingsReportBeforeTaggedDebit.get(reported) : undefined;
   // One account boundary: qualify posted evidence and compare its own cutoff.
@@ -2419,6 +2580,45 @@
       const cutoff = balanceDate(accountId);
       return !savingsDate(cutoff) || cutoff === row.date ? null : cutoff > row.date;
     };
+    // A dated reading may move without incorporating every new debit. Only
+    // a complete prior reading before ALL of the account's listed movements
+    // can witness this narrow contradiction: no inferred opening stock,
+    // deposits, split heads, transfers, pending or linked goal/card debits.
+    // Do not infer which of the debits the bank actually included.
+    const reserveRows = transactions.filter(tx => tx?.accountRole === 'household-reserve'
+      || accounts.has(householdCashLocationId(tx)));
+    const positive = reserveRows.filter(tx => tx.amount !== 0);
+    if (positive.length > 1 && !plan.savingsPoolObservation?.carried) {
+      const id = householdCashLocationId(positive[0]), cutoff = balanceDate(id);
+      const reading = plan.savingsPoolObservation?.accounts?.find(row => row.accountId === id);
+      if (accounts.has(id) && savingsDate(cutoff) && reading && Array.isArray(reading.earlier)
+          && positive.every(tx => qualified(tx, id) && savingsCents(tx.amount, true) > 0
+            && tx.date < cutoff && !tx.isGroup && tx.parentId == null && !tx.isLedgerGroup
+            && !tx.contradictoryEvidence && !tx.pendingPostedAmbiguous && !tx.pendingPostedDuplicate
+            && !tx.coverageCurrencyConflict && !pendingHoldReleaseLeg(tx, packet)
+            && !isInternalHouseholdTransfer(tx) && !isTdCardPaymentIdentity(tx)
+            && !payingSidePayment(tx) && !tx.provedPayerReceipt
+            && !savingsItemMember(tx, plan, { packet }) && !savingsItemMember(tx, plan, { packet }, true))) {
+        const total = positive.reduce((sum, tx) => sum + savingsCents(tx.amount), 0);
+        const anchor = reading.earlier.find(row => savingsDate(row.date) && row.date >= packet.coverageStart
+          && Array.isArray(row.rows) && row.rows.length === 0 && positive.every(tx => tx.date > row.date)
+          && savingsCents(row.value, true) != null);
+        const value = savingsCents(reading.value, true);
+        if (anchor && value != null && ledgerInt(total)) {
+          const moved = savingsCents(anchor.value, true) - value;
+          // Partial movement, and more than the existing unlisted interest
+          // allowance: the account cannot prove its reported amount backs
+          // every listed debit. The range uses ALL candidates, not the
+          // amount difference as a guessed missing single withdrawal.
+          if (moved > 0 && moved < total - SAVINGS_INTEREST_CENTS) {
+            withdrawals.reason = uncertain;
+            savingsReportBeforeTaggedDebit.set(reported, 'savings-balance-withdrawal-order-unconfirmed');
+            savingsReportWithdrawalMargins.set(reported, total);
+            return uncertain;
+          }
+        }
+      }
+    }
     // Keep the bank reading and the proved purchase. A same-day date does
     // not say whether the reading includes the debit, so no current share
     // can use either ordering as fact, unless an earlier balance proves it
@@ -2753,6 +2953,7 @@
       && Number.isSafeInteger(reported[savingsReportedCents]);
     const withdrawals = { cents: 0, reason: null, cardDebits: new Set(), included: new Set(), leaving: new Map() };
     const coherenceReason = reportedKnown ? savingsReportedMovementCoherence(plan, day, opts, reported, withdrawals) : null;
+    if (reportedKnown && withdrawals.included.size) savingsDueDayDebitsIncluded.set(reported, withdrawals.included);
     // Requirement knowledge can extend beyond permission to project payroll.
     // Reuse native recurrence and funding rows; do not import a PDF scenario.
     let end = knowledgeHorizon(plan, day, opts).end;

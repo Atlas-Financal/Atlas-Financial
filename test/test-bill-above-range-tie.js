@@ -422,7 +422,7 @@ function hasBrowser() {
     const r = run([pay(96.40, { notes: NOTE, id: 880213 })], { recurring: itemsRead([[ITEM, [880213]], [OTHER_ITEM, [880213]]]) });
     ok(r.linked === 1, 'MUTANT (an ambiguous item listing read as no listing): the row links, which section 3 rejects', show(r));
   });
-  mutant('conflicting item note', '  if ([...names].some(name => !own.includes(name))) return true;\n', '', () => {
+  mutant('conflicting item note', '  if (!allowForeignNote && [...names].some(name => !own.includes(name))) return true;\n', '', () => {
     const r = run([pay(96.40, { notes: NOTE + '\nitem: Invented clay delivery' })]);
     ok(r.linked === 1, 'MUTANT (another item name in the note allowed): the conflicted row links, which section 3 rejects', show(r));
   });

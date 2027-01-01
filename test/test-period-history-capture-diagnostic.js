@@ -71,7 +71,7 @@ function inProcessSpawn(Client, day = NEXT) {
     const worker = new EventEmitter(); worker.terminate = async () => {};
     const ev = evidence(day);
     Capture.runWorker({ canonical: data.canonical, payload: data.payload, env, open: openStore(Client),
-      buildInput: () => ev.raw, now: ev.now }).then(message => worker.emit('message', message));
+      buildInput: () => ev.raw, now: ev.now }).then(message => { worker.emit('message', message); worker.emit('exit', 0); });
     return worker;
   };
 }
@@ -103,6 +103,7 @@ test('D2 the capture log line carries the fixed diagnostic fields and never driv
   return until(() => worker, 'the deferred worker start').then(() => {
     worker.emit('message', { closing: 'history-store-unavailable', opening: 'history-store-unavailable',
       diagnostic: { stage: 'connect', category: 'sql', code: '53300', message: 'FATAL: too many connections ' + CANARY } });
+    worker.emit('exit', 0);
     assert.deepEqual(lines, [{ type: 'period-history-capture', closing: 'history-store-unavailable', opening: 'history-store-unavailable' }],
       'a diagnostic with any extra field is dropped whole, never partly logged');
     assert.ok(!JSON.stringify(lines).includes(CANARY));
@@ -205,6 +206,7 @@ test('D6 the gate is released on every path', async () => {
   await until(() => worker, 'the deferred worker start');
   assert.equal(gate2.tryAcquire(), null, 'held while the capture runs');
   worker.emit('error', new Error('PRIVATE'));
+  worker.emit('exit', 1);
   assert.ok(gate2.tryAcquire(), 'free after a worker error');
   // a worker that exits without a message
   const gate3 = Gate.create(); let w3;

@@ -14,6 +14,7 @@
 const { isDeepStrictEqual } = require('node:util');
 const Forecast = require('../public/forecast');
 const { openIn } = require('./period-open-rows');
+const Ready = require('./ready-answers');
 
 const KEPT_PERIODS = 12;
 const starting = rows => new Map((Array.isArray(rows) ? rows : []).map(row => [row.start, row]));
@@ -22,13 +23,14 @@ const newest = map => [...map.values()].sort((a, b) => (a.start < b.start ? -1 :
 const shownPeriod = data => Forecast.spendingCycle(data.plan, data.liveOverlay.paydayViewAsOf || Forecast.budgetAsOf(data));
 
 // The last reading of the period while it was open: its Surplus for `readings`, and what every card had been paid back.
-function lastReading(data, start) {
+// `recommend`: Forecast, or the same question answered beforehand (ready-answers.js).
+function lastReading(data, start, recommend = Ready.asked) {
   try {
     const asOf = Forecast.budgetAsOf(data), period = Forecast.spendingCycle(data.plan, asOf);
     if (!period || period.start >= start) return null;
     const cents = value => Math.round((value || 0) * 100);
     const read = from => {
-      const view = Forecast.recommend(from.plan, asOf, Forecast.budgetRecommendInputs(from))
+      const view = recommend(from.plan, asOf, Forecast.budgetRecommendInputs(from))
         .payPeriodViews.find(row => row.role === 'active' && row.start === period.start), { surplus, credit } = view?.stackSummary || {};
       const amount = surplus?.amount, budget = surplus?.terms?.household;
       const unnamed = cents(surplus?.unassignedPayments), held = cents(budget) - cents(view?.budgetHold);
@@ -56,12 +58,12 @@ function unchanged(before, after) {
 }
 
 // `prior`: the clear picture being replaced (same household). `budget`: the memory's previous-period proof after this read.
-function carry(prior, data, budget) {
+function carry(prior, data, budget, recommend) {
   const period = shownPeriod(data);
   if (!period) return null;
   const kept = prior?.data.liveOverlay?.closedPeriods;
   const readings = starting(kept?.readings), reviews = starting(kept?.reviews), reads = starting(kept?.reads);
-  const last = prior && lastReading(prior.data, period.start);
+  const last = prior && lastReading(prior.data, period.start, recommend);
   if (last?.surplus) readings.set(last.start, last.surplus);
   const held = budget && reviews.get(budget.start);
   // The proof that made a correction may also withdraw it. A proof begun later (after a restart) cannot.
@@ -73,7 +75,7 @@ function carry(prior, data, budget) {
     const goes = own?.base === read.base, known = goes ? own.paid : last?.start === start && last.back.rows.length ? [{ at: last.at, back: unchanged(last.back, back) }] : [];
     // The first read after the end stands whatever its day: it may be the one that saves the period. A later one only while a close can still wait.
     const paid = known.length && (goes && asOf > Forecast.addDays(end, 3) || isDeepStrictEqual(known.at(-1).back, back)) ? known : [...known, { at, back }].slice(-20);
-    for (const [day, row] of reads) reads.set(day, { ...row, list: row.list.map(({ ledger: purchases, ...item }) => item) });
+    for (const [day, row] of reads) reads.set(day, { ...row, list: row.list.map(({ ledger: purchases, seenCardCredits: listed, ...item }) => item) });
     reads.set(start, { start, end, list: [{ ...read, paid, ledger: [...ledger] }] });
   }
   // A server that began without its kept picture knows nothing of the periods before that one: its first whole read stands for them.
@@ -103,4 +105,12 @@ function keepKnown(picture, earlier, followed) {
     closedPeriods: { ...kept, ...Object.fromEntries(Object.entries(added).map(([kind, rows]) => [kind, newest(rows)])) } };
 }
 
-module.exports = { carry, keepKnown };
+// Will the picture that replaces this one ask for its last reading? `day`: today. On the period's last day the next may come after it.
+function ending(data, day) {
+  try {
+    const { start, end } = Forecast.spendingCycle(data.plan, Forecast.budgetAsOf(data));
+    return shownPeriod(data).start > start || day >= end;
+  } catch (_) { return false; }
+}
+
+module.exports = { carry, keepKnown, lastReading, ending };

@@ -311,7 +311,7 @@
     const cost = item.commitmentCost;
     const linkedPaid = cost.paid?.status === 'known' && cost.observedLinked?.amount === cost.paid.amount;
     const over = linkedPaid && cost.overspend?.status === 'known' ? cost.overspend.amount : null;
-    const savings = v.stackSummary.savingsAtBalance || v.stackSummary.savings;
+    const savings = v.stackSummary.savingsAtBalance || v.stackSummary.savingsOnDueDay || v.stackSummary.savings;
     // Completion is its own published fact. The open-item funding basis no
     // longer applies, and the sheet never infers the amount from today's pot.
     const completion = item.completed;
@@ -469,7 +469,7 @@
       return item ? { kind, html: budgetHtml(item, v) } : null;
     }
     if (kind === 'savings') {
-      const item = (v.stackSummary?.savingsAtBalance || v.stackSummary?.savings)?.details?.find(row => row.key === id);
+      const item = (v.stackSummary?.savingsAtBalance || v.stackSummary?.savingsOnDueDay || v.stackSummary?.savings)?.details?.find(row => row.key === id);
       return item ? { kind, html: savingsHtml(item, v) } : null;
     }
     if (kind === 'card') {
