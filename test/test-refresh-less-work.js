@@ -129,7 +129,7 @@ if (process.argv[2] === '--child') {
     return { ...JSON.parse(out.split('\nWORK ')[1]), answers: fs.readFileSync(file, 'utf8') };
   };
   // What one refresh may cost here: each limit is passed when a shortcut it counts is taken out (the two searches for parents and children are only compared).
-  const within = ({ work, rows }) => Object.entries({ classified: 85 * rows, creditScans: 2000, payerReadings: 450, rulesTried: 4 * rows,
+  const within = ({ work, rows }) => Object.entries({ classified: 85 * rows, creditScans: 1000, payerReadings: 450, rulesTried: 4 * rows,
     payersAsked: 100 * rows, shopsRead: 4 * rows, receiptsCompared: 150 * rows, incomeLists: 6 * rows, notesRead: 1000 })
     .filter(([name, limit]) => work[name] > limit).map(([name]) => name);
   try {
