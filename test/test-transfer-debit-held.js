@@ -165,13 +165,14 @@ console.log('\n=== a contract-card note is the payment\'s own identity: counted 
   // "card payment: <card>" note names a contract card is that payment, so holding it too counts it twice.
   const MIN = 60;
   const leg = (notes, extra) => [{ account: 1001, amount: MIN, category: 'transfer', date: '2026-08-18', ...(notes ? { notes } : {}), ...(extra || {}) }];
-  const once = (view, base, label) => ok(cents(view.cur.balanceAfterDeductions) === cents(base.cur.balanceAfterDeductions)
+  // What the 60 is more than that card's minimum left Bills too, and comes off (Amendment 3.11).
+  const once = (view, base, label, minimum = MIN) => ok(cents(view.cur.balanceAfterDeductions) === cents(base.cur.balanceAfterDeductions - (MIN - minimum))
     && !heldAmount(view) && view.cur.periodBillLoad === base.cur.periodBillLoad,
     label + ': not held, and its minimum stays one bill (counted once)', JSON.stringify([view.cur.balanceAfterDeductions, heldAmount(view), view.cur.periodBillLoad]));
   const manual = run([], { manualCards: true });
   ok(manual.cur.periodBillLoad === control.cur.periodBillLoad + 45 + 35, 'control: the invented MBNA (45) and Triangle (35) minimums are in the bill load');
-  once(run(leg('card payment: MBNA'), { manualCards: true }), manual, 'an MBNA row identified only by its note');
-  once(run(leg('card payment: Triangle Mastercard'), { manualCards: true }), manual, 'a Triangle row identified only by its note');
+  once(run(leg('card payment: MBNA'), { manualCards: true }), manual, 'an MBNA row identified only by its note', 45);
+  once(run(leg('card payment: Triangle Mastercard'), { manualCards: true }), manual, 'a Triangle row identified only by its note', 35);
   // A TD card note with no posted card credit: the Travel Visa minimum stays still due (unpaired, so
   // qualification drops the provisional minimum evidence), and the debit is that payment, counted once.
   const tdServed = world(leg('card payment: Travel Visa'), { minimumOwner: true });

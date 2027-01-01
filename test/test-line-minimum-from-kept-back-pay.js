@@ -76,8 +76,8 @@ async function play(extra, minimums) {
   return { running: running[0], finished: finished[0], next: finished[1], saved: [saved(press), saved(timer)] };
 }
 const RIGHT = { running: 2169, finished: 2169, next: 1792, saved: [[2169], [2169]] };
-// Not proved: the minimum stays held and the period is not saved, as before this rule.
-const AS_BEFORE = { running: 2189, finished: 2189, next: 1792, saved: [[], []] };
+// Not proved: the minimum stays held, the period is not saved, and the next one holds the unpaid 293 again until it is: 1,792 - 293 (card rule, sentence 7).
+const AS_BEFORE = { running: 2189, finished: 2189, next: 1499, saved: [[], []] };
 const KEPT = [pay(), ...move(694)];
 const cases = [
   ['the exact pair settles the minimum and comes off once', [...KEPT, paid(), receipt()], RIGHT],
@@ -115,15 +115,16 @@ const NOW = '2026-12-21', LATER = '2027-01-05';
 // Money back to Bills noted for the line: its direction is not settled, so the line's payments of that period cannot be read.
 const unread = row('chequing-a', '2026-12-22', -43, { cat: 'Transfer', payee: 'KL444 TFR-FR 1112223', notes: 'card payment: HELOC' });
 const places = [
-  // The next period holds its own minimum again, 2,003 - 211 - 293: a minimum paid early is not carried on there. Known for Bills (#2588).
-  ['the minimum is due in the next period', [[LATER, 293]], [], { ...RIGHT, next: 1499 }],
+  // Paid early: the 313 are off where they left, and the next period does not hold that minimum again (card rule; it was 1,499, #2588).
+  ['the minimum is due in the next period', [[LATER, 293]], [], RIGHT],
+  // The 313 meet the one of now; the later one is held: 2,003 - 211 - 293.
   ['a minimum now and the next one later', [[NOW, 293], [LATER, 293]], [], { ...RIGHT, next: 1499 }],
   ['no minimum planned', [], [], RIGHT],
-  // Two minimums: neither is settled, both stay held beside the payment, and nothing is saved. 2,169 - 293 - 97.
-  ['two minimums in the period', [[NOW, 293], ['2026-12-28', 97]], [], { running: 1779, finished: 1779, next: 1792, saved: [[], []] }],
-  // 2,169 - 293: the minimum stays held too, and nothing is saved.
-  ['the payments of the line cannot be read', [[NOW, 293]], [unread], { running: 1876, finished: 1876, next: 1792, saved: [[], []] }],
-  ['they cannot be read, the minimum is due later', [[LATER, 293]], [unread], { ...RIGHT, next: 1499 }],
+  // Two minimums, 390 together: the 313 meet that much of them, the rest stays held. 3,010 - 211 - 317 - 390.
+  ['two minimums in the period', [[NOW, 293], ['2026-12-28', 97]], [], { running: 2092, finished: 2092, next: 1792, saved: [[], []] }],
+  // The payment left, whatever else cannot be read: off once. Nothing is saved.
+  ['the payments of the line cannot be read', [[NOW, 293]], [unread], { running: 2169, finished: 2169, next: 1792, saved: [[], []] }],
+  ['they cannot be read, the minimum is due later', [[LATER, 293]], [unread], RIGHT],
 ];
 for (const [label, minimums, more, expected] of places) test('comes off once: ' + label, async () => {
   assert.deepEqual(await play([...KEPT, paid(), receipt(), ...more], minimums), expected, 'from the pay account');

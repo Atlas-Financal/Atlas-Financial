@@ -585,6 +585,7 @@
     const classifyOpts = Object.assign({}, opts || {}, { packet, currentPeriodActuals: packet });
     let accepted = null;
     const helocHoldsByPeriod = new Map();
+    let helocCoverageReuse;
     let lateReserves;
     // Bills, Weekly, or the earner's own account out of pay that is income already.
     const paysTheLine = tx => HOUSEHOLD_CHEQUING_IDS.includes(householdCashLocationId(tx)) || tx.keptBackLinePayment === true;
@@ -599,7 +600,7 @@
           role: cycle.end < observedAsOf ? 'lookback' : 'active' }] };
         // Read the same settlement that owns the Bills deduction. An accepted
         // payer debit without a single eligible minimum keeps its hold.
-        billOpts.cardCoverageReuse = cardCoverageHolderFor(plan, observedAsOf, billOpts);
+        billOpts.cardCoverageReuse = helocCoverageReuse = cardCoverageHolderFor(plan, observedAsOf, { ...billOpts, cardCoverageReuse: helocCoverageReuse || billOpts.cardCoverageReuse });
         const billParts = stackBillPartContext(plan);
         const bills = calendarBillSections(plan, observedAsOf, billOpts).bills;
         const minima = bills.filter(row => stackBillPartOf(row, billParts)?.debtId === 'heloc');

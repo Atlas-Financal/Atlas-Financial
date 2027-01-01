@@ -61,7 +61,8 @@ function page(d){const a=driver.advise(d),v=a.payPeriodViews.find(v=>v.start===P
  const afterPosting=i>5||i===5&&hour===19, settled=linked?afterPosting:i>=10;
  // Lead 8240379301: both actual January bank dates retain December's unpaid plan; native link only changes when closure is safe.
  const expectedOld=i<5?940:settled?960:null;
- const expectedCurrent=afterPosting?1780:1750;
+ // One card rule: the 60 to the card is held in December, so its 50 is not held in January again: 2,000 - 200 = 1,800.
+ const expectedCurrent=afterPosting?1780:1800;
  for(const shown of [p,q]){
   assert.equal(shown.old,expectedOld,mode+' '+day+' old page');
   assert.equal(shown.current,expectedCurrent,mode+' '+day+' current page');
