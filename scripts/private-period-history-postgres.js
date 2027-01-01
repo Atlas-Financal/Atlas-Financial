@@ -512,8 +512,42 @@ function createPeriodHistoryPostgresStore({ client, schema = DEFAULT_SCHEMA, cla
     if (!result || result.command !== 'INSERT' || ![0, 1].includes(result.rowCount)) fail('history-io-failed');
     return result.rowCount === 1 ? 'written' : 'kept-newer';
   }
+  // Separate scalar display table. Never exposed through the archive/picture handles.
+  const DISPLAY = '"atlas_retained_picture".last_display';
+  async function checkDisplayShape() {
+    const result = await q(`SELECT c.relkind AS kind, c.relpersistence AS persistence, c.relrowsecurity AS rls,
+      a.attname AS name, pg_catalog.format_type(a.atttypid,a.atttypmod) AS type, a.attnotnull AS required,
+      (SELECT count(*)::int FROM pg_catalog.pg_constraint k WHERE k.conrelid=c.oid AND k.contype='p'
+        AND k.conkey=ARRAY[1::smallint]) AS pk
+      FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+      JOIN pg_catalog.pg_attribute a ON a.attrelid=c.oid
+      WHERE n.nspname='atlas_retained_picture' AND c.relname='last_display' AND a.attnum>0 AND NOT a.attisdropped
+      ORDER BY a.attnum`);
+    const expected = [['slot','smallint'],['checked_at','timestamp with time zone'],['record','text']];
+    if (!Array.isArray(result?.rows) || result.rows.length !== expected.length
+      || !result.rows.every((row,i) => row.kind === 'r' && row.persistence === 'p' && row.rls === false && row.required === true && row.pk === 1
+        && row.name === expected[i][0] && row.type === expected[i][1])) fail('history-io-failed');
+  }
+  async function readDisplay() {
+    await checkDisplayShape();
+    const found = await q('SELECT slot, record FROM ' + DISPLAY + ' ORDER BY slot LIMIT 2');
+    if (!Array.isArray(found?.rows) || found.rows.length > 1) fail('history-io-failed');
+    return found.rows.length ? (found.rows[0].slot === 1 && typeof found.rows[0].record === 'string' ? found.rows[0].record : fail('history-io-failed')) : null;
+  }
+  async function writeDisplay({checkedAt, record} = {}) {
+    const now = Date.now();
+    if (typeof record !== 'string' || !record.length || Buffer.byteLength(record) > 4096
+      || typeof checkedAt !== 'string' || !INSTANT.test(checkedAt) || !Number.isFinite(Date.parse(checkedAt)) || Date.parse(checkedAt) > now) fail('history-picture-invalid');
+    await checkDisplayShape();
+    const result = await q('INSERT INTO ' + DISPLAY + ' (slot, checked_at, record) VALUES (1, $1::timestamptz, $2)'
+      + ' ON CONFLICT (slot) DO UPDATE SET checked_at = EXCLUDED.checked_at, record = EXCLUDED.record'
+      + ' WHERE ' + DISPLAY + '.checked_at < EXCLUDED.checked_at OR ' + DISPLAY + '.checked_at > $3::timestamptz',
+      [checkedAt, record, new Date(now).toISOString()]);
+    if (!result || result.command !== 'INSERT' || ![0, 1].includes(result.rowCount)) fail('history-io-failed');
+    return result.rowCount === 1 ? 'written' : 'kept-newer';
+  }
   return Object.freeze({ append: serial(append), read: serial(read), claimWindow: serial(claimWindow),
-    readPicture: serial(readPicture), writePicture: serial(writePicture), owns });
+    readPicture: serial(readPicture), writePicture: serial(writePicture), readDisplay: serial(readDisplay), writeDisplay: serial(writeDisplay), owns });
 }
 
 // ---------------------------------------------------------------------------
@@ -541,7 +575,7 @@ function parseDatabaseUrl(value) {
   return { host, port, database, user, password, ssl: { rejectUnauthorized: true, servername: host } };
 }
 
-async function connectOwner({ env, Client, schema }) {
+async function connectOwner({ env, Client, schema, lastDisplay = false }) {
   const config = parseDatabaseUrl(env[ENV_NAME]);
   ident(schema);
   // Lazy: the shared connection owner imports this module for its adapter.
@@ -549,7 +583,7 @@ async function connectOwner({ env, Client, schema }) {
   let owner;
   try {
     owner = await createSettlementEvidencePostgresConnection({ profile: 'period-history',
-      Client: Client || require('pg').Client, config, schema });
+      Client: Client || require('pg').Client, config, schema, ...(lastDisplay ? { lastDisplay: true } : {}) });
   } catch (error) {
     const e = new Error('history-store-unavailable'); e.code = 'history-store-unavailable';
     // Sanitized stage/category/SQLSTATE from the owner; never driver text.
@@ -584,5 +618,10 @@ async function openRetainedPicturePostgres({ env = process.env, Client, schema =
     retire: owner.retire, status: owner.status, onLoss: owner.onLoss });
 }
 
-module.exports = { openRetainedPicturePostgres, ENV_NAME, DEFAULT_SCHEMA, PICTURE_SCHEMA, PICTURE_MAX_BYTES, PROJECTION_SCHEMA, project, createPeriodHistoryPostgresStore,
+async function openLastDisplayPostgres({ env = process.env, Client, schema = DEFAULT_SCHEMA } = {}) {
+  const { owner, wrap } = await connectOwner({ env, Client, schema, lastDisplay: true });
+  return Object.freeze({ readDisplay: wrap(owner.lastDisplay.read), writeDisplay: wrap(owner.lastDisplay.write), retire: owner.retire });
+}
+
+module.exports = { openLastDisplayPostgres, openRetainedPicturePostgres, ENV_NAME, DEFAULT_SCHEMA, PICTURE_SCHEMA, PICTURE_MAX_BYTES, PROJECTION_SCHEMA, project, createPeriodHistoryPostgresStore,
   parseDatabaseUrl, openPeriodHistoryPostgres, owns };

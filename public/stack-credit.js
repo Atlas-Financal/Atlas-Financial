@@ -48,6 +48,48 @@
   const readings = new WeakMap();
   // Forecast's creditDisplayView adds the {paid, total} pairs to a finished or upcoming period, whose published record has none.
   const drawn = v => (typeof ForecastCardPeriod !== 'undefined' && ForecastCardPeriod.creditDisplayView ? ForecastCardPeriod.creditDisplayView(v) : v);
+  // #2492: mark the credit feed whose own connection failed, or is at
+  // least two days behind a proved peer. HELOC uses the same display rule.
+  // All accounts quiet together get no mark. The close guard is independent.
+  function staleCardIds(view, data) {
+    const overlay = data?.liveOverlay, packet = overlay?.currentPeriodActuals, day = packet?.observationAsOf;
+    if (view?.role !== 'active' || view.capturedClose) return new Set();
+    const retained = overlay?.retainedRefresh, attempt = retained?.attempt;
+    const iso = value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(value) && Number.isFinite(Date.parse(value));
+    const credit = row => ['revolving-credit', 'heloc'].includes(row.role);
+    const ids = values => Array.isArray(values) ? values.filter(id => typeof id === 'string'
+      && /^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/.test(id) && values.filter(other => other === id).length === 1) : [];
+    const currentDay = value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)
+      && value >= view.start && value <= view.end;
+    // A retained complete picture must not take a held attempt's balances,
+    // rows or coverage. Its proof of a failed provider connection is useful
+    // only as an adornment, newer than the pictured observation.
+    const freshRefusal = overlay?.applied === true && retained?.schema === 'atlas-latest-complete-refresh/v1'
+      && retained.asOf === data.meta?.asOf && attempt?.source === 'provider' && attempt.qualified === false
+      && iso(retained.observedAt) && iso(attempt.attemptedAt)
+      && Date.parse(attempt.attemptedAt) > Date.parse(retained.observedAt);
+    const bankFailed = freshRefusal && ['provider-unavailable', 'provider-request-timeout', 'live-refresh-timeout'].includes(attempt.reason);
+    const failed = new Set(freshRefusal && iso(attempt.checkedAt)
+      && Date.parse(attempt.checkedAt) > Date.parse(retained.observedAt)
+      && Date.parse(attempt.checkedAt) <= Date.parse(attempt.attemptedAt) ? ids(attempt.failedCreditConnections) : []);
+    // No complete picture? A dated failed observation may still carry just
+    // its own connection IDs, without making the financial packet current.
+    if (!retained && overlay?.applied === false && overlay.source === 'provider-observe:lunchmoney'
+        && iso(overlay.fetchedAt) && currentDay(overlay.observedAsOf)) {
+      for (const id of ids(overlay.failedCreditConnections)) failed.add(id);
+    }
+    if ((!bankFailed && !currentDay(day)) || !Array.isArray(packet?.syncEvidence)) return failed;
+    const uniqueRows = packet.syncEvidence.filter(row => row && typeof row.id === 'string'
+      && packet.syncEvidence.filter(other => other?.id === row.id).length === 1);
+    if (!retained) for (const row of uniqueRows) {
+      if (credit(row) && row.syncEvidence === 'failed' && row.reason === 'sync-status-failure' && row.fields?.status === true) failed.add(row.id);
+    }
+    const rows = uniqueRows.filter(row => row.syncEvidence === 'proven' && !row.reason
+      && /^\d{4}-\d{2}-\d{2}$/.test(row.transactionSyncDay || '') && row.transactionSyncDay <= day);
+    const latest = rows.reduce((a, row) => Math.max(a, Date.parse(row.transactionSyncDay)), -Infinity);
+    for (const row of rows) if (credit(row) && (bankFailed || latest - Date.parse(row.transactionSyncDay) >= 2 * 86400000)) failed.add(row.id);
+    return failed;
+  }
   function read(ctx) {
     if (!ctx || typeof ctx !== 'object') return null;
     if (readings.has(ctx)) return readings.get(ctx);
@@ -62,7 +104,9 @@
       // Each line's name: its Lunch Money account's (StackBlocks.cardName), else Forecast's label.
       const name = line => window.StackBlocks && typeof window.StackBlocks.cardName === 'function'
         ? window.StackBlocks.cardName(d, line.id, line.label) : line.label;
-      out = { lines: result.lines.map(line => (line && typeof line === 'object' ? { ...line, label: name(line) } : line)), totals: result.totals, view };
+      const stale = staleCardIds(view, d);
+      out = { lines: result.lines.map(line => (line && typeof line === 'object'
+        ? { ...line, label: name(line), ...(stale.has(line.id) ? { staleActivity: true } : {}) } : line)), totals: result.totals, view };
     }
     readings.set(ctx, out);
     return out;
@@ -284,8 +328,9 @@
     // The HELOC prints its own Paid back over its supported minimum like every other line: a proved $0 with no minimum due
     // reads "$0 / $0" (the waterfall's parent row says the same). Only an unknown repayment or an absent minimum prints a dash.
     const progress = line.creditRow ? creditRowHtml(line, view) : minimumOnlyRow(line) ? minimumFigureHtml(line, view) : figureHtml(r, true);
+    const star = line.staleActivity === true ? '<span data-card-activity-stale role="img" aria-label="card activity delayed">\u00a0*</span>' : '';
     return `<li><button class="stack-credit-line" type="button" data-stack-sheet="card:${esc(line.id)}">`
-      + `<span class="stack-credit-name"><span class="stack-credit-top"><b>${esc(line.label)}</b></span>`
+      + `<span class="stack-credit-name"><span class="stack-credit-top"><b>${esc(line.label)}${star}</b></span>`
       + balanceLineHtml(line, view)
       + '</span>'
       // The figure sits on the right, centred on the row, as in the design.

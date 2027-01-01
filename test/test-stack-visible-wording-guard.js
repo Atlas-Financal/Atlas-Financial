@@ -188,7 +188,7 @@ test('Visible wording and Credit descriptor mutations fail at the affected surfa
     ['stack-sheet.js', "return head('Savings', item.label, dueText(item))", "return head('Savings', item.label, dueText(item)) + '<span>to</span><span>confirm</span>'", /savings sheet: only approved visible wording/],
     ['stack-cards.js', "return strip('savings', 'Savings', balanceLabel, known ? saved : null, known ? needed : null,", "return strip('savings', 'Savings Pending', balanceLabel, known ? saved : null, known ? needed : null,", /cards: only approved visible wording/],
     ['stack-waterfall.js', '${due}</span></span></li>`;', 'Minimum ${due}</span></span></li>`;', /waterfall Credit descriptors/],
-    ['stack-credit.js', '<b>${esc(line.label)}</b>', '<b>${esc(line.label)} Target</b>', /Stack Credit descriptors/],
+    ['stack-credit.js', '<b>${esc(line.label)}${star}</b>', '<b>${esc(line.label)}${star} Target</b>', /Stack Credit descriptors/],
   ];
   for (const [file, anchor, replacement, failure] of mutants) {
     await assert.rejects(scan({}, [file, anchor, replacement]), failure);

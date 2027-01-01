@@ -60,7 +60,7 @@ check('unpooled, Spent held, pot 290: Funded stays the share 38.15, Spent and Re
   assert.equal(sheet.spend.status, 'withheld');
   assert.deepEqual(terms(sheet), ['$38.15', '—', '—']);
   assert.deepEqual(card, [38.15, 251.85]);
-  assert.equal(sheet.rowText, 'Invented loom | Due Dec 11, 2026 | $38.15 | of —');
+  assert.equal(sheet.rowText, 'Invented loom | Dec 11, 2026 | $38.15 | of —');
 });
 check('unpooled, Spent held, pot 400: Funded stays the share 148.15 (400 - 251.85), dashes for Spent and Remaining', async () => {
   const { sheet, card } = await read({ cash: 40000, edit: both(unnamed, held) });

@@ -15,7 +15,7 @@ async function proveCardSheetOneList() {
   const mixed = await render([R.named, R.receipt, R.purchase, R.interest, cafe]);
   const sheet = mixed.sheet('travelvisa'), words = text(sheet);
   // The owner's rows, each Forecast's published figure.
-  assert.match(words, /^Credit · Aug 14 – 27 Travel Spent \$53 Paid back \$43 Still owing \$10 Transactions /, 'the three rows, in order, and nothing else above the list: ' + words);
+  assert.match(words, /^Credit Travel (?:Minimum due [A-Z][a-z]{2} \d{1,2} )?Spent \$53 Paid back \$43 Still owing \$10 Transactions /, 'the three rows, in order, and nothing else above the list: ' + words);
   assert.doesNotMatch(words, /New charges|Charges out|Payments in|Card-side|Confirmed payment sent|To the minimum|this pay period|✓/, 'none of the old sections or words remain');
   assert.equal(mixed.line('travelvisa').postedPaymentSent.amount, 43, 'Paid this pay period is the posted paying-side total, unchanged');
   // ONE list, in date order; on the same day a posted row comes before a pending one.
@@ -40,7 +40,7 @@ async function proveCardSheetOneList() {
   // No Target row, also where the card's minimum (20) is more than its spending (7): the 43 payment settles both. Interest only is
   // no purchase, so the 43 sent stays the paid figure after the card's receipt, as before it (OD-043).
   const small = await render([R.named, R.receipt, R.interest]);
-  assert.match(text(small.sheet('travelvisa')), / Travel Spent \$7 Paid back \$43 Still owing \$0 Transactions /, 'spending above, no Target row');
+  assert.match(text(small.sheet('travelvisa')), / Travel (?:Minimum due [A-Z][a-z]{2} \d{1,2} )?Spent \$7 Paid back \$43 Still owing \$0 Transactions /, 'spending above, no Target row');
 
   // The head and the card row are unchanged: the new words live only in the sheet.
   assert.doesNotMatch(text(mixed.page.blockHtml('credit')), /Paid this pay period|To the minimum|Still owing/, 'the head and rows carry none of the sheet\'s words');

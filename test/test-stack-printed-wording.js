@@ -80,7 +80,7 @@ test('Credit dropdown and stack rows keep plain paid / total on a held, estimate
   await creditProof();
   const waterfall = '${due}</span></span></li>`';
   const stack = '${esc(spentName(r))}</i>`';
-  const name = '<b>${esc(line.label)}</b></span>';
+  const name = '<b>${esc(line.label)}${star}</b></span>';
   for (const [mutation, message] of [
     [['stack-waterfall.js', waterfall, waterfall.replace('</span>', ' calculated</span>')], /only the name and paid \/ total/],
     [['stack-credit.js', stack, stack.replace('</i>', ' to confirm</i>')], /only the name and paid \/ total/],
@@ -138,7 +138,7 @@ const futureProof = async mutation => {
   assert.ok(blocks.every(Boolean), 'all the future Stack blocks render');
   assert.doesNotMatch([...blocks, sheet].map(stripMarkup).join(' '), trustWords,
     'future Stack figures do not print a trust tag or estimate marker');
-  assert.equal(stripMarkup(row), 'Other Spend / $70', 'the future row prints the reserve, not posted spending');
+  assert.equal(stripMarkup(row), 'Other Spend $0 / $70', 'the future row prints the projected zero and reserve, not posted spending');
   // Wording: spent is not posted in a future period, so the sheet's spent side prints the withheld dash (no figure); the
   // reserve ($70) stays printed, with no Left row (manual 10.2).
   assert.match(stripMarkup(sheet), /Other Spend — \/ \$70$/, 'the sheet prints the reserve and no Left row');

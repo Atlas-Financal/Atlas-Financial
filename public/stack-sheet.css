@@ -64,4 +64,5 @@ html.stack-view .stack-sheet-hist li {
 }
 html.stack-view .stack-sheet-histck { text-align: right; }
 html.stack-view .stack-sheet-hist .stack-sheet-check { font-size: 18px; }
+html.stack-view .stack-sheet-next { margin-left: 10px; font-size: 16px; font-weight: 600; vertical-align: 3px; }
 html.stack-view .stack-sheet-check { display: inline-block; color: #0f7a43; font-size: 26px; font-weight: 800; line-height: 1; }

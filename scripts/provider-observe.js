@@ -2183,7 +2183,7 @@ function readRuleLunchMoneyRecurringIds(rule) {
 
 // Lunch Money item-note identity (Grok rule 4, link order 2 of 3). A rule that
 // names lunchMoneyItemNames links a row whose note carries exactly one
-// deliberate "item: <name>" part (";"-separated; prefix in any case, spaces
+// deliberate "item: <name>" part (line-end or ";"-separated; prefix in any case, spaces
 // ignored) whose name equals one of the rule's names, ignoring case. A note
 // with two item parts links nothing by note. Lunch Money's auto-copied
 // recurring description has no prefix and never counts. Alongside, not
@@ -2252,7 +2252,7 @@ function billNoteNamesPlanBill(tx, rule, plan) {
 }
 function readItemNames(notes) {
   if (typeof notes !== 'string') return [];
-  const items = notes.split(';').map(part => part.trim())
+  const items = notes.split(/[;\r\n]+/).map(part => part.trim())
     .filter(part => part.slice(0, ITEM_NOTE_PREFIX.length).toLowerCase() === ITEM_NOTE_PREFIX)
     .map(part => normalizeItemName(part.slice(ITEM_NOTE_PREFIX.length)));
   // A "bill paid: <name>" line (below) is the same deliberate item link, at the same rank: one name, however written.
@@ -4130,7 +4130,7 @@ function billPiecesSeal({ billId, date, usual, paid, ids }, transactions) {
     ...rows.map(([tx]) => [tx.providerTransactionId, tx.providerAccountId, tx.amount, tx.date, tx.currency, tx.originalName, ...(tx.pending ? ['pending'] : [])].map(String))]));
 }
 function billPiecesAnswer(hit, transactions, paid) {
-  if (!hit.tiedShort && !hit.paidEarly && paid == null) return [];
+  if (!hit.tiedShort && !hit.paidEarly && !hit.crossAccountLinked && paid == null) return [];
   const answer = { billId: hit.id, date: hit.date, usual: hit.tiedShort?.usual ?? null, paid, ids: candidateTransactionIds(hit).map(String).sort() };
   const seal = billPiecesSeal(answer, transactions);
   return seal ? [{ ...answer, seal }] : [];
@@ -4140,7 +4140,8 @@ function storedBillPieces(payload, transactions) {
   if (payload?.amountHistory !== undefined || payload?.billPieces === undefined) return null;
   const answers = ObservationMemory.billPieces(payload.billPieces);
   if (answers.some(answer => billPiecesSeal(answer, transactions) !== answer.seal)) throw new Error('observation-input-invalid');
-  return new Map(answers.flatMap(answer => answer.ids.map(id => [openAnswerKind(answer) ? openAnswerKey(id, answer.billId, answer.date) : id, answer])));
+  return new Map(answers.flatMap(answer => answer.ids.map(id => [openAnswerKind(answer) || answer.billId.startsWith(CROSS_ACCOUNT_LINKED)
+    ? openAnswerKey(id, answer.billId, answer.date) : id, answer])));
 }
 function storedBillPiece(input, rule, tx, date) {
   const id = String(tx.providerTransactionId), answer = input?.billPieces?.get(id);
@@ -4150,6 +4151,8 @@ function storedBillPiece(input, rule, tx, date) {
 // or that it is held on the bill it is near. Without it the copy, which has no history, would settle or spend what the reading left open.
 // Kept under a name no bill has and a key of its own, so nothing else reads it.
 const UNDECIDED = 'undecided:', NEAR = 'near:';
+// #2724: one sealed positive history answer; the observation-copy schema and old seals are unchanged.
+const CROSS_ACCOUNT_LINKED = 'cross-account-linked:';
 // The no of the history, kept the same way: not this bill's payment at its size (the shop sold other things too), too far from its day, as near to a sister bill,
 // not held on the bill.
 const NOT_TIED = 'not-tied:', OTHER_DAY = 'other-day:', SISTER = 'sister:', NOT_HELD = 'not-held:';
@@ -5161,13 +5164,34 @@ function addClearLinkedCashBillHits(input, rules, billIds, postedIdCount, eventH
       const id = String(tx.providerTransactionId);
       const mapping = mappingFor(accountMap, tx.providerAccountId);
       const amount = lunchMoneyDebitAmount(tx.amount);
-      if (postedIdCount.get(id) !== 1 || claimed.has(id) || mapping?.canonical?.id !== rule.atlasAccountId
+      const otherChequing = mapping?.canonical?.id !== rule.atlasAccountId;
+      const ownChequing = id => ['chequing-a', 'chequing-b'].includes(id) && (accountMap.mappings || []).some(m =>
+        m?.canonical?.id === id && atlasAccountRole(m) === 'household-cash');
+      // #2724: the explicit, exclusively owned native link can identify a
+      // bill paid from the other mapped household chequing account. A name
+      // or tag alone cannot establish that exception.
+      if (postedIdCount.get(id) !== 1 || claimed.has(id)
+        || (otherChequing && (!ownChequing(mapping?.canonical?.id) || !ownChequing(rule.atlasAccountId)))
         || !ruleCurrencyQualified(tx, rule) || !offDueBillDebit(tx, mapping, amount, plan)
         || identityEvidenceExcluded(tx, rule) || aboveRangeIdentityConflict(rule, tx)
         || lastBillVerification(tx.notes) === false
         || (rulePayeePatterns(rule).length && !payeeMatchesRule(tx, rule))) continue;
-      const [due] = nearest(tx);
-      if (!due || due.date === tx.date || tx.date > window.endDate
+      const nearby = nearest(tx);
+      // The native recurring link identifies a series, not a particular
+      // occurrence. Beyond the customary window accept only one scheduled
+      // due occurrence in the complete retained reading, never resolve a
+      // tie or choose a later occurrence by proximity alone.
+      const distant = nearby.length === 0 && !scheduledEventsOnRange(plan, Forecast.addDays(tx.date, -days), Forecast.addDays(tx.date, days))
+        .some(event => event.kind === 'bill' && event.id === rule.eventId) && scheduledEventsOnRange(plan, window.startDate, tx.date)
+        .filter(event => event.kind === 'bill' && event.id === rule.eventId);
+      const due = nearby[0] || (distant?.length === 1 ? distant[0] : null);
+      // The incumbent linked-payment path owns the short window, including
+      // a debit from either household chequing account. Extend across
+      // accounts only beyond that window; leave the older same-account
+      // off-due admission unchanged.
+      if (!due || due.date === tx.date
+        || (otherChequing && Math.abs(Forecast.diffDays(tx.date, due.date)) <= LINKED_BILL_DAYS)
+        || tx.date > window.endDate
         || window.startDate > Forecast.addDays(due.date, -days)
         || !(due.amount < 0) || !billDebitWithinRange(rule, amount, due.amount)
         // Paid after payday with more than the plan: the excess belongs to the period it left in, which the existing path keeps.
@@ -5178,7 +5202,36 @@ function addClearLinkedCashBillHits(input, rules, billIds, postedIdCount, eventH
         && other.direction === 'debit' && payeeMatchesRule(tx, other))) continue;
       const priorLinked = preCollapseTransactions.some(row => linked(row) && row.date < due.date
         && hasPostedReceipt(row) && row.amount > 0 && nearest(row)[0]?.date < due.date);
-      if (sourceFrequency(plan, rule.eventId) === 'monthly' && !priorLinked) continue;
+      const extended = otherChequing || !nearby.length;
+      if (!extended && sourceFrequency(plan, rule.eventId) === 'monthly' && !priorLinked) continue;
+      if (extended && scheduledEventsOnRange(plan, window.startDate, tx.date)
+        .filter(event => event.kind === 'bill' && event.id === rule.eventId
+          && !eventHits.has(rule.eventId + '@' + event.date)
+          && !(plan.opening?.representedEvents || []).some(row => row.id === rule.eventId && row.date === event.date)).length > 1) continue;
+      const crossAccountAnswerId = extended ? CROSS_ACCOUNT_LINKED + crypto.hash('sha256', JSON.stringify([
+        rule.eventId, link, rule.atlasAccountId, mapping?.canonical?.id, due.date, amount,
+      ])).slice(0, 40) : null;
+      if (extended) {
+        // Exact amount and earlier native linked payment on the rule's own
+        // account. The earlier payment can live in the complete amount
+        // history, outside the shorter transaction window. Keep its answer
+        // (not its row) in the existing sealed billPieces copy.
+        if (amount !== -due.amount) continue;
+        const stored = input.billPieces?.get(openAnswerKey(id, crossAccountAnswerId, due.date));
+        const prior = new Map();
+        for (const row of [...preCollapseTransactions, ...(input.billHistoryTransactions || [])]) {
+          if (String(row.recurringId ?? '') !== link || row.date >= due.date || !hasPostedReceipt(row)
+            || row.providerTransactionId == null || lunchMoneyDebitAmount(row.amount) !== amount
+            || mappingFor(accountMap, row.providerAccountId)?.canonical?.id !== rule.atlasAccountId
+            || !offDueBillDebit(row, mappingFor(accountMap, row.providerAccountId), amount, plan)
+            || identityEvidenceExcluded(row, rule) || billTieWithdrawn(row)
+            || nearest(row)[0]?.date !== row.date) continue;
+          prior.set(String(row.providerTransactionId), row);
+        }
+        const latest = [...prior.values()].map(row => row.date).sort().at(-1);
+        if (!(stored?.ids.length === 1 && stored.ids[0] === id && stored.usual === null && stored.paid === null)
+          && (!latest || [...prior.values()].filter(row => row.date === latest).length !== 1)) continue;
+      }
       // The retained transaction window covers every date the new admission considers.
       const rival = preCollapseTransactions.some(row => {
         if (String(row.providerTransactionId) === id) return false;
@@ -5197,6 +5250,7 @@ function addClearLinkedCashBillHits(input, rules, billIds, postedIdCount, eventH
         direction: 'debit', providerTransactionId: tx.providerTransactionId, providerAccountId: tx.providerAccountId,
         payee: tx.payee, identity: ruleIdentityLabel(rule), identityEvidence: 'recurring', amountNotUsed: true,
         observedAmount: amount, atlasAccountId: mapping.canonical.id, settlesWhen: null, sameAccountSplitLegs: false,
+        ...(extended ? { crossAccountLinked: crossAccountAnswerId } : {}),
       }]);
       claimed.add(id);
     }
@@ -6324,6 +6378,68 @@ function nativeBillClaims(input, rules, postedIdCount, returnOnly = new Map()) {
   return claims;
 }
 
+// #2722: the owner's exact bill-paid note is itself a receipt for a plan bill
+// without a matching rule. It is not a native provider occurrence claim.
+const EXACT_UNRULED_BILL_NOTE = Symbol('atlas.exactUnruledBillNote');
+function exactUnruledBillNoteClaims(input, rules, postedIdCount, nativeClaims) {
+  const { plan, accountMap, transactionWindow: window } = input;
+  const result = new Map(), grouped = new Map();
+  if (!postedWindowIsComplete(window) || !realIsoDay(window.startDate) || !realIsoDay(window.endDate)) return result;
+  const bills = (plan?.bills || []).filter(Boolean), allRules = input.identityRules || rules;
+  const rows = input.transactions || [], nativeIds = new Set([...nativeClaims.values()].map(hit => String(hit.providerTransactionId)));
+  for (const tx of rows) {
+    if (!hasPostedReceipt(tx) || tx.providerTransactionId == null || postedIdCount.get(String(tx.providerTransactionId)) !== 1
+      || nativeIds.has(String(tx.providerTransactionId)) || !realIsoDay(tx.date) || tx.date < window.startDate || tx.date > window.endDate
+      || tx.currency !== 'cad' || tx.coverageCurrencyConflict || tx.currencySettlementUnconfirmed || tx.isIncome
+      || tx.isGroup || tx.isLedgerGroup || tx.parentId != null || tx.splitIdentity || tx.pendingPostedAmbiguous || tx.pendingPostedDuplicate
+      || tx.contradictoryEvidence || tx.minimumCategoryDebt || tx.recurringId || LM_FOUND_ITEM.has(tx) || LM_FOUND_AMBIGUOUS.has(tx)
+      || provedPayerReceiptClaims.has(tx) || transactionIsTransfer(tx) || outgoingETransferDescriptorIdentity(tx.originalName)
+      || /^refund$/i.test(String(tx.kind || '')) || explicitPersonalOwnerFromTagsNotes(tx) || lastBillVerification(tx.notes || tx.note) === false) continue;
+    const amount = lunchMoneyDebitAmount(tx.amount), mapping = mappingFor(accountMap, tx.providerAccountId), role = atlasAccountRole(mapping);
+    if (!(Number.isFinite(amount) && amount > 0) || !mapping?.canonical || !['household-cash', 'revolving-credit'].includes(role)
+      || role === 'household-cash' && !HOUSEHOLD_CHEQUING_ACCOUNT_IDS.has(mapping.canonical.id)) continue;
+    const notes = tx.notes || tx.note, names = billPaidNoteNames(notes);
+    if (names.length !== 1 || noteItemNames(notes).some(name => name !== names[0])) continue;
+    const matching = [...bills, ...(plan?.obligations || []).filter(Boolean)].filter(bill => normalizeItemName(bill.label) === names[0]);
+    if (matching.length !== 1 || !bills.includes(matching[0])) continue;
+    const bill = matching[0], id = bill.id;
+    if (!id || bills.filter(row => row.id === id).length !== 1 || allRules.some(rule => rule?.eventId === id)
+      || rules.some(rule => rule.direction === 'debit' && ruleAccountAccepts(rule, mapping.canonical.id, tx, plan) && ruleMatchesTransactionIdentity(tx, rule))) continue;
+    const flags = provedPayerStandIn(tx, mapping, plan);
+    if (['payment', 'card-payment', 'transfer'].includes(flags.kindHint) || flags.cardPaymentIdentity || flags.tdCardPaymentIdentity
+      || flags.cardPaymentNoteDestination || flags.cardPaymentDestination || flags.internalTransferIdentity) continue;
+    if ((accountMap?.savingsLinks?.links || []).some(marker => (marker.tagId != null && (tx.tagIds || []).some(tag => String(tag) === String(marker.tagId)))
+      || (marker.categoryId != null && String(marker.categoryId) === String(tx.categoryId)))) continue;
+    const next = scheduledEventsOnRange(plan, Forecast.addDays(tx.date, -45), Forecast.addDays(tx.date, 45))
+      .filter(event => event.id === id && event.kind === 'bill' && Number.isFinite(event.amount) && event.amount < 0)
+      .sort((a, b) => Math.abs(Forecast.diffDays(tx.date, a.date)) - Math.abs(Forecast.diffDays(tx.date, b.date)));
+    const due = next[0]?.date;
+    if (input.pendingToo && tx.pending === false && !(input.preCollapseTransactions || []).some(row => String(row?.providerTransactionId) === String(tx.providerTransactionId) && hasPostedReceipt(row))
+      && amount > Math.abs(next[0]?.amount || 0) + IDENTITY_AMOUNT_EPSILON) continue;
+    if (!due || due < window.startDate || next[1] && Math.abs(Forecast.diffDays(tx.date, next[1].date)) === Math.abs(Forecast.diffDays(tx.date, due))) continue;
+    const key = id + '@' + due;
+    if (nativeClaims.has(key) || (plan.opening?.representedEvents || []).some(event => event?.id === id && event.date === due
+        && Forecast.representedEventEffectiveBy(event, tx.date) && (event.effectiveAsOf || plan.opening.priorAsOf || plan.opening.asOf || due) < tx.date)) continue;
+    // A return with this exact amount and account is enough doubt not to mark the note paid. Never guess its source from its text alone.
+    if (rows.some(other => other && other.providerAccountId === tx.providerAccountId && other.date >= tx.date
+      && Math.abs(lunchMoneyDebitAmount(other.amount) + amount) < IDENTITY_AMOUNT_EPSILON
+      && /^(?:RETURNED ITEM|NSF RETURN|PAD RETURN|PAYMENT RETURNED)(?:\s|$)/i.test(String(other.originalName || '').trim()))) continue;
+    const list = grouped.get(key) || [];
+    list.push({ [EXACT_UNRULED_BILL_NOTE]: true, id, date: due, postingDate: tx.date, postingDateRelation: due === tx.date ? 'same-day' : OFF_DUE_BILL_RELATION,
+      direction: 'debit', providerTransactionId: tx.providerTransactionId, providerAccountId: tx.providerAccountId, payee: tx.payee,
+      identity: 'payee+account+date', identityEvidence: 'item-note', amountNotUsed: true, observedAmount: amount, atlasAccountId: mapping.canonical.id,
+      settlesWhen: null, sameAccountSplitLegs: false });
+    grouped.set(key, list);
+  }
+  for (const [key, hits] of grouped) {
+    hits.sort((a, b) => a.postingDate.localeCompare(b.postingDate));
+    // Two same-day debits have no evidenced order. Two on different days: the first settles this occurrence; later cash remains spending.
+    if (hits.length > 1 && hits[1].postingDate === hits[0].postingDate) continue;
+    result.set(key, hits[0]);
+  }
+  return result;
+}
+
 function representedEventHitGroups(input) {
   const diagnostic = input.salaryDiagnostic;
   const empty = { unique: [], ambiguous: [], postedBillReceipts: [], retainedBillOverlaps: [], nameOnlyBillPayments: [] };
@@ -6389,6 +6505,7 @@ function representedEventHitGroups(input) {
   }
   const nativeReturns = new Map();
   const firstNativeClaims = nativeBillClaims(input, rules, postedIdCount, nativeReturns);
+  for (const [key, hit] of exactUnruledBillNoteClaims(input, rules, postedIdCount, firstNativeClaims)) firstNativeClaims.set(key, hit);
   const firstNativeReceipts = new Set([...firstNativeClaims.values()].map(hit => String(hit.providerTransactionId)));
   for (const [key, hit] of firstNativeClaims) eventHits.set(key, [hit]);
   for (const tx of input.transactions || []) {
@@ -6958,11 +7075,12 @@ function representedEventHitGroups(input) {
   return { unique: surviving.map(hit => {
     const original = Forecast.statementOccurrenceIdentity(input.plan, hit.id, hit.date);
     return original === hit.date ? hit : { ...hit, scheduledDate: original };
-  }), ambiguous, billPieces: surviving.filter(hit => hit.tiedShort || hit.paidEarly || billMerchantEvidenceTier(hit.identityEvidence)
+  }), ambiguous, billPieces: surviving.filter(hit => hit.tiedShort || hit.paidEarly || hit.crossAccountLinked || billMerchantEvidenceTier(hit.identityEvidence)
     // A debit bound to a bill the schedule settles (bindScheduleTrustSoleDebits): bound by its last amount paid.
     || (input.refusals && hit.settlesWhen === SETTLES_WHEN_SCHEDULE_TRUST_ON_DUE)).flatMap(hit => {
     const rule = rules.find(row => row.eventId === hit.id), [event] = scheduledOccurrence(input.plan, hit.id, hit.date);
     const tx = (input.transactions || []).find(row => row.providerTransactionId === hit.providerTransactionId);
+    if (hit.crossAccountLinked) return billPiecesAnswer({ ...hit, id: hit.crossAccountLinked }, input.transactions, null);
     return billPiecesAnswer(hit, input.transactions,
       event?.kind === 'bill' ? billRecentPaidAmount(input, rules, rule, tx, event.amount, hit.date) : null);
   }).concat(openAnswers),
@@ -8767,9 +8885,10 @@ const RAW_TX_METADATA_KEY_RE = new RegExp(
 const DISPLAYED_NOTE_PREFIXES = Object.freeze(['item:', 'paypal:']);
 const DISPLAYED_NOTE_MAX_CHARS = 60;
 
-// Only a line that starts with a prefix can publish, and only the first such
-// line that names something: an "item:" line on whichever line of the note it
-// stands, any other on the first line alone (as since 2026-11-02). Every other
+// Only a line that starts with a prefix can publish: the first "item:" line that
+// names something, on whichever line of the note it stands, because it says what
+// was bought (owner, Dale, 2026-12-31). Without one, a shop ("PayPal:") on the
+// first line alone (as since 2026-11-02). Every other
 // line is never displayed. Any Unicode line break ends a line: CRLF, LF, CR,
 // VT, FF, NEL, LINE and PARAGRAPH SEPARATOR.
 const DISPLAYED_NOTE_LINE_BREAK_RE = /\r\n|[\n\r\u000b\u000c\u0085\u2028\u2029]/;
@@ -8797,6 +8916,7 @@ function boundedDisplayText(text) {
 }
 function displayedItemNote(rawNote) {
   if (typeof rawNote !== 'string') return null;
+  let shop = null;
   for (const [index, line] of rawNote.split(DISPLAYED_NOTE_LINE_BREAK_RE).entries()) {
     const lead = line.trimStart();
     const prefix = DISPLAYED_NOTE_PREFIXES.find(value => lead.slice(0, value.length).toLowerCase() === value);
@@ -8805,9 +8925,10 @@ function displayedItemNote(rawNote) {
     const item = closedBrackets(whole.split(/ \((?=\s*owner[\s-]+decision\b)|;| [-\u2013\u2014] /i, 1)[0])
       .replace(/(?:\s*\([^()]*\b(?:receipt|order|descriptor)\b[^()]*\))+\s*$/i, '').trim();
     const text = closedBrackets(boundedDisplayText(item));
-    if (text) return text;
+    if (text && prefix === 'item:') return text;
+    if (text) shop = text;
   }
-  return null;
+  return shop;
 }
 
 // #962 C1 (Grok Bot, rule 17; lead conditions 2026-11-16): the bank's own
@@ -11253,7 +11374,7 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
       date: candidate.date,
       actual: Math.round(amt * 100) / 100,
       postedOn: candidate.postingDate || candidate.date,
-      ...(pendingPayments.includes(candidate) ? { pending: true, sortedPending: true } : {}),
+      ...(pendingPayments.includes(candidate) ? { pending: true, ...(candidate[EXACT_UNRULED_BILL_NOTE] === true ? { unsortedPending: true } : { sortedPending: true }) } : {}),
     };
     const localIds = [];
     const seenLocal = new Set();
@@ -11292,7 +11413,7 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
       const short = candidate.tiedShort;
       if (candidate[NATIVE_BILL_CLAIM] === true && candidate.nativeExactRemainder === true
         || short && localIds.length < short.usual && amt + BILL_SETTLE_ROUNDING < short.need) row.morePieces = true;
-      else if (candidate[NATIVE_BILL_CLAIM] === true || short || (occurrenceBillPaidTie(candidate.id, candidateTransactionIds(candidate), collapsed, opts.identityRules)
+      else if (candidate[NATIVE_BILL_CLAIM] === true || candidate[EXACT_UNRULED_BILL_NOTE] === true && !pendingPayments.includes(candidate) || short || (occurrenceBillPaidTie(candidate.id, candidateTransactionIds(candidate), collapsed, opts.identityRules)
         && occurrenceWithinBillRange(candidate.id, candidate.date, candidateTransactionIds(candidate), collapsed,
           opts.plan, opts.identityRules))) row.paidTie = true;
     } else if (candidate.settlesWhen === SETTLES_WHEN_SCHEDULE_TRUST_ON_DUE) {

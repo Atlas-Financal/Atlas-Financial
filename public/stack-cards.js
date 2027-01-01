@@ -333,9 +333,21 @@
     var breakdown = adjusted ? explanation('Original plan', planned) + explanation('Over category limits', extra) : '';
     // CORE1-r4 R14 (B2a, owner ruling): the block shows only its heading and the category rows; the Budget deduction is the
     // Income list's Budget line.
+    // A row's two amounts turn to what is left or over at a tap, as the head's do (owner, Dale, 2026-12-30). Only where both print a
+    // figure; anywhere else on the row, and on a row with a dash, a tap opens its purchases as before.
+    function turns(key, html, c, known) {
+      return key && known && isNum(c.planned) && root.StackBlocks.headAmounts
+        ? root.StackBlocks.headAmounts(key, html, { name: c.label, part: isNum(c.spent) ? c.spent : 0, whole: c.planned, did: 'spent', over: true }) : html;
+    }
     var body = '<ul class="sc-list">' + cats.map(function (c) {
       var target = c.withheldReason !== 'ledger-budget-unavailable' && (planPublished || view.capturedClose?.source === 'period-history') ? c.planned : null;
       var s = pairMoney(noHistory && c.spent === 0 && !c.recon?.length && !c.pendingRecon?.length ? null : c.spent, target);
+      // Upcoming rows have no actuals yet. Print zero in the open projected
+      // Spending slot only, not for withheld or saved evidence; Forecast's
+      // published null and every total remain untouched.
+      if (s == null && view.role === 'future' && view.timelineRole === 'next' && !view.capturedClose
+          && c.projected === true && c.spent === null && isNum(target)
+          && !c.withheldReason && !c.targetMissing && !c.pendingAllocation) s = pairMoney(0, target);
       if (s == null && c.pendingAllocation) s = DASH; // CORE1-r4 R30 (M1): a dash where "Payment pending" stood
       var rowLive = !view.capturedClose && !view.lookback && (view.timelineRole == null || view.timelineRole === 'current');
       var dashNA = false;
@@ -352,8 +364,8 @@
       // The mini bar is always drawn under the name; with no published plan it is an empty track, never a guessed fill.
       return '<li class="sc-row' + (tgt ? ' sc-go-row' : '') + '"' + sheetAttrs(tgt) + '><span><b class="sc-n">' + esc(c.label) + '</b>' +
         '<span class="sc-mini' + estCls(est.spent || est.planned) + '"><i style="width:' + (p == null ? 0 : fill(c.spent, c.planned)) + '%"></i></span></span>' +
-        (s == null && targetText == null ? '' : '<span class="sc-a">' + (s == null ? '' : dashNA ? DASH_NA : '<span' + estAttr(est.spent) + '>' + esc(s) + '</span>')
-          + (targetText == null ? '' : '<i' + estAttr(est.planned) + '> / ' + esc(targetText) + '</i>') + '</span>') + (tgt ? RCV : '') + '</li>';
+        (s == null && targetText == null ? '' : turns(tgt, '<span class="sc-a">' + (s == null ? '' : dashNA ? DASH_NA : '<span' + estAttr(est.spent) + '>' + esc(s) + '</span>')
+          + (targetText == null ? '' : '<i' + estAttr(est.planned) + '> / ' + esc(targetText) + '</i>') + '</span>', c, s != null && s !== DASH && (p ?? capturedTarget) != null)) + (tgt ? RCV : '') + '</li>';
     }).join('') + '</ul>';
     var head = money(spent);
     // Forecast's own difference (budgetProgress.household.delta) leaves out the unsorted debits this head counts, so it is not the head's.
@@ -469,6 +481,22 @@
       if (detail && detail.completed) {
         finishedGoals.push(fundedRow(i.label, detail.completed.trust, completedCaption(detail), target, 'Completed'));
         return '';
+      }
+      // Upcoming rowDetails do not repeat the Current sheet's completed fact.
+      // Both rosters must name the same occurrence(s) and the same tally before
+      // reusing that published fact for placement; the upcoming row still has
+      // no sheet of its own and no new funding or spending figure.
+      if (!sheetDetail && currentDetails && detail?.members?.length) {
+        var matches = currentDetails.filter(function (candidate) { return candidate.key === i.id; });
+        var done = matches.length === 1 ? matches[0] : null;
+        var earlierSpend = done?.commitmentCost?.taggedSpend, laterSpend = detail.commitmentCost?.taggedSpend;
+        if (done?.completed && done.members?.length === detail.members.length
+            && done.members.every(function (key, index) { return key === detail.members[index]; })
+            && earlierSpend?.status === laterSpend?.status && earlierSpend?.amount === laterSpend?.amount
+            && earlierSpend?.retainedAsOf === laterSpend?.retainedAsOf) {
+          finishedGoals.push(fundedRow(i.label, done.completed.trust, completedCaption(done), null, 'Completed'));
+          return '';
+        }
       }
       // Both views use the same observation. Only repeat a qualified spending state when their rosters and figures match.
       var spentState = facts?.spentGoalLabel;

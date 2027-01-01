@@ -1402,7 +1402,111 @@
         if (at >= 0) late.splice(at, 1);
       }
       const amount = late.reduce((cents, tx) => cents + savingsCents(tx.amount, true), 0);
-      if (!(open > 0) || !(amount > 0)) return total;
+      if (!(amount > 0)) return total;
+      // A late Bills payment may be assigned to a minimum that the saved
+      // period had already settled from Savings. It changes the *effective*
+      // cost of that minimum, not the beyond-minimum term. Retain the
+      // old admission and require the exact paid occurrence and both payer legs.
+      if (!(open > 0)) {
+        const tx = late.length === 1 && late[0];
+        const card = tx && payingSidePayment(tx);
+        const terms = pub.predictedEndingBalanceTerms, nowTerms = now.predictedEndingBalanceTerms;
+        const same = ['periodIncome', 'householdBudgetHold', 'savingsItemSpending', 'heldOutflowSpending'].every(key =>
+          Number(terms?.[key] || 0) === Number(nowTerms?.[key] || 0));
+        const posted = row => row?.pending === false && row.savingsPostingEvidence === 'posted'
+          && !!row.coverageRef && !row.contradictoryEvidence && !row.pendingPostedAmbiguous
+          && !row.pendingPostedDuplicate && !row.isGroup && row.parentId == null && row.currency === 'cad';
+        if (tx && posted(tx) && householdCashLocationId(tx) === BILLS_ACCOUNT_ID
+          && card?.cardId && card.trust === 'calculated' && !card.reason && coverage.status === 'ready'
+          && sentOn == null && surplus === pub.balanceAfterDeductions && terms && nowTerms && same
+          && ['periodIncome', 'assignedBills', 'householdBudgetHold'].every(key => Number.isFinite(terms[key]))
+          && Math.round((pub.balanceAfterDeductions - now.balanceAfterDeductions) * 100) === amount) {
+          const nominal = sum(pub, 'periodIncome') - sum(pub, 'assignedBills', 'householdBudgetHold',
+            'savingsItemSpending', 'heldOutflowSpending', 'manualCardPaymentBeyondMinimum', 'cardRepaymentAdjustment');
+          const offset = savingsCents(pub.balanceAfterDeductions, true) - nominal;
+          const matches = (coverage.payments || []).filter(payment => payment.status === 'reconciled' && !payment.reversed
+            && (payment.sentOn || payment.date) === tx.date && savingsCents(payment.amount) === amount
+            && payment.minimumOccurrences?.length === 1 && savingsCents(payment.minimumOccurrences[0].amount) > 0
+            && savingsCents(payment.minimumOccurrences[0].amount) <= amount);
+          const part = matches.length === 1 && matches[0].minimumOccurrences[0];
+          const obligation = part && (plan.obligations || []).find(row => row.id === part.obligationId && row.debtId === card.cardId);
+          const bill = obligation && (pub.bills || []).filter(row => row.id === part.obligationId
+            && (row.scheduledDate || row.date) === part.scheduledDate && row.status === 'PAID' && row.settlement === 'represented'
+            && savingsCents(row.actual) === savingsCents(row.planned) && savingsCents(row.actual) === offset);
+          if (bill?.length === 1 && offset >= amount) {
+            // The saved occurrence fixes its price; a later plan edit is not
+            // evidence that either posted leg paid less (or more) in December.
+            // Admit only the exact reallocations of this one price change.
+            const fields = ['assignedBills', 'manualCardPaymentBeyondMinimum', 'cardRepaymentAdjustment'];
+            const currentBill = (now.bills || []).filter(row => row.id === part.obligationId
+              && (row.scheduledDate || row.date) === part.scheduledDate);
+            const price = currentBill.length === 1 ? savingsCents(currentBill[0].planned) : null;
+            let proofPlan = plan;
+            if (price === offset || price == null) {
+              if (savingsCents(part.amount) !== amount || !fields.every(key => sum(pub, key) === sum(now, key))) return total;
+            } else {
+              const change = price - offset;
+              const sameOtherBills = pub.bills.length === now.bills.length && pub.bills.every(saved => {
+                const found = now.bills.filter(row => row.id === saved.id && (row.scheduledDate || row.date) === (saved.scheduledDate || saved.date));
+                return found.length === 1 && (saved === bill[0] || savingsCents(found[0].planned) === savingsCents(saved.planned));
+              });
+              if (!sameOtherBills || !Number.isSafeInteger(price) || price <= 0
+                || sum(now, 'assignedBills') - sum(pub, 'assignedBills') !== change
+                || sum(now, 'manualCardPaymentBeyondMinimum') - sum(pub, 'manualCardPaymentBeyondMinimum') !== Math.max(0, -change)
+                || sum(now, 'cardRepaymentAdjustment') - sum(pub, 'cardRepaymentAdjustment') !== -Math.max(0, change)
+                || obligation.fixedInterestMinimum != null || obligation.amountSchedule != null) return total;
+              // A single-day amount term applies to this original scheduled
+              // date alone. This local proof plan is never the served plan;
+              // it does not change a current or future minimum, nor a record.
+              proofPlan = { ...plan, obligations: plan.obligations.map(row => row === obligation ? { ...row,
+                amountSchedule: [{ from: part.scheduledDate, until: addDays(part.scheduledDate, 1), amount: bill[0].planned }] } : row) };
+            }
+            const savedRead = closeReadAt(pub);
+            if (!Number.isFinite(savedRead)) return total;
+            const allocation = reconcileCardPurchases(packet.transactions, { plan, asOf, packet, debts: opts.debts, paymentDiagnostics: true });
+            const allocations = allocation?.paymentAllocations;
+            const paired = payer => packet.transactions.filter(row => posted(row) && row.amount < 0
+              && String(row.atlasAccountId || row.account) === card.cardId && savingsCents(-row.amount) === savingsCents(payer.amount)
+              && allocations?.get(row.coverageRef)?.status === 'reconciled' && allocations?.get(row.coverageRef)?.kind === 'payment' && !allocations?.get(row.coverageRef)?.reason
+              && allocations.payerRefFor?.(row.coverageRef) === payer.coverageRef);
+            const old = packet.transactions.filter(row => posted(row) && row.accountRole === 'household-reserve'
+              && row.date >= period.start && row.date <= tx.date && payingSidePayment(row)?.cardId === card.cardId && payingSidePayment(row)?.trust === 'calculated' && !payingSidePayment(row)?.reason
+              && (!row.firstListedAt || Date.parse(row.firstListedAt) <= savedRead) && savingsCents(row.amount) === offset
+              && paired(row).length === 1 && (!paired(row)[0].firstListedAt || Date.parse(paired(row)[0].firstListedAt) <= savedRead));
+            if (!old.length || paired(tx).length !== 1) return total;
+            // Re-run just the already-known old card allocation. The saved bill
+            // establishes the occurrence and amount, but its record has no payer ID.
+            const afterCloseRefs = new Set(packet.transactions.filter(row => Date.parse(row.firstListedAt) > savedRead).map(row => row.coverageRef));
+            // Even if an issuer has no listing timestamp, its exact accepted
+            // paired debit arrived after the close; do not replay half of it.
+            for (const row of packet.transactions) if (afterCloseRefs.has(allocations?.payerRefFor?.(row.coverageRef))) afterCloseRefs.add(row.coverageRef);
+            const before = packet.transactions.filter(row => row.date <= period.end && !afterCloseRefs.has(row.coverageRef));
+            const beforeIds = new Set(before.filter(row => row.id != null).map(row => String(row.id)));
+            const priorPacket = { ...packet, transactions: before, representedActuals: (packet.representedActuals || []).filter(entry => {
+              if (!entry) return false;
+              const ids = entry.transactionIds || [entry.transactionId];
+              return ids.length && ids.every(id => id != null && beforeIds.has(String(id)));
+            }) };
+            const priorOpts = { plan: proofPlan, asOf, packet: priorPacket, debts: opts.debts };
+            const prior = reconcileCardPurchases(before, { ...priorOpts, closeFunding: true });
+            const priorPairs = reconcileCardPurchases(before, { ...priorOpts, paymentDiagnostics: true });
+            const current = reconcileCardPurchases(packet.transactions, { plan: proofPlan, asOf, packet, debts: opts.debts, closeFunding: true });
+            const owns = (book, pairs, payer, receipt, cents) => {
+              const debit = book?.closeDebits?.get(payer.coverageRef);
+              const parts = debit?.minimumParts;
+              return book?.publication?.status === 'ready' && parts?.length === 1 && debit.account === card.cardId
+                && parts[0].obligationId === part.obligationId && parts[0].scheduledDate === part.scheduledDate
+                && savingsCents(parts[0].amount) === cents && !parts[0].carried
+                && pairs?.paymentAllocations?.get(receipt.coverageRef)?.status === 'reconciled'
+                && !pairs.paymentAllocations.get(receipt.coverageRef)?.reason
+                && pairs.paymentAllocations.payerRefFor?.(receipt.coverageRef) === payer.coverageRef;
+            };
+            const oldProof = old.filter(payer => owns(prior, priorPairs, payer, paired(payer)[0], offset));
+            if (oldProof.length === 1 && owns(current, allocation, tx, paired(tx)[0], amount)) return { cents: total.cents + amount, rows: total.rows.concat(late) };
+          }
+        }
+        return total;
+      }
       const without = ended(period, { ...opts, cardCoverageReuse: undefined, currentPeriodActuals: { ...packet, transactions: packet.transactions.filter(tx => !late.includes(tx)) } });
       const cents = Math.max(0, Math.min(open, amount, all - taken(without)));
       return cents > 0 ? { cents: total.cents + cents, rows: total.rows.concat(late) } : total;
@@ -2473,7 +2577,7 @@
       // Prior unpaid card reserves already came off the old close. Keep
       // the bank-date receipt whole, but use the existing earlier-minimum
       // release and cash-excess terms for that old-reserve overlap.
-      const lateCarry = new Map(), lateOther = new Map(), carryApplied = new Map(), lateAppliedRefs = new Map();
+      const lateCarry = new Map(), lateOther = new Map(), carryApplied = new Map(), lateAppliedRefs = new Map(), archivedOwnerRefs = new Set();
       const noteOther = (part, cents) => {
         if (cents <= 0) return;
         lateOther.set(part.card, (lateOther.get(part.card) || 0) + cents);
@@ -2488,8 +2592,9 @@
           if ((incumbentEarly.get(part.card) || []).some(row => row.due === part.due && row.counted > 0)) continue;
           const carried = bills.filter(row => row.carriedRemainder?.obligationId === part.id
             && row.carriedRemainder.from === part.due);
-          if (carried.length > 1) continue;
+          if (carried.length > 1 || part.archivedOwner && carried.length) continue;
           lateAppliedRefs.set(ref, (lateAppliedRefs.get(ref) || 0) + part.cents);
+          if (part.archivedOwner) archivedOwnerRefs.add(ref);
           if (carried.length === 1) {
             const key = part.card + '@' + part.id + '@' + part.due;
             const cents = Math.min(part.cents, Math.max(0, (savingsCents(carried[0].planned, true) || 0) - (carryApplied.get(key) || 0)));
@@ -2592,6 +2697,20 @@
             spendingRoom.set(ref, (spendingRoom.get(ref) || 0) - cents);
             onExact.set(row.account, (onExact.get(row.account) || 0) + cents);
             if (row.spendingCardExcess === true) onSpending.set(row.account, (onSpending.get(row.account) || 0) + cents);
+          }
+        }
+        // A finished period's payDownCash reads its paid rows, not the active
+        // excess list. With the exact archived owned statement and a single
+        // paid row on that card, the remaining same-ref excess is proved too.
+        // Do not attribute an aggregate of several payments, Weekly or a
+        // different statement's reserve to this old receipt.
+        if (lookback && archivedOwnerRefs.size) {
+          const paid = (cardCoverage.payDownPaid || []).filter(row => row.date >= window.start && row.date <= window.end);
+          for (const row of paid) {
+            if (!archivedOwnerRefs.has(row.ref) || paid.filter(other => other.account === row.account).length !== 1
+                || row.ahead || row.weekly || row.minimumReadAfter) continue;
+            const cents = Math.min(spendingRoom.get(row.ref) || 0, savingsCents(row.amount, true) || 0);
+            if (cents > 0) { spendingRoom.set(row.ref, (spendingRoom.get(row.ref) || 0) - cents); onExact.set(row.account, (onExact.get(row.account) || 0) + cents); }
           }
         }
         let totalReleased = 0, spendingReleased = 0;

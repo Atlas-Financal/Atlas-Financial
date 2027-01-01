@@ -367,6 +367,7 @@ if (!isMainThread) {
   const active = new Set();
   const jobs = new Map();
   let generation = 0n, observationEpoch = 0n, activeWrites = 0;
+  let lastDisplayIdentity = null, lastDisplayAdmitted = null;
   // Set when any live provider attempt fails (forced or automatic): the
   // retained observation stays in its slot, but replay is held until a later
   // qualified publish, so the failure is not hidden behind the earlier
@@ -672,6 +673,11 @@ if (!isMainThread) {
   function planFingerprint(canonical) {
     return crypto.createHash('sha256').update(JSON.stringify(canonical.plan ?? null)).digest('hex');
   }
+  // Display-only cross-build compatibility includes the configured debt inputs.
+  // Keep the existing observation and purchase-seal plan fingerprint unchanged.
+  function displayPlanFingerprint(canonical) {
+    return crypto.createHash('sha256').update(JSON.stringify(contextValue([canonical.plan ?? null, canonical.debts ?? null]))).digest('hex');
+  }
   // TL s22 ruling 4: one ordering rule for every result (Memory olderThanAccepted): evidence day, then check
   // instant, then bank instant, independent of plan, job and replay keys. A refusal happens before publication
   // and history offers, and only where a compatible picture is held to serve in its place.
@@ -710,7 +716,11 @@ if (!isMainThread) {
   }
   function failedAttempt(check, reason) {
     return { source: 'provider', qualified: false, checkedAt: check?.checkedAt || null,
-      attemptedAt: new Date(Date.now()).toISOString(), reason: reason || 'current-observation-unavailable' };
+      attemptedAt: new Date(Date.now()).toISOString(), reason: reason || 'current-observation-unavailable',
+      // The rejected candidate's connection failures, never its financial
+      // picture. withLatestCompleteRefresh projects only these canonical IDs.
+      ...(check?.checkedAt && check.failedCreditConnections?.length
+        ? { failedCreditConnections: check.failedCreditConnections } : {}) };
   }
   function emitTiming(job) {
     if (job.logged) return;
@@ -912,6 +922,7 @@ if (!isMainThread) {
   function finishJob(job, error, data) {
     if (job.settled) return;
     job.settled = true;
+    if (lastDisplayIdentity === job.lastDisplayProof) lastDisplayIdentity = null;
     job.finished = performance.now();
     job.outcome = error ? error.code : 'completed';
     clearTimeout(job.timer);
@@ -1015,7 +1026,14 @@ if (!isMainThread) {
                 return !!Credentials.envToken(env) && jobKey(canonical, env, metadata) === job.context && metadata.readable;
               } catch (_) { return false; }
             };
-            try { retainedPictures.attestRestore(displayKey(canonical, env), result.accountId, current); }
+            try {
+              if (env.ATLAS_LAST_DISPLAY_CACHE === 'on' && current()) {
+                const identity = displayIdentityDigest();
+                if (identity) job.lastDisplayProof = lastDisplayIdentity = {
+                  account: result.accountId, context: displayKey(canonical, env), plan: displayPlanFingerprint(canonical), identity, current,
+                };
+              }
+              retainedPictures.attestRestore(displayKey(canonical, env), result.accountId, current); }
             catch (_) { /* No proof for a context that cannot be read. */ }
           }
           return;
@@ -1167,6 +1185,15 @@ if (!isMainThread) {
                 context: metadata.billContext, householdAccountId: accountId,
               } : undefined, result.cardActivity, result.savingsDisplay, prepared);
               published = true;
+              if (env.ATLAS_LAST_DISPLAY_CACHE === 'on') {
+                // Bind a delivered answer to the same identity attestation
+                // as its worker. A later /me or changed mapping cannot
+                // retrospectively authorize an older admitted document.
+                const proof = job.lastDisplayProof;
+                lastDisplayAdmitted = completeDisplay && !displayHolds.length && proof?.current()
+                  && proof.account === accountId && proof.identity === displayIdentityDigest()
+                  ? { account: proof.account, context: proof.context, plan: proof.plan, identity: proof.identity, at: result.check.checkedAt } : null;
+              }
             } catch (_) { /* Live path only. */ }
           }
           if (published) {
@@ -1689,6 +1716,52 @@ if (!isMainThread) {
   // acquisition never starts a provider (live) job, never joins one,
   // and is never returned to a serve caller. Each call reacquires; no
   // acquisition is retained after its waiters settle.
+  // A deployment can change inode and build SHA without changing the
+  // evidence rules. Bind the optional display to the rules' meaning, not
+  // either artifact identifier. Array order is significant; object key
+  // order and whitespace are not. Never return or log the rules themselves.
+  function displayIdentityDigest() {
+    try {
+      const raw = fs.readFileSync(Observer.DEFAULT_IDENTITY, 'utf8');
+      if (Buffer.byteLength(raw) > 1024 * 1024) return null;
+      const parsed = JSON.parse(raw);
+      if (!parsed || !Array.isArray(parsed.rules) || !Array.isArray(parsed.billPaymentPayees)) return null;
+      const stable = value => Array.isArray(value) ? value.map(stable)
+        : value && typeof value === 'object' ? Object.fromEntries(Object.keys(value).sort().map(key => [key, stable(value[key])])) : value;
+      return crypto.createHash('sha256').update(JSON.stringify(stable(parsed))).digest('hex');
+    } catch (_) { return null; }
+  }
+  // Display-only binding; never asks the provider, saves, or restores a source observation.
+  function lastDisplayBinding(canonical, env, { at } = {}) {
+    try {
+      if (env.ATLAS_LAST_DISPLAY_CACHE !== 'on' || activeWrites || !Credentials.envToken(env)
+        || require('./live-plan').overlayModeFromEnv(env) !== 'live') return null;
+      const context = displayKey(canonical, env), plan = displayPlanFingerprint(canonical), identity = displayIdentityDigest();
+      if (!identity) return null;
+      const period = Forecast.spendingCycle(canonical.plan, financialDay());
+      if (!period || !period.start || !period.end) return null;
+      let who;
+      if (at) {
+        const clear = observations.readClearDisplay(context);
+        if (!clear || clear.credentialSource !== 'env' || clear.checkedAt !== at || clear.lastBudgetAccountId !== clear.householdAccountId
+          || clear.planFingerprint !== planFingerprint(canonical) || clear.data?.liveOverlay?.fetchedAt !== at
+          || ObservationMemory.displayWithheld(clear.data) || clear.data?.liveOverlay?.retainedRefresh
+          || clear.data?.liveOverlay?.scopedCardRefresh) return null;
+        const proof = lastDisplayAdmitted;
+        if (!proof || proof.at !== at || proof.account !== clear.householdAccountId || proof.plan !== plan
+          || proof.identity !== identity || !isDeepStrictEqual(proof.context, context)) return null;
+        who = clear.householdAccountId;
+      } else {
+        const proof = lastDisplayIdentity;
+        if (!proof?.current() || proof.plan !== plan || proof.identity !== identity || !isDeepStrictEqual(proof.context, context)) return null;
+        who = proof.account;
+      }
+      if (typeof who !== 'string' || !who) return null;
+      const hash = value => crypto.createHash('sha256').update(JSON.stringify(contextValue(value))).digest('hex');
+      return { household: hash(['last-page/v1', who]), fingerprint: hash(['last-page-binding/v3', plan, context, identity]),
+        start: period.start, end: period.end };
+    } catch (_) { return null; }
+  }
   function acquireSettlement(canonical, env, options = {}) {
     const Live = require('./live-plan');
     if (Live.overlayModeFromEnv(env) !== 'live') return Promise.reject(unavailable('live-refresh-unavailable'));
@@ -1821,6 +1894,6 @@ if (!isMainThread) {
       if (fresh) startJob(job, input, workerEnv);
     });
   }
-  module.exports = { serve, servePage, pageViews, displayKey, closeKnown, noteOpenRows, discardBrowserDisplay, readRetainedStatus, acquireSettlement, acquireSettlementWithWitness, withProviderWrite, LIVE_REFRESH_TIMEOUT_MS, MAX_ACTIVE_LIVE_REFRESHES,
+  module.exports = { serve, servePage, pageViews, displayKey, closeKnown, noteOpenRows, discardBrowserDisplay, readRetainedStatus, lastDisplayBinding, acquireSettlement, acquireSettlementWithWitness, withProviderWrite, LIVE_REFRESH_TIMEOUT_MS, MAX_ACTIVE_LIVE_REFRESHES,
     FAILED_CHECK_RETRY_GAP_MS, PAGE_SLOT_MILESTONES };
 }

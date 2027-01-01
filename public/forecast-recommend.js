@@ -3195,7 +3195,7 @@
       && tx.cardPaymentNoteByAmount === false && tx.cardPaymentNoteDestination
       && payingSidePayment(tx)?.cardId === tx.cardPaymentNoteDestination && payingSidePayment(tx)?.trust === 'calculated'
       && !tx.pendingPostedAmbiguous && !tx.pendingPostedDuplicate && !tx.contradictoryEvidence && !tx.cardMinimumUnknown
-      && !tx.cardMinimumDisagreement && !tx.cardMinimumOwned && !tx.minimumCategoryDebt && !tx.cardMinimumBeforeClose
+      && !tx.cardMinimumDisagreement && (!tx.cardMinimumOwned || tx.cardMinimumNamed === true) && !tx.minimumCategoryDebt && !tx.cardMinimumBeforeClose
       && !tx.cardPaymentCreditPair && !tx.provedPayerReceipt && !tx.helocRecurringBillOverlap
       && !cardPaymentDestinationConflict(tx) && !tx.representedBill && !tx.pendingBillLink
       && !tx.nearDueBillCandidate && !tx.isGroup && !tx.groupParentId && !skipSplitParent(tx, packet)
@@ -3213,7 +3213,25 @@
       const payer = allocations.payerRefFor(ref);
       if (allocation?.status === 'reconciled' && payer !== ref && accepted.has(payer)) paired.add(payer);
     }
-    const named = candidates.filter(tx => !paired.has(tx.coverageRef));
+    // The exact owner-allocated statement note is a separate proof, not a
+    // date/amount guess. Its row carries only the ownership bit; use it only
+    // when that card has one such debit and one exact owned occurrence.
+    // It can release an archived old reserve's same bank-date excess, never
+    // an incumbent paid carried row or a provisional old plan.
+    const owned = new Map();
+    if (candidates.some(tx => tx.cardMinimumOwned) && typeof cardMinimumState === 'function') {
+      const state = cardMinimumState(plan, asOf, opts);
+      if (state?.status === 'ready') for (const tx of candidates.filter(row => row.cardMinimumOwned && paired.has(row.coverageRef))) {
+        const card = tx.cardPaymentNoteDestination;
+        const related = rows.filter(row => row.cardMinimumOwned && [row.cardPaymentNoteDestination, row.cardPaymentDestination, row.minimumCategoryDebt].includes(card));
+        const proof = state.payments.filter(row => row.minimumConfirmationSource === 'household-statement-note'
+          && row.cashPaymentStatus === 'sent' && row.cashInclusionStatus === 'included' && row.issuerMinimumStatus === 'satisfied'
+          && row.additionalCashRequired === 0 && row.cashSentOn === tx.date && savingsCents(row.cashPaid) === cardMoneyCents(tx)
+          && (plan.obligations || []).filter(ob => ob?.id === row.id && ob.debtId === card).length === 1);
+        if (related.length === 1 && proof.length === 1) owned.set(tx.coverageRef, proof[0]);
+      }
+    }
+    const named = candidates.filter(tx => !tx.cardMinimumOwned && !paired.has(tx.coverageRef) || owned.has(tx.coverageRef));
     if (!named.length) return none;
     const active = spendingCycle(plan, asOf), cards = new Set(named.map(tx => tx.cardPaymentNoteDestination));
     if (!active?.start) return none;
@@ -3256,12 +3274,15 @@
             && tx.accountRole === 'household-cash' && householdCashLocationId(tx) === BILLS_ACCOUNT_ID
             && tx.date >= cycle.start && tx.date <= cycle.end
             && (payingSidePayment(tx)?.cardId === card || tx.cardPaymentIdentity === true && !payingSidePayment(tx)?.cardId))) continue;
-        claims.push({ card, id: row.id, due: row.date, end: cycle.end, remaining, planned: amount });
+        claims.push({ card, id: row.id, due: row.date, scheduled: row.scheduledDate || row.date,
+          end: cycle.end, archived: saved.length === 1, remaining, planned: amount });
       }
     }
     const order = (a,b) => a.due.localeCompare(b.due) || b.planned - a.planned || String(a.id).localeCompare(String(b.id));
     for (const tx of named.sort((a,b)=>a.date.localeCompare(b.date)||String(a.coverageRef).localeCompare(String(b.coverageRef)))) {
-      const card = tx.cardPaymentNoteDestination, possible = claims.filter(row => row.card === card && row.end < tx.date && row.remaining > 0).sort(order);
+      const proof = owned.get(tx.coverageRef), card = tx.cardPaymentNoteDestination;
+      const possible = claims.filter(row => row.card === card && row.end < tx.date && row.remaining > 0
+        && (!proof || row.archived && row.id === proof.id && row.due === proof.date && row.scheduled === proof.scheduledDate)).sort(order);
       if (!possible.length) continue;
       const ownCycle = spendingCycle(plan, tx.date);
       // A new own minimum in this bank-date cycle can already read the
@@ -3285,7 +3306,7 @@
       let left = cardMoneyCents(tx), applied = [];
       for (const row of possible) {
         const cents = Math.min(left, row.remaining);
-        if (cents > 0) { row.remaining -= cents; left -= cents; applied.push({ card, id: row.id, due: row.due, cents, date: tx.date }); }
+        if (cents > 0) { row.remaining -= cents; left -= cents; applied.push({ card, id: row.id, due: row.due, cents, date: tx.date, ...(proof ? { archivedOwner: true } : {}) }); }
         if (!left) break;
       }
       if (applied.length) none.set(tx.coverageRef, applied);

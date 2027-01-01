@@ -826,7 +826,9 @@ const App = (() => {
   const hooks = [];   // re-run on every render (data arrival, theme change)
   const onceHooks = []; // run once when data arrives (control wiring)
 
+  let afterLastDisplay = () => {};
   function rerender(unchangedFrom) {
+    afterLastDisplay(DATA);
     if (!DATA || publicationFailed) return;
     for (const fn of hooks) fn(DATA, PERIODS, HISTORY, typeof unchangedFrom === 'string' ? unchangedFrom : null);
   }
@@ -976,6 +978,67 @@ const App = (() => {
       };
     }
     isolateShell();
+    // Separate dated display; never installed into DATA, PERIODS, Quick or StackBlocks.
+    let lastPanel = null, lastRecord = null, cacheTimer = null, expiryTimer = null, displayTurn = 0;
+    const displayEnabled = document.querySelector?.('meta[name="atlas-last-display"][content="on"]');
+    const freshView = data => data?.liveOverlay?.applied === true && (!data.liveOverlay.retainedRefresh
+      || data.liveOverlay.currentPeriodActuals?.transactionCoverage === 'complete');
+    function samePeriod(record) {
+      const today = householdDayNow();
+      return !!today && !!record && /^\d{4}-\d{2}-\d{2}$/.test(record.start) && /^\d{4}-\d{2}-\d{2}$/.test(record.end)
+        && record.start <= today && today <= record.end;
+    }
+    function clearLastDisplay() {
+      displayTurn++; clearTimeout(cacheTimer); clearTimeout(expiryTimer); cacheTimer = expiryTimer = null;
+      lastPanel?.remove(); lastPanel = lastRecord = null;
+      notice.removeAttribute('data-last-display-visible');
+    }
+    function decorateLastDisplay() {
+      if (!lastPanel) return;
+      if (!samePeriod(lastRecord) || freshView(DATA)) { clearLastDisplay(); return; }
+      if (!notice.isConnected && wrap) wrap.prepend(notice);
+      notice.setAttribute('data-last-display-visible',''); notice.append(lastPanel); isolateShell();
+    }
+    function showLastDisplay(record) {
+      if (freshView(DATA) || !samePeriod(record) || !['calculated','estimated'].includes(record.trust)
+        || !Array.isArray(record.values) || record.values.length !== 7 || !record.values.every(x=>typeof x==='number'&&Number.isFinite(x))
+        || typeof record.at !== 'string' || !Number.isFinite(Date.parse(record.at))) return;
+      const money = window.StackBlocks?.money;
+      if (typeof money !== 'function') return;
+      const labels = ['Total income','Bills','Budget','Mortgage','Credit','Savings items','Surplus after deductions'];
+      const panel = document.createElement('section'); panel.className = 'last-display-panel';
+      const title = document.createElement('p'); title.className = 'last-display-date';
+      title.textContent = 'As of ' + new Intl.DateTimeFormat('en-CA',{timeZone:'America/Vancouver',month:'short',day:'numeric',hour:'numeric',minute:'2-digit',...oldTablesZone(record.at)}).format(new Date(record.at));
+      panel.append(title);
+      const list = document.createElement('dl'); list.className = 'last-display-rows';
+      for(let i=0;i<labels.length;i++) {
+        if(i===5&&record.values[i]===0)continue;
+        const name=document.createElement('dt'), amount=document.createElement('dd');
+        name.textContent=labels[i];amount.textContent=money(record.values[i],{signed:i===6});
+        if(i===6){name.className='last-display-surplus';amount.className='last-display-surplus';}
+        list.append(name,amount);
+      }
+      panel.append(list);lastPanel=panel;lastRecord=record;decorateLastDisplay();
+      const expire=()=>{if(!samePeriod(lastRecord)){clearLastDisplay();return;}expiryTimer=setTimeout(expire,1000);};
+      expire();
+    }
+    function askLastDisplay(signal) {
+      if(!displayEnabled||freshView(DATA)||lastPanel)return;
+      const turn=++displayTurn, deadline=Date.now()+30000;
+      const ask=async()=>{
+        if(turn!==displayTurn||signal.aborted||freshView(DATA)||Date.now()>=deadline)return;
+        try {
+          const response=await fetch('/last-display.json',{credentials:'same-origin',cache:'no-store',redirect:'manual',signal});
+          if(turn!==displayTurn||signal.aborted||freshView(DATA))return;
+          if(response.status===401||response.type==='opaqueredirect'||response.redirected)return clearLastDisplay();
+          if(response.status===200){const record=await response.json();if(turn===displayTurn&&!signal.aborted)showLastDisplay(record);if(lastPanel)return;}
+        }catch(_){/* optional dated display */}
+        if(turn===displayTurn&&!signal.aborted&&Date.now()<deadline)cacheTimer=setTimeout(ask,1000);
+      };
+      void ask();
+    }
+    afterLastDisplay=data=>{if(displayEnabled&&freshView(data))clearLastDisplay();};
+    if(displayEnabled) document.addEventListener('visibilitychange',()=>{if(!document.hidden&&lastPanel&&!samePeriod(lastRecord))clearLastDisplay();});
     // Branded boot treatment: the brand mark — the same four-block
     // SVG as index.html's static layer, filled by the shared
     // .boot-mark-* classes in styles.css and animated there — over
@@ -1032,6 +1095,7 @@ const App = (() => {
       notice.setAttribute('data-said-above', '');
       notice.textContent = message + ' ';
       sayRefresh(says);
+      decorateLastDisplay();
     }
     let follow = null;
     function cancelFollow() {
@@ -1050,6 +1114,17 @@ const App = (() => {
     // off the page. A page without figures takes it (stack-shell.js then leaves the running Surplus out). In both cases the page asks again
     // while somebody is there, without starting a refresh, until a reading with the saved periods stands.
     const periodsMissing = data => typeof window !== 'undefined' && window.StackBlocks?.periodsMissing?.(data) === true;
+    // A provider-less cold shell also needs its independently saved periods.
+    // This is not a fresh bank reading: the shell still withholds every unsaved
+    // figure, and an existing live picture cannot be replaced by this route.
+    const coldShell = data => data?.liveOverlay?.applied === false && data.liveOverlay.operatingPlan === 'unavailable'
+      && !data.liveOverlay.observedAsOf && !data.liveOverlay.fetchedAt;
+    const coldPeriodsMissing = data => coldShell(data) && data.periodHistoryStatus?.status === 'unavailable'
+      && data.periodHistoryStatus.reason !== 'history-held' && !data.periodHistory;
+    const coldPeriodsArrived = (shown, data) => coldPeriodsMissing(shown) && coldShell(data)
+      && Array.isArray(data.periodHistory) && !data.periodHistoryStatus
+      && shown.liveOverlay.calendarAsOf === data.liveOverlay.calendarAsOf
+      && JSON.stringify(shown.plan) === JSON.stringify(data.plan);
     const readAt = data => Date.parse(data?.liveOverlay?.retainedRefresh?.observedAt || data?.liveOverlay?.fetchedAt);
     const mayReplace = (shown, data) => !periodsMissing(data) || shown?.liveOverlay?.applied !== true
       || (periodsMissing(shown) && readAt(data) > readAt(shown));
@@ -1058,7 +1133,7 @@ const App = (() => {
     function awaitPeriods() {
       clearTimeout(periodsTimer);
       periodsTimer = null;
-      if (!(periodsOwed || periodsMissing(DATA)) || publicationFailed) return;
+      if (!(periodsOwed || periodsMissing(DATA) || coldPeriodsMissing(DATA)) || publicationFailed) return;
       periodsTimer = setTimeout(async () => {
         if (!document.hidden) await comeBack();
         awaitPeriods();
@@ -1077,7 +1152,9 @@ const App = (() => {
       const nothing = () => { if (message && still()) showRefreshNotice(message); };
       try {
         const response = await fetch('/data.json?refresh=status', { credentials: 'same-origin', cache: 'no-store', signal: controller.signal });
+        if ((response.redirected || response.type === 'opaqueredirect') && still()) clearLastDisplay();
         if (response.status === 401 && still()) {
+          clearLastDisplay();
           isolateShell();
           notice.className = 'note-box is-loading';
           notice.textContent = 'Sign in to view Budget.';
@@ -1088,7 +1165,7 @@ const App = (() => {
         const running = response.headers?.get('X-Atlas-Refresh-State') === 'running';
         let data = await response.json();
         const overlay = data?.liveOverlay, kept = overlay?.retainedRefresh;
-        if (still() && overlay?.applied === true && overlay.operatingPlan !== 'unavailable' && !weaker(previous, data)
+        if (still() && (overlay?.applied === true && overlay.operatingPlan !== 'unavailable' || coldPeriodsArrived(previous, data)) && !weaker(previous, data)
           && !(data.meta?.asOf < previous.meta?.asOf) && (!kept || Number.isFinite(Date.parse(kept.observedAt)))
           && mayReplace(previous, data)
           && (!Number.isFinite(readAt(previous)) || Number.isFinite(readAt(data)) && readAt(data) >= readAt(previous))
@@ -1206,7 +1283,9 @@ const App = (() => {
             throw error;
           });
           if (response === null || retryTimedOutRead()) return;
+          if ((response.redirected || response.type === 'opaqueredirect') && current()) clearLastDisplay();
           if (response.status === 401 && current()) {
+            clearLastDisplay();
             isolateShell();
             notice.className = 'note-box is-loading';
             notice.textContent = 'Sign in to view Budget.';
@@ -1376,6 +1455,8 @@ const App = (() => {
       // textContent reset above wipes the notice's children; success
       // removes it with the notice.
       notice.append(buildBootTreatment());
+      decorateLastDisplay();
+      if (!forceRefresh&&!DATA) askLastDisplay(controller.signal);
       // Timing only (public/client-timing.js): the first ordinary load's data fetch, then its first render.
       const timing = !forceRefresh && typeof window !== 'undefined' ? window.AtlasClientTiming : null;
       // The first ordinary load may use the request public/early-data.js started with the page (#2221). Only the ordinary
@@ -1403,7 +1484,8 @@ const App = (() => {
           response = fresh();
         }
         return response.then(async r => {
-          if (r.status === 401) { isolateShell(); location.href = '/login'; throw new Error('auth'); }
+          if (r.redirected || r.type === 'opaqueredirect') clearLastDisplay();
+          if (r.status === 401) { clearLastDisplay(); isolateShell(); location.href = '/login'; throw new Error('auth'); }
           if (!r.ok) throw new Error('data unavailable');
           backgroundRefresh = r.headers?.get('X-Atlas-Refresh-State') === 'running'
             || forceRefresh && r.status === 202;

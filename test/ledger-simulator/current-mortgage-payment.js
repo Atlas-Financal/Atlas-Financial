@@ -63,7 +63,7 @@ function proveCurrentMortgagePayment() {
 
   const sheetFor = mortgageSheets(data);
   const current = sheetFor(period, dueOn);
-  assert.match(walk(current).text, /^Mortgage · /, 'the sheet is the Mortgage sheet');
+  assert.match(walk(current).text, /^Mortgage /, 'the sheet is the Mortgage sheet');
   assert.match(current, /stack-sheet-big[^>]*>\$900<\/div><span class="stack-sheet-check"/,
     'the current amount and paid check stay in the existing headline');
   assert.deepEqual(historyText(current).slice(0, 2), ['Oct 9 | $900 | ✓', 'Sep 9 | $900 | ✓'],

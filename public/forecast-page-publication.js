@@ -1835,11 +1835,16 @@
         ? allItems.find(item => item?.key === memberKeys[0]) : null;
       const doneOn = finishedItem && dated(finishedItem) ? addDays(finishedItem.finishDate || finishedItem.date, 1) : null;
       // A closed goal can use a proved opening. Paid is an independent spending fact.
-      const completedFunded = ownerPaid
+      const completionFunding = ownerPaid
         ? savingsLinkTarget.itemFunding({ key: row.key, members: memberKeys, tallyOnly: true },
-          displaySpend, null, asOf, opts).fundedGross : itemFunding?.fundedGross;
+          displaySpend, null, asOf, opts) : itemFunding;
+      const completedFunded = completionFunding?.fundedGross;
+      // The completed detail alone carries the already-qualified Remaining.
+      // Its open-pool fundingBasis is deliberately absent; do not borrow a new
+      // share, a goal price, or a later reading to fill that gap.
       const completedFigure = { plannedCost: costCents == null ? null : costCents / 100,
         funded: completedFunded?.amount ?? null, spent: spentCents == null ? null : spentCents / 100,
+        remaining: completionFunding?.remaining?.amount ?? null,
         trust: completedFunded?.amount != null ? completedFunded.trust : savingsLinkTarget.goalTrust(plan, memberKeys) };
       const completed = doneOn && pourStart && periodEnd && shownOn && doneOn >= pourStart && doneOn <= periodEnd && doneOn <= shownOn
         && costCents > 0 ? completedFigure : null;
@@ -2482,7 +2487,11 @@
     const shopping = items.find(row => row?.id === 'shopping');
     if (!shopping || shopping.planned > 0) return null;
     const rest = items.filter(row => row !== shopping);
-    const amount = householdRowSpent(shopping);
+    // In a saved close, shopping's spent includes purchases already counted in an allowance (#1760), while its
+    // saved hold is what shopping itself counts (the archive does not store the cross-counted portion).
+    const rowSpent = row => (view.capturedClose && row?.id === 'shopping' && !(row.planned > 0)
+      && Number.isFinite(row.spent) && Number.isFinite(row.hold) ? row.hold : householdRowSpent(row));
+    const amount = rowSpent(shopping);
     if (amount === 0 && !shopping.recon?.length && !shopping.groupsToConfirm?.length) return rest;
     const other = rest.find(row => row?.id === 'other-spending');
     const sources = other ? [other, shopping] : [shopping];
@@ -2490,7 +2499,7 @@
     // A missing observation cannot create another household category.
     // Keep any supported spending visible without implying a complete sum.
     const observed = sources.filter(row => Number.isFinite(row.spent) && !row.withheldReason);
-    const subtotal = roundCent(observed.reduce((sum, row) => sum + householdRowSpent(row), 0));
+    const subtotal = roundCent(observed.reduce((sum, row) => sum + rowSpent(row), 0));
     const partial = !known && subtotal !== 0;
     const spent = known || partial ? subtotal : null;
     const planned = other?.planned ?? null;
@@ -2527,15 +2536,18 @@
     for (const [i, row] of source.entries()) {
       const actual = view.householdBudget[i];
       const unplanned = row?.planned === null && ['calculated', 'estimated', 'unavailable'].includes(row.trust);
+      const shoppingFolded = row?.id === 'shopping' && !(row.planned > 0);
+      const counted = shoppingFolded ? actual?.hold : actual?.spent;
       if (!row?.id || seen.has(row.id) || row.id !== actual?.id || row.projected || !Number.isFinite(row.spent)
-          || !Number.isFinite(actual.spent) || actual.hold !== actual.spent
+          || !Number.isFinite(actual.spent) || !Number.isFinite(actual.hold)
+          || (!shoppingFolded && actual.hold !== actual.spent)
           || !unplanned && (!Number.isFinite(row.planned) || row.planned < 0
             || !['calculated', 'estimated'].includes(row.trust)
             || !['calculated', 'estimated'].includes(row.plannedTrust ?? row.trust))) return null;
       seen.add(row.id);
       everyPlan &&= !unplanned;
       estimate ||= row.trust === 'estimated' || row.plannedTrust === 'estimated';
-      spent += Math.round(actual.spent * 100);
+      spent += Math.round(counted * 100);
       planned += Math.round(row.planned * 100);
     }
     if (!Number.isSafeInteger(planned) || !Number.isSafeInteger(spent) || Math.round(view.budgetHold * 100) !== spent) return null;
@@ -2657,10 +2669,44 @@
   // as the close was saved: a payment named since changes nothing. Where no read is that old: $0 if nothing is paid today, else a dash.
   // (The timer saves before anybody looks. closed-period-display.js then has the reading from before payday, where it proves this.)
   // Its minimums are what its own bill rows asked for, never today's plan, and a dash where they do not say.
+  // A swept close's Credit line is the scheduled cash minimums of that close, not a deduction calculated against
+  // the current plan. The record contains the bill rows, not a Credit publication. Use their existing classified
+  // amounts, and only if the record's household/bill split is qualified and every minimum can be named on one line.
+  // This copy is for the finished page alone; it is never read back by a capture or the active period.
+  function closedTransferCredit(credit, saved, plan) {
+    if (!Array.isArray(credit?.lines)) return credit;
+    const own = new Map(), lines = credit.lines, ids = new Set(lines.map(line => line?.id));
+    const split = saved && Array.isArray(saved.bills) && ['calculated', 'estimated'].includes(saved.periodBillLoadTrust)
+      ? savedHouseholdBills(saved, plan) : null;
+    const context = stackBillPartContext(plan), seen = new Set();
+    let complete = !!split;
+    for (const row of split ? saved.bills : []) {
+      if (!row?.id || typeof row.date !== 'string') { complete = false; continue; }
+      const key = row.id + '@' + row.date;
+      if (seen.has(key)) { complete = false; continue; }
+      seen.add(key);
+      // The existing saved-Bills classification names the card, but the amount is the archived planned minimum,
+      // not the actual debit (which may have been above it), its remaining balance, or a current-plan amount.
+      const id = String(row.id).split('#carried@')[0];
+      const part = stackBillPartOf({ ...row, id, cashMinimum: context.cashMinimumOf.has(id) }, context);
+      if (part?.part !== 'cardMinimum') continue;
+      if (!isStackFigure(row.planned) || row.planned < 0) { complete = false; continue; }
+      own.set(part.debtId, (own.get(part.debtId) || 0) + stackCents(row.planned));
+    }
+    const total = [...own.values()].reduce((sum, amount) => sum + amount, 0);
+    const qualified = complete && isStackFigure(split.total) && isStackFigure(split.mortgage)
+      && ids.size === lines.length && !ids.has(undefined) && !ids.has(null) && Number.isSafeInteger(total)
+      && [...own].every(([id, amount]) => ids.has(id) && Number.isSafeInteger(amount) && amount >= 0);
+    const figure = amount => qualified ? { amount: amount / 100, trust: saved.periodBillLoadTrust, reasons: [] }
+      : { amount: null, trust: 'unavailable', reasons: ['saved-minimums-unavailable'] };
+    return { ...credit, lines: lines.map(line => line && { ...line, deduction: figure(own.get(line.id) || 0) }),
+      totals: { ...credit.totals, deduction: figure(total) } };
+  }
   function closedCredit(view, live, opts, plan) {
     const own = new Map(), known = !!savedHouseholdBills(view, plan, own).listed && view.bills?.length > 0;
-    const credit = !Array.isArray(live?.lines) ? live : { ...live,
+    let credit = !Array.isArray(live?.lines) ? live : { ...live,
       lines: live.lines.map(line => line && closedMinimum(line, known ? own.get(line.id) || 0 : null, view.periodBillLoadTrust)) };
+    if (view.closeStackSurplus?.basis === 'posted-payday-transfer') credit = closedTransferCredit(credit, savedCloseOf(view, opts), plan);
     const reads = finishedReads(view, opts), sum = read => read.rows.reduce((total, row) => total + row[1], 0);
     if (!reads.length || !Array.isArray(credit?.lines)) return credit;
     const now = reads.reduce((kept, read) => (sum(read) < sum(kept) ? kept : read)).credit;

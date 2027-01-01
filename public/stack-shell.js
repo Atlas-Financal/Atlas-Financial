@@ -540,8 +540,7 @@ try {
     return (isToday ? 'Today' : say({ month: 'short', day: 'numeric' })) + ', ' + say(onTheHour ? { hour: 'numeric' } : { hour: 'numeric', minute: '2-digit' });
   }
 
-  function timelineHtml(hideCash) {
-    const list = views(), now = todayKey(list);
+  function timelineHtml(hideCash, list = views(), now = todayKey(list)) {
     const chips = list.map(view => {
       const key = keyOf(view), published = view.stackSummary?.surplus;
       const estimate = view.role === 'active' && !view.capturedClose && !view.lookback
@@ -575,16 +574,16 @@ try {
   // The design's period chip (owner, Dale, 2026-11-20: "Follow the design"): "This pay period" on the current period,
   // "Last pay period" on the one before it, "Past" on earlier ones. A future period shows no chip (owner: no
   // "Projected" word). The order is Forecast's own list of periods.
-  function periodChip(view) {
-    const list = views(), i = list.indexOf(view), key = todayKey(list), now = list.findIndex(v => keyOf(v) === key);
+  function periodChip(view, list = views(), key = todayKey(list)) {
+    const i = list.indexOf(view), now = list.findIndex(v => keyOf(v) === key);
     if (keyOf(view) === key) return 'This pay period';
     if (now < 0 || i < 0 || i > now || view.timelineRole === 'future' || view.evidenceState === 'projected') return '';
     return i === now - 1 ? 'Last pay period' : 'Past';
   }
-  function periodHeadHtml() {
-    const view = views().find(v => keyOf(v) === state.selectedPeriodKey);
+  function periodHeadHtml(list = views(), now = todayKey(list)) {
+    const view = list.find(v => keyOf(v) === state.selectedPeriodKey);
     if (!view) return '';
-    const chip = periodChip(view);
+    const chip = periodChip(view, list, now);
     return `<h2 class="stack-period-range">${esc(rangeLabel(view))}</h2>`
       + (chip ? `<span class="stack-period-chip" data-stack-period-now${chip === 'This pay period' && keyOf(view) === currentKey() ? ' data-stack-current-label' : ''}>${esc(chip)}</span>` : '');
   }
@@ -646,7 +645,8 @@ try {
       const now = event.target.closest('[data-stack-now]');
       const key = chip ? chip.getAttribute('data-stack-period') : now ? todayKey() : null;
       if (!key) return;
-      const motion = key !== state.selectedPeriodKey && periodMotion(el);
+      const changing = key !== state.selectedPeriodKey;
+      const motion = changing && periodMotion(el, key);
       centre = true;
       // A pressed period chip is the household's choice and survives the swap from the cold shell to live data; the
       // "now" control goes back to following today.
@@ -655,9 +655,9 @@ try {
       // Kept for a reload unless the page opens there by itself: the current period is a choice too while a saved close is shown.
       visit({ period: key !== currentKey() || state.savedBudgetClose ? key : undefined });
       if (key !== state.selectedPeriodKey) state.selectedPeriodKey = key;
-      renderAll();
+      renderAll(changing, motion);
       const pressed = el.querySelector(`[data-stack-period="${CSS.escape(key)}"]`);
-      if (pressed) pressed.focus({ preventScroll: true });
+      if (pressed && document.activeElement !== pressed) pressed.focus({ preventScroll: true });
       if (pressed && motion) motion();
     });
     el.addEventListener('scroll', () => showNow(el), true); // the row of periods
@@ -712,12 +712,13 @@ try {
     showNow(el);
   }
   // "Now" is there only while it has something to do: another period is shown, or the current one is scrolled out of its row.
-  function showNow(el) {
-    const now = el.querySelector('[data-stack-now]'), key = todayKey();
+  function showNow(el, key = todayKey()) {
+    const now = el.querySelector('[data-stack-now]');
     if (!now) return;
+    if (!key || key !== state.selectedPeriodKey) { now.hidden = !key; return; }
     const row = el.querySelector('[data-stack-chips]')?.getBoundingClientRect?.();
     const chip = key && el.querySelector('[data-stack-period][aria-current]')?.getBoundingClientRect?.();
-    now.hidden = !key || (key === state.selectedPeriodKey && !(row?.width && chip && (chip.left < row.left || chip.right > row.right)));
+    now.hidden = !(row?.width && chip && (chip.left < row.left || chip.right > row.right));
   }
 
   // Where the chip row sits (owner, Dale, 2026-11-20: the current period was off-screen). Until the household scrolls
@@ -728,33 +729,48 @@ try {
   // stylesheets arrive; each of those re-centres too while the row is still the page's to place.
   let centre = true, userScrolled = false, gliding = null;
   function chipRow() { return document.querySelector('#stack-root [data-stack-chips]'); }
-  // The shell replaces its blocks on selection. Only animate the new DOM,
-  // never a copy of the preceding period or an interpolated money value.
+  // Only the decorative bars move on selection, not the answers. They start from the preceding fill and play
+  // on the newly drawn bars as transforms, not layout-changing widths. All figures stand at full opacity at once.
   const barFills = '.sc-bar i, .stack-credit-bar i';
   const fillKey = fill => fill.closest('[data-stack-card]')?.dataset.stackCard || 'credit';
   const mayMove = el => !!window.matchMedia?.('(prefers-reduced-motion: no-preference)').matches && typeof el.animate === 'function';
-  function periodMotion(el) {
+  function periodMotion(el, key) {
     if (!mayMove(el)) return null;
-    const before = chipRow()?.scrollLeft;
+    const original = chipRow(), before = original?.scrollLeft;
+    // A still-identical timeline has the same geometry after an answer is selected. Read the destination
+    // from the already laid-out row, before replacing all the cards; centring it need not lay them out twice.
+    const chip = original?.querySelector('[data-stack-period="' + CSS.escape(key) + '"]');
+    const rowBox = original?.getBoundingClientRect(), chipBox = chip?.getBoundingClientRect();
+    const destination = rowBox?.width && chipBox ? before + chipBox.left + chipBox.width / 2 - rowBox.left - rowBox.width / 2 : null;
     const widths = new Map([...el.querySelectorAll(barFills)].map(fill => [fillKey(fill), fill.style.width]));
-    return () => {
+    let early = false;
+    const move = () => {
       const row = chipRow();
-      if (row && row.scrollTo && before != null && before !== row.scrollLeft) {
+      if (!early && row && row.scrollTo && before != null && before !== row.scrollLeft) {
         const left = row.scrollLeft;
         gliding = row;
         row.scrollLeft = before;
         row.scrollTo({ left, behavior: 'smooth' });
       }
-      for (const node of el.querySelectorAll('.wf-line .n, .wf-slab .n, .sc-f, .stack-credit-figure, .stack-period-range')) {
-        node.animate([{ opacity: .55, translate: '0 3px' }, { opacity: 1, translate: '0 0' }],
-          { duration: 215, easing: 'ease-out' });
-      }
       for (const fill of el.querySelectorAll(barFills)) {
-        const old = widths.get(fillKey(fill));
-        if (old && fill.style.width && old !== fill.style.width)
-          fill.animate([{ width: old }, { width: fill.style.width }], { duration: 340, easing: 'ease-out' });
+        const old = widths.get(fillKey(fill)), next = fill.style.width;
+        if (!old || !next || old === next || !old.endsWith('%') || !next.endsWith('%')) continue;
+        const from = Number.parseFloat(old), to = Number.parseFloat(next);
+        if (!Number.isFinite(from) || !Number.isFinite(to) || to <= 0) continue;
+        fill.animate([{ transformOrigin: 'left center', transform: 'scaleX(' + (from / to) + ')' },
+          { transformOrigin: 'left center', transform: 'none' }], { duration: 140, easing: 'ease-out' });
       }
     };
+    move.centreEarly = row => {
+      if (row !== original || !row?.scrollTo || !Number.isFinite(destination)) return false;
+      early = true;
+      centre = false;
+      gliding = row;
+      row.scrollTo({ left: destination, behavior: 'smooth' });
+      requestAnimationFrame(() => { if (gliding === row) gliding = null; });
+      return true;
+    };
+    return move;
   }
   // Opening and closing a card. Not left to the stylesheet: that needs interpolate-size, which iPhone Safari lacks. The
   // card itself still opens and closes at once, with its final text; only its height, the size and place of what its head
@@ -765,13 +781,14 @@ try {
   const HEAD_PARTS = '.sc-t, .sc-s, .sc-f, .sc-go, .sc-bar, .sc-payday-check, .stack-credit-title, .stack-credit-figure, .stack-credit-go, .stack-credit-bar';
   // Where a part of the head stands on its card, as seen: a text by its first line, whose height says how large it is
   // whatever moves it; a bar by its foot and the round button by its middle, never scaled.
-  function seen(card, node) {
-    const own = card.getBoundingClientRect(), box = node.getBoundingClientRect(), text = document.createRange();
-    if (node.matches('.sc-bar, .stack-credit-bar')) return { x: box.left - own.left, y: box.bottom - own.top, size: 1 };
-    if (node.matches('.sc-go, .stack-credit-go')) return { x: box.left + box.width / 2 - own.left, y: box.top + box.height / 2 - own.top, size: 1 };
+  function seen(own, node) {
+    const box = node.getBoundingClientRect();
+    if (node.matches('.sc-bar, .stack-credit-bar')) return { x: box.left - own.left, y: box.bottom - own.top, size: 1, box };
+    if (node.matches('.sc-go, .stack-credit-go')) return { x: box.left + box.width / 2 - own.left, y: box.top + box.height / 2 - own.top, size: 1, box };
+    const text = document.createRange();
     text.selectNodeContents(node);
     const line = text.getClientRects()[0];
-    return line && { x: line.left - own.left, y: line.top - own.top, size: line.height };
+    return line && { x: line.left - own.left, y: line.top - own.top, size: line.height, box };
   }
   function slideCard(event) {
     if (event.target.closest('[data-stack-turn]')) return;
@@ -779,31 +796,31 @@ try {
     if (!card || !mayMove(card)) return;
     const running = slides.get(card), rows = [...card.children].filter(node => node.matches('.stack-credit-exp, .sc-card > :not(summary)'));
     if (running?.waiting) return; // two presses within one frame: the first one's start is what is on screen
-    const from = card.getBoundingClientRect().height;
+    const before = card.getBoundingClientRect(), from = before.height;
     const shown = running && rows[0] ? Number(getComputedStyle(rows[0]).opacity) : isOpen(card) ? 1 : 0;
-    const heads = [...card.querySelectorAll(HEAD_PARTS)].map(node => [node, seen(card, node)]);
+    const heads = [...card.querySelectorAll(HEAD_PARTS)].map(node => [node, seen(before, node)]);
     const slide = { waiting: true, stop: () => {} };
     slides.set(card, slide);
     requestAnimationFrame(() => {
       slide.waiting = false;
       running?.stop();
-      const to = card.getBoundingClientRect().height, end = isOpen(card) ? 1 : 0;
+      const own = card.getBoundingClientRect(), to = own.height, end = isOpen(card) ? 1 : 0;
       if (!card.isConnected || from === to) { slides.delete(card); return; }
-      const timing = { duration: 390, easing: 'cubic-bezier(.21,.82,.27,1.045)' };
+      const timing = { duration: 150, easing: 'cubic-bezier(.21,.82,.27,1.045)' };
       // Every place is read before anything moves. The rows go with the lowest part of the head, the bar above them.
       let lowest = 0, shift = 0;
       const moves = [];
       for (const [node, was] of heads) {
-        const now = seen(card, node);
+        const now = seen(own, node);
         if (!was || !now) continue;
-        const box = node.getBoundingClientRect(), own = card.getBoundingClientRect();
+        const box = now.box;
         if (now.y > lowest && !node.matches('.sc-go, .stack-credit-go')) { lowest = now.y; shift = was.y - now.y; }
         moves.push([node, { transformOrigin: `${now.x + own.left - box.left}px ${now.y + own.top - box.top}px`,
           transform: `translate(${was.x - now.x}px, ${was.y - now.y}px) scale(${was.size / now.size})` }]);
       }
       for (const node of rows) moves.push([node, { transformOrigin: '0 0', transform: `translate(0, ${shift}px)` }]);
       const height = card.animate([{ height: from + 'px' }, { height: to + 'px' }], timing);
-      const others = rows.map(node => node.animate([{ opacity: shown }, { opacity: end, offset: .6 }, { opacity: end }], 390));
+      const others = rows.map(node => node.animate([{ opacity: shown }, { opacity: end, offset: .6 }, { opacity: end }], timing.duration));
       for (const [node, start] of moves) {
         others.push(node.animate([start, { transformOrigin: start.transformOrigin, transform: 'none' }], timing));
       }
@@ -875,11 +892,14 @@ try {
     const period = payday ? all.find(view => view && view.start <= payday && view.end >= payday) : active;
     return period && keyOf(period) === state.selectedPeriodKey ? { text: 'Payday shortfall reported', kind: 'reported' } : null;
   }
-  function renderAll() {
+  // A period press changes the selection in the current reading. Only a real redraw (new reading, clock label,
+  // or another renderer) replaces the timeline; its chip figures never depend on which chip is pressed.
+  let drawnTimeline = null;
+  function renderAll(selectionOnly = false, motion = null) {
     if (failed) return;
-    try { drawAll(); } catch (error) { fallBack(error); }
+    try { drawAll(selectionOnly, motion); } catch (error) { fallBack(error); }
   }
-  function drawAll() {
+  function drawAll(selectionOnly, motion) {
     const el = mount();
     for (const card of el.querySelectorAll('.is-sliding')) slides.get(card)?.stop();
     const pile = el.querySelector('[data-stack-pile]');
@@ -898,11 +918,22 @@ try {
     const marker = saved ? null : paydayMarker(state.recommendation);
     const hideCash = state.undatedRefresh || !!state.settlementFacts || !!saved || (state.heldPaydayKey != null && state.heldPaydayKey === state.selectedPeriodKey);
     const timeline = el.querySelector('[data-stack-block="timeline"]');
-    const anchor = anchorOf(timeline.querySelector('[data-stack-chips]'));
-    timeline.innerHTML = timelineHtml(hideCash || !!overlay?.retainedRefresh || state.heldPaydayKey != null);
-    placeRow(timeline.querySelector('[data-stack-chips]'), anchor);
-    showNow(el);
-    el.querySelector('[data-stack-period-head]').innerHTML = periodHeadHtml();
+    const oldRow = timeline.querySelector('[data-stack-chips]');
+    const anchor = !centre && userScrolled ? anchorOf(oldRow) : null;
+    const list = views(), now = todayKey(list);
+    const hideRisk = hideCash || !!overlay?.retainedRefresh || state.heldPaydayKey != null;
+    let centredEarly = false;
+    if (selectionOnly && oldRow && drawnTimeline?.row === oldRow
+      && drawnTimeline.recommendation === state.recommendation && drawnTimeline.now === now && drawnTimeline.hideRisk === hideRisk) {
+      oldRow.querySelector('[aria-pressed="true"]')?.setAttribute('aria-pressed', 'false');
+      oldRow.querySelector('[data-stack-period="' + CSS.escape(state.selectedPeriodKey) + '"]')?.setAttribute('aria-pressed', 'true');
+      centredEarly = motion?.centreEarly(oldRow) === true;
+      if (centredEarly) showNow(el, now);
+    } else {
+      timeline.innerHTML = timelineHtml(hideRisk, list, now);
+      drawnTimeline = { row: timeline.querySelector('[data-stack-chips]'), recommendation: state.recommendation, now, hideRisk };
+    }
+    el.querySelector('[data-stack-period-head]').innerHTML = periodHeadHtml(list, now);
     const ctx = { ...context(), paydayMarker: marker };
     let markerPlaced = false;
     for (const name of ORDER) {
@@ -934,6 +965,12 @@ try {
     // Display order only: a failure here leaves the blocks where they were drawn (the default order).
     try { arrangePile(el); keepPlace(); } catch (error) {
       if (typeof console !== 'undefined') console.warn('stack order failed; default order kept', error);
+    }
+    // Finish the whole drawing before measuring/centring the chip row. Do not force a separate layout between
+    // replacing the timeline and drawing the figures underneath it. The selected answer has already been drawn.
+    if (!centredEarly) {
+      placeRow(timeline.querySelector('[data-stack-chips]'), anchor);
+      showNow(el, now);
     }
   }
 

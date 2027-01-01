@@ -181,8 +181,16 @@ ok(plain.startsWith('= Surplus') && !plain.includes('Transferred'), 'H7 a Surplu
 const swept = replay(edited(record, publication => {
   publication.closeStackSurplus = { amount: 480, basis: 'posted-payday-transfer', asOf: NEXT, trust: 'calculated' }; }));
 const { surplus: moved, ...beside } = lines(swept);
-same(beside, figures, 'H7 the same lines beside a sweep');
+// Credit is what the cards took off (amendment 3.13, tech lead 2026-12-30); without a sweep this record does not say it.
+same(beside, { ...figures, credit: '\u2212 Credit $95' }, 'H7 the same lines beside a sweep');
 same(moved, 'Surplus after deductions +$480 Transferred Feb 15: the amount moved to savings', 'H7 the sweep says what it is');
+const historicalSweep = edited(record, publication => { publication.closeStackSurplus = { amount: 480, basis: 'posted-payday-transfer', asOf: NEXT, trust: 'calculated' }; });
+const changedMinimums = plan => { plan.obligations.find(row => row.id === 'card-min').amount = 49; plan.obligations.find(row => row.id === 'heloc').cashPayment = 94; };
+const oldSweepBytes = JSON.stringify(historicalSweep);
+same(lines(replay(historicalSweep, changedMinimums)).credit, '\u2212 Credit $95', 'H7b two archived due minimums stand (25 + 70), not 49 + 94');
+same(JSON.stringify(historicalSweep), oldSweepBytes, 'H7b the archived close bytes are untouched');
+const noPlan = edited(historicalSweep, publication => { const min = row(publication, 'card-min'); delete min.planned; min.amount = 25; });
+same(lines(replay(noPlan, changedMinimums)).credit, '\u2212 Credit \u2014', 'H7b missing archived due amount is a dash, not a partial sum');
 // A mortgage paid at 1,090 and counted at it: the saved load is 10 less, and so is its line.
 const shorter = replay(edited(record, publication => { row(publication, 'mortgage').actual = 1090; publication.periodBillLoad -= 10; }));
 same([lines(shorter).mortgage, lines(shorter).bills], ['\u2212 Mortgage $1,090', figures.bills], 'H7 a short mortgage counts at what posted');

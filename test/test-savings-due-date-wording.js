@@ -41,14 +41,14 @@ async function assertPage(data, expectedIso, expectedText) {
   const sheet = page.sandbox.StackSheet.html(page.context(), target);
   assert.equal(dateField(sheet), expectedText);
   assert.ok(sheet.includes('<small class="stack-sheet-kicker">Savings</small>'));
-  assert.match(row(page.blockHtml('cards')), /<b class="sc-n">Invented project<\/b><small class="sc-due">Due /);
-  assert.match(sheet, /<h3 id="stack-sheet-title">Invented project<\/h3><small class="stack-sheet-due">Due /);
+  assert.match(row(page.blockHtml('cards')), /<b class="sc-n">Invented project<\/b><small class="sc-due">[A-Z][a-z]{2} \d/);
+  assert.match(sheet, /<h3 id="stack-sheet-title">Invented project<\/h3><small class="stack-sheet-due">[A-Z][a-z]{2} \d/);
   return { page, view };
 }
 (async () => {
   H.resetCaptures();
   const end = reading('2026-12-30');
-  const before = await assertPage(end, yearEnd, 'Due Dec 31, 2026');
+  const before = await assertPage(end, yearEnd, 'Dec 31, 2026');
   // Undated published detail: preserve all other source facts and drive the real row and sheet renderers.
   const withoutDue = { ...F, recommend(...args) {
     const result = F.recommend(...args);
@@ -65,7 +65,7 @@ async function assertPage(data, expectedIso, expectedText) {
   assert.ok(undatedSheet.includes('<small class="stack-sheet-kicker">Savings</small>'));
   // The first part is finished in the prior period; the surviving date crosses the year exactly.
   const after = reading('2027-01-01', true);
-  await assertPage(after, newYear, 'Due Jan 2, 2027');
+  await assertPage(after, newYear, 'Jan 2, 2027');
   // The figure comparison reads the date as a new field, not a monetary term, on both current and next row details.
   const snapshot = Snapshot.buildFiguresSnapshot(end, []);
   const currentKey = `period.${before.view.start}.stackSavingsGoal.${KEY}.dueOn`;

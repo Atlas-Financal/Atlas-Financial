@@ -224,7 +224,7 @@ function states(creditSrc) {
   const rows = el.innerHTML.split('<li>').slice(1);
   const fig = r => (/<span class="stack-credit-fig stack-n">([\s\S]*?)<\/span><svg/.exec(r) || [])[1] || '';
   const out = {};
-  const sheetText = id => text(win.StackSheet.html(ctx, 'card:' + id)).replace('Credit · Mar 1 – 14 ', '');
+  const sheetText = id => text(win.StackSheet.html(ctx, 'card:' + id)).replace('Credit ', '');
   out.over = text(rows[0]) === 'Overpaid Card $250 / $90' && /stack-credit-x is-good"[^>]*>\$250</.test(rows[0]) && !/stack-credit-tick/.test(rows[0]);
   out.short = text(rows[1]) === 'Short Card $100 / $100' && /stack-credit-x is-good"/.test(rows[1]) && !/is-bad|is-on/.test(rows[1]);
   out.red = text(rows[2]) === 'Red Card $100 / $260' && !/is-good|is-bad|is-on/.test(rows[2]);
@@ -418,7 +418,7 @@ console.log('3b. an estimated field draws plain (owner decision, Dale, 2026-11-2
   ok(!/stack-est/.test(el.innerHTML), 'no estimate class on any row');
   const { win } = load();
   const sheet = win.StackSheet.html(ctx, 'card:softmin');
-  const figures = html => text(html).replace(/^Credit · Mar 1 – 14 Soft \w+ /, '');
+  const figures = html => text(html).replace(/^Credit Soft \w+ /, '');
   ok(figures(sheet) === 'Spent $100 Paid back $100 Still owing $0 Transactions' && !/stack-est|≈/.test(sheet), 'the sheet with an estimated minimum draws the same plain rows', text(sheet));
   const sheetCv = win.StackSheet.html(ctx, 'card:softcv');
   ok(figures(sheetCv) === figures(sheet) && !/stack-est|≈/.test(sheetCv), 'and so does the sheet with an estimated coverage check', text(sheetCv));
@@ -438,7 +438,7 @@ console.log('5. the sheet');
   const { win } = load();
   const ctx = context(TOTALS.complete);
   const visa = text(win.StackSheet.html(ctx, 'card:travelvisa'));
-  ok(visa === 'Credit · Mar 1 – 14 Blue Visa Spent $400 Paid back $300 Still owing $100'
+  ok(visa === 'Credit Blue Visa Spent $400 Paid back $300 Still owing $100'
     + ' Transactions Mar 10 Pending Cafe $12.50 Mar 9 Payment thank you +$400'
     + ' Mar 3 Corner Grocer $150', 'card sheet', visa);
   const tx = win.StackSheet.html(ctx, 'card:travelvisa');
@@ -488,11 +488,11 @@ console.log('5. the sheet');
   ok(!mwin.StackSheet.html(ctx, 'card:travelvisa').includes(DOT), 'MUTANT: without the dot rule no pending row is marked (the checks above fail on it)');
   ok(!/estimated|calculated|verified|≈|stack-sheet-bar|stack-credit-pill/.test(visa + tx.replace(/class="[^"]*"/g, '')), 'no tag printed, no bar or pill in the sheet');
   const heloc = text(win.StackSheet.html(ctx, 'card:heloc'));
-  ok(heloc === 'Credit · Mar 1 – 14 Line of credit Minimum $210 Paid back — Still owing —', 'HELOC sheet: its minimum, and dashes for a repayment nobody published, no ✓', heloc);
+  ok(heloc === 'Credit Line of credit Minimum $210 Paid back — Still owing —', 'HELOC sheet: its minimum, and dashes for a repayment nobody published, no ✓', heloc);
   const green = text(win.StackSheet.html(ctx, 'card:cashback'));
-  ok(green === 'Credit · Mar 1 – 14 Green Card Spent $260 Paid back $90 Still owing $170 Transactions', 'a card spending above its payments: Paid back, never a net; an empty list, no ✓', green);
+  ok(green === 'Credit Green Card Spent $260 Paid back $90 Still owing $170 Transactions', 'a card spending above its payments: Paid back, never a net; an empty list, no ✓', green);
   const red = text(win.StackSheet.html(ctx, 'card:tdcc'));
-  ok(red === 'Credit · Mar 1 – 14 Red Card Minimum $15 Paid back — Still owing — Transactions', "an upcoming card with nothing spent: its minimum, and dashes for what is not published, no ✓", red);
+  ok(red === 'Credit Red Card Minimum $15 Paid back — Still owing — Transactions', "an upcoming card with nothing spent: its minimum, and dashes for what is not published, no ✓", red);
   const water = text(win.StackSheet.html(ctx, 'bill:water@2031-03-05'));
   // Water is paid on a different date (Mar 7) from a different account (Savings) than scheduled (Mar 5, Chequing).
   ok(water === 'Bill · Mar 1 – 14 Water $64 ✓ Feb 5 $62 ✓ Jan 5 —' && !/Mar 5|Chequing|Mar 7|Savings|Due|Comes out|Apr 5/.test(water),
@@ -501,7 +501,7 @@ console.log('5. the sheet');
   ok(waterHtml.includes('<span class="stack-sheet-check" role="img" aria-label="Paid">✓</span>') && !/Paid|Not paid/.test(text(waterHtml)),
     'a paid bill sheet shows the check (accessible name Paid) and no status word');
   ok(!mortHtml.includes('stack-sheet-check') && !mortHtml.includes('stack-sheet-togo') && !/Paid/.test(text(mortHtml)), 'an unpaid bill sheet shows no mark and no word');
-  ok(text(win.StackSheet.html(ctx, 'mortgage:mort@2031-03-12')) === 'Mortgage · Mar 1 – 14 Mortgage $1,850 Mar 12 Joint', 'mortgage sheet');
+  ok(text(win.StackSheet.html(ctx, 'mortgage:mort@2031-03-12')) === 'Mortgage $1,850 Mar 12 Joint', 'mortgage sheet');
   ok(text(win.StackSheet.html(ctx, 'budget:groceries')) === 'Budget · Mar 1 – 14 Groceries $310 / $500', 'budget sheet: no Left row');
   ok(text(win.StackSheet.html(ctx, 'budget:fun')) === 'Budget · Mar 1 – 14 Fun $130 / $100 Over $30', 'overspent budget sheet');
   ok(win.StackSheet.html(ctx, 'bill:water@2031-03-06') === null && win.StackSheet.html(ctx, 'card:nope') === null, 'an unknown key opens nothing');
@@ -510,7 +510,7 @@ console.log('5. the sheet');
   const { win: w2 } = load();
   const states2 = context(TOTALS.complete);
   states2.Forecast = { ...states2.Forecast, stackCreditLines: () => ({ lines: withTargets(STATES), totals: TOTALS.complete }) };
-  ok(text(w2.StackSheet.html(states2, 'card:nomin')) === 'Credit · Mar 1 – 14 Free Card Spent $5 Paid back $5 Still owing $0 Transactions',
+  ok(text(w2.StackSheet.html(states2, 'card:nomin')) === 'Credit Free Card Spent $5 Paid back $5 Still owing $0 Transactions',
     'a card with no minimum due: its three rows, and no word about a minimum', text(w2.StackSheet.html(states2, 'card:nomin')));
   ok(/Unknown Card Spent \$100 Paid back \$100 Still owing \$0 Transactions$/.test(text(w2.StackSheet.html(states2, 'card:unk'))) && !/✓/.test(text(w2.StackSheet.html(states2, 'card:unk'))),
     "an unknown coverage check: the three rows, no ✓");
@@ -676,7 +676,7 @@ console.log('5c. a card with no paid / spent shows its last balance (#1447; Dale
   ok(!/2,429/.test(el.innerHTML) && /data-stack-credit-total><span class="stack-credit-x">\$390<\/span><i> \/ \$660<\/i>/.test(el.innerHTML),
     "the head is the total repaid over the total spent (#2281 b); totals.balance is not shown");
   const fresh = win.StackSheet.html(ctx, 'card:fresh'), stale = win.StackSheet.html(ctx, 'card:stale');
-  const unread = name => `Credit · Mar 1 – 14 ${name} Spent — Paid back — Still owing — Transactions`;
+  const unread = name => `Credit ${name} Spent — Paid back — Still owing — Transactions`;
   ok(text(fresh) === unread('Fresh Card') && text(stale) === unread('Stale Card') && !/stack-credit-big|data-stack-credit-balance/.test(fresh + stale),
     'the sheet of a card with no feed: a dash on each row, never $0 spent (manual 3.8, 12.2), and no big figure; its balance is on the row', text(fresh) + ' | ' + text(stale));
   // Announced once: the role="img" element's name replaces its text, and no other element repeats the amount.
@@ -786,9 +786,9 @@ console.log('8. sheet head: the date range in the kicker, the 64px figure, the s
   const { win } = load();
   const ctx = context(TOTALS.complete);
   const kicker = key => (/class="stack-sheet-kicker">([^<]*)</.exec(win.StackSheet.html(ctx, key)) || [])[1];
-  ok(kicker('card:travelvisa') === 'Credit · Mar 1 – 14' && kicker('bill:water@2031-03-05') === 'Bill · Mar 1 – 14'
-    && kicker('mortgage:mort@2031-03-12') === 'Mortgage · Mar 1 – 14' && kicker('budget:groceries') === 'Budget · Mar 1 – 14',
-    'every sheet kicker names its kind and the selected pay period\'s range, as the waterfall header prints it', [kicker('card:travelvisa'), kicker('bill:water@2031-03-05')].join(' | '));
+  ok(kicker('card:travelvisa') === 'Credit' && kicker('bill:water@2031-03-05') === 'Bill · Mar 1 – 14'
+    && kicker('mortgage:mort@2031-03-12') === undefined && kicker('budget:groceries') === 'Budget · Mar 1 – 14',
+    'a bill\'s and a budget\'s kicker names its kind and the selected pay period; a card\'s its kind alone, the mortgage\'s nothing (Dale, December 30, 2026)', [kicker('card:travelvisa'), kicker('bill:water@2031-03-05')].join(' | '));
   ok(win.StackBlocks.rangeLabel({ start: '2031-03-01', end: '2031-03-14' }) === 'Mar 1 – 14' && win.StackBlocks.rangeLabel({ start: '2031-03-28', end: '2031-04-10' }) === 'Mar 28 – Apr 10',
     'the range is the shell\'s one label (the day alone within a month, both months across one)');
   const css = fs.readFileSync(path.join(__dirname, '..', 'public', 'stack-sheet.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
@@ -823,7 +823,7 @@ console.log('9. the repayment target after the slash (OD-028): above the minimum
     'no check mark on any row, though all three minimums are covered');
   const sheet = text(win.StackSheet.html(ctx, 'card:overlim'));
   // By hand: 236.00 spent and 127.40 over the limit, 100.00 paid back: 236 + 127.40 - 100 = 263.40 still owing.
-  ok(sheet === 'Credit · Mar 1 – 14 Over Card Spent $236.00 Paid back $100.00 Over the limit by $127.40 Still owing $263.40 Transactions',
+  ok(sheet === 'Credit Over Card Spent $236.00 Paid back $100.00 Over the limit by $127.40 Still owing $263.40 Transactions',
     'the sheet in plain words: spent, paid back, over the limit by, still owing', sheet);
   // #2742: the card's total is withheld, the amount over the limit is known. Only that line changes: it was a dash.
   const lineOf = target => { const c = context(TOTALS.complete);
@@ -834,7 +834,7 @@ console.log('9. the repayment target after the slash (OD-028): above the minimum
   ok(/Over the limit by \$127\.40 /.test(heldSheet), 'a withheld total keeps the known amount over the limit', heldSheet);
   ok(!/Over the limit by/.test(lineOf({ ...gone, overLimitBy: null })), 'an unknown amount over the limit prints no line');
   ok(!text(win.StackSheet.html(ctx, 'card:above')).includes('Over the limit by'), 'a card under its limit prints no "Over the limit by" row');
-  ok(text(win.StackSheet.html(ctx, 'card:tgtoff')) === 'Credit · Mar 1 – 14 Withheld Card Spent $50 Paid back $50 Still owing $0 Transactions',
+  ok(text(win.StackSheet.html(ctx, 'card:tgtoff')) === 'Credit Withheld Card Spent $50 Paid back $50 Still owing $0 Transactions',
     'a withheld target takes nothing from the three rows, and there is no Target row', text(win.StackSheet.html(ctx, 'card:tgtoff')));
   // Restore the previous Paid back position. Use the same order oracle for the real renderer and mutant.
   const ordered = html => [...html.matchAll(/<dt>([^<]+)<\/dt>/g)].map(m => m[1]).join(' → ');

@@ -80,6 +80,7 @@ const NOT_SUITES = Object.freeze({
   'test-settlement-evidence-confirmation.js': 'long case list, executed only through test-settlement-evidence-confirmation-part-<n>.js (test/lib/case-share.js)',
   'test-second-pay-late-or-in-parts.js': 'long case list, executed only through test-second-pay-late-or-in-parts-part-<n>.js (test/lib/case-share.js)',
   'test-one-payment-one-job.js': 'long case list, executed only through test-one-payment-one-job-part-<n>.js (test/lib/case-share.js)',
+  'test-saved-period-keeps-figures.js': 'long case list, executed only through test-saved-period-keeps-figures-part-<n>.js (test/lib/case-share.js)',
   'test-page-waits-for-saved-periods.js': 'long case list, executed only through test-page-waits-for-saved-periods-part-<n>.js (test/lib/case-share.js)',
   'refresh-concurrent-edit-preload.js': 'preload helper required by the b81 refresh/opening and payday-persist suites (#885), not a standalone suite',
   // Needs something `npm test` deliberately does not have.
@@ -227,6 +228,9 @@ const SHARD_ARG = /^([1-9]|1[0-9]|2[0-4])\/([1-9]|1[0-9]|2[0-4])$/;
 const SHARD_LANES = 4;
 const DEFAULT_SHARD_SECONDS = 2;
 const SHARD_SECONDS = Object.freeze({
+  'test-saved-period-keeps-figures-part-1.js': 120,
+  'test-saved-period-keeps-figures-part-2.js': 120,
+  'test-saved-period-keeps-figures-part-3.js': 90,
   'test-figures-coverage-part-7.js': 125,
   'test-page-waits-for-saved-periods-part-1.js': 120,
   'test-page-waits-for-saved-periods-part-2.js': 120,
