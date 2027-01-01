@@ -101,12 +101,37 @@ test('a bonus its own period does not count is saved nowhere', () => {
     assert.deepEqual(surpluses(r), [first, 1000, 1000, 1000, 1000]);
     assert.deepEqual(balances(r), later, amount + ' came in');
   }
-  // Counted by its period, it is saved once: 1,000 + 1,700 + 1,000 = 3,700. Received on Oct 13 it is in today's 1,000 already: 3,000.
+  // Counted by its period, it is saved once: 1,000 + 1,700 + 1,000 = 3,700.
   assert.deepEqual(balances(read(world({ bonus: own }))), [3700, 4700, 5700, 6700]);
-  const received = read(world({ bonus: { ...own, date: '2026-10-13' }, patch: deposit(700, '2026-10-13') }));
-  assert.deepEqual([surpluses(received)[0], ...balances(received)], [1700, 3000, 4000, 5000, 6000]);
   // No known amount: nothing is known from there on.
   assert.deepEqual(balances(read(world({ bonus: { ...own, amount: null } }))), [null, null, null, null]);
+});
+
+test('the arrival of the bonus, and its move to Savings, change no later card', () => {
+  const own = { id: 'own-figure', incomeClass: 'other', date: '2026-10-13', amount: 700, supersedesOccurrence: { id: 'payrollBonus', date: '2027-02-25' } };
+  const ref = { payee: 'AB123 TFR-TO 1111111', originalName: 'AB123 TFR-TO 1111111' }, back = { payee: 'AB123 TFR-FR 2222222', originalName: 'AB123 TFR-FR 2222222' };
+  const arrives = (...more) => w => { w.transactions.push(H.lm({ date: '2026-10-13', amount: -700, category: 'Payroll', account: 'chequing-a', payee: 'Invented stranger' }), ...more); };
+  const move = (amount, date = '2026-10-14') => [H.lm({ date, amount, category: 'Transfer', account: 'chequing-a', ...ref }),
+    H.lm({ date, amount: -amount, category: 'Transfer', account: 'savings', ...back })];
+  const shown = more => { const r = read(world({ bonus: own, ...more })); return [surpluses(r)[0], ...balances(r)]; };
+  // Savings 1,000, A 1,000 and the bonus 700, B 1,000: C starts at 3,700, wherever the 700 is. A move between own accounts leaves the
+  // Surplus as it was, so the 700 is then in the balance and in the Surplus, and counts once.
+  const planned = [1700, 3700, 4700, 5700, 6700];
+  assert.deepEqual(shown({ bonus: { ...own, date: '2026-10-16' } }), planned, 'on its way');
+  assert.deepEqual(shown({ patch: arrives() }), planned, 'in Bills');
+  assert.deepEqual(shown({ savings: 1300, patch: arrives(...move(300)) }), planned, '300 of it in Savings, 400 in Bills');
+  assert.deepEqual(shown({ savings: 1700, patch: arrives(...move(700)) }), planned, 'in Savings');
+  // 300 more than the bonus is any other move: 2,000 + 1,000 + 1,000 = 4,000. So are 300 moved the day before it came: 1,300 + 1,700 + 1,000.
+  assert.deepEqual(shown({ savings: 2000, patch: arrives(...move(1000)) }), [1700, 4000, 5000, 6000, 7000], 'moved with 300 more');
+  assert.deepEqual(shown({ savings: 1300, patch: arrives(...move(300, '2026-10-12')) }), [1700, 4000, 5000, 6000, 7000], 'moved before it came');
+  // Only the Bills side is in the ledger: the 700 comes off A as money nobody has named, 1,000. Savings 1,700: 1,700 + 1,000 + 1,000 = 3,700.
+  assert.deepEqual(shown({ savings: 1700, patch: arrives(move(700)[0]) }), [1000, 3700, 4700, 5700, 6700], 'one side of the move');
+  // A period that is short without it: A 1,000 - 1,600 = -600, B -200, C -200. The bonus pays none of that, before or after it came:
+  // C and D start at 1,700, D's 1,000 pays the shortage, F starts at 2,700.
+  const bills = { A: 1600, B: 1200, C: 1200 }, short = [100, 1700, 1700, 1700, 2700];
+  assert.deepEqual(shown({ bills, bonus: { ...own, date: '2026-10-16' } }), short, 'short, on its way');
+  assert.deepEqual(shown({ bills, patch: arrives() }), short, 'short, in Bills');
+  assert.deepEqual(shown({ bills, savings: 1700, patch: arrives(...move(700)) }), short, 'short, in Savings');
 });
 
 test('without any goal the card stands on later periods with the balance, all of it unallocated', async () => {

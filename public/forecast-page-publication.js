@@ -1478,14 +1478,19 @@
     stream && stream.id === row?.id && stream.supersedesOccurrence?.id === 'payrollBonus');
   // What one pay period leaves over, for the later periods' Savings: its published Surplus, the first day after it, and its bonus.
   // `counted` is the part of the bonus inside that Surplus, and only that is saved: a bonus its period holds to confirm, or does not
-  // count at all, is not. One already received went to savings on its date, so today's balance has it and it is not saved a second time.
-  function savingsPeriodAhead(view, plan) {
+  // count at all, is not. Its arrival changes nothing. What the ledger shows moved from Bills to Savings since then is in today's balance
+  // and is not saved a second time; the rest is still to go there.
+  function savingsPeriodAhead(view, plan, opts) {
     const surplus = view.stackSummary?.surplus, cents = value => Number.isFinite(value) ? stackCents(value) : null;
     return { surplus: cents(surplus?.amount), after: addDays(view.end, 1),
       bonuses: (Array.isArray(view.income) ? view.income : []).filter(row => isPayrollBonus(row, plan)).map(row => {
         const received = incomeReceivedAmount(row);
         const counted = surplus?.incomeBasis === 'verified-only' ? cents(received ?? 0) : cents(calendarIncomeContribution(row));
-        return { date: row.date, counted, saved: received !== null || row.toConfirm === true ? 0 : Number.isFinite(row.amount) ? counted : null };
+        if (received === null) return { date: row.date, counted, saved: row.toConfirm === true ? 0 : Number.isFinite(row.amount) ? counted : null };
+        const arrived = (row.recon || []).map(tx => tx.date).filter(savingsDate).sort()[0] || row.date;
+        const moved = paydayPairs(plan, opts).filter(pair => pair.date >= arrived && pair.date <= view.end)
+          .reduce((sum, pair) => sum + stackCents(pair.amount), 0);
+        return { date: row.date, counted, saved: Math.max(0, counted - moved) };
       }) };
   }
   // The Savings card of every pay period after the next one (owner, amendment 3.31): what Savings holds on its first day when every
@@ -1507,7 +1512,7 @@
       }
       // A gap between two periods hides what it would have left over.
       if (!savingsDate(view.start) || !savingsDate(view.end) || (periods.length && periods[periods.length - 1].after !== view.start)) unbroken = false;
-      else periods.push(savingsPeriodAhead(view, plan));
+      else periods.push(savingsPeriodAhead(view, plan, opts));
     }
   }
   function stackSavings(view, result, asOf, plan, opts, atBalance = false, ahead = null) {
