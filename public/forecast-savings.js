@@ -1966,16 +1966,20 @@
           spending.set(item.transactionRef, member);
         }
       }
-      // The shared tag reader owns tag-only spending. Native commitments keep their existing rule; yearly bills and reserves
-      // enter the spending map only through the independently proved route below.
+      // The shared tag reader owns tag-only spending; native cash routes still require separate proof.
       const tagged = savingsLinkTarget.taggedEvidence(plan, packet.observationAsOf, packet);
       // A goal with any tagged refund keeps its earlier behaviour: its charge and refund are offset together or not at all.
       const refunded = new Set((tagged?.evidence || []).filter(item => item.direction === 'refund').map(item => item.occurrenceKey));
       for (const item of tagged?.evidence || []) {
-        if ((item.state !== 'posted' && item.state !== 'pending')
-            || !savingsLedgerCommitmentId(plan, item.occurrenceKey)) continue;
+        if (item.state !== 'posted' && item.state !== 'pending') continue;
         const member = { occurrenceKey: item.occurrenceKey,
           direction: item.direction, date: item.date, tagged: true };
+        if (!savingsLedgerCommitmentId(plan, item.occurrenceKey)) {
+          const native = tagged.links.some(link => item.linkRefs.includes(link.ref) && /^(yearly-bill|budget-reserve):/.test(link.goalKey || ''));
+          const row = (packet.transactions || []).find(tx => tx && String(tx.id) === String(item.transactionRef));
+          if (native && row && isRevolvingCardAccount(row)) spending.set(item.transactionRef, member);
+          continue;
+        }
         spending.set(item.transactionRef, member);
         // A goal no Savings pool names has no item-ledger link, so its settled
         // cash would never reach the after-reading liabilities. Posted tagged
