@@ -962,6 +962,25 @@
               + stackCents(fresh.unassignedPayments || 0)) / 100 } : {}) };
         }
       }
+      // A finished but not yet archived display still depends on the card feed covering its end.
+      // Only the history reader's display is dated here: the two capture paths use their own
+      // qualified reading and never consume this page-only cap. A saved or independent transfer
+      // figure does not depend on this evidence. Keep every amount (including zero) unchanged.
+      const packet = currentPeriodActualsPacket(opts);
+      const finished = view.stackSummary.surplus;
+      if (Array.isArray(opts?.periodHistory) && !view.capturedClose
+          && (view.lookback === true || view.timelineRole === 'past')
+          && Number.isFinite(finished?.amount) && !finished.basis && packet?.observationAsOf === asOf
+          && Array.isArray(packet.syncEvidence)
+          && packet.syncEvidence.some(row => row?.role === 'revolving-credit'
+            && row.syncEvidence === 'proven' && !row.reason && savingsDate(row.transactionSyncDay)
+            && row.transactionSyncDay < view.end
+            && packet.syncEvidence.filter(other => other?.id === row.id).length === 1)) {
+        const cap = trust => trust == null || trust === 'calculated' || trust === 'verified' ? 'estimated' : trust;
+        view.stackSummary.surplus = { ...finished, trust: cap(finished.trust),
+          reasons: [...new Set([...(finished.reasons || []), 'card-activity-delayed'])] };
+        if (Number.isFinite(view.budgetHold)) view.budgetHoldTrust = cap(view.budgetHoldTrust);
+      }
       // For the page's Credit line alone: where Surplus also takes off card payments no card is known for, all it takes off for Credit.
       const taken = view.stackSummary.surplus;
       if (Number.isFinite(taken?.terms?.credit) && taken.unassignedPayments > 0) {

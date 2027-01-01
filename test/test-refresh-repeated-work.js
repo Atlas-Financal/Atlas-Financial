@@ -101,6 +101,10 @@ test('publication reuses only the exact display calculation the worker already m
     memory.publish('invented', { schema: Memory.SCHEMA, payload },
       { data: input, context: {}, credentialSource: 'env', checkedAt: payload.fetchedAt,
         householdAccountId: '7', lastBudgetAccountId: '7' }, null, null, null, answer);
+    // The figures an unprepared question still waits for are asked afterwards, by whoever has Forecast at hand (refresh-engine.js).
+    const waiting = memory.waiting();
+    if (waiting) waiting.settle(Memory.figuresFor(waiting.question));
+    assert.equal(memory.waiting(), null);
     return memory.exportClear();
   }
   const saved = publish(data, structuredClone(prepared));

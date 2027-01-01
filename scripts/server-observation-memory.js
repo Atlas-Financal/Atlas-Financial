@@ -11,6 +11,7 @@ const ClosedPeriods = require('./closed-period-display');
 const SplitPurchase = require('./split-purchase');
 const pendingCloseTransfer = require('./closing-pending-transfer');
 const OpenRows = require('./period-open-rows');
+const Ready = require('./ready-answers');
 const SCHEMA = 'atlas-provider-observation-memory/v1';
 const ACCOUNT = 'id name display_name institution_name institution type subtype type_name currency balance available_balance available credit_limit limit updated_at balance_as_of balance_last_update date_last_fetched last_fetch plaid_last_successful_update status'.split(' ');
 const CATEGORY = 'id name display_name is_income exclude_from_totals exclude_from_budget is_group is_group_parent archived is_archived group_id'.split(' ');
@@ -333,11 +334,12 @@ function displayWithheld(data) {
 // TL s22 ruling 4: evidence is ordered by the household's observation time only: evidence day, then check
 // instant, then bank instant. Plan, job and replay keys play no part. `rows` names the observed rows, so two
 // readings with the same check instant are either the same reading or a conflict.
-function evidenceStamp(data, checkedAt, cashEvidenceAt) {
+// `answered`: the two figures, where Forecast has already been asked for them.
+function evidenceStamp(data, checkedAt, cashEvidenceAt, answered = readingFigures) {
   const rows = (data?.liveOverlay?.currentPeriodActuals?.transactions || [])
     .map(row => [row?.coverageRef ?? null, row?.amount ?? null, row?.pending === true, row?.date ?? null]);
   let figures;
-  const read = () => figures || (figures = readingFigures(data));
+  const read = () => figures || (figures = answered(data));
   return { day: data?.meta?.asOf, checkedAt, cashEvidenceAt: cashEvidenceAt ?? null,
     rows: JSON.stringify(rows.map(row => JSON.stringify(row)).sort()),
     // Forecast's own Surplus and Budget spending for this reading, worked out once, only when a conflict needs them.
@@ -379,19 +381,32 @@ function sameActiveQuestion(before, now, later = false) {
   return !!start && ended.every(period => !period || period.end < start) && before.asOf === now.asOf
     && isDeepStrictEqual(then, asked) && isDeepStrictEqual(before.plan, now.plan);
 }
-// `known`: [{ question, figures, later }], figures Forecast has already published. The parent may have joined earlier rows:
-// any difference that counts requires the normal fresh recommendation.
 const NO_ANSWER = Object.freeze({ surplus: null, spent: null }); // Forecast failed; asked again next time.
-function readingFigures(data, known = []) {
+function figuresFor(question) {
+  try { return activeFigures(Forecast.recommend(question.plan, question.asOf, question.options)); } catch (_) { return NO_ANSWER; }
+}
+function readingFigures(data) {
+  try { return figuresFor(readingQuestion(data)); } catch (_) { return NO_ANSWER; }
+}
+// The two figures of a held picture, or the question they still wait for. Nothing served is made with them: they are only compared, when a
+// later reading has lost a purchase. So publication does not wait for Forecast: the calculator that stays loaded answers the question
+// afterwards (`waiting`, below), and whoever needs the figures before that asks Forecast here, as publication did.
+// `known`: [{ question, held }], questions already put to Forecast. The parent may have joined earlier rows: any difference that counts
+// is a question of its own.
+function heldFigures(data, known = []) {
+  let question;
+  try { question = readingQuestion(data); } catch (_) { return { figures: NO_ANSWER, question: null }; }
   try {
-    const input = readingQuestion(data);
-    try {
-      const same = known.find(one => one?.figures
-        && (isDeepStrictEqual(one.question, input) || sameActiveQuestion(one.question, input, one.later)));
-      if (same) return same.figures;
-    } catch (_) { /* Fall through to the original calculation. */ }
-    return activeFigures(Forecast.recommend(input.plan, input.asOf, input.options));
-  } catch (_) { return NO_ANSWER; }
+    const same = known.find(one => one && one.held.figures !== NO_ANSWER
+      && (isDeepStrictEqual(one.question, question) || sameActiveQuestion(one.question, question, one.later)));
+    if (same) return same.held;
+    question = structuredClone(question);
+  } catch (_) { return { figures: figuresFor(question), question: null }; }
+  return { figures: null, question };
+}
+function settled(held, figures = figuresFor(held.question)) {
+  if (!held.figures) { held.figures = figures; held.question = null; }
+  return held.figures;
 }
 // TL D104/D107 (F1 b): a purchase missing from every complete reading for this long no longer refuses a reading.
 const LOST_PURCHASE_HOLD_MS = 24 * 60 * 60 * 1000;
@@ -682,7 +697,7 @@ function decided(row, current, stored, scope) {
 // an otherwise identical current Forecast input; the canonical private list
 // supplies their full hold once. Nothing here changes a saver input or sends
 // references, seals, identities or a second roster to the page.
-function waitingCashFigures(data, lists, current, start) {
+function waitingCashFigures(data, lists, current, start, recommend = Ready.asked) {
   const waiting = lists.filter(list => list.end < start).map(list => {
     const period = Forecast.spendingCycle(data.plan, list.end);
     return period ? { period, rows: OpenRows.judge(list, current, period).waitingCashRows, unresolved: list.rows.filter(row => !row.done).length } : null;
@@ -697,7 +712,7 @@ function waitingCashFigures(data, lists, current, start) {
   const opts = { ...Forecast.budgetRecommendInputs(data), currentPeriodActuals: stripped,
     closedPeriods: null, periodHistory: null, periodHistoryStatus: null, waitingEstimateEnds: waiting.map(item => item.period.end) };
   let fresh;
-  try { fresh = Forecast.recommend(data.plan, Forecast.budgetAsOf(data), opts); } catch (_) { /* no supported formula */ }
+  try { fresh = recommend(data.plan, Forecast.budgetAsOf(data), opts); } catch (_) { /* no supported formula */ }
   return waiting.map(({ period, rows: held, unresolved }) => {
     const unavailable = { end: period.end, amount: null };
     if (held.some(row => !row.ref || !Number.isSafeInteger(Math.round(row.amount * 100))
@@ -762,7 +777,7 @@ function waitingCashFigures(data, lists, current, start) {
           || a.held - b.held !== (heldType ? delta : 0) || a.beside - b.beside !== (heldType ? delta : 0) || a.unnamed !== b.unnamed
           || cent(figure.amount) !== cent(a.amount) || cent(figure.terms.household) !== cent(a.budget)) return false;
       try {
-        const without = Forecast.recommend(data.plan, Forecast.budgetAsOf(data), { ...opts,
+        const without = recommend(data.plan, Forecast.budgetAsOf(data), { ...opts,
           currentPeriodActuals: { ...stripped, transactions: stripped.transactions.filter(tx => tx !== actual) } })
           .payPeriodViews.find(view => view.start === period.start && view.end === period.end)?.stackSummary?.surplus;
         return !!without?.terms && !without.basis && cent(without.amount) === cent(b.amount)
@@ -831,7 +846,7 @@ function waitingCashFigures(data, lists, current, start) {
       // Add only this period's visible card rows back. The separate display
       // ledger already computes extra cash after minimum and purchase overlap.
       try {
-        const display = Forecast.recommend(data.plan, Forecast.budgetAsOf(data), { ...opts, finishedPendingPage: true,
+        const display = recommend(data.plan, Forecast.budgetAsOf(data), { ...opts, finishedPendingPage: true,
           currentPeriodActuals: { ...stripped, transactions: [...stripped.transactions, ...cardRows] } });
         const hold = display.payPeriodViews.find(view => view.start === period.start && view.end === period.end)?.stackSummary?.finishedPendingSurplus;
         if (hold?.pendingProofCount !== cardRows.length || !Number.isFinite(hold.pendingCardPayments)) return unavailable;
@@ -846,7 +861,29 @@ function waitingCashFigures(data, lists, current, start) {
   });
 }
 
-function joinClosedPeriods(picture, earlier, timed = []) {
+// In a worker, before the server publishes `data` (ready-answers.js): the two figures around a payday, worked out as publication will.
+// `before`: what the server knows then (create, rehearsal). Where it turns out to know more, its question is another, and it asks Forecast.
+function rehearse(data, { last = null, lists = [], readings = [], refs = [] }) {
+  const ready = Ready.writer();
+  try {
+    const own = data && periodPurchases(data);
+    // It lost a purchase: its two figures will be compared (lostPurchases).
+    if (own && refs.some(ref => !own.present.has(ref))) {
+      const { plan, asOf, options } = readingQuestion(data);
+      ready.recommend(plan, asOf, options);
+    }
+    const ended = last && ClosedPeriods.lastReading(last, own ? (data.liveOverlay.paydayViewAsOf
+      ? Forecast.spendingCycle(data.plan, data.liveOverlay.paydayViewAsOf) : own).start : '9999', ready.recommend);
+    if (own && lists.length) {
+      const current = closeReading(data), seen = ended?.surplus ? [...readings.filter(row => row.start !== ended.start), ended.surplus] : readings;
+      waitingCashFigures({ ...data, liveOverlay: { ...data.liveOverlay, closedPeriods: { readings: seen } } },
+        lists.map(list => OpenRows.advance(list, current, Forecast.spendingCycle(data.plan, list.end))).filter(Boolean), current, own.start, ready.recommend);
+    }
+  } catch (_) { /* What was answered stands; the server asks the rest itself. */ }
+  return ready.list;
+}
+
+function joinClosedPeriods(picture, earlier, timed = [], recommend = undefined) {
   const seals = picture.purchaseSeals, peersOf = earlier.filter(entry => inCloseScope(entry, { context: picture.context, accountId: picture.householdAccountId }));
   const own = withReplaced(purchasesIn(picture), seals, peersOf), { closedPeriods: kept, ...overlay } = picture.data.liveOverlay;
   if (!own) return;
@@ -889,7 +926,7 @@ function joinClosedPeriods(picture, earlier, timed = []) {
   }).filter(list => list && (list.rows.length || list.read || Object.keys(list.ends || {}).length || list.final));
   // Transient aggregate for this fresh bank read. The private list itself
   // never leaves the server and no saved-close schema changes.
-  const waitingPaymentFigures = waitingCashFigures(picture.data, openRows, current, own.start);
+  const waitingPaymentFigures = waitingCashFigures(picture.data, openRows, current, own.start, recommend);
   // A sent transfer gone from the list is missing for the page too: it keeps the period's last reading, or a dash.
   const sent = latest && own.asOf <= Forecast.addDays(latest.end, CLOSE_WAIT_DAYS)
     ? (purchaseChecks.find(check => check.end === latest.end)?.posted || [])
@@ -1147,18 +1184,44 @@ function create() {
   // earlier; with no restored picture nothing is held, so nothing is refused (as before this clock).
   let missing = null;
   let lastKnown = null;
+  // What a worker answered for the next publication (ready-answers.js).
+  const ready = Ready.create();
+  const readyFigures = data => {
+    try {
+      const { plan, asOf, options } = readingQuestion(data);
+      return activeFigures(ready.recommend(plan, asOf, options));
+    } catch (_) { return NO_ANSWER; }
+  };
+  let lastAnswered = null; // the clear picture whose last reading is among it
   // The two figures of a held picture. A refresh that found nothing new keeps them and asks Forecast nothing.
   const figuresOf = new WeakMap();
   const known = entry => {
-    try { return figuresOf.has(entry) ? { question: readingQuestion(entry.data), figures: figuresOf.get(entry), later: true } : null; }
+    try { return figuresOf.has(entry) ? { question: readingQuestion(entry.data), held: figuresOf.get(entry), later: true } : null; }
     catch (_) { return null; }
   };
+  // Pictures newer than `lastKnown` whose figures are not known yet, oldest first: the newest one with both figures becomes `lastKnown`.
+  // Each keeps its question, a whole plan with its rows, so no more than two wait.
+  let owed = [];
+  const settleOwed = (all = true) => {
+    while (owed.length) {
+      const newest = owed.findLastIndex(one => one.held.figures);
+      if (newest >= 0) {
+        const { held: { figures: f }, known: row } = owed[newest];
+        if ([f.surplus, f.spent].every(Number.isFinite)) { lastKnown = { ...row, ...f }; owed = owed.slice(newest + 1); }
+        else owed.splice(newest, 1);
+      } else if (all) settled(owed.at(-1).held);
+      else break;
+    }
+  };
   const rememberKnown = (entry, prepared, before) => {
-    const f = entry?.credentialSource === 'env' ? readingFigures(entry.data, [prepared, known(before)]) : null, p = f && purchasesIn(entry);
-    if (f && f !== NO_ANSWER) figuresOf.set(entry, f);
-    if (p && [f.surplus, f.spent].every(Number.isFinite))
-      lastKnown = { context: structuredClone(entry.context), householdAccountId: entry.householdAccountId,
-        start: p.start, end: p.end, planFingerprint: entry.planFingerprint, ...f, count: new Set(p.refs).size };
+    if (entry?.credentialSource !== 'env') return;
+    const held = heldFigures(entry.data, [prepared && { question: prepared.question, held: { figures: prepared.figures } }, known(before)]);
+    const p = purchasesIn(entry);
+    figuresOf.set(entry, held);
+    if (!p) return;
+    owed.push({ held, known: { context: structuredClone(entry.context), householdAccountId: entry.householdAccountId,
+      start: p.start, end: p.end, planFingerprint: entry.planFingerprint, count: new Set(p.refs).size } });
+    settleOwed(owed.length > 2);
   };
   // When this process published its first reading. What the household was shown before that is known from a restored picture only.
   let firstReadAt = null;
@@ -1189,7 +1252,8 @@ function create() {
     const clear = eligible(slot?.clearDisplay, context, accountId) ? slot.clearDisplay : null;
     if (!display && !clear) return [];
     const served = display && (!displayWithheld(display.data) || scopedCardHold(display.data) || !clear) ? display : clear;
-    return [...[display, clear].filter(Boolean).map(entry => ({ stamp: evidenceStamp(entry.data, entry.checkedAt, entry.cashEvidenceAt),
+    return [...[display, clear].filter(Boolean).map(entry => ({ stamp: evidenceStamp(entry.data, entry.checkedAt, entry.cashEvidenceAt,
+      data => figuresOf.get(entry)?.figures || readyFigures(data)),
       purchases: periodPurchases(entry.data), period: readingPeriod(entry.data), picture: true, served: entry === served })),
       ...(accepted && same(accepted, context, accountId) ? [accepted] : [])];
   };
@@ -1225,7 +1289,29 @@ function create() {
   const shownHere = (delivered, end) => ({ end, refs: delivered?.purchases?.end === end ? delivered.purchases.refs : [],
     ...(firstReadAt && Forecast.financialDate(firstReadAt) <= end ? {} : { unseen: true }) });
   return Object.freeze({
-    clear() { slot = null; pending = null; accepted = null; carried = null; missing = null; lastKnown = null; firstReadAt = null; captureTimes.clear(); },
+    // The newest question about two figures that has no answer yet, for whoever can put it to Forecast without holding up the page.
+    // `settle` takes that answer; null when Forecast failed.
+    // The picture whose last reading the next publication will want, unless it is answered already.
+    ending(day) {
+      const picture = slot?.clearDisplay;
+      return picture && picture !== lastAnswered && ClosedPeriods.ending(picture.data, day) ? picture : null;
+    },
+    answered(list, picture = null) { ready.add(list); if (picture && list?.length) lastAnswered = picture; },
+    recommend: ready.recommend,
+    // For `rehearse`, or null when the next publication has nothing to ask. `same`: that reading has the rows of the last one.
+    rehearsal(day, same = false) {
+      const picture = this.ending(day), clear = slot?.clearDisplay, timed = timedRows?.lists || [];
+      const lists = (slot?.display?.openRows || clear?.openRows || []).map(list => OpenRows.join(list, timed.find(row => row.end === list.end && OpenRows.readable(row))))
+        .filter(list => list?.rows.some(row => !row.done));
+      const refs = same && !carried ? [] : [...new Set([slot?.display, clear].flatMap(entry => { try { return entry ? periodPurchases(entry.data)?.refs || [] : []; } catch (_) { return []; } })
+        .concat(carried?.refs || [], accepted?.purchases?.refs || []))];
+      return picture || lists.length || refs.length ? { refs, last: picture?.data || null, lists, readings: clear?.data.liveOverlay.closedPeriods?.readings || [] } : null;
+    },
+    waiting() {
+      const next = owed.findLast(one => !one.held.figures)?.held;
+      return next ? { question: next.question, settle(figures) { settled(next, figures || NO_ANSWER); settleOwed(false); } } : null;
+    },
+    clear() { slot = null; pending = null; accepted = null; carried = null; missing = null; lastKnown = null; owed = []; firstReadAt = null; captureTimes.clear(); },
     // Ruling 4 order against every held entry (both pictures and the session-only delivery); a same-instant conflict
     // with any of them is decided once, against the served picture (LANE-B3), never against an unserved entry.
     // LANE-B5 (TL ruling 4: no lane serves a figure above BASE): only a held picture refuses an older reading. A
@@ -1250,7 +1336,7 @@ function create() {
       if (!current || !held.length) return [];
       const refs = new Set([...held.flatMap(entry => entry.purchases?.start === current.start
         && entry.purchases.end === current.end ? entry.purchases.refs : []), ...carriedRefs(context, accountId, current)]);
-      const next = evidenceStamp(data, checkedAt, cashEvidenceAt);
+      const next = evidenceStamp(data, checkedAt, cashEvidenceAt, readyFigures);
       const missingRefs = [...refs].filter(ref => !current.present.has(ref));
       const cancelled = missingRefs.length ? cancelledPendingOffsets(current, withReplaced(closeReading(data, seals), seals, holders(context, accountId)),
         [slot?.display, slot?.clearDisplay].filter(entry => eligible(entry, context, accountId))) : new Set();
@@ -1261,6 +1347,7 @@ function create() {
       // check instant or later, and what it lost is carried. Ordering still refuses anything older; equal or unknown
       // keeps the refusal, whose served picture is then not higher than the reading.
       const served = held.find(entry => entry.served), servedSpent = served?.stamp.spent();
+      if (owed.length && !Number.isFinite(served?.stamp.surplus())) settleOwed();
       const fallback = !Number.isFinite(served?.stamp.surplus()) && lastKnown && same(lastKnown, context, accountId)
         && lastKnown.start === current.start && lastKnown.end === current.end
         && !!planFingerprint && lastKnown.planFingerprint === planFingerprint
@@ -1586,7 +1673,7 @@ function create() {
           previousBudget = PreviousBudget.advance(previousBudget, retained, activity, evidence.payload,
             kept?.householdAccountId === retained.householdAccountId ? kept : null);
         } catch (_) { previousBudget = null; } // A historical gap cannot block the live display.
-        try { ended = ClosedPeriods.carry(kept?.householdAccountId === retained.householdAccountId ? kept : null, retained.data, previousBudget); }
+        try { ended = ClosedPeriods.carry(kept?.householdAccountId === retained.householdAccountId ? kept : null, retained.data, previousBudget, ready.recommend); }
         catch (_) { /* As above. */ }
       }
       // LANE-B3: a new picture keeps every purchase this pay period's earlier pictures (and the session-only
@@ -1622,7 +1709,7 @@ function create() {
             lost: Object.fromEntries(refs.map(ref => [ref, since.get(ref) ?? Date.parse(retained.checkedAt)])),
             missing: shownHere(accepted && same(accepted, retained.context, who) ? accepted : null, Forecast.addDays(next.start, -1)) };
           joinClosedPeriods(retained, [slot?.display, slot?.clearDisplay].filter(entry => eligible(entry, retained.context, who)),
-            timedRows && sameScope(timedRows.scope, { context: retained.context, accountId: who }) ? timedRows.lists : []);
+            timedRows && sameScope(timedRows.scope, { context: retained.context, accountId: who }) ? timedRows.lists : [], ready.recommend);
         } else {
           // No readable pay period: it says nothing of any row, and what was known stays known.
           const known = [slot?.clearDisplay, slot?.display].find(entry => entry?.openRows?.length && eligible(entry, retained.context, who));
@@ -1631,9 +1718,9 @@ function create() {
         // The dated figures of ended periods stand beside those lists.
         if (ended) retained.data.liveOverlay.closedPeriods = { ...structuredClone(ended), ...retained.data.liveOverlay.closedPeriods };
       }
-      if (!nextDisplay) lastKnown = null;
+      if (!nextDisplay) { lastKnown = null; owed = []; }
       else if (retained) {
-        if (!lastKnown && eligible(slot?.display, retained.context, retained.householdAccountId)) rememberKnown(slot.display);
+        if (!lastKnown && !owed.length && eligible(slot?.display, retained.context, retained.householdAccountId)) rememberKnown(slot.display, null, slot.display);
         rememberKnown(retained, prepared, slot?.display);
       }
       firstReadAt ??= evidence.payload?.fetchedAt || null;
@@ -1641,6 +1728,8 @@ function create() {
         ...(receipts ? { postedBillReceipts: receipts } : {}) }, postedBills,
         sourceHouseholdAccountId: retained?.credentialSource === 'env' ? retained.householdAccountId : null,
         display: nextDisplay, clearDisplay, cardActivity, savingsItemOpenings, previousBudget };
+      ready.published();
+      lastAnswered = null;
     },
   });
 }
@@ -1656,5 +1745,5 @@ function capturedPageInputs(payload) {
     ...(Object.hasOwn(payload, 'provedPayerReceipts')
       ? { provedPayerReceipts: provedPayerReceipts(payload.provedPayerReceipts) } : {}) };
 }
-module.exports = { SCHEMA, recommendForDisplay, sameActiveQuestion, sourceInputs, capturedPageInputs, amountFixedDerivation, billPaymentHistory, billPieces, completeTransactionCohort,
+module.exports = { SCHEMA, recommendForDisplay, figuresFor, rehearse, sameActiveQuestion, sourceInputs, capturedPageInputs, amountFixedDerivation, billPaymentHistory, billPieces, completeTransactionCohort,
   heldRowCohort, planWithheld, displayHoldCodes, displayWithheld, olderEvidence, periodPurchases, closeReading, closeGap, olderCloseGap, openJudged, decided, joinClosedPeriods, create };
