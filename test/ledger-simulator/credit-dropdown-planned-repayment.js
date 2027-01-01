@@ -228,7 +228,7 @@ async function proveCreditDropdownPlannedRepayment() {
     const rows = amount ? postedPayment(amount).map(([a, n, , k, extra]) => [a, n, '2026-09-30', k, extra]) : [];
     const result = await read(world, rows, { asOf: '2026-10-06', earlyPayment: amount, confirmed });
     const line = result.line('travelvisa');
-    const paid = confirmed ? Math.min(amount, 20) : 0;
+    const paid = Math.min(amount, 20); // the bank rows prove it, with the confirmed record or without: the card says what Surplus holds
     assert.equal(result.view.start, '2026-10-02');
     const due = result.view.bills.filter(row => row.id === 'sim-card-minimum' || row.id === 'travel');
     assert.deepEqual(Array.from(due, row => row.date), ['2026-10-05'], 'exactly one occurrence in the due window');
@@ -242,12 +242,11 @@ async function proveCreditDropdownPlannedRepayment() {
     // Amendments 3.3 item 1 (a figure, not a dash) and 3.8 (one hold per card). By hand, nothing bought on the card: the minimum of 20 less what the
     // earlier period paid of it: 20 - 0 = 20, 20 - 12 = 8, 20 - 20 = 0. The last world has no confirmed record, but the bank rows prove the payment themselves: 34 left Bills,
     // 34 arrived on the card, and the note names the card. So 20 of it paid the minimum: 20 - 20 = 0, the same as with the record.
-    const bankPaid = rows.length ? Math.min(amount, 20) : 0;
-    assert.equal(result.view.stackSummary.credit.totals.deduction.amount, 20 - bankPaid, 'the deduction is what is left of the minimum');
+    assert.equal(result.view.stackSummary.credit.totals.deduction.amount, 20 - paid, 'the deduction is what is left of the minimum');
     assert.equal(result.view.stackSummary.credit.totals.minimumsPaidCapped.amount, paid);
     assert.equal(line.minimumPaid.amount, paid, 'the exact early proof credits the later due minimum only');
     // C8 / R31 (hand): this period's confirmed payments 0 (the 09-30 payment sits in the old period) over the larger of the purchases (0) and
-    // what is left of the minimum (3.8, D348): $0 / $20 with nothing paid, $0 / $8 after 12, $0 / $0 when the confirmed 34 covers it.
+    // what is left of the minimum (3.8, D348): $0 / $20 with nothing paid, $0 / $8 after 12, $0 / $0 when the 34 covers it.
     const left = '$0 / $' + (20 - paid);
     assert.ok(result.rowOf('travelvisa').endsWith(' ' + left), 'the row reads ' + left + ': ' + result.rowOf('travelvisa'));
     assert.equal(result.head, left);
