@@ -1375,6 +1375,27 @@
   savingsLinkTarget.poolShare = savingsPoolShare;
   savingsLinkTarget.afterReserves = savingsAfterReserves;
 
+  const yearlyBillItem = (bill, next) => {
+    const confidence = Object.hasOwn(next, 'confidence') ? next.confidence : bill.confidence;
+    return { key: bill.id + '@' + next.date, id: bill.id, label: bill.label, date: next.date, source: 'yearly-card-paid-bill',
+      needed: savingsCents(next.need) == null ? null : next.need,
+      trust: confidence === 'confirmed' ? 'calculated' : confidence === 'estimated' ? 'estimated' : 'unknown' };
+  };
+  // A yearly bill held back today (yearlyCardPaidNotYetOpen) is in no roster of today: a card that starts on or after its opening day adds it.
+  savingsLinkTarget.openedBy = function (plan, asOf, opts, funding, start) {
+    const day = financialDate(asOf), items = funding?.backing?.items || [];
+    if (!funding || !savingsCombinedPolicy(plan?.savingsEarmarks?.allocationPolicy, day)) return funding;
+    const taken = new Set([...(opts?.disabled || []), ...[...items, ...(funding.unresolved || []), ...(plan.commitments || [])].map(row => row?.id)]);
+    const opened = (plan.bills || []).flatMap(bill => {
+      if (!isYearlyCardPaidBill(bill, plan) || taken.has(bill.id)) return [];
+      const next = firstEligibleYearlyCardPaidOccurrence(bill, plan, day, yearlyCardPaidSearchEnd(bill, day));
+      return next?.date && yearlyCardPaidNotYetOpen(bill, next.date, day) && !yearlyCardPaidNotYetOpen(bill, next.date, start)
+        ? [yearlyBillItem(bill, next)] : [];
+    });
+    return !opened.length ? funding : { ...funding, backing: { ...funding.backing, items: [...items, ...opened] },
+      rows: [...(funding.rows || []), ...opened.map(item => ({ key: 'yearly-bill:' + item.id, label: item.label, members: [item.key] }))] };
+  };
+
   // Savings of a later pay period (owner, amendment 3.31), part one: which goals stand on that period's card. Today's own items and
   // rows, plus the goals whose savingsFrom that period has reached, read by the ordinary backing with only that start day lifted.
   // A yearly bill paid by then is followed by the plan's own next occurrence, chosen as the card chooses it on that day.
@@ -1398,6 +1419,8 @@
       const { plan: open, derived } = cache.get(key);
       own = open; items = derived.items; unresolved = derived.unresolved || []; rows = derived.rows || [];
     }
+    const opened = savingsLinkTarget.openedBy(own, asOf, opts, { ...funding, backing: { ...funding.backing, items }, unresolved, rows }, start);
+    items = opened.backing.items; rows = opened.rows;
     const later = [];
     for (const item of items) {
       if (item?.source !== 'yearly-card-paid-bill' || !savingsDate(item.date) || item.date >= start) continue;
@@ -1405,10 +1428,7 @@
       for (let paid = item.date; bill && paid < start;) {
         const from = addDays(paid, 1), next = firstEligibleYearlyCardPaidOccurrence(bill, own, from, yearlyCardPaidSearchEnd(bill, from));
         if (!next?.date || yearlyCardPaidNotYetOpen(bill, next.date, start)) break;
-        const confidence = Object.hasOwn(next, 'confidence') ? next.confidence : bill.confidence;
-        later.push({ key: item.id + '@' + next.date, id: item.id, label: item.label, date: next.date, source: item.source,
-          needed: savingsCents(next.need) == null ? null : next.need,
-          trust: confidence === 'confirmed' ? 'calculated' : confidence === 'estimated' ? 'estimated' : 'unknown', follows: item.key });
+        later.push({ ...yearlyBillItem(bill, next), follows: item.key });
         paid = next.date;
       }
     }

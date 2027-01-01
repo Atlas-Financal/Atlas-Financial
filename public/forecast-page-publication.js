@@ -1612,7 +1612,8 @@
   function stackSavings(view, result, asOf, plan, opts, atBalance = false, ahead = null) {
     const role = view.timelineRole;
     if (role !== 'current' && role !== 'next' && !ahead) return null;
-    const funding = ahead ? ahead.funding : result && result.savingsFunding && typeof result.savingsFunding === 'object' ? result.savingsFunding : null;
+    const today = result && result.savingsFunding && typeof result.savingsFunding === 'object' ? result.savingsFunding : null;
+    const funding = ahead ? ahead.funding : role === 'next' ? savingsLinkTarget.openedBy(plan, asOf, opts, today, view.start) : today;
     // When an item leaves the card (OD-062, Dale 2026-11-26; #1802): it stays
     // on the card, with its tally and list, through the tally's own cutoff
     // (savingsOccurrenceCutoff: its date plus 14 days inclusive), then leaves.

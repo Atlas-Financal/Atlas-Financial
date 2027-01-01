@@ -97,12 +97,37 @@ test('the same on the real card, by the day asked', () => {
   for (const day of ['2027-02-21', '2027-07-31']) {
     const r = read(day);
     withoutCover(r.now('current'), day);
-    withoutCover(r.now('next'), day + ' next');
+    // The next card goes by its own first day: on July 31 that is August 13.
+    if (day === '2027-07-31') withCover(r.now('next'), '2028-02-20', day + ' next');
+    else withoutCover(r.now('next'), day + ' next');
     assert.ok(!F.fundingSequence(r.data.plan, day, r.opts).some(row => row.id === 'cover'), day + ': no need anywhere else');
   }
   const r = read('2027-08-01');
   withCover(r.now('current'), '2028-02-20', 'the opening day');
   withCover(r.now('next'), '2028-02-20', 'the opening day, next');
+});
+
+test('the next and the later cards are the same whatever day they are asked on', () => {
+  // Asked between the date and August 1, today's own card has no cover; a card that starts on or after August 1 has it all the same.
+  for (const day of ['2027-02-19', '2027-02-21', '2027-07-31', '2027-08-01']) {
+    const r = read(day);
+    const ahead = r.advice.payPeriodViews.filter(row => ['next', 'future'].includes(row.timelineRole)).map(row => row.start);
+    assert.ok(ahead.includes('2027-08-13') && ahead.includes('2027-12-03'), day);
+    for (const start of ahead) {
+      const text = day + ' for ' + start;
+      // The next card keeps this year's bill through its own period, as it did.
+      if (start >= '2027-08-01') withCover(r.card(start), '2028-02-20', text);
+      else if (day === '2027-02-19' && r.view(start).timelineRole === 'next') withCover(r.card(start), '2027-02-20', text);
+      else withoutCover(r.card(start), text);
+    }
+  }
+});
+
+test('the first occurrence is told by the bill\'s own dates, also over February 29', () => {
+  // Every March 1, first on or after March 2, 2027: the first one is March 1, 2028, 365 days later.
+  const leap = { month: 3, day: 1, firstDue: '2027-03-02' };
+  withCover(read('2027-03-03', { bill: leap }).now('current'), '2028-03-01', 'March 1, 2028 is the first');
+  withoutCover(read('2027-03-03', { bill: { ...leap, firstDue: '2027-03-01' } }).now('current'), 'March 1, 2028 is the second');
 });
 
 test('unpaid after its date, or bought with its tag: the payment is read as before, only the next goal is held back', () => {
