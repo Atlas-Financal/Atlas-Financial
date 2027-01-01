@@ -550,17 +550,23 @@
   }
   // PR1 attribution only. The native goal/schedule and confirmed history remain
   // the authorities. This never returns an allocation, paid amount or relief.
-  function savingsLinkTarget(plan, ref, occurrenceDate, anchorRevision, asOf) {
+  // `once`: an empty object that the links of one publication share. What depends on the plan and the day alone is then worked out for the
+  // first of them, not for each: the configuration, and which goals it names, in the order they are named and only as far as needed.
+  function savingsLinkTarget(plan, ref, occurrenceDate, anchorRevision, asOf, once = {}) {
     const unresolved = reason => ({ status: 'unresolved', reason, goalRef: null,
       goalKey: null, occurrenceKey: null, anchorConfirmedAt: null });
     if (!savingsKeys(ref, ['kind', 'id']) || !['commitment', 'group', 'yearly-bill', 'budget-reserve'].includes(ref.kind)
         || !SAVINGS_ALIAS.test(ref.id || '') || !savingsDate(asOf) || !savingsDate(occurrenceDate)) return unresolved('native-target-unresolved');
-    const goal = savingsGoal(plan, ref, asOf), config = savingsEarmarksState(plan, asOf);
+    const goal = savingsGoal(plan, ref, asOf), config = once.config ||= savingsEarmarksState(plan, asOf);
     if (!goal.resolved || goal.members.length !== 1 || config.status !== 'ready') return unresolved('native-target-unresolved');
     const id = goal.members[0].slice(5);
-    const refs = [...config.pools.flatMap(pool => pool.goalRefs || []),
+    const refs = once.refs ||= [...config.pools.flatMap(pool => pool.goalRefs || []),
       ...config.history.flatMap(anchor => anchor.pools.flatMap(pool => pool.allocations.map(a => a.goalRef)))];
-    if (!refs.some(item => savingsGoal(plan, item, asOf).members.includes('goal:' + id))) return unresolved('native-target-unresolved');
+    const named = once.named ||= new Set();
+    for (once.read ??= 0; !named.has('goal:' + id) && once.read < refs.length; once.read++) {
+      for (const member of savingsGoal(plan, refs[once.read], asOf).members) named.add(member);
+    }
+    if (!named.has('goal:' + id)) return unresolved('native-target-unresolved');
     const canonical = { goalRef: { kind: ref.kind, id: ref.id }, goalKey: goal.key,
       occurrenceKey: null, anchorConfirmedAt: null };
     // A4a: the mapping names its confirmed anchor revision. A later anchor
@@ -750,12 +756,13 @@
     const windowComplete = !!window && window.complete === true && window.hasMore === false
       && window.truncated === false && packet.transactionCoverage === 'complete'
       && savingsDate(window.startDate) && savingsDate(window.endDate);
+    const once = {};
     for (const link of raw.links) {
       if (!/^link-[1-9][0-9]*$/.test(link?.ref) || result.links.some(row => row.ref === link.ref)
           || !['category', 'tag'].includes(link.type) || !savingsDate(link.effectiveFrom)
           || !savingsDate(link.effectiveThrough) || link.effectiveThrough < link.effectiveFrom
           || !savingsDate(link.occurrenceDate)) return result;
-      const target = savingsLinkTarget(plan, link.goalRef, link.occurrenceDate, raw.anchorRevision, asOf);
+      const target = savingsLinkTarget(plan, link.goalRef, link.occurrenceDate, raw.anchorRevision, asOf, once);
       // A current-period window cannot establish an item's lifetime totals.
       const through = link.effectiveThrough < raw.asOf ? link.effectiveThrough : raw.asOf;
       const history = windowComplete && window.startDate <= link.effectiveFrom && window.endDate >= through
@@ -763,8 +770,13 @@
       result.links.push({ ref: link.ref, type: link.type, ...target, occurrenceDate: link.occurrenceDate,
         effectiveFrom: link.effectiveFrom, effectiveThrough: link.effectiveThrough, history });
     }
+    let byId = null;
     for (const row of raw.evidence) {
-      const txs = (packet.transactions || []).filter(tx => tx.id === row?.transactionRef);
+      if (!byId) {
+        byId = new Map();
+        for (const tx of packet.transactions || []) byId.has(tx.id) ? byId.get(tx.id).push(tx) : byId.set(tx.id, [tx]);
+      }
+      const txs = byId.get(row?.transactionRef) || [];
       const cents = txs.length === 1 ? savingsCents(txs[0].amount, true) : null;
       if (!/^tx-[1-9][0-9]*$/.test(row?.transactionRef) || txs.length !== 1 || txs[0].date !== row.date
           || !savingsDate(row.date) || row.date > raw.asOf || cents == null

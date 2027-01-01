@@ -343,12 +343,14 @@ const sourceOf = row => [row.content.closingState, row.content.sourceCompletenes
     eq(owner.offer(request), 'started', 'owner: first offer starts a worker');
     await new Promise(r => setImmediate(r));
     spawned[0].emit('message', { closing: 'history-closing-incomplete', opening: 'appended' });
+    spawned[0].emit('exit', 0);
     eq(logs.map(l => JSON.parse(l)).map(l => [l.closing, l.opening]), [['history-closing-incomplete', 'appended']], 'owner: the refusal is logged as a fixed code pair');
     eq(owner.offer(request), 'throttled', 'owner: not retried inside the 10-minute window');
     clockMs += Capture.RETRY_MS + 1;
     eq(owner.offer(request), 'started', 'owner: after the retry window the same day is offered again (a refusal never marks the day done)');
     await new Promise(r => setImmediate(r));
     spawned[1].emit('message', { closing: 'appended', opening: 'already-captured' });
+    spawned[1].emit('exit', 0);
     clockMs += Capture.RETRY_MS + 1;
     eq(owner.offer(request), 'done', 'owner: once the close is saved the day is done');
   }

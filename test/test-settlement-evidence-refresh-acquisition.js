@@ -31,6 +31,7 @@
 // into serving, and authorize (P1), latch recovery (P2), storage,
 // household assignment and activation remain separately gated.
 const threads = require('node:worker_threads');
+const workerFree = require('./lib/worker-free'); // loaded before the first refresh: a file loaded during one counts as a changed program
 
 // Worker-only preload. The lifecycle tests below subclass Worker with
 // execArgv ['--require', __filename], so this block runs inside refresh
@@ -374,7 +375,7 @@ if (!threads.isMainThread) {
   threads.Worker = class extends RealWorker {
     constructor(file, options) {
       super(file, { ...options, execArgv: ['--require', __filename] });
-      workers.push({ worker: this, exit: new Promise(resolve => this.once('exit', resolve)) });
+      workers.push({ worker: this, exit: workerFree(this) });
     }
   };
   // Load after the Worker observer; production itself never exports workers.

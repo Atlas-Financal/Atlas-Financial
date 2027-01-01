@@ -1,4 +1,8 @@
 'use strict';
+const workerFree = require('./lib/worker-free');
+// Counts the workers a refresh starts and ends, so each must end with its refresh: the way back, ATLAS_CALCULATOR_STAYS=off.
+// The calculator that stays loaded has its own test (test-refresh-engine.js).
+process.env.ATLAS_CALCULATOR_STAYS = 'off';
 // A page's Refresh and its answer (scripts/page-answer.js, #2282), with actual live workers, an invented household and loopback GETs only:
 // the new picture is published while the answer is still open, a save can start at once and ends the lent worker, and an unchanged
 // reading lends none and calculates nothing.
@@ -24,7 +28,7 @@ if (threads.isMainThread) {
   threads.Worker = class extends Worker {
     constructor(file, options) {
       super(file, { ...options, execArgv: ['--require', __filename] });
-      this.what = path.basename(file); this.gone = new Promise(resolve => this.once('exit', resolve));
+      this.what = path.basename(file); this.gone = workerFree(this);
       started.push(this);
     }
   };
@@ -38,7 +42,7 @@ if (threads.isMainThread) {
     const create = PageAnswer.create, serve = Refresh.servePage, stat = fs.statSync, readFile = fs.readFileSync;
     const file = path.resolve(__dirname, '..', 'data.json');
     const stalled = Object.assign(new (require('node:events').EventEmitter)(), {
-      unref() {}, postMessage() { this.started = true; }, terminate() { this.stopped = true; },
+      unref() {}, postMessage() { this.started = true; }, terminate() { this.stopped = true; if (this.threadId !== -1) { this.threadId = -1; this.emit('exit', 1); } return Promise.resolve(1); },
     });
     let answers, site, cancelledAtRead, requests = 0;
     try {

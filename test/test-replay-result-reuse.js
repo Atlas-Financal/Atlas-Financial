@@ -1,4 +1,8 @@
 'use strict';
+const workerFree = require('./lib/worker-free');
+// Counts the workers a refresh starts and ends, so each must end with its refresh: the way back, ATLAS_CALCULATOR_STAYS=off.
+// The calculator that stays loaded has its own test (test-refresh-engine.js).
+process.env.ATLAS_CALCULATOR_STAYS = 'off';
 // Item c (#822): a page load that replays the retained observation reuses the
 // result already computed for exactly the same inputs, instead of running
 // Forecast again. Synthetic inputs only: loopback provider, invented fixture,
@@ -39,7 +43,7 @@ const Fixture = require('./fixtures/budget-surface-data');
 const workers = [], exits = [], witnesses = [];
 const RealWorker = threads.Worker;
 threads.Worker = class extends RealWorker {
-  constructor(...args) { super(...args); workers.push(this); exits.push(new Promise(resolve => this.once('exit', resolve))); }
+  constructor(...args) { super(...args); workers.push(this); exits.push(workerFree(this)); }
   emit(event, value, ...args) {
     // Observe (never alter) the disk witness each replay worker reports.
     if (event === 'message' && value && Object.hasOwn(value, 'reads')) witnesses.push(value.reads);

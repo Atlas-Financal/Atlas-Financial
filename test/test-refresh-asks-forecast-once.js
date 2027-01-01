@@ -1,4 +1,5 @@
 'use strict';
+const workerFree = require('./lib/worker-free');
 // One refresh asks Forecast once. The trust packet asks about the document the worker is about to serve; the worker's displays
 // (held cards, posted payday transfers, tagged Savings, card activity) used to ask the same thing again. Failure it catches: the
 // second run coming back, and every way one answer could wrongly serve: another document, a document or an answer changed since,
@@ -43,7 +44,7 @@ if (!threads.isMainThread) {
       constructor(file, options) {
         super(file, { ...options, execArgv: ['--require', __filename] });
         this.on('message', message => { if (message?.data) handed = message; });
-        exits.push(new Promise(resolve => this.once('exit', resolve)));
+        exits.push(workerFree(this));
       }
     };
     Date.now = () => Date.parse(payload.fetchedAt);
