@@ -22,8 +22,13 @@ const repaid = [row(9130, 15000, { acct: 'travelvisa', date: '2026-09-20', cat: 
   row(9131, 15000, { ...payment, acct: 'chequing-a', payee: 'TV123 TFR-TO C/C', notes: 'card payment: Travel Visa' }),
   row(9132, -15000, { ...payment, acct: 'travelvisa', payee: 'PAYMENT - THANK YOU' })];
 const SAVED = { groceries: 820 };
+const EXTERNAL = 99009, OTHER = 99010;
+const outside = [row(9140, 20000, { acct: null, cat: 'Transfer', payee: 'ZZ919 TFR-TO', raw: { plaid_account_id: EXTERNAL } }),
+  row(9141, -20000, { acct: 'chequing-a', cat: 'Transfer', payee: 'ZZ919 TFR-FR', until: LATE }),
+  row(9141, -20000, { acct: 'chequing-a', cat: 'Transfer', payee: 'ZZ919 TFR-FR', from: LATE, raw: { category_id: OTHER } })];
 // `steps`: from which reading on, the Surplus and the Budget's rows. Before the first of them, the record as saved.
 const CASES = [
+  ['outside 200 filed as Other income after save', { rows: [base, ...outside], saved: [1948, SAVED], outside: true }],
   ['a refund of 30 after the save', { rows: [base, refund(3000, LATE)], saved: [1948, SAVED], restarts: true }],
   ['a refund of 150 after the save', { rows: [base, refund(15000, LATE)], saved: [1948, SAVED] }],
   ['a refund of 30 after the save in a category the record does not have', { rows: [base, refund(3000, LATE, { cat: 'Fuel' })], saved: [1948, SAVED] }],
@@ -43,9 +48,15 @@ const CASES = [
 ];
 const READS = ['2026-10-03', '2026-10-05', '2026-10-06'], OLDER = ['2026-10-05', '2026-10-16', '2026-10-18'];
 
-async function play(saver, start, { rows: list, saved, steps = [], older }) {
+async function play(saver, start, { rows: list, saved, steps = [], older, outside }) {
   const shared = { rows: [], picture: null }, session = driver.session(shared), rows = rowsFor({ rows: () => list }), seen = [], wrong = [];
-  const read = (date, hour) => [H.canonical(), H.iso(at(date, hour)), H.snapshot(rows, at(date, hour) - 600000)];
+  driver.setMap(outside ? { ...H.accountMap, mappings: [...H.accountMap.mappings, { providerAccountId: String(EXTERNAL), atlasRole: 'household-external', externalId: 'invented-outside' }] } : H.accountMap);
+  const read = (date, hour) => {
+    const t = at(date, hour), snapshot = H.snapshot(rows, t - 600000);
+    if (outside) { snapshot.categories = [...snapshot.categories, { id: OTHER, name: 'Other income', is_income: true }];
+      snapshot.accounts.push({ ...snapshot.accounts[0], id: EXTERNAL, name: 'Invented outside', display_name: 'Invented outside', balance: '0' }); }
+    return [H.canonical(), H.iso(t), snapshot];
+  };
   const records = () => shared.rows.map(item => item.record).filter(text => { const { kind, period } = JSON.parse(text).content; return kind === 'closing' && period.start === P; });
   const save = async (date, period) => {
     if (saver === 'the refresh') return session.refresh(...read(date, 8));
@@ -67,6 +78,9 @@ async function play(saver, start, { rows: list, saved, steps = [], older }) {
     const spent = Object.values(budget).reduce((sum, amount) => sum + amount, 0);
     try {
       assert.deepEqual([summary.surplus.amount, view.budgetHold, summary.surplusCredit.amount, shown], [surplus, spent, MINIMUMS, budget]);
+      if (outside) { assert.ok(view.capturedClose); assert.equal(summary.income.other.amount, 700); assert.equal(summary.income.total.amount, 3100);
+        if (date >= '2026-10-05') { const rebuilt = driver.advise({ ...data, periodHistory: [] }).payPeriodViews.find(item => item.start === P);
+          assert.equal(rebuilt.stackSummary.income.other.amount, 900, 'late filing is visible to the live calculation'); } }
       // Nothing is "updated" where the record stands.
       if (budget === saved[1]) assert.equal(view.budgetRevision, undefined, 'no revision');
       assert.deepEqual(records(), record, 'the saved record itself never changes');
