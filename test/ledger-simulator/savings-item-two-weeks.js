@@ -10,8 +10,8 @@ const { loadStackPage } = require('../lib/budget-page-harness');
 // the 10-09 to 10-22 pay period, and carries one tagged purchase. Read through the served Stack page, it stays on the
 // Savings card, with its tally and list, two weeks after its date (11-04) and later: a finished goal with a known tally above zero stays,
 // whatever its age (later owner rule). Without tagged spending it leaves the day after its two weeks. In its own period it
-// keeps its share (funded / needed on the row, the tally in the opened item); once it is dated before the current period it shows its tally only, as the
-// balance already reflects the spend (the #1505 money ruling). Before #1802 it left the card from 10-09.
+// keeps its share (funded / needed on the row, the tally in the opened item); once it is dated before the current period it takes no share, as the
+// balance already reflects the spend (the #1505 money ruling), and its row stays Completed, Spent of Goal (owner, 2027-01-01). Before #1802 it left the card from 10-09.
 const SEED = 73, PURCHASE_DAY = 5;
 const KITE = 'commitment:kite';
 const money = cents => '$' + Math.round(cents / 100).toLocaleString('en-US');
