@@ -34,12 +34,13 @@ function server(book, { env = ON, open } = {}) {
     s.workers.push(worker); s.order.push('save');
     return worker;
   };
+  s.answer = value => { const worker = s.workers.at(-1); worker.emit('message', value); worker.emit('exit', 0); }; // as the real worker ends
   const log = line => s.saves.push(JSON.parse(line));
   const writer = Capture.create({ gate: s.gate, spawn, log, clock: () => s.now });
   s.offer = (more = {}) => writer.offer({ canonical: {}, evidence: { payload: {} }, env: ON, day: 'invented-day', ...more });
   s.save = async (input, transferPeriods) => { // a whole save by the refresh writer
     assert.equal(s.offer(), 'started'); await turns();
-    s.workers.at(-1).emit('message', await visit(input, book, transferPeriods)); await turns();
+    s.answer(await visit(input, book, transferPeriods)); await turns();
     return s.saves.at(-1);
   };
   return s;
@@ -89,7 +90,7 @@ test('a save that added nothing costs no reading', async () => {
   for (const word of ['already-captured', 'history-closing-incomplete', 'duplicate', 'not-due', 'history-store-unavailable']) {
     s.now += Capture.RETRY_MS; s.list(); await turns();
     const reads = s.reads;
-    s.offer({ day: word }); await turns(); s.workers.at(-1).emit('message', { closing: word, opening: 'already-captured' }); await turns();
+    s.offer({ day: word }); await turns(); s.answer({ closing: word, opening: 'already-captured' }); await turns();
     s.list(); await turns();
     assert.equal(s.reads, reads, word);
   }
@@ -116,7 +117,7 @@ test('the reading waits for a refresh, and for whoever already waits for the arc
   assert.deepEqual(s.order, ['save'], 'nothing is read while the refresh runs');
   ended(); await turns();
   assert.deepEqual(s.order, ['save', 'save'], 'the stopped save goes first');
-  s.workers.at(-1).emit('message', { closing: 'already-captured', opening: 'already-captured' }); await turns();
+  s.answer({ closing: 'already-captured', opening: 'already-captured' }); await turns();
   assert.deepEqual(s.order, ['save', 'save', 'read'], 'then the list is read, once: the stopped save may have written');
   s.workers.at(-1).emit('exit', 0); await turns();
   assert.equal(s.order.length, 3);
@@ -124,7 +125,7 @@ test('the reading waits for a refresh, and for whoever already waits for the arc
 
 test('a refresh and a save are never held up by a page that asks in the meantime', async () => {
   const s = server(archive()); s.list(); await turns(); s.order.length = 0;
-  s.offer(); await turns(); s.workers.at(-1).emit('message', { closing: 'appended', opening: 'appended' });
+  s.offer(); await turns(); s.answer({ closing: 'appended', opening: 'appended' });
   const ended = s.gate.refreshStarted();
   s.reader.withHistory({}, { deferRefresh: true }); await turns(); // the page while its refresh runs
   assert.deepEqual(s.order, ['save']);
@@ -159,6 +160,6 @@ test('a save before any page, a restart, and an archive that may not be read', a
   assert.equal(next.list().periodHistoryStatus.reason, 'history-not-loaded', 'a new process starts with nothing, as before'); await turns();
   assert.deepEqual([next.closes(), s.reads], [[A], 1], 'and does not wake the old one');
   const held = server(archive(), { env: { ...ON, [Capture.FLAG]: 'hold' } });
-  held.offer(); await turns(); held.workers.at(-1).emit('message', { closing: 'appended', opening: 'appended' }); await turns();
+  held.offer(); await turns(); held.answer({ closing: 'appended', opening: 'appended' }); await turns();
   assert.equal(held.reads, 0, 'on hold nothing is read');
 });

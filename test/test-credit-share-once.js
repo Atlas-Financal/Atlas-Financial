@@ -15,6 +15,7 @@ const { sumCategoryActuals } = create({
   classifyCurrentPeriodTransaction: classify,
   roundCent: x => Math.round(x * 100) / 100,
   emptyCategoryActuals: () => ({ byId: new Map(), excluded: {} }),
+  recommendationCardAnswers: () => null, // asked outside a recommend
   currentPeriodActualsPacket: opts => opts.packet,
   transactionPendingState: () => 'posted',
   spendingCycle: () => null, spendDuplicateKey: () => null, otherSpendPayPeriodTarget: () => null,

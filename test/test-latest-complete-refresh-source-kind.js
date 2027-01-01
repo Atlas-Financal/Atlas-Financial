@@ -1,4 +1,5 @@
 'use strict';
+const workerFree = require('./lib/worker-free');
 // Source-kind boundaries use invented credentials only. A child-only preload
 // substitutes the trusted resolver result, never reads or creates a real file.
 const threads = require('node:worker_threads');
@@ -19,7 +20,7 @@ if (!threads.isMainThread && process.env.ATLAS_SYNTHETIC_FILE_CREDENTIAL === '1'
     const Fixture = require('./fixtures/budget-surface-data'), helpers = require('./test-server-observation-memory');
     const Provider = require('../scripts/provider-observe');
     const exits = [], Real = threads.Worker;
-    threads.Worker = class extends Real { constructor(...args) { super(...args); exits.push(new Promise(r => this.once('exit', r))); } };
+    threads.Worker = class extends Real { constructor(...args) { super(...args); exits.push(workerFree(this)); } };
     const Refresh = require('../scripts/server-live-refresh');
     const originalNow = Date.now; Date.now = () => Date.parse(helpers.CLOCK);
     const mock = await helpers.provider({ accountId: 501 }), env = helpers.environment(mock.base);

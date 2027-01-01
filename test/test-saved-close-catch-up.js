@@ -114,7 +114,7 @@ async function served(book, day, more) { // what the household's page is given, 
     const answers = [{ closing: 'appended', opening: 'appended', remaining: true }, { closing: 'already-captured', opening: 'already-captured' }];
     let clock = 0, ended = 0;
     const owner = require('../scripts/period-history-refresh-capture').create({ log: () => { ended++; }, clock: () => clock, gate: require('../scripts/period-history-session-gate').create(),
-      spawn: () => { const worker = new EventEmitter(); worker.terminate = async () => {}; setImmediate(() => worker.emit('message', answers.shift())); return worker; } });
+      spawn: () => { const worker = new EventEmitter(); worker.terminate = async () => {}; setImmediate(() => { worker.emit('message', answers.shift()); worker.emit('exit', 0); }); return worker; } });
     const ask = async () => { const before = ended, said = owner.offer({ canonical: {}, evidence: { payload: {} }, env: { [Read.FLAG]: 'on' }, day: '2026-12-05' }); if (said === 'started') await until(() => ended > before); clock += 600001; return said; };
     eq([await ask(), await ask(), await ask()], ['started', 'started', 'done'], 'asked again until nothing is left');
   }

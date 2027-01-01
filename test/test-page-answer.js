@@ -64,7 +64,11 @@ async function page(data, { build = BUILD, saved = PERIODS } = {}) {
   same(sent.forecastAnswers.answers.length, 1, 'the answer goes with the document');
   same({ ...sent, forecastAnswers: undefined }, { ...copy(data), forecastAnswers: undefined }, 'and nothing else in it changes');
 
-  const lend = failure => Object.assign(new EventEmitter(), { ended: 0, asked: null, terminate() { this.ended++; }, unref() {},
+  const lend = failure => Object.assign(new EventEmitter(), { ended: 0, asked: null, terminate() {
+    this.ended++;
+    if (this.delayedExit) return this.delayedExit.promise;
+    this.emit('exit', 0); return Promise.resolve(0);
+  }, unref() {},
     postMessage(message) { this.asked = message; setImmediate(() => (failure ? this.emit(failure, new Error('invented')) : PageAnswer.answer(message,
       { postMessage: reply => this.emit('message', reply) }))); } });
 
@@ -78,6 +82,7 @@ async function page(data, { build = BUILD, saved = PERIODS } = {}) {
     const step = () => new Promise(resolve => setImmediate(resolve));
     for (let i = 0; i < 10; i++) {
       const worker = lend(null);
+      worker.delayedExit = Promise.withResolvers();
       worker.postMessage = () => worker.emit('message', { key: sent.forecastAnswers.answers[0].key,
         at: data.liveOverlay.fetchedAt ?? null, advice: '{}' });
       idle.refreshed({ worker });
@@ -88,6 +93,8 @@ async function page(data, { build = BUILD, saved = PERIODS } = {}) {
       same(worker.ended, 1, 'request stops the worker before serving');
       worker.emit('message', { finished: true });
       same(idle.body(data), plain, 'late completion ignored');
+      same(idle.gate.spare(() => {}), null, 'the stopped worker still owns the spare slot before exit');
+      worker.emit('exit', 0); worker.delayedExit.resolve(0);
       const release = idle.gate.spare(() => {});
       ok(release, 'no spare slot retained');
       release();

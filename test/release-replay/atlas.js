@@ -47,7 +47,7 @@ function server(base, store) {
     spawn(data, env) {
       const worker = new EventEmitter();
       worker.terminate = async () => {}; worker.unref = () => {};
-      Capture.runWorker({ ...data, env, open: async () => store, now: () => new Date() }).then(message => worker.emit('message', message));
+      Capture.runWorker({ ...data, env, open: async () => store, now: () => new Date() }).then(message => { worker.emit('message', message); worker.emit('exit', 0); });
       return worker;
     } });
   const Refresh = require(at('server-live-refresh'));
