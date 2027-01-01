@@ -373,7 +373,9 @@ function recommendForDisplay(data) {
 function sameActiveQuestion(before, now, later = false) {
   const { closedPeriods: was, paydayTransferReadAt: wasAt, ...then } = before.options;
   const { closedPeriods: is, paydayTransferReadAt: isAt, ...asked } = now.options;
-  if (!isDeepStrictEqual(was?.cardWaits, is?.cardWaits)) return false; // the running period does not hold what an ended one waits for
+  // What an ended period waits for, or waited for, decides what the running one holds (forecast-card-rule.js readBooks): those lists are part of the question.
+  const waits = lists => [lists?.cardWaits || [], lists?.waitsOver || [], lists?.unsavedEnds || [], (lists?.waitingPaymentFigures || []).map(row => row.end)];
+  if (!isDeepStrictEqual(waits(was), waits(is))) return false;
   if (wasAt !== isAt && !(later && !now.options.periodHistory?.length)) return false;
   const start = Forecast.spendingCycle(now.plan, now.asOf)?.start;
   const ended = [was, is].filter(Boolean).flatMap(lists => [lists.missing, ...(lists.readings || []), ...(lists.reads || []), ...(lists.reviews || [])]);
@@ -831,7 +833,7 @@ function joinClosedPeriods(picture, earlier, timed = []) {
   const seals = picture.purchaseSeals, peersOf = earlier.filter(entry => inCloseScope(entry, { context: picture.context, accountId: picture.householdAccountId }));
   const own = withReplaced(purchasesIn(picture), seals, peersOf), { closedPeriods: kept, ...overlay } = picture.data.liveOverlay;
   if (!own) return;
-  const { lost: listed, missing: asked, lostPosted: keptPosted, purchaseChecks: checks, waitingPaymentEnds: _previousWaits, waitingPaymentFigures: _previousFigures, cardWaits: _previousCardWaits, waitsOver: _previousWaitsOver, ...dated } = kept || {};
+  const { lost: listed, missing: asked, lostPosted: keptPosted, purchaseChecks: checks, waitingPaymentEnds: _previousWaits, waitingPaymentFigures: _previousFigures, cardWaits: _previousCardWaits, waitsOver: _previousWaitsOver, unsavedEnds: _previousUnsavedEnds, ...dated } = kept || {};
   const lost = { ...listed }, lostPosted = new Map((keptPosted || []).map(row => [row[0], row]));
   for (const entry of earlier) {
     const theirs = purchasesIn(entry);
@@ -876,9 +878,11 @@ function joinClosedPeriods(picture, earlier, timed = []) {
       .filter(row => row[3] && row[2] && !own.present.has(row[0])).map(row => row[0]) : [];
   if (sent.length) missing = { end: latest.end, ...missing, refs: [...new Set([...(missing?.refs || []), ...sent])].sort() };
   if (seals) picture.purchaseSeals = SplitPurchase.follow(seals, peersOf.map(entry => entry.purchaseSeals).filter(Boolean));
-  picture.data.liveOverlay = { ...overlay, ...(missing || waitingPaymentFigures.length || cardWaits.length || waitsOver.length || purchaseChecks.length || lostPosted.size || Object.keys({ ...dated, ...lost }).length
+  // An ended period that was read while it ran and is not saved yet: what it leaves unpaid goes on from its first day on.
+  const unsavedEnds = openRows.filter(list => !list.final && list.end < own.start && Forecast.financialDate(list.first) <= list.end).map(list => list.end);
+  picture.data.liveOverlay = { ...overlay, ...(missing || waitingPaymentFigures.length || cardWaits.length || waitsOver.length || unsavedEnds.length || purchaseChecks.length || lostPosted.size || Object.keys({ ...dated, ...lost }).length
     ? { closedPeriods: { ...dated, ...(Object.keys(lost).length ? { lost } : {}), ...(missing ? { missing } : {}),
-      ...(waitingPaymentFigures.length ? { waitingPaymentFigures } : {}), ...(cardWaits.length ? { cardWaits } : {}), ...(waitsOver.length ? { waitsOver } : {}),
+      ...(waitingPaymentFigures.length ? { waitingPaymentFigures } : {}), ...(cardWaits.length ? { cardWaits } : {}), ...(waitsOver.length ? { waitsOver } : {}), ...(unsavedEnds.length ? { unsavedEnds } : {}),
       ...(lostPosted.size ? { lostPosted: [...lostPosted.values()] } : {}), ...(purchaseChecks.length ? { purchaseChecks } : {}) } } : {}) };
   // Beside the data, not in it: only the two saves ask for it, so the page never gets it. What older periods were saved without stays too.
   const ends = new Set(openRows.map(list => list.end)), saved = new Map([...timed, ...[picture, ...peersOf].flatMap(entry => entry.openRows || [])]
@@ -1493,7 +1497,7 @@ function create() {
           && isDeepStrictEqual(closed.context, context) && data?.liveOverlay?.applied) {
         // Waiting figures belong only to the qualified reading that made
         // them. Unlike saved/read history, never carry them from a prior picture.
-        const { waitingPaymentFigures: _priorWait, cardWaits: _priorCardWaits, waitsOver: _priorWaitsOver, ...history } = closed.data.liveOverlay.closedPeriods;
+        const { waitingPaymentFigures: _priorWait, cardWaits: _priorCardWaits, waitsOver: _priorWaitsOver, unsavedEnds: _priorUnsavedEnds, ...history } = closed.data.liveOverlay.closedPeriods;
         data = { ...data, liveOverlay: { ...data.liveOverlay,
           closedPeriods: structuredClone({ ...history, ...data.liveOverlay.closedPeriods }) } };
       }

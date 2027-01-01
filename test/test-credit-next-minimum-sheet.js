@@ -7,8 +7,10 @@
  *
  * All amounts invented, see ledger-simulator/card-ended-purchase-carry.
  * Hand income 1000, planned Budget 150, no other outlay, no new spending
- * beyond the Budget. Running Surplus is 850 less the still-unreserved
- * minimum at opening, independently of the sheet and payments today.
+ * beyond the Budget. Running Surplus is 850 less what is still open of the
+ * minimum and less what was paid beyond the purchases the Budget counted:
+ * a plain payment repays those first, and nothing of it comes off again
+ * (the one card rule, sentences 2, 3 and 6; #2525).
  */
 const assert = require('node:assert/strict');
 const { read, loadWorld, paid, NEXT_LATE: NOW } = require('./ledger-simulator/card-ended-purchase-carry');
@@ -25,10 +27,12 @@ const CASES = [
   // row [paid,total], sheet min/spent, paid, earlier, owing, Surplus.
   ['minimum fully paid before', 100, 40, 0, 30, 0, [0, 0], ['Minimum', 0, 0, 60, 60], 850],
   ['minimum partly paid before', 100, 20, 0, 30, 0, [0, 10], ['Minimum', 10, 0, 80, 80], 840],
-  ['part before, rest partially paid today', 100, 20, 0, 30, 5, [5, 10], ['Minimum', 10, 5, 80, 75], 840],
+  // The 5 repays 5 of the 80; 30 - 20 - 5 = 5 is still held: 850 - 5.
+  ['part before, rest partially paid today', 100, 20, 0, 30, 5, [5, 10], ['Minimum', 10, 5, 80, 75], 845],
   ['part before, current payment pending', 100, 20, 0, 30, 5, [5, 10], ['Minimum', 10, 5, 80, 75], 840, true],
-  ['45 early, 55 more today pays all of the earlier 100', 100, 45, 0, 60, 55, [55, 15], ['Minimum', 15, 55, 55, 0], 835],
-  ['45 early, 20 more today leaves 35 earlier debt', 100, 45, 0, 60, 20, [20, 15], ['Minimum', 15, 20, 55, 35], 835],
+  // 45 + 55 = 100 and 45 + 20 = 65 meet the 60, and all of it repays the 100 counted before: 850 - 0.
+  ['45 early, 55 more today pays all of the earlier 100', 100, 45, 0, 60, 55, [55, 15], ['Minimum', 15, 55, 55, 0], 850],
+  ['45 early, 20 more today leaves 35 earlier debt', 100, 45, 0, 60, 20, [20, 15], ['Minimum', 15, 20, 55, 35], 850],
   ['45 early, 5 today, no earlier purchases', 0, 45, 0, 60, 5, [5, 15], ['Minimum', 15, 5, null, 10], 835],
   ['all paid before, no earlier purchases', 0, 40, 0, 30, 0, [0, 0], ['Minimum', 0, 0, null, 0], 850],
   // The old-debt payment in #2806 (3) now stands in the row on this base,
@@ -36,7 +40,8 @@ const CASES = [
   ['older debt payment beside no new spending', 100, 0, 0, 25, 72.58, [72.58, 25], ['Minimum', 25, 72.58, 100, 27.42], 850],
   ['older debt payment beside new spending', 100, 0, 110, 25, 72.58, [72.58, 110], ['Spent', 110, 72.58, 100, 137.42], 850],
   ['minimum already paid and current spending', 100, 40, 15, 30, 0, [0, 15], ['Spent', 15, 0, 60, 75], 850],
-  ['partial early minimum, new spending and sufficient current payment', 100, 45, 5, 100, 80, [80, 55], ['Spent', 5, 80, 55, 0], 800],
+  // 45 + 80 = 125 left, 100 + 5 of it repays counted purchases: 20 comes off, and the 100 is met: 850 - 20.
+  ['partial early minimum, new spending and sufficient current payment', 100, 45, 5, 100, 80, [80, 55], ['Spent', 5, 80, 55, 0], 830],
 ];
 const money = text => text == null || text.includes('—') ? null : Number(text.replace(/[^\d.\-]/g, ''));
 const text = html => html?.replace(/<[^>]*>/g, '').trim();

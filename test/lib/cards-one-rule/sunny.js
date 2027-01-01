@@ -26,12 +26,15 @@ oldPay[0].payee='TV321 TFR-TO C/C';
 add(2,'exact earlier close',[old,...oldPay],opts(),figures('720 / 800 / 800 / 800 / 800'),figures('720 / 800 / 800 / 800 / 800'));
 const heldPrior=['not saved','not saved',680]; // an archive that never knew the period gets no provisional record (live, #2796)
 for(const [name,prior,options] of [['unpaid other card blocks prior',old,opts({minimums:[[C,15,40]]})],['later listed prior purchase',{...old,from:'2026-12-20'},opts({minimums:[[C,15,40]]})]])
-  add(2,name,[prior,...oldPay],options,[heldPrior,720,720,800,800],[heldPrior,800,800,800,800],[heldPrior,800,800,800,800],true);
+  add(2,name,[prior,...oldPay],options,[heldPrior,720,720,800,800],[heldPrior,800,800,800,800],
+    // The 40 of card C, due Dec 15, was never paid and its period is not saved: it goes on, 800 - 40 while the next one runs (RULE.md 7).
+    [heldPrior,760,800,800,800],true);
 // 3. Equal debits and a single receipt, due three or four days later.
 const ambiguous=[...paid(BILL,'2026-12-27',50,NOTE_D+' (by amount)',false),...paid(BILL,'2026-12-27',50,null,true)];
 for(const due of [30,31])add(3,'one receipt, minimum due Dec '+due,ambiguous,opts({minimums:[[D,due,50]]}),
   [800,650,700,750,800],[800,700,[750,'not saved','no figure',750],800,800],
-  [800,650,[750,'not saved','no figure',750],800,800],true);
+  // Which of the two debits met the 50 is in doubt and the period is not saved: the 50 goes on, 800 - 50 = 750, as by hand.
+  [800,650,[750,'not saved','no figure',750],750,800],true);
 // 4. A proved later minimum against the same card's already-counted debt.
 // The Savings payment precedes the actual statement cutoff and does not
 // take its forthcoming minimum off. Named Bills after it still may.
@@ -59,7 +62,7 @@ add(5,'no prior interest',paid(BILL,'2026-12-29',370),interestOpts,
   figures('800 / 430 / 430 / 800 / 800'),figures('800 / 430 / 430 / 800 / 800'));
 // 6. An unqualified prior period is not a proved counted overlap for Weekly.
 add(6,'Weekly minimum beside withheld earlier close',[old,...paid('chequing-b','2026-12-28',40)],
-  opts({minimums:[[C,15,40],[D,30,40]]}),[heldPrior,760,760,800,800],[heldPrior,760,760,800,800]);
+  opts({minimums:[[C,15,40],[D,30,40]]}),[heldPrior,720,760,800,800],[heldPrior,760,760,800,800]); // 800 - 40 paid - the 40 of card C that nobody paid; finished it holds nothing: 760
 // Pure walk bench: the matcher's explicit zero settlement is different from
 // no answer; the goal's gross payer is not issuer minimum proof. S25's
 // positive control has exact same-card occurrence proof.

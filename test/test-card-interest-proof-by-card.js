@@ -81,6 +81,15 @@ const CASES = [
     if (running === 800) assert.equal(got.finished, 800, label + ': finished, on the page and in both saves');
     console.log('  PASS  ' + label);
   }
+  // A planned minimum of 60 nobody tried to pay, on payday, before anything is saved: December lets go of it, January holds it from its first day on
+  // (RULE.md 7): 800 - 60 = 740. It was held in neither until the save.
+  if ('unsaved'.includes(wanted)) {
+    const options = { plan: [200, 0], minimums: [[D, 30, 60]] }, all = [...h.PAYS, ...h.FOOD], server = driver.session();
+    const step = day => [h.household(options), h.at(day, 12).toISOString(), h.snapshot(all, day, 12, options)];
+    for (const day of ['2026-12-30', '2026-12-31']) await server.refresh(...step(day), 'ok', false); // a process's first reading can be dropped
+    assert.equal(surplus((await server.refresh(...step('2027-01-01'), 'ok', false)).data, NEXT.start), 740, 'an unpaid planned minimum before its period is saved');
+    console.log('  PASS  an unpaid planned minimum goes on before its period is saved');
+  }
   // #2605: a bill the card showed on Dec 17 and Bills counts on Dec 19, proved paid; a minimum of 60 on that card. The minimum lies inside the bill
   // that stands on the card's list (RULE.md 6: the larger, never both): 1,000 - 200 - 100 = 700 and with a bill of 120 680, not 60 less.
   for (const amount of [100, 120]) {

@@ -1392,8 +1392,14 @@
       if (!now) return total;
       const all = taken(now);
       // Of a transfer only that is open which it moved beyond what the period leaves today, whatever its terms were.
+      // A minimum whose price the plan has changed since is no bill that has gone: where the card rule reads this period, it takes the saved price.
+      const repriced = !periodCardCreditByPeriod.get(now)?.namedRefs ? 0 : (pub.bills || []).reduce((cents, row) => {
+        const today = row?.kind === 'obligation' && (plan.obligations || []).some(one => one?.id === row.id && one.debtId && one.debtId !== 'mortgage')
+          ? (now.bills || []).filter(one => one.id === row.id && one.date === row.date) : [];
+        return today.length === 1 ? cents + (savingsCents(row.planned, true) || 0) - (savingsCents(today[0].planned, true) || 0) : cents;
+      }, 0);
       const open = sentOn != null ? Math.round((surplus - now.balanceAfterDeductions) * 100) + all - term(now)
-        : all - term(pub) - Math.round((pub.balanceAfterDeductions - surplus) * 100) - Math.max(0, counted(pub) - counted(now)) + (moved.get(period.start) || 0);
+        : all - term(pub) - Math.round((pub.balanceAfterDeductions - surplus) * 100) - Math.max(0, counted(pub) - counted(now) - repriced) + (moved.get(period.start) || 0);
       const nameless = new Set((periodCardCreditByPeriod.get(now)?.credit?.unconfirmedPayments || []).map(row => CardPeriodMovement.payerCoverageRefOf(row)));
       late = late.filter(tx => payingSidePayment(tx)?.cardId || nameless.has(tx.coverageRef) || known.has(tx.coverageRef));
       // One that came back since never left for good: each such credit takes the last of them with it.

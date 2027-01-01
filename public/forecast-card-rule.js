@@ -439,8 +439,8 @@
 
       if (period.ended) for (const row of open) if (row.planned && row.due<=period.end) {
         // Q4: a partly paid plan alone cannot create a carried liability.
-        // A whole prior plan stays open only when that exact saved close proves it unpaid, or while the period waits and has no close yet: it was read
-        // whole then, and nothing in it paid this one.
+        // A whole prior plan stays open only when that exact saved close proves it unpaid, or while the server knows the period has ended and has no
+        // close yet: it was read while it ran, and nothing in it paid this one. Else it would be held in neither period from payday to the save.
         const unpaid = period.awaited || period.sealedUnpaidMinimums?.some(saved=>saved.id===row.obligationId && saved.date===row.due
           && (!saved.scheduledDate||saved.scheduledDate===row.scheduled) && savingsCents(saved.planned)===row.cents && savingsCents(saved.remaining)===row.cents);
         if ((!ask.partPaidPlannedMinimumRolls && row.left<row.cents) || !unpaid) row.left=0;
@@ -766,7 +766,7 @@
         return hits.length !== 1 ? null : spare.splice(spare.indexOf(hits[0]), 1)[0].card;
       };
       const nameless = (movement?.unconfirmedPayments || []).map(row => ({ ref: CardPeriodMovement.payerCoverageRefOf(row), date: row.date, cents: cents(row.amount), savings: !!row.fromSavings }));
-      const awaited = ended && !saved && [...waits, ...(opts.closedPeriods?.waitingPaymentFigures || [])].some(row => row?.end === cycle.end) || ended && !saved && [...(opts.closedPeriods?.waitsOver || []), ...(opts.waitingEstimateEnds || [])].includes(cycle.end);
+      const awaited = ended && !saved && [...waits, ...(opts.closedPeriods?.waitingPaymentFigures || [])].some(row => row?.end === cycle.end) || ended && !saved && [...(opts.closedPeriods?.unsavedEnds || []), ...(opts.closedPeriods?.waitsOver || []), ...(opts.waitingEstimateEnds || [])].includes(cycle.end);
       const waiting = ended && !saved ? waits.filter(row => row.end === cycle.end) : [], listed = new Set(waiting.filter(row => row.state === 'listed').map(row => row.by));
       const sent = txs.filter(tx => tx.amount > 0 && (tx.pending === false || tx.pending === true && listed.has(tx.id) && !provedPostedPaymentSuccessor(tx, packet) || !ended && tx.pending === true && tx.pendingPostedDuplicate !== true && (fromSavings(tx)||householdCashLocationId(tx)===BILLS_ACCOUNT_ID)) && tx.date >= cycle.start && tx.date <= cycle.end && !isCard(accountOf(tx))
         && ['household-cash', 'household-reserve'].includes(tx.accountRole) && tx.isGroup !== true && !skipSplitParent(tx,packet) && tx.representedBill !== true && !tx.helocRecurringBillOverlap).sort((a, b) => a.date.localeCompare(b.date));
