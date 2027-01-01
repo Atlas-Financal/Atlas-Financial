@@ -2,7 +2,7 @@
 
 This guide is for the household that uses the Atlas page and for whoever keeps it running.
 
-It describes the rules as of January 1, 2027. A rule marked **Planned** is not in use yet. Every amount, date and shop here, in the text and in the pictures, is invented.
+It describes the rules as of January 1, 2027. A rule marked **Planned** has not yet merged. Changes on main need a separate deployment before they appear on the live page. Every amount, date and shop here, in the text and in the pictures, is invented.
 
 Three things to know first:
 
@@ -66,7 +66,11 @@ A line of credit shows what was paid against its **minimum**, not against purcha
 
 ### Savings
 
-The big amount is what is really in Savings. Below it are the goals, earliest first. A goal shows its date, what it has and what it costs. **Funded** means its money is all there. A goal can have a start day. Before that day it is not shown and counts in no total.
+The big amount is what is really in Savings. Below it are the goals, earliest first. A goal shows its date, what it has and what it costs. **Funded** means its money is all there. A goal can have a start day. Before that day it is not shown and counts in no total. The next occurrence of a yearly bill paid by card stays hidden until the first day of the month six months before it is due; its date appears on later cards. The rule does not change when its first occurrence appears.
+
+To change a goal’s planned cost, tell the Atlas maintainer which exact goal and its new target. This changes the plan, not its ledger tag or its funded amount. It moves no money.
+
+**Planned:** a finished single goal stays under **Completed** from the day after its last day, including in later pay periods. A group or an open goal with a pending part does not get that badge just because a date passed.
 
 ![A goal opened: what came from Savings, what the household paid, and what remains](manual/savings-goal.png)
 
@@ -78,7 +82,7 @@ The big amount is what is really in Savings. Below it are the goals, earliest fi
 
 Each pay counts once. Before payday it is the expected amount. When the pay arrives, the real deposit takes its place. Other income counts when it arrives and does not repeat by itself.
 
-Money moved between the household's own accounts is not income.
+Money moved between the household’s own accounts is not income. **Planned:** a transfer from an earner’s own outside account into Bills or Weekly, filed in the ledger as income other than pay and proved on both sides by the bank reference, counts once as Other income. An unfiled transfer is still a transfer.
 
 *Example: one pay of $3,000, the other pay of $1,000 and a $200 repayment from a friend make $4,200.*
 
@@ -147,7 +151,7 @@ Atlas starts with what is in Savings now and walks forward, one period at a time
 
 - A period's Surplus goes to Savings on the next payday.
 - A short period does not take money out of Savings. The next surpluses make it up first. Only the rest is saved.
-- A bonus goes straight to Savings. It never pays for a short period.
+- A posted, identified bonus counts once as Other income in the period it arrives. The Savings projection earmarks that bonus before making up a short period. Only the household moves the money; that move is not new income.
 - Money moved to Savings early counts once.
 - A goal that falls due on the way is paid and leaves the card.
 
@@ -222,7 +226,7 @@ Five days of deliveries can take longer than five calendar days. The full steps 
 
 **A saved period is never rewritten.** A later correction in the ledger does not change the record.
 
-**Something that arrives after a save.** The saved record itself never changes. A purchase that the bank sends late still belongs to the finished period, so its page shows that Surplus lower by the amount. **Planned:** a saved period can go down later, but never above the saved Surplus. So a refund that arrives after the save changes nothing there: the money is a lower card debt, and the running period shows it.
+**Something that arrives after a save.** The saved record itself never changes. A purchase that the bank sends late still belongs to the finished period and can lower its shown Surplus. **Planned:** the shown Surplus of a saved period can go down when later evidence arrives, but can never rise above its original saved amount. Later purchases and refunds are compared together. A refund on its own cannot raise the saved period above that amount: the money is a lower card debt, and the running period shows it.
 
 *Example of the planned rule: a $60 purchase is in a saved period. A $60 refund arrives a week later. The saved period keeps the $60. The card owes $60 less now.*
 
@@ -230,7 +234,7 @@ Five days of deliveries can take longer than five calendar days. The full steps 
 
 | Sign | What it means | What to do |
 |---|---|---|
-| A dash (—) | Atlas does not know this amount. It does not mean zero. | Refresh once. If it stays, ask what is missing. |
+| A dash (—) | Atlas does not know this amount. It does not mean zero. A last-known value is used only when the same period and its evidence still qualify; if required evidence or history is unavailable, the figure may be a dash until it is read. | Refresh once. If it stays, ask what is missing for that period and row. |
 | `$0` in the Credit list | No activity is known. | Open the card. A dash there means unknown. |
 | `*` beside a card's name | The bank's news about this card is late, or its connection failed. | Check the connection in the ledger. Do not pay again because of it. |
 | `*` beside an amount in a goal | The household paid this from pay. | Nothing. |
