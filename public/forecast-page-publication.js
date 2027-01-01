@@ -1477,15 +1477,15 @@
   const isPayrollBonus = (row, plan) => row?.id === 'payrollBonus' || (plan?.income || []).some(stream =>
     stream && stream.id === row?.id && stream.supersedesOccurrence?.id === 'payrollBonus');
   // What one pay period leaves over, for the later periods' Savings: its published Surplus, the first day after it, and its bonus.
-  // `counted` is the part of the bonus inside that Surplus. A bonus already received went to savings on its date, so today's balance
-  // has it and it is not saved a second time.
+  // `counted` is the part of the bonus inside that Surplus, and only that is saved: a bonus its period holds to confirm, or does not
+  // count at all, is not. One already received went to savings on its date, so today's balance has it and it is not saved a second time.
   function savingsPeriodAhead(view, plan) {
     const surplus = view.stackSummary?.surplus, cents = value => Number.isFinite(value) ? stackCents(value) : null;
     return { surplus: cents(surplus?.amount), after: addDays(view.end, 1),
       bonuses: (Array.isArray(view.income) ? view.income : []).filter(row => isPayrollBonus(row, plan)).map(row => {
         const received = incomeReceivedAmount(row);
-        return { date: row.date, saved: received !== null ? 0 : cents(row.amount),
-          counted: surplus?.incomeBasis === 'verified-only' ? cents(received ?? 0) : cents(calendarIncomeContribution(row)) };
+        const counted = surplus?.incomeBasis === 'verified-only' ? cents(received ?? 0) : cents(calendarIncomeContribution(row));
+        return { date: row.date, counted, saved: received !== null || row.toConfirm === true ? 0 : Number.isFinite(row.amount) ? counted : null };
       }) };
   }
   // The Savings card of every pay period after the next one (owner, amendment 3.31): what Savings holds on its first day when every
@@ -1696,7 +1696,7 @@
       || allItems.some(item => item && finishedKeys.has(item.key) && offCard.has(item.key));
     // When no row still in the pour is visible, unpaid members off the card
     // still participate in it. The head shows the reported balance itself.
-    const allDue = coherent && !pourOut.length && (offCardPouring || afterDate.size > 0 || !!ahead && offCard.size > 0);
+    const allDue = coherent && !pourOut.length && (offCardPouring || afterDate.size > 0 || !!ahead && (offCard.size > 0 || reported.cents !== null));
     const complete = !boundedHold && (allDue ? left !== null : pourOut.length > 0 && pourOut.every(item => item.saved !== null));
     if (!out.length && !allDue) reasons.push('no-savings-items');
     // Next uses today's tagged evidence for its visible roster too. Only

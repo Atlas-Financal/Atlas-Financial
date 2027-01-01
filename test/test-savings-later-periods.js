@@ -88,6 +88,49 @@ test('the bonus goes to Savings whole on its date, and never pays the shortage',
   assert.deepEqual(balances(other), [1000, 1000, 1700, 2700]);
 });
 
+test('a bonus its own period does not count is saved nowhere', () => {
+  // The bonus of 700 is planned for Oct 16. On Oct 14 money came in that nobody has tied to it, so A holds the bonus to confirm.
+  //   500 came in: A 1,000 + 500 = 1,500, without the 700. C 1,000 + 1,500 + 1,000 = 3,500, then 1,000 each period.
+  //   700 came in, perhaps the bonus itself: A counts neither, 1,000. C 1,000 + 1,000 + 1,000 = 3,000.
+  const own = { id: 'own-figure', incomeClass: 'other', date: '2026-10-16', amount: 700, supersedesOccurrence: { id: 'payrollBonus', date: '2027-02-25' } };
+  const deposit = (amount, date) => w => w.transactions.push(H.lm({ date, amount: -amount, category: 'Payroll', account: 'chequing-a', payee: 'Invented stranger' }));
+  for (const [amount, first, later] of [[500, 1500, [3500, 4500, 5500, 6500]], [700, 1000, [3000, 4000, 5000, 6000]]]) {
+    const r = read(world({ bonus: own, patch: deposit(amount, '2026-10-14') }));
+    const held = r.at('A').income.find(row => row.id === 'own-figure');
+    assert.deepEqual([held.toConfirm, held.amount], [true, 700]);
+    assert.deepEqual(surpluses(r), [first, 1000, 1000, 1000, 1000]);
+    assert.deepEqual(balances(r), later, amount + ' came in');
+  }
+  // Counted by its period, it is saved once: 1,000 + 1,700 + 1,000 = 3,700. Received on Oct 13 it is in today's 1,000 already: 3,000.
+  assert.deepEqual(balances(read(world({ bonus: own }))), [3700, 4700, 5700, 6700]);
+  const received = read(world({ bonus: { ...own, date: '2026-10-13' }, patch: deposit(700, '2026-10-13') }));
+  assert.deepEqual([surpluses(received)[0], ...balances(received)], [1700, 3000, 4000, 5000, 6000]);
+  // No known amount: nothing is known from there on.
+  assert.deepEqual(balances(read(world({ bonus: { ...own, amount: null } }))), [null, null, null, null]);
+});
+
+test('without any goal the card stands on later periods with the balance, all of it unallocated', async () => {
+  // 1,000 today, 1,000 from each period. The current and the next period have no card then, as before.
+  const r = read(world({ goals: [] }));
+  for (const [key, amount] of [['C', 3000], ['D', 4000], ['E', 5000], ['F', 6000]]) {
+    const { items, totals } = r.card(key);
+    assert.deepEqual([items.length, totals.balance, totals.unallocated, totals.balanceHeadTrust], [0, amount, amount, 'estimated'], key);
+  }
+  const page = await loadStackPage({ data: r.data });
+  const text = key => { page.selectPeriod(START[key]);
+    return ((page.blockHtml('cards').match(/<details[^>]*data-stack-card="savings"[\s\S]*?<\/ul><\/details>/) || [''])[0])
+      .replace(/<svg[\s\S]*?<\/svg>/g, '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim(); };
+  assert.match(text('C'), /^Savings .*\$3,000.* Unallocated .*\$3,000$/);
+  assert.deepEqual([text('A'), text('B')], ['', '']);
+  assert.equal(page.errors.length, 0);
+  // A Surplus on the way that is not known: the card stands, with a dash. A balance the bank does not say: no card, as on the next period.
+  const open = read(world({ goals: [], bills: { C: null } })).card('D').totals;
+  assert.deepEqual([open.balance, open.unallocated, open.balanceHeadTrust], [null, null, 'unavailable']);
+  const unread = read(world({ goals: [], patch: w => { w.accounts.find(a => a.id === 'savings').unobserved = true;
+    w.planPatch = plan => { plan.savingsPoolObservation.accounts[0].value = null; }; } }));
+  assert.equal(unread.card('D').totals.balanceHeadTrust, undefined);
+});
+
 test('a goal that falls due on the way is paid with what it had, and leaves the card', () => {
   // A and B leave 100 each: C starts at 1,200, kite 600 of 600 and lamp 600 of 900.
   // Kite (Nov 10) takes 600 and lamp (Nov 12) the 600 it had, not its 900. C leaves 1,000: D starts at 1,000.
