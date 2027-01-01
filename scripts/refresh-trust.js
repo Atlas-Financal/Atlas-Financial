@@ -187,6 +187,8 @@ function coverageLimitsFrom(parts) {
   const coverage = parts.coverage;
   if (parts.cardPurchaseCoverage?.status === 'unavailable') {
     add('card-purchase-coverage-unconfirmed', parts.cardPurchaseCoverage.reason);
+    // A doubt about a payment alone changes no figure (forecast-card-rule.js).
+    if (parts.cardPurchaseCoverage.paymentDoubtOnly === true && out.length) out.at(-1).paymentDoubtOnly = true;
   }
   if (coverage && coverage.reason) add('forecast-coverage', coverage.reason);
   if (coverage && coverage.status === 'stale') {

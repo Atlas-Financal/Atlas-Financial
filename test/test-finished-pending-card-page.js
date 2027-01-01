@@ -34,8 +34,9 @@ const cases = [
   { name: 'own transfer', rows: [row(D+'31',7500,'chequing-a','AB321 TFR-TO ACCT','Transfer',{pending:true}), row(D+'31',-7500,'chequing-b','AB321 TFR-FR ACCT','Transfer',{pending:true})], first:850,next:850 },
   { name: 'control', rows: [], first:850,next:850,finish:850 },
   { name: 'own minimum', min:'travelvisa', rows:[payment(D+'31',true,{plaid:'min1',until:pendingUntil,...named})], first:775,next:null },
-  { name: 'unrelated minimum', min:'cashback', rows:[payment(D+'31',true,{plaid:'min2',until:pendingUntil,...named})], first:750,next:null },
-  { name: 'unnamed, unrelated minimum', min:'cashback', rows:[payment(D+'31',true,{plaid:'min3',until:pendingUntil})], first:750,next:null },
+  // One card rule (RULE.md 7), both: 1,000 - 150 - 75 = 775; the 25 nobody paid goes on into January.
+  { name: 'unrelated minimum', min:'cashback', rows:[payment(D+'31',true,{plaid:'min2',until:pendingUntil,...named})], first:775,next:null },
+  { name: 'unnamed, unrelated minimum', min:'cashback', rows:[payment(D+'31',true,{plaid:'min3',until:pendingUntil})], first:775,next:null },
 ];
 function canonical(c) {
   const d=H.canonical(), p=d.plan;
@@ -71,7 +72,7 @@ const records = s => s.rows.map(r => JSON.parse(r.record).content);
       // figure, not a separate old-base overlay. It must not be deducted twice.
       assert.equal(v.stackSummary.surplus.amount,date===J+'01'?c.first:c.next,label+' fresh canonical amount');
       assert.equal(v.stackSummary.finishedPendingSurplus,undefined,label+' no duplicate overlay');
-      if(date===J+'01'&&c.min) assert.ok(v.stackSummary.surplus.terms.credit>=25,label+' no minimum released');
+      if(date===J+'01'&&c.min==='travelvisa') assert.ok(v.stackSummary.surplus.terms.credit>=25,label+' no minimum released');
       if (date===J+'01' && c.name==='posted December') {
         const page=await loadStackPage({data,periods:{monthly:[]}}); await page.selectPeriod(period.start);
         assert.equal(page.status(),'rendered'); assert.deepEqual(page.errors,[]);

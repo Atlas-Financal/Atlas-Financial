@@ -1,9 +1,9 @@
 'use strict';
 // #2890. Real refresh and timed capture against the same invented provider. Sep18-Oct1:
 // 3,100 received - 250 Bills - 82 minimums - (820 + 150 card purchase) = 1,798.
-// A return first seen after the save never changes the old Budget, Credit or Surplus.
-// The old card debt is lower in the running period; no counter-amount is moved into old Credit. Oct2-Oct15
-// closes at 885 in the same fixture; the two finished figures sum to 2,683.
+// Compare purchases only on both sides of the finished reading; a refund never changes the record.
+// The old card debt is lower in the running period; no counter-amount is moved into old Credit. The current
+// main card rule closes the next period at 860 for a repaid-card late return, otherwise 885.
 const assert = require('node:assert/strict'), path = require('node:path');
 const { H, at, rowsFor, identity } = require('./lib/refresh-household/scenario');
 const driver = require('./lib/refresh-household/driver')(path.join(__dirname, '..'), { identity, closeConnections: true });
@@ -61,9 +61,61 @@ const cases={
   none:{mode:{never:true},before:[1798,970,82],after:[1798,970,82],sum:2683},
   unpaid:{mode:{paid:0},before:[1798,970,82],after:[1798,970,82]},
 };
+
+// The third review: refund already in a 790 Budget / 1,978 close. Whether
+// it was observed by the page before saving is immaterial. A late 80
+// purchase lowers that saved amount by the full 80.
+async function reviewPlay(saver, variant) {
+  const shared={rows:[],picture:null}, session=driver.session(shared), row=(id,cents,from,until)=>({
+    id,acct:'chequing-b',date:'2026-09-28',cents,cat:'Groceries',payee:'Invented Store',from,...(until?{until}:{})
+  });
+  const base={acct:'chequing-b',date:'2026-09-25',cents:82000,from:at('2026-09-25',8)};
+  const rows=rowsFor({rows:()=>[...(variant==='move'?[{...base,id:9141,until:at('2026-10-05',8)},{...base,id:9141,cat:'Fuel',from:at('2026-10-05',8)}]:[base]),row(9131,-3000,variant==='minutes'?at('2026-10-02',7.75):at('2026-09-28',8),at('2026-10-04',8)),
+    row(9132,-3000,at('2026-10-06',8)),...(variant==='move'?[]:[row(9133,8000,at('2026-10-05',8))])]});
+  const refresh=async(date,hour,cap=true)=>{
+    const now=H.iso(at(date,hour)),bank=H.snapshot(rows,at(date,hour)-600000);
+    return session.refresh(H.canonical(),now,bank,'ok',cap);
+  };
+  if(variant==='noRead' && saver==='refresh')await refresh('2026-10-01',20,false);
+  if(variant!=='noRead')await refresh('2026-10-02',7.5,false);
+  if(saver==='timer'){
+    const result=await session.timed(H.canonical(),H.iso(at('2026-10-02',8)),H.snapshot(rows,at('2026-10-02',8)-600000),{start:P,end:END});
+    assert.ok(['appended','duplicate'].includes(result),result);
+  }else await refresh('2026-10-02',8);
+  const original=archive(shared,P);assert.equal(original.length,1);
+  if(variant==='forget'){shared.picture=null;session.restart();}
+  if(variant==='legacy'){
+    const atFirst=await refresh('2026-10-03',12);
+    assert.equal(driver.advise(atFirst.data).payPeriodViews.find(r=>r.start===P).stackSummary.surplus.amount,1978);
+    const old=JSON.parse(shared.picture.record);
+    const reads=old.picture.data.liveOverlay.closedPeriods.reads;
+    let replaced=0;
+    for(const entry of reads)for(const read of entry.list){
+      if(!read.purchaseTotals)continue;
+      delete read.purchaseTotals;
+      read.totals=[[read.base,read.at,read.rows.map(([id,cents])=>[id,cents])]];
+      replaced++;
+    }
+    assert.ok(replaced>0,'legacy net comparison fixture');
+    shared.picture={...shared.picture,record:JSON.stringify(old)};
+    session.restart();
+  }
+  for(const date of [...(variant==='legacy'?[]:['2026-10-03']),'2026-10-04','2026-10-05','2026-10-06','2026-10-16']){
+    const {data}=await refresh(date,12),view=driver.advise(data).payPeriodViews.find(row=>row.start===P);
+    const hand=variant==='move'||date<'2026-10-05'?[1978,790,82]:[1898,870,82];
+    assert.deepEqual([view.stackSummary.surplus.amount,view.budgetHold,view.stackSummary.surplusCredit.amount],hand,`${variant} ${saver} ${date}`);
+    assert.deepEqual(archive(shared,P),original);
+  }
+}
 (async()=>{await driver.ready;let failures=0,run=0;
  for(const [name,x] of Object.entries(cases))for(const saver of ['refresh','timer']){
   const label=`${name} ${saver}`;if(process.argv[2]&&!label.includes(process.argv[2]))continue;run++;
-  try{const rows=await play(saver,x.mode);console.log(label,JSON.stringify(rows));for(const read of rows){assert.deepEqual([read.old,read.budget,read.credit],read.date<'2026-10-05'?x.before:(x.afterBySaver?.[saver]||x.after),`${label} ${read.date}`);}const last=rows.at(-1);assert.ok(last.nextSaved);assert.equal(last.next,885,`${label} next close remains independent`);if(x.sum!==undefined)assert.equal(last.old+last.next,x.sum,`${label} two-period total`);for(const row of rows.filter(row=>!row.nextSaved)){const late=['full','partial','extra','receipt','sameLine','latePayment'].includes(name)&&row.date>='2026-10-05';assert.equal(row.next,name==='unpaid'||late?95:120,`${label} running next period ${row.date}`);}console.log('PASS '+label);}catch(e){console.error('FAIL '+label,e.message);failures++;}
- }assert.ok(run);console.log(`${run-failures}/${run} passed`);process.exitCode=failures?1:0;
+  try{const rows=await play(saver,x.mode);console.log(label,JSON.stringify(rows));for(const read of rows){assert.deepEqual([read.old,read.budget,read.credit],read.date<'2026-10-05'?x.before:(x.afterBySaver?.[saver]||x.after),`${label} ${read.date}`);}const last=rows.at(-1);assert.ok(last.nextSaved);const nextClose=['full','partial','extra','receipt','sameLine','latePayment'].includes(name)?860:885;
+    assert.equal(last.next,nextClose,`${label} next close remains independent`);if(x.sum!==undefined)assert.equal(last.old+last.next,x.sum+nextClose-885,`${label} two-period total`);for(const row of rows.filter(row=>!row.nextSaved)){const late=['full','partial','extra','receipt','sameLine','latePayment'].includes(name)&&row.date>='2026-10-05';assert.equal(row.next,name==='unpaid'||late?95:120,`${label} running next period ${row.date}`);}console.log('PASS '+label);}catch(e){console.error('FAIL '+label,e.message);failures++;}
+ }
+ for(const variant of ['noRead','forget','minutes','legacy','move'])for(const saver of ['refresh','timer']){
+  const label='review '+variant+' '+saver;if(process.argv[2]&&!label.includes(process.argv[2]))continue;run++;
+  try{await reviewPlay(saver,variant);console.log('PASS '+label);}catch(e){console.error('FAIL '+label,e.message);failures++;}
+ }
+ assert.ok(run);console.log(`${run-failures}/${run} passed`);process.exitCode=failures?1:0;
 })().catch(e=>{console.error(e);process.exitCode=1;}).finally(()=>driver.close());

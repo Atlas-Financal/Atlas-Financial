@@ -66,17 +66,19 @@ async function pair(rows, paid, total, minimum, unnamed = 0) {
 }
 
 // name, payments, receipts and other card rows, paid, total, [covered, still to pay, deduction], sheet Paid back
+// The deduction is all that left Bills or Weekly for the card, and what is still to send of the minimum (3.11); Savings costs neither.
 const KEPT = [
-  ['43 on a minimum of 20', [sent(43)], [receipt(43)], 43, [true, 0, 20], '$43'],
-  ['the receipt one day later', [sent(43)], [receipt(43, '2026-08-19')], 43, [true, 0, 20], '$43'],
-  ['the receipt three days later', [sent(43)], [receipt(43, '2026-08-21')], 43, [true, 0, 20], '$43'],
+  ['43 on a minimum of 20', [sent(43)], [receipt(43)], 43, [true, 0, 43], '$43'],
+  ['the receipt one day later', [sent(43)], [receipt(43, '2026-08-19')], 43, [true, 0, 43], '$43'],
+  ['the receipt three days later', [sent(43)], [receipt(43, '2026-08-21')], 43, [true, 0, 43], '$43'],
   ['exactly 20', [sent(20)], [receipt(20)], 20, [true, 0, 20], '$20'],
   ['12 on 20 shows 12', [sent(12)], [receipt(12)], 12, [false, 8, 20], '$12'],
-  ['from Savings', [sent(43, { atlasAccountId: 'savings', accountRole: 'household-reserve' })], [receipt(43)], 43, [true, 0, 20], '$43'],
+  ['from Savings', [sent(43, { atlasAccountId: 'savings', accountRole: 'household-reserve' })], [receipt(43)], 43, [true, 0, 0], '$43'],
+  // Q1: Weekly older-debt excess does not leave the Credit deduction; all 43 was still paid.
   ['from Weekly', [sent(43, { atlasAccountId: 'chequing-b' })], [receipt(43)], 43, [true, 0, 20], '$43'],
-  ['two payments, two receipts: once each', [sent(43), sent(25)], [receipt(43), receipt(25)], 68, [true, 0, 20], '$68'],
-  ['two payments, one receipt', [sent(43), sent(25)], [receipt(43)], 68, [true, 0, 20], '$68'],
-  ['the receipt still pending', [sent(43)], [receipt(43, '2026-08-20', { pending: true })], 43, [true, 0, 20], '$43'],
+  ['two payments, two receipts: once each', [sent(43), sent(25)], [receipt(43), receipt(25)], 68, [true, 0, 68], '$68'],
+  ['two payments, one receipt', [sent(43), sent(25)], [receipt(43)], 68, [true, 0, 68], '$68'],
+  ['the receipt still pending', [sent(43)], [receipt(43, '2026-08-20', { pending: true })], 43, [true, 0, 43], '$43'],
 ];
 for (const [name, payments, cardRows, paid, figures, onSheet] of KEPT) {
   test(`no purchases, ${name}: the same paid figure before and after the card's receipt`, async () => {

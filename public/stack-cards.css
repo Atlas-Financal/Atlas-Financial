@@ -70,6 +70,9 @@ html.stack-view .sc-check{color:#0f7a43;font-size:20px;font-weight:800;line-heig
 html.stack-view .sc-pend{color:#5b6470;font-size:20px;font-weight:800;line-height:1}
 /* Bills account (Dale's decision on #821): sky blue, its own rules and secondary ink. */
 html.stack-view .sc-billsacct{--sc-line:#9fcbe8;--sc-muted:#2f5d7c}
+/* The expanded bank reading sits below the title and chevron. Give the figure the full row
+ * so enlarged text can keep the amount together and move "now" onto a second line if needed. */
+html.stack-view .sc-billsacct[open] .sc-f{grid-column:1/-1;min-width:0;white-space:normal;overflow-wrap:anywhere}
 html.stack-view .sc-billsacct .sc-s,html.stack-view .sc-billsacct .sc-f i{color:var(--sc-muted);opacity:1}
 html.stack-view .sc-payday-check{grid-area:b;margin-top:4px;font-size:13.5px;line-height:16px;font-weight:500;color:var(--sc-muted)}
 /* Use the existing bar slot without growing the 62px closed Bills account head. */

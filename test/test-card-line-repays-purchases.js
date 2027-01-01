@@ -52,7 +52,8 @@ const OLD = bought('2026-10-02', 230), CASES = [
   ['230 bought before, 230 sent', 40, [OLD, ...sent('2026-10-14', 230)], 0, 0],
   ['230 bought before, 100 sent', 40, [OLD, ...sent('2026-10-14', 100)], 0, 0],
   ['230 bought before, 250 sent: 250 - 230', 40, [OLD, ...sent('2026-10-14', 250)], 20, 0],
-  ['230 bought before, 30 sent: 40 - 30 still held', 40, [OLD, ...sent('2026-10-14', 30)], 0, 10],
+  // The 10 still held is sent on Oct 30: 30 + 10 = 40 left in all, and all of it repays the 230 that came off already: 850 - 0 once it is paid.
+  ['230 bought before, 30 sent: 40 - 30 still held', 40, [OLD, ...sent('2026-10-14', 30)], 0, 10, { repays: true }],
   ['230 bought before and 25 now, 250 sent: the 25', 40, [OLD, bought('2026-10-13', 25), ...sent('2026-10-14', 250)], 25, 0],
   ['40 bought, 40 sent', 40, [bought('2026-10-13', 40), ...sent('2026-10-14', 40)], 40, 0],
   ['40 bought, 40 sent, 60 due: 60 - 40 still held', 60, [bought('2026-10-13', 40), ...sent('2026-10-14', 40)], 40, 20],
@@ -68,7 +69,8 @@ const OLD = bought('2026-10-02', 230), CASES = [
   ['a bill of 100 on the card, 40 sent', 60, sent('2026-10-18', 40), 100, 20, { bill: 100 }],
   ['a bill of 100 on the card, 130 sent: 100 + 30', 60, sent('2026-10-18', 130), 130, 0, { bill: 100 }],
   ['a bill of 100 on the card, 190 sent: 100 + 90', 60, sent('2026-10-18', 190), 190, 0, { bill: 100 }],
-  ['230 bought before, 100 sent before the close', 60, [OLD, ...sent('2026-10-11', 100)], 0, 60],
+  // The same with 100 + 60 = 160 of the 230: 850 - 0 once the 60 is paid.
+  ['230 bought before, 100 sent before the close', 60, [OLD, ...sent('2026-10-11', 100)], 0, 60, { repays: true }],
   ['a bill of 100 on the card, 100 bought too, 230 sent: 200 + 30', 60, [bought('2026-10-13', 100), ...sent('2026-10-18', 230)], 230, 0, { bill: 100 }],
   ['40 bought, 40 sent before the close', 60, [bought('2026-10-10', 40), ...sent('2026-10-11', 40)], 40, 60],
   ['40 bought, 40 sent with the statement named: that first, 40 + 40', 60, [bought('2026-10-13', 40), ...sent('2026-10-14', 40, BOTH)], 80, 20],
@@ -95,12 +97,13 @@ const UNMET = [
 ];
 let failures = 0, checks = 0;
 const table = [];
-for (const down of [false, true]) for (const [what, minimum, rows, off, held, { bill = 0, ...dates } = {}] of CASES) {
+for (const down of [false, true]) for (const [what, minimum, rows, off, held, { bill = 0, repays = false, ...dates } = {}] of CASES) {
   const name = (down ? 'pay-down' : 'everyday') + ': ' + what;
   if (process.argv[2] && !name.includes(process.argv[2])) continue;
   const world = { down, minimum, bill, rows, ...dates }, wrong = [], is = (where, got, want) => { checks++; if (got !== want) wrong.push(`${where} ${got} for ${want}`); };
   // What is still held is sent on Oct 30, so the second period ends with nothing owing.
   const done = { ...world, rows: held ? [...rows, ...sent('2026-10-30', held)] : rows };
+  const rest = repays ? 0 : held; // what the held part takes off once it is paid: nothing where it repays purchases counted before
   const first = close(PAY[2], world), open = surplus(views('2026-10-22', world), PAY[1]);
   is('open', open, 850 - off);
   is('finished', surplus(views(PAY[2], world), PAY[1]), 850 - off);
@@ -109,10 +112,10 @@ for (const down of [false, true]) for (const [what, minimum, rows, off, held, { 
   let second;
   for (const [beside, closes] of [['', undefined], [' beside the saved one', [first]]]) {
     is('next' + beside, surplus(views('2026-10-27', world, closes), PAY[2]), 850 - held);
-    is('next, the rest paid' + beside, second = surplus(views('2026-11-02', done, closes), PAY[2]), 850 - held);
-    is('next finished' + beside, surplus(views(PAY[3], done, closes), PAY[2]), 850 - held);
+    is('next, the rest paid' + beside, second = surplus(views('2026-11-02', done, closes), PAY[2]), 850 - rest);
+    is('next finished' + beside, surplus(views(PAY[3], done, closes), PAY[2]), 850 - rest);
   }
-  is('next saved', close(PAY[3], done, [first]).content.publication.closeStackSurplus?.amount ?? null, 850 - held);
+  is('next saved', close(PAY[3], done, [first]).content.publication.closeStackSurplus?.amount ?? null, 850 - rest);
   // Cash that left Bills for this card against what the two periods took off for it. They differ only by purchases: one counted in an
   // earlier period and repaid now, or one counted now and not yet repaid. A payment that names its minimum repays no purchase.
   const sum = pick => done.rows.filter(pick).reduce((total, row) => total + row.amount, 0);
@@ -121,7 +124,7 @@ for (const down of [false, true]) for (const [what, minimum, rows, off, held, { 
   const named = sum(row => row.account === 'chequing-a' && row.notes === BOTH);
   const paid = sum(row => row.account === 'chequing-a' && row.date < PAY[2]) - named, before = Math.min(older, paid), unpaid = now - Math.min(now, paid - before);
   const taken = 850 - open + 850 - second;
-  is('cash against taken off', taken, cash - before + unpaid);
+  is('cash against taken off', taken, cash - before - (held - rest) + unpaid);
   table.push([name, cash, taken, before, unpaid]);
   if (wrong.length) failures++;
   console.log(`  ${wrong.length ? 'FAIL' : 'PASS'}  ${name}${wrong.length ? '  - ' + wrong.join(', ') : ''}`);

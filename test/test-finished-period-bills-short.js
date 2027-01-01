@@ -93,8 +93,8 @@ async function older(paid) {
   const ownEnd = (await run('2026-12-04', [['2026-12-04', 12]])).older;
   return { ownEnd, timer: await run('2027-01-02', [late, next, ['2027-01-01', 0, DECEMBER], day]), refresh: await run('2027-01-02', [late, next, ['2027-01-01', 1], day]) };
 }
-const staysBlank = async (paid, hand) => {
-  const held = { older: [null], december: [603] };
+const staysBlank = async (paid, hand, late = null) => {
+  const held = { older: [late], december: [603] };
   assert.deepEqual(await older(paid), { timer: held, refresh: held, ownEnd: [hand] });
 };
 const WITHHELD = 'unavailable ' + SHORT;
@@ -127,10 +127,10 @@ const tests = {
     await saved([bought('mbna', '2026-12-10', 1400), bought('mbna', '2026-12-20', 120), ...sent('travelvisa', '2026-12-14', 63), ...LINE, ...sent('tdcc', '2026-12-29', 42),
       bought('cashback', '2026-12-18', 20), ...sent('cashback', '2026-12-19', 20, { from: 'savings' }), REFUND], 613);
   },
-  async 'the running period stays as it was: it is not judged this way before it ends'() {
-    // Dec 30: card A's 11 is still held until the period is over, 495 - 11 = 484.
+  async 'the running period reads the same as it will when it has ended'() {
+    // Dec 30: card A's 11 was met by Savings, so nothing of it is held: 495.
     const r = await live([...EVERY, UNKNOWN, ...OTHERS, ...LINE, BOUGHT, ...sent('tdcc', '2026-12-28', 150)], { period: { ...DECEMBER, evening: '2026-12-29', day: '2026-12-30' } });
-    assert.deepEqual([r.closes, r.page, r.today], [['waits', 'waits'], 484, WITHHELD]);
+    assert.deepEqual([r.closes, r.page, r.today], [['waits', 'waits'], 495, WITHHELD]);
     // Dec 22: the cash still to go out in the week ahead holds that 11.
     const early = await live([...EVERY, bought('mbna', '2026-12-10', 1400), row('mbna', '2026-12-20', -25, 'Invented credit'), ...OTHERS], { period: { ...DECEMBER, evening: '2026-12-21', day: '2026-12-22' } });
     assert.deepEqual([early.ahead, early.today], [11, WITHHELD]);

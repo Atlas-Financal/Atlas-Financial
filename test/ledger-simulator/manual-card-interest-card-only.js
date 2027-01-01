@@ -143,7 +143,7 @@ function assertManualCardSyncBoundary(state, label) {
   );
 }
 
-async function verifyManualCard({ cardId, minimumDate, expectedMin, expectedClose, expectedSurplus, paymentPayee }) {
+async function verifyManualCard({ cardId, minimumDate, expectedMin, expectedDeduction = expectedMin, expectedClose, expectedSurplus, paymentPayee }) {
   const control = await readManualCard(cardId, [], { minimumDate });
   assert.equal(control.groceries.spent, 0, cardId + ' control: Groceries spent is 0');
   assert.equal(control.view.budgetHold, 150, cardId + ' control: Budget hold is 150');
@@ -151,7 +151,7 @@ async function verifyManualCard({ cardId, minimumDate, expectedMin, expectedClos
   assert.equal(control.view.stackSummary.surplus.amount, expectedSurplus, cardId + ' control: Surplus');
   assert.equal(control.line.balance.amount, 400, cardId + ' control: card balance is 400');
   assert.equal(control.line.target.amount, expectedMin, cardId + ' control: card target equals scheduled minimum');
-  assert.equal(control.line.deduction.amount, expectedMin, cardId + ' control: card deduction equals scheduled minimum');
+  assert.equal(control.line.deduction.amount, expectedDeduction, cardId + ' control: card deduction equals scheduled minimum');
   assert.equal(control.line.transactions.length, 0, cardId + ' control: no card transactions');
   assertManualCardSyncBoundary(control, cardId + ' control');
 
@@ -278,11 +278,14 @@ async function proveManualCardInterestCardOnly() {
     expectedSurplus: 825,
     paymentPayee: 'MBNA M/C',
   });
-  // Manual card 2 (triangle) with no minimum due in the active period.
+  // Manual card 2 (triangle): the prior plan alone, without an issuer or
+  // saved unpaid occurrence, proves no carry. Baseline 1000 - 150 = 850.
+  // $30 actual interest still lowers it to 820 on the card, not Budget.
   await verifyManualCard({
     cardId: 'triangle',
     minimumDate: '2026-09-25',
     expectedMin: 0,
+    expectedDeduction: 0,
     expectedClose: 1350,
     expectedSurplus: 850,
     paymentPayee: null,

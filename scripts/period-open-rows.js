@@ -21,6 +21,8 @@ const LIMIT_DAYS = 5;
 // So long after the end of its period, what still holds it open is said in the log, so that somebody looks: a row that is still listed as
 // pending, or an account that no longer delivers.
 const OVERDUE_DAYS = 7;
+// An equal payment dated so many days after a missing one, or fewer, may be its posting: the wait itself, and a weekend at each end.
+const COPY_DAYS = LIMIT_DAYS + 5;
 // So many ended periods keep a list while they are not saved, and so many in all keep what they were saved without.
 const ENDED_PERIODS = 6, KEPT_PERIODS = 26;
 
@@ -48,11 +50,26 @@ const openIn = (packet, period) => openRows(packet).filter(tx => inside(tx.date,
 
 // Only an opaque seal of the bank-written payee, never the payee text.
 const payeeSealOf = tx => tx?.originalDescriptionKnown === true && typeof tx.bankPayeeSeal === 'string' && /^[0-9a-f]{64}$/.test(tx.bankPayeeSeal) ? tx.bankPayeeSeal : null;
-// unsealed: the bank named a payee, but this picture (from before the seal)
-// cannot compare it. Only the pairing below asks; the list never keeps it.
+// A debit of household chequing whose own words name a card or the line of credit: which one, and what its note says of the minimum. The card rule's
+// walk (public/forecast-card-rule.js) needs both once the bank no longer lists the row.
+const WEEKLY_AND_BILLS = ['chequing-a', 'chequing-b'];
+function cardOf(tx) {
+  const payer = Number(tx.amount) > 0 && WEEKLY_AND_BILLS.includes(tx.atlasAccountId || tx.account) && tx.accountRole === 'household-cash'
+    && !tx.representedBill && !tx.helocRecurringBillOverlap && !tx.contradictoryEvidence && !tx.pendingAmountEstimated ? Forecast.payingSidePayment(tx) : null;
+  const card = payer?.cardId || payer?.byAmountCard;
+  return card ? { card, ...(payer.cardId ? {} : { guess: true }), ...(tx.cardMinimumStatement ? { statement: tx.cardMinimumStatement } : {}),
+    ...(tx.cardMinimumOlderStatement === true ? { older: true } : {}), ...(tx.cardMinimumNamed === true ? { names: true } : {}), ...(tx.cardMinimumMentioned === true ? { mentions: true } : {}) } : null;
+}
+// A named but unsealed row cannot be compared for pending-offset cancellation.
 const bankRow = tx => ({ ref: typeof tx.coverageRef === 'string' ? tx.coverageRef : null,
   account: tx.atlasAccountId || tx.account || null, date: tx.date, amount: Number(tx.amount),
+  ...(cardOf(tx) ? { to: cardOf(tx) } : {}),
   ...(payeeSealOf(tx) ? { payeeSeal: payeeSealOf(tx) } : tx.originalDescriptionKnown === true ? { unsealed: true } : {}) });
+// Every card payment of a reading, pending or posted, for cardWaits.
+const cardRows = data => data.liveOverlay.currentPeriodActuals.transactions.filter(tx => tx && tx.isGroup !== true && tx.id != null && typeof tx.coverageRef === 'string'
+  && typeof tx.date === 'string' && (tx.pending === true || tx.savingsPostingEvidence === 'posted') && tx.pendingPostedDuplicate !== true && !!cardOf(tx))
+  .map(tx => ({ ...bankRow(tx), id: tx.id, pending: tx.pending === true }));
+const samePayment = (a, b) => !!a.to && a.to.card === b.to?.card && a.account === b.account && a.ref !== b.ref && Math.round(a.amount * 100) === Math.round(b.amount * 100);
 // The open rows of a reading, for the list. Posted debits can consume a
 // possible-successor step as well, but never prove that another ref settled.
 const listed = data => openRows(data.liveOverlay.currentPeriodActuals).map(bankRow);
@@ -132,6 +149,12 @@ function cancelledRefs(list, reading, period) {
   return refs;
 }
 
+// Independent account-delivery census for proving an unpaid minimum, including accounts whose end was already seen. Each qualified whole read contributes at most one native sync day.
+function mergeDelivery(end, ...sources) {
+  const keys = new Set(sources.flatMap(source => Object.keys(source || {})));
+  return Object.fromEntries([...keys].map(key => [key, counted(end, ...sources.map(source => Array.isArray(source?.[key]) ? source[key].filter(day => Forecast.financialDate(day) === day) : []))]));
+}
+const allDelivered = list => !!list?.deliveryDays && Object.keys(list.deliveryDays).length > 0 && Object.values(list.deliveryDays).every(days => Array.isArray(days) && days.length >= LIMIT_DAYS);
 const separateRefs = row => Array.isArray(row.separate) ? row.separate.filter(ref => typeof ref === 'string') : [];
 const successorRefs = row => Array.isArray(row.successors) ? row.successors.filter(ref => typeof ref === 'string') : [];
 const knownSeal = row => typeof row.payeeSeal === 'string' && /^[0-9a-f]{64}$/.test(row.payeeSeal);
@@ -158,6 +181,7 @@ function joinRow(a, b) {
   const seal = Object.hasOwn(newer, 'payeeSeal') ? newer.payeeSeal : older.payeeSeal;
   if (typeof seal === 'string') row.payeeSeal = seal;
   else if (Object.hasOwn(newer, 'payeeSeal')) row.payeeSeal = null;
+  if (newer.to || older.to) row.to = newer.to || older.to; // absence says nothing new of it
   if (older.possible === true || newer.possible === true) row.possible = true;
   if (done.length) {
     row.done = least(done);
@@ -182,7 +206,8 @@ function join(left, right) {
   const rows = new Map(left.rows.map(row => [row.ref, row])), ends = { ...left.ends };
   for (const row of right.rows) rows.set(row.ref, rows.has(row.ref) ? joinRow(rows.get(row.ref), row) : row);
   for (const [account, end] of Object.entries(right.ends)) ends[account] = joinEnd(ends[account], end);
-  return { end: left.end, first: least([left.first, right.first]), at: left.at > right.at ? left.at : right.at, ...(left.read || right.read ? { read: true } : {}), ends, rows: [...rows.values()] };
+  const deliveryDays = mergeDelivery(left.end, left.deliveryDays, right.deliveryDays);
+  return { end: left.end, first: least([left.first, right.first]), at: left.at > right.at ? left.at : right.at, ...(left.read || right.read ? { read: true } : {}), ...(Object.keys(deliveryDays).length ? { deliveryDays } : {}), ends, rows: [...rows.values()] };
 }
 
 /* The list after one more reading (server-observation-memory closeReading). `whole`: the bank's list reaches back to the period's first day with
@@ -202,7 +227,7 @@ function advance(list, reading, period) {
   const all = [...reading.rows, ...(reading.posted || [])].filter(row => row.ref);
   const learn = ({ unsealed, ...row }) => rows.set(row.ref, rows.has(row.ref) ? joinRow(rows.get(row.ref), row) : row);
   const seenTogether = row => {
-    const separate = all.filter(other => sameDebitSide(row, other)).map(other => other.ref).sort();
+    const separate = [...new Set([...all.filter(other => sameDebitSide(row, other)), ...(reading.cards || []).filter(other => samePayment(row, other))].map(other => other.ref))].sort();
     return separate.length ? { ...row, separate } : row;
   };
   const offsets = offsetPairs(reading, period);
@@ -215,6 +240,11 @@ function advance(list, reading, period) {
   }
   const next = { end: period.end, first: list?.first < at ? list.first : at, at: list?.at > at ? list.at : at, ...(list?.read ? { read: true } : {}), ends: { ...list?.ends } };
   const today = Forecast.financialDate(at);
+  const delivery = reading.windowStart && reading.windowStart <= period.start
+    ? Object.fromEntries([...reading.synced].filter(([, day]) => day !== undefined) // a card kept by hand has no bank sync to wait for
+      .map(([account, day]) => [account, day && day <= today && day > period.end ? [day] : []])) : {};
+  const deliveryDays = mergeDelivery(period.end, list?.deliveryDays, delivery);
+  if (Object.keys(deliveryDays).length) next.deliveryDays = deliveryDays;
   if (reading.listStart && reading.listStart <= period.start) {
     // A missing outgoing debit can acquire a different ref, amount and
     // date while still pending. Another new pending debit on the same
@@ -313,13 +343,55 @@ function unpaidAfterWait(period, judgment, reading) {
     && reading.posted.some(posted => posted.ref === row.ref && posted.account === row.account && posted.date > period.end));
 }
 
+function minimumAbsenceAfterFive(period, judgment, reading) {
+  if (!period || !judgment?.known || judgment.waits || !reading?.windowStart || reading.windowStart > period.start) return false;
+  // A minimum with no pending predecessor needs independently delivered days, not simply a seen period end or the wall clock. A stale, absent or newly missing account and a possible payment still pending cannot establish absence.
+  const list = judgment.list, today = Forecast.financialDate(reading.checkedAt), delivered = list?.deliveryDays || {};
+  // An account that never had a bank sync (a card kept by hand) is not counted; one that had it and lost it still stands against the proof.
+  const counted = reading.synced instanceof Map ? [...reading.synced].filter(([account, day]) => day !== undefined || Object.hasOwn(delivered, account)) : [];
+  if (!allDelivered(list) || counted.length === 0 || counted.length !== Object.keys(delivered).length) return false;
+  if (counted.some(([account, day]) => day !== today || !Object.hasOwn(delivered, account))) return false;
+  return true;
+}
+
+/* What the card rule must know of the card payments an ended period waits or waited for, as the list stands after this reading: one entry per row.
+ *   listed: the bank still lists it as pending in that period (`by`: the row the page has).
+ *   waited: it is no longer listed and not yet proved gone.
+ *   later: the bank has dated the money after that period: the same reference, or one equal payment from the same account to the same card that was
+ *     not there beside it. That period keeps the minimum it stood for; the rest is the later period's (test/lib/cards-one-rule/RULE.md, sentence 3).
+ * One that posted in the period is read from its own row, and one proved gone is nothing: neither has an entry. Of a period that is saved only
+ * `later` is still said, for a page that has not read the saved record yet: the record itself comes first. */
+function cardWaits(lists, reading) {
+  const cards = reading?.cards || [], used = new Set(), out = [];
+  for (const list of (lists || []).filter(one => readable(one) && one.end < reading?.start)) {
+    const rows = list.final ? list.cards || [] : list.rows, known = new Set(rows.map(row => row.ref));
+    for (const row of [...rows].sort((a, b) => a.date.localeCompare(b.date) || (a.ref < b.ref ? -1 : 1))) {
+      if (!row.to || !WEEKLY_AND_BILLS.includes(row.account) || row.date > list.end) continue;
+      const entry = { end: list.end, date: row.date, account: row.account, cents: Math.round(row.amount * 100), ...row.to };
+      const own = cards.filter(other => other.ref === row.ref);
+      if (own.length === 1) {
+        if (own[0].date > list.end) out.push({ ...entry, cents: Math.round(own[0].amount * 100), state: 'later' });
+        else if (own[0].pending && !list.final) out.push({ ...entry, cents: Math.round(own[0].amount * 100), date: own[0].date, state: 'listed', by: own[0].id });
+        continue;
+      }
+      if (own.length || row.done || reading.present?.has(row.ref)) continue;
+      const copy = cards.filter(other => !other.pending && samePayment(row, other) && !known.has(other.ref) && !used.has(other.ref) && !separateRefs(row).includes(other.ref)
+        && other.date >= row.date && other.date <= Forecast.addDays(row.date, COPY_DAYS)).sort((a, b) => a.date.localeCompare(b.date) || (a.ref < b.ref ? -1 : 1))[0];
+      if (copy) { used.add(copy.ref); if (copy.date > list.end) out.push({ ...entry, state: 'later' }); continue; }
+      if (!list.final && !(row.days?.length >= LIMIT_DAYS)) out.push({ ...entry, state: 'waited' });
+    }
+  }
+  return out;
+}
+
 const undecided = list => !!list && !list.final && list.rows.some(row => !row.done);
 
 // The list once its period is saved for good: what it was saved without, so that a later posting can be named.
-const finish = list => (list.final ? list : { end: list.end, final: true,
+const finish = list => (list.final ? list : { end: list.end, final: true, ...(list.rows.length && list.rows.every(row => row.done) ? { waited: true } : {}),
+  ...(list.rows.some(row => row.to) ? { cards: list.rows.filter(row => row.to).map(({ ref, account, date, amount, to, done, separate }) => ({ ref, account, date, amount, to, ...(done ? { done } : {}), ...(separate ? { separate } : {}) })) } : {}),
   rows: list.rows.filter(row => !row.done).map(({ ref, account, date, amount, gone, possible }) => ({ ref, account, date, amount, gone, ...(possible === true ? { possible } : {}) })) });
 
 // The two things the log says of it, as fixed codes.
 const NOTES = Object.freeze({ overdue: 'history-closing-row-still-undecided', without: 'history-closing-saved-without-missing-row' });
 
-module.exports = { LIMIT_DAYS, OVERDUE_DAYS, ENDED_PERIODS, KEPT_PERIODS, NOTES, openRows, openIn, listed, posted, withoutPayeeSeals, pendingRefs, externalRefs, readable, join, advance, judge, cancelledRefs, unpaidAfterWait, undecided, finish };
+module.exports = { LIMIT_DAYS, OVERDUE_DAYS, ENDED_PERIODS, KEPT_PERIODS, NOTES, openRows, openIn, listed, posted, cardRows, cardWaits, withoutPayeeSeals, pendingRefs, externalRefs, readable, join, advance, judge, cancelledRefs, unpaidAfterWait, minimumAbsenceAfterFive, undecided, finish };

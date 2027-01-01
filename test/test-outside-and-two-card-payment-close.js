@@ -50,7 +50,9 @@ result={mode,day,timer,notes:t.notes.slice(-1),refresh:press.cap,page:view(press
 minimums:driver.F.cardMinimumState(press.data.plan,driver.F.budgetAsOf(press.data),driver.F.budgetRecommendInputs(press.data)).payments.map(r=>({id:r.id,date:r.cashSentOn,paid:r.cashPaid,issuer:r.issuerMinimumStatus}))};
 console.log(JSON.stringify(result));if(i<(linked?5:10)){assert.deepEqual(result.timerSaved,[]);assert.deepEqual(result.refSaved,[]);}if(result.timerSaved.length&&result.refSaved.length)break;
 }
-console.log(JSON.stringify({final:result}));assert.equal(result.timerSaved.length,1);assert.equal(result.refSaved.length,1);assert.equal(result.timerSaved[0].amount,oldDue?500:800);assert.equal(result.refSaved[0].amount,oldDue?500:800);
+console.log(JSON.stringify({final:result}));assert.equal(result.timerSaved.length,1);assert.equal(result.refSaved.length,1);
+// One card rule (RULE.md 7), cards-old-gone: 800 - the bill of 120 = 680; the 180 nobody paid goes on once (its carried rows below).
+const close=mode==='cards-old-gone'?680:oldDue?500:800;assert.equal(result.timerSaved[0].amount,close);assert.equal(result.refSaved[0].amount,close);
 for(const close of [...result.timerSaved,...result.refSaved]){assert.equal(close.state,'complete-at-capture');assert.equal(close.asOf,linked?'2027-01-05':'2027-01-10');assert.deepEqual(close.source,{status:'complete',reasons:[]});if(oldDue){assert.equal(close.bills.length,3);assert.ok(close.bills.every(row=>row.status!=='PAID'&&row.remaining===row.planned));}}
 assert.equal(result.day,linked?'2027-01-05':'2027-01-10');
 if(oldDue){

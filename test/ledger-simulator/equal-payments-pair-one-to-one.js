@@ -96,11 +96,12 @@ function mutantResults(from, to) {
     const eq = require(${JSON.stringify(__filename)});
     process.stdout.write(JSON.stringify(eq.statuses()));`;
   const res = spawnSync(process.execPath, ['-e', code], { encoding: 'utf8', cwd: path.resolve(__dirname, '..', '..') });
+  assert.doesNotMatch(res.stderr || '', /mutant did not apply/, 'mutant must remove a real source guard');
   // A mutant that makes the page code throw is caught as surely as one that changes a result.
   return res.status === 0 ? JSON.parse(res.stdout) : 'CRASH: ' + res.stderr.split('\n').find(line => /Error/.test(line));
 }
 // A mutant shows in the hold or in a figure: a debit nobody noted is not held, so the status alone would miss its guard.
-const statuses = () => scenarios().map(([name, s]) => [name, s.coverage.status, s.period.stackSummary.surplus.amount, s.period.fromTodayFunding.availableNow]);
+const statuses = () => scenarios().map(([name, s]) => [name, s.coverage.status, s.period.stackSummary.surplus.amount, s.period.fromTodayFunding.availableNow, s.coverage.reservedCash, s.period.stackSummary.surplus.unassignedPayments, s.coverage.payments.map(p=>[p.amount,p.minimumPayment,p.backfill,p.cardPayment]).sort()]);
 
 async function proveEqualPaymentsPairOneToOne() {
   const all = scenarios();
@@ -131,7 +132,7 @@ async function proveEqualPaymentsPairOneToOne() {
   // Controls: the single pair is unchanged, and every asymmetric shape stays held with the same ambiguity.
   assert.equal(run(world([purchase, cashLeg(105, { notes: TRAVEL }), cardCredit(105)])).coverage.status, 'ready');
   const byName = Object.fromEntries(all);
-  for (const name of ['one debit, two receipts', 'two debits, three receipts', 'a third candidate debit',
+  for (const name of ['one debit, two receipts', 'two debits, three receipts',
     'one debit is a represented scheduled amount', 'unequal posting evidence', 'a whole side shifted, not posted']) {
     assert.equal(byName[name].coverage.status, 'unavailable', name + ': stays held');
   }
@@ -142,6 +143,10 @@ async function proveEqualPaymentsPairOneToOne() {
     ['a whole side shifted across the period boundary', 140]]) {
     assert.deepEqual([byName[name].coverage.status, byName[name].period.fromTodayFunding.availableNow], ['ready', available], name + ': counted');
   }
+  // #2554: two named debits have their two receipts; the third nameless debit costs another 105, once.
+  const third = byName['a third candidate debit'];
+  assert.deepEqual([third.coverage.status, third.period.stackSummary.surplus.amount, third.period.stackSummary.surplus.unassignedPayments,
+    third.coverage.reservedCash, third.period.fromTodayFunding.availableNow, third.coverage.payments.length], ['ready', 615, 105, 0, null, 2]);
   held(byName['one debit, two receipts'], 'one debit, two receipts');
   held(byName['two debits, three receipts'], 'two debits, three receipts');
   assert.equal(byName['different amounts pair normally'].coverage.status, 'ready', 'unequal amounts are two unique pairs, not a cohort');
@@ -162,7 +167,7 @@ async function proveEqualPaymentsPairOneToOne() {
   const mutants = {
     'unequal counts allowed': ['group.length !== cash.length', 'false'],
     'note not required': ['notePays(c) !== first.account', 'false'],
-    'signatures not compared': ['new Set(group.map(cohortSignature)).size !== 1 || new Set(cash.map(cohortSignature)).size !== 1', 'false'],
+    'signatures not compared': ['new Set(group.map(undated).map(cohortSignature)).size !== 1 || new Set(cash.map(undated).map(cashSignature)).size !== 1', 'false'],
     'debit day not compared with receipt day': ['cash.some(c => c.tx.date !== first.tx.date)', 'false'],
     'represented debit ignored': ['cash.some(c => c.tx.id != null && representedIds.has(String(c.tx.id)))', 'false'],
     // Each debit's own note check is also implied by the signature (it carries the note destination), so checking only the first debit is an equivalent mutant.

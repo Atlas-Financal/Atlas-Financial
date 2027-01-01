@@ -8,6 +8,11 @@ const GUARD = 'if (!card && tx.isGroup !== true && payDownOnly.has(tx.cardPaymen
 if (process.argv[2] === '--mutant') {
   const original = Module._extensions['.js'];
   Module._extensions['.js'] = (module, filename) => {
+    if (filename.endsWith('forecast-card-rule.js')) {
+      const code = fs.readFileSync(filename,'utf8'), guard = '&& tx.isGroup !== true && !skipSplitParent(tx,packet) && tx.representedBill';
+      assert.equal(code.split(guard).length,2,'unique payer-walk group-parent guard');
+      return module._compile(code.replace(guard,'&& tx.representedBill'),filename);
+    }
     if (!filename.endsWith('forecast-card-purchase-matching.js')) return original(module, filename);
     const code = fs.readFileSync(filename, 'utf8');
     assert.equal(code.split(GUARD).length, 2, 'unique group-parent guard');

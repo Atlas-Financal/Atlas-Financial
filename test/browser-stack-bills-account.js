@@ -36,6 +36,10 @@ function world(mode) {
     fx.tx('savings-tx', 'savings', '2026-08-19', 75.00, 'Transfer', { displayedPayee: 'Invented Savings Row', accountRole: 'household-reserve' }),
     fx.tx('prior-period-bills', 'chequing-a', '2026-08-13', 19.99, 'Utilities', { displayedPayee: 'Invented Prior Period' }),
   );
+  if (mode === 'large-heading') {
+    d.plan.startingCash.breakdown.find(r => r.id === 'chequing-a').value = 12053;
+    d.liveOverlay.observedCash.accounts.find(r => r.id === 'chequing-a').value = 12053;
+  }
   if (mode === 'unpaired') pk.transactions = pk.transactions.filter(row => row.id !== 'weekly-credit');
   if (mode === 'stale') d.liveOverlay.operatingPlan = 'unavailable';
   if (mode === 'no-observation') d.liveOverlay.observedCash.accounts = d.liveOverlay.observedCash.accounts.filter(r => r.id !== 'chequing-a');
@@ -46,8 +50,8 @@ function world(mode) {
 const TYPES = { '.js': 'application/javascript', '.css': 'text/css', '.html': 'text/html', '.woff2': 'font/woff2', '.svg': 'image/svg+xml' };
 const flat = s => String(s || '').replace(/\s+/g, ' ').trim();
 
-async function open(browser, width, mode) {
-  const page = await browser.newPage({ viewport: { width, height: 1400 }, reducedMotion: 'reduce' });
+async function open(browser, width, mode, scale = 1, colorScheme = 'light') {
+  const page = await browser.newPage({ viewport: { width, height: 1400 }, reducedMotion: 'reduce', colorScheme });
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
   await page.route('**/*', route => {
@@ -57,10 +61,15 @@ async function open(browser, width, mode) {
     if (['/periods.json', '/balance-history.json', '/running-build.json'].includes(u.pathname)) return route.fulfill({ json: null });
     const file = path.join(root, 'public', u.pathname === '/' ? 'index.html' : u.pathname.slice(1));
     if (!fs.existsSync(file) || !fs.statSync(file).isFile()) return route.fulfill({ status: 404, body: '' });
-    return route.fulfill({ body: fs.readFileSync(file), contentType: TYPES[path.extname(file)] || 'application/octet-stream' });
+    // Simulate enlarged authored text (px declarations as well as relative root sizes).
+    const body = scale !== 1 && path.extname(file) === '.css'
+      ? fs.readFileSync(file, 'utf8').replace(/(font-size\s*:\s*)([\d.]+)px/g, (_, prefix, size) => prefix + Number(size) * scale + 'px')
+      : fs.readFileSync(file);
+    return route.fulfill({ body, contentType: TYPES[path.extname(file)] || 'application/octet-stream' });
   });
   await page.goto('http://stack.test/');
   await page.waitForFunction(() => !document.querySelector('[data-boot-notice]') && document.querySelector('.sc-cards'), null, { timeout: 30000 });
+  if (scale !== 1) await page.evaluate(scale => { document.documentElement.style.fontSize = scale * 100 + '%'; }, scale);
   return { page, errors };
 }
 
@@ -107,6 +116,26 @@ async function open(browser, width, mode) {
       ok(overflow === 0, width + ': no row overflows');
       if (shots) await card.screenshot({ path: path.join(shots, `bills-account-open-${width}.png`) });
       ok(errors.length === 0, width + ': no page errors', errors.join(' | '));
+      await page.close();
+    }
+    console.log('Enlarged Bills account heading stays readable');
+    for (const [width, scale] of [[390, 1], [390, 1.5], [320, 1]]) for (const theme of ['light', 'dark']) {
+      const { page, errors } = await open(browser, width, 'large-heading', scale, theme);
+      const card = page.locator('[data-stack-card="billsacct"]'), head = card.locator('summary');
+      for (const expanded of [false, true]) {
+        if (expanded) { await head.click(); await card.evaluate(e => { if (!e.open) throw Error('Expected open Bills account'); }); }
+        const geometry = await head.evaluate(e => {
+          const figure = e.querySelector('.sc-f'), range = document.createRange();
+          range.selectNodeContents(figure);
+          const bounds = e.getBoundingClientRect();
+          return { text: figure.textContent, font: parseFloat(getComputedStyle(figure).fontSize),
+            fits: e.scrollWidth <= e.clientWidth + 1 && [...range.getClientRects()].every(r => r.left >= bounds.left - 1 && r.right <= bounds.right + 1) };
+        });
+        const label = width + ' / ' + scale * 100 + '% / ' + theme + ' / ' + (expanded ? 'expanded' : 'collapsed');
+        ok(geometry.text === '$12,053 now' && geometry.fits, label + ': readable amount and label fit inside the head', JSON.stringify(geometry));
+        if (expanded) ok(geometry.font === 52 * scale, label + ': expanded figure retains its enlarged font');
+      }
+      ok(errors.length === 0, width + ' / ' + theme + ': no page errors', errors.join(' | '));
       await page.close();
     }
     console.log('3. Equal closed-card heights, in the default order and with each card last');

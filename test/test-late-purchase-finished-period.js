@@ -170,11 +170,11 @@ Object.assign(tests, {
     }
   },
   async 'money back on a late purchase, after a restart'() {
-    // Two late purchases of 80; the 30 refund first seen after save never changes the old 980 Budget or 1,788 Surplus.
+    // Two late purchases of 80; the 30 refund never changes the saved period's 980 Budget or 1,788 Surplus.
     const card = (cents, day, to) => shop(cents, { acct: 'travelvisa', from: at(day, 8), ...to });
     const r = await play(world([card(8000, '2026-10-03'), card(8000, '2026-10-03'), card(-3000, '2026-10-05')], [FIRST, SECOND, ['2026-10-05', 12, 'ok', 'restart'], ['2026-10-16', 12]]));
     assert.deepEqual(r.map(x => old(x)), [[1948, 820], [1788, 980], [1788, 980], [1788, 980]]);
-    // 30 back arrives after save; the saved 820 and 1,948 do not change.
+    // 30 back after save: the saved 820 and 1,948 do not change.
     const s = await play(world([shop(-3000, { from: at('2026-10-05', 8) })], [FIRST, SECOND, ['2026-10-05', 12, 'ok', 'restart'], ['2026-10-16', 12]]));
     assert.deepEqual(s.map(x => old(x)), Array(4).fill([1948, 820]));
   },
@@ -248,12 +248,15 @@ Object.assign(tests, {
   async 'a purchase filed under another category afterwards takes its money along, once'() {
     const late = to => shop(8000, { id: 9101, acct: 'travelvisa', ...to });
     const r = await play(world([late({ until: at('2026-10-04', 8) }), late({ cat: 'Fuel', from: at('2026-10-04', 8) })], [FIRST, SECOND, ['2026-10-04', 12], ['2026-10-05', 12, 'ok', 'restart'], ['2026-10-06', 12, 'ok', 'forget']]));
-    same(r, 1, [1868, 900]);
-    for (const x of r.slice(2)) assert.deepEqual([x.by('groceries'), x.by('fuel'), x.card('travelvisa')], [820, 80, [0, 80]], x.at);
+    for (const x of r.slice(1,-1)) assert.deepEqual(old(x), [1868, 900], x.at);
+    for (const x of r.slice(2,-1)) assert.deepEqual([x.by('groceries'), x.by('fuel'), x.card('travelvisa')], [820, 80, [0, 80]], x.at);
+    // No retained comparison: the record stays as saved until two purchase-only reads can be compared.
+    assert.deepEqual(old(r.at(-1)), [1948, 820]);
     const own = [{ ...base, cents: 74000 }, { ...base, id: 9102, cents: 8000, until: at('2026-10-03', 8) }, { ...base, id: 9102, cents: 8000, cat: 'Fuel', from: at('2026-10-03', 8) }];
     const s = await play({ rows: () => own, reads: [FIRST, SECOND, ['2026-10-05', 12, 'ok', 'forget']] });
     same(s, 0, [1948, 820]);
-    for (const x of s.slice(1)) assert.deepEqual([x.by('groceries'), x.by('fuel')], [740, 80], x.at);
+    assert.deepEqual([s[1].by('groceries'), s[1].by('fuel')], [740, 80], s[1].at);
+    assert.deepEqual([s[2].by('groceries'), s[2].by('fuel')], [820, 0], 'without its comparison the saved categories remain');
     // The only purchase of a category goes to another one, and 50 more comes in late: 820 + 50 = 870, 1,948 - 50 = 1,898.
     const only = to => ({ ...base, id: 9102, cents: 8000, ...to });
     const t = await play({ rows: () => [{ ...base, cents: 74000 }, only({ cat: 'Misc', until: at('2026-10-03', 8) }), only({ from: at('2026-10-03', 8) }), shop(5000)],
@@ -267,8 +270,11 @@ Object.assign(tests, {
       [[{ ...base, cents: 77000 }, { ...base, cat: 'Misc', cents: 2000 }, { ...base, cat: 'Shopping', cents: 3000 }], 'Shopping', 130]]) {
       const r = await play({ rows: () => [...own, shop(8000, { cat, acct: 'travelvisa' })], reads: [FIRST, SECOND, ['2026-10-05', 12, 'ok', 'forget'], ['2026-10-16', 12]] });
       assert.deepEqual(old(r[0]), [1948, 820]);
-      same(r, 1, [1868, 900]);
-      for (const x of r.slice(1)) assert.deepEqual([x.by('other-spending'), x.card('travelvisa'), x.head()], [hand, [0, 80], r[0].head() && 900], cat + ' ' + x.at);
+      assert.deepEqual(old(r[1]), [1868, 900]);
+      assert.deepEqual([r[1].by('other-spending'), r[1].card('travelvisa'), r[1].head()], [hand, [0, 80], r[0].head() && 900], cat);
+      // With the kept comparison lost, the first gross reading is only a baseline. Do not guess earlier purchases from the net archive.
+      for (const x of r.slice(2)) assert.deepEqual([old(x), x.by('other-spending'), x.card('travelvisa'), x.head()],
+        [[1948, 820], r[0].by('other-spending'), [0, 80], r[0].head()], cat + ' ' + x.at);
     }
   },
   async 'a late card hold comes on top of the interest that card was charged'() {

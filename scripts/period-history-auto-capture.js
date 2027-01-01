@@ -163,20 +163,22 @@ async function runOnce({ canonical, env, period, windowStart, known, readShared,
       return { closing: 'history-observation-unavailable', provider: true };
     }
     // What this reading says of the rows the bank has not decided, for the page's server to keep, whether or not it saves.
-    let knowledge = null, reading = null, open = null;
+    let knowledge = null, reading = null, open = null, cardWaits = [];
     if (known) {
       const Memory = require('./server-observation-memory');
       const accountId = check.householdAccountId ?? known.scope?.accountId;
       const local = known.scope?.accountId && known.scope.accountId !== accountId ? { end: period.end, refs: [], unseen: true } : known;
       knowledge = { ...local, period, ...(known.scope ? { scope: { ...known.scope, accountId } } : {}) };
       try { reading = check.data ? Memory.closeReading(check.data, check.purchaseSeals) : null; open = reading && Memory.openJudged(knowledge, reading, shared, knowledge.scope); } catch (_) { open = null; }
+      // An older period can still wait for a card payment while this one is saved.
+      try { cardWaits = open?.list ? OpenRows.cardWaits([open.list, ...(known.earlier || []).map(row => Memory.openJudged(row, reading, shared, knowledge.scope).list)].filter(Boolean), reading) : []; } catch (_) { cardWaits = []; }
     }
     const answer = (closing, saved = false) => ({ closing, provider: true, ...(open?.list && knowledge.scope ? { openRows: { scope: knowledge.scope, list: saved ? OpenRows.finish(open.list) : open.list } } : {}),
       ...(open?.overdue ? { note: OpenRows.NOTES.overdue } : saved && open?.without.length ? { note: OpenRows.NOTES.without } : {}) });
     let candidate;
     try {
       const input = buildInput(canonical, check.evidence.payload, env);
-      candidate = History.captureClosing({ ...input, earlierCloses }, { ...(now ? { now } : {}), ...(OpenRows.unpaidAfterWait(period, open, reading) ? { unpaidAfterWaitEnds: [period.end] } : {}) });
+      candidate = History.captureClosing({ ...input, earlierCloses }, { ...(now ? { now } : {}), ...(OpenRows.unpaidAfterWait(period, open, reading) ? { unpaidAfterWaitEnds: [period.end] } : {}), ...(OpenRows.minimumAbsenceAfterFive(period, open, reading) ? { fiveDeliveredMinimumEnds: [period.end] } : {}), cardWaits });
     } catch (error) {
       const c = code(error, 'history-capture-failed');
       return { closing: ['history-closing-date-invalid', 'history-closing-period-unavailable'].includes(c) ? 'not-due' : c, provider: true };
