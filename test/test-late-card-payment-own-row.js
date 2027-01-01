@@ -14,9 +14,10 @@ require('./lib/late-card-payment/prove')([
   ['listed again, December 18 now December 17', again(100, '2026-12-18', '2026-12-17'), [700, 700, 800, 800, quiet]],
   ['the same, and another 40 late', [...again(100, '2026-12-18', '2026-12-17'), ...noted(pay(D, 40, '2026-12-30', late))], [700, 700, 760, 760, quiet]],
   ['40 of the period before, late', pay(C, 40, '2026-12-16', { from: on }), [800, 800, 760, 760, quiet]],
-  // 745 without the late 100. Nobody pays the 30 due on the 10th: its save waits, and the next period holds it once while it runs (card rule,
-  // sentence 7). December 18 on has the one of December 10: 800 - 30 = 770. January has its own: 800 - 30 - 25 - 100 = 645. January 15 on: 770.
-  ['early payments of another card, 100 late', [...pay(P, 25, '2026-12-08'), ...pay(P, 25, '2026-12-16'), ...pay(C, 100, '2026-12-30', late)], [770, 800, 645, null, [770, 800]], due([D, 10, 30], [P, 10, 25])],
+  // 770 without the late 100. Nobody pays the 30 due on the 10th: its save waits, and the next period holds it once while it runs (card rule,
+  // sentence 7). December 18 on has the one of December 10: 800 - 30 = 770. January has its own 30 and the late 100: 800 - 30 - 100 = 670. Its
+  // 25 of the other card are met: that statement closed on December 8, and the 25 of December 16 came off then (it was 645). January 15 on: 770.
+  ['early payments of another card, 100 late', [...pay(P, 25, '2026-12-08'), ...pay(P, 25, '2026-12-16'), ...pay(C, 100, '2026-12-30', late)], [770, 800, 670, null, [770, 800]], due([D, 10, 30], [P, 10, 25])],
   ['an early minimum of 40, and 40 late on another card', [...noted(pay(D, 40, '2026-12-05')), ...noted(pay(D, 40, '2026-12-31')), ...pay(C, 40, '2026-12-30', late)], [760, 760, 760, 760, quiet], due([D, 5, 40])],
   ['both on one card', [...pay(C, 40, '2026-12-05'), ...pay(C, 40, '2026-12-31'), ...pay(C, 40, '2026-12-30', late)], [760, 760, 760, 760, quiet], due([C, 5, 40])],
   ['a refund noted with the card is not the payment coming back', [...pay(C, 100, '2026-12-30', late), { ...pay(C, 100, '2027-01-06')[0], amount: -100, payee: 'Invented card refund' }], [800, 800, 700, 700, quiet]],

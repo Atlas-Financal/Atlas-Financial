@@ -2457,8 +2457,23 @@
       const card = String(obligation.debtId), scheduled = statementOccurrenceIdentity(plan, row.id, row.scheduledDate || row.date);
       const closed = cardMinimumPaidFrom(plan, opts?.debts || plan?.debts, card, scheduled || row.date), from = closed && closed < period.start ? closed : period.start;
       return !packet.transactions.some(tx => {
-        if (!tx || tx.isGroup === true || tx.accountRole === 'household-external' || tx.pendingPostedDuplicate === true || tx.cardPendingExcess === true
+        if (!tx || tx.isGroup === true || tx.pendingPostedDuplicate === true || tx.cardPendingExcess === true
           || tx.representedBill === true || tx.helocRecurringBillOverlap === true || !savingsDate(tx.date) || tx.date < from || tx.pending === false && tx.date > through) return false;
+        if (tx.accountRole === 'household-external') {
+          // An outside debit is not household cash paid. But a possible card
+          // payment from there defeats a proof that this minimum was unpaid.
+          // Only a definite non-conflicting other destination rules it out.
+          if (!(tx.amount > 0)) return false;
+          const note = tx.cardPaymentNoteDestination, category = normalizeCategoryLabel(tx.categoryLabel);
+          const payment = note || tx.cardPaymentDestination || tx.minimumCategoryDebt
+            || tx.cardPaymentIdentity === true || tx.cardMinimumMentioned === true
+            || ['credit card payment', 'cc payment'].includes(category);
+          if (!payment) return false;
+          const known = !cardPaymentDestinationConflict(tx) && !tx.contradictoryEvidence && !tx.pendingPostedAmbiguous
+            && note && note !== 'unknown' && tx.cardPaymentNoteByAmount === false
+            && [tx.cardPaymentDestination, tx.minimumCategoryDebt].every(id => !id || id === note) ? note : null;
+          return !known || known === card;
+        }
         if (tx.amount > 0) {
           const payer = payingSidePayment(tx);
           if (!payer && !tx.cardMinimumMentioned && !tx.minimumCategoryDebt) return false;

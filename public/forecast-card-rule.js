@@ -59,6 +59,9 @@
         // The period's expected card bill is already reserved within its own
         // Bills term, but any uncharged remainder is not debt in a later period.
         card.old += Math.max(0,card.now-card.expected); card.oldProved+=Math.min(card.nowProved,Math.max(0,card.now-card.expected)); card.now = 0; card.expected=0; card.nowProved=0;
+        // The purchase that an unpaid minimum may share is counted there for certain: a payment repays it here, and comes off no second time.
+        const shared=card.carriedPurchaseMinimum;
+        if(shared&&!period.future&&period.start===addDays(shared.end,1))card.oldProved=Math.max(card.oldProved,Math.min(card.old,shared.cents));
         card.carriedGoal=card.goal; card.savingsOld+=card.savingsNow; card.savingsNow=0; card.nowConsumed=0;
       }
       // Before a period still to come, what is open now is paid, and repays what the card is owed first.
