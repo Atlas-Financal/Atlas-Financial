@@ -1706,17 +1706,18 @@
         need: isSavingsFigure(item?.needed) && item.needed >= 0 && Object.hasOwn(STACK_TRUST_RANK, item.trust) ? savingsFigureCents(item.needed) : null,
         reserve: reserveCents(item?.key), opensOn: ahead?.opensOn.get(item?.id) || null })) });
     let balance = reported, lowFunds = margin === null ? null : Math.max(0, reported.cents - margin);
-    if (ahead || role === 'next' && allItems.some(lateAnnual)) {
+    const walks = ahead || role === 'next' && allItems.some(lateAnnual);
+    if (walks) {
       const walked = reported.cents === null ? null : walk(atBalance ? reported.cents : reported.pourCents);
       const low = lowFunds === null ? null : walk(lowFunds);
       const known = walked && (!atBalance || low?.left === walked.left);
       lowFunds = walked && low ? low.left : null;
-      balance = { cents: known ? walked.left : null, pourCents: walked ? walked.left : null, trust: walked ? ahead ? 'estimated' : reported.trust : 'unavailable',
-        reason: known ? ahead ? 'balance-projected' : reported.reason : 'balance-projection-unavailable',
+      balance = { cents: known ? walked.left : null, pourCents: walked ? walked.left : null, trust: walked ? 'estimated' : 'unavailable',
+        reason: known ? 'balance-projected' : 'balance-projection-unavailable',
         ...(reported.pourReason ? { pourReason: reported.pourReason } : {}) };
     }
     const reasons = ['owner-rule:balance-poured-nearest-due-first', balance.reason,
-      ...(balance.pourReason ? [balance.pourReason] : []), ...(offCard.size && !ahead ? ['items-two-weeks-after-date-left'] : [])];
+      ...(balance.pourReason ? [balance.pourReason] : []), ...(offCard.size && !walks ? ['items-two-weeks-after-date-left'] : [])];
     // The unpaid rows must name every unpaid item exactly once. Check before
     // removing members by date, so a hidden mismatch still withholds figures.
     const members = allRows.flatMap(row => Array.isArray(row.members) ? row.members : [null]);

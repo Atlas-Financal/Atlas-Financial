@@ -263,6 +263,9 @@ test('actual late unpaid yearly bill holds today, and every next or later balanc
     assert.ok(later(late)[0].start === (day === '2027-02-23' ? '2027-02-26' : '2027-03-12'),day);
     assert.equal(later(paid)[0].balance,700,day+' paid comparator bank balance');
     assert.equal(later(late)[0].balance,700,day+' project 300 paid once');
+    // The bank still holds 1000: 700 is an assumption, and the card says so like every later card.
+    const { trust, reasons } = late.advice.payPeriodViews.find(v=>v.timelineRole==='next').stackSummary.savings.totals;
+    assert.deepEqual([trust,reasons],['estimated',['owner-rule:balance-poured-nearest-due-first','balance-projected']],day);
     const views=late.advice.payPeriodViews.filter(v=>['current','next'].includes(v.timelineRole));
     assert.equal(later(late)[1].balance,(70000+views.reduce((s,v)=>s+cents(v.stackSummary.surplus.amount),0))/100,day+' hand first later');
     assert.deepEqual(later(late),later(paid),day+' next and all later cards');
