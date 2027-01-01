@@ -1,5 +1,5 @@
 'use strict';
-/* Live CI privacy and review-handoff pins.
+/* Live CI privacy and retired-reviewer pins.
  * `node test/test-ci-workflow-privacy.js`
  *
  * These checks used to live inside the suites for the retired review and
@@ -9,9 +9,8 @@
  *     labels and merge-card workflow scripts stays private and still fails;
  *   - no workflow exports a cross-job plaintext artifact;
  *   - merge-card-check keeps its required check identity and dispatcher;
- *   - the retired paid-reviewer workflows stay absent, and CLAUDE.md,
- *     CHATGPT.md and docs/RISK_LABELS.md keep the direct review handoff and
- *     the retired-repair wording.
+ *   - the retired paid-reviewer workflows stay absent, and docs/RISK_LABELS.md
+ *     says that a green workflow is not a review.
  * Every canary value is invented.
  */
 const assert = require('assert');
@@ -179,14 +178,6 @@ async function checkWorkflowApiPrivacy() {
   assert.ok(!shell.publicLeak && shell.retained, 'actual shell stdout and stderr stay private');
   assert.strictEqual(shell.record.identity, 'risk-label-gate');
   assert.strictEqual(shell.record.category, 'process-failed');
-  const authority = fs.readFileSync(path.join(ROOT, 'CLAUDE.md'), 'utf8').replace(/\r\n/g, '\n');
-  const flat = authority.replace(/\s+/g, ' ');
-  // The suspended repair workflows are retired; the authority text must say so
-  // and must not promise automatic repair or its restoration by re-adding them.
-  assert.ok(flat.includes('were retired on 2026-11-03'));
-  assert.ok(flat.includes('Repair requires a local fix, the normal tests, and genuine review'));
-  assert.ok(flat.includes('requires a new, separately reviewed implementation'));
-  assert.ok(!authority.includes('checks start one automatic Cursor'));
 }
 
 
@@ -202,27 +193,7 @@ function checkShippedWorkflowsAndHandoff() {
   for (const retiredPath of ['.github/workflows/atlas-first-review-dispatch.yml', '.github/workflows/atlas-first-review.yml',
     '.github/workflows/atlas-rereview-dispatch.yml', '.github/workflows/atlas-rereview.yml'])
     assert.ok(!fs.existsSync(path.join(ROOT, retiredPath)), 'retired paid reviewer workflow is absent: ' + retiredPath);
-  const claude = fs.readFileSync(path.join(ROOT, 'CLAUDE.md'), 'utf8');
-  const chatgpt = fs.readFileSync(path.join(ROOT, 'CHATGPT.md'), 'utf8');
   const riskLabels = fs.readFileSync(path.join(ROOT, 'docs/RISK_LABELS.md'), 'utf8');
-  assert.ok(/deliver the review request directly to the named reviewer\s+—\s+normally by routing REVIEW READY to the lead, who hands it to the\s+reviewer of record/.test(claude),
-    'governance requires a direct handoff to the named reviewer (the reviewer of record, routed through the lead; OD-027)');
-  assert.ok(/cannot\s+wake a reviewer session and does not start or satisfy this review/.test(claude),
-    'governance says GitHub artifacts cannot wake or satisfy a review');
-  assert.ok(/Paid OpenAI reviewer\s+workflows are retired\. Do not wait for them\./.test(claude),
-    'governance retires the misleading paid reviewer wait');
-  assert.ok(/A GitHub review, comment, label, or workflow run is evidence only/.test(claude),
-    'GitHub handoff artifacts remain evidence rather than dispatch authority');
-  assert.ok(/## Required review handoff/.test(chatgpt) && /pull request number, current full head SHA/.test(chatgpt),
-    'the ChatGPT adapter requires PR number and exact head in the direct request');
-  assert.ok(/successful workflow\s+as a request to ChatGPT/.test(chatgpt) && /cannot wake this session/.test(chatgpt),
-    'the ChatGPT adapter rejects a green workflow as a review request');
-  assert.ok(/posts\s+factual findings as a PR comment/.test(chatgpt) && /mirrors the exact reviewed SHA/.test(chatgpt),
-    'the manual handoff records factual findings on the exact reviewed head');
-  assert.ok(/If\s+the head moves, request review again on the new full SHA/.test(chatgpt),
-    'a moved repair head requires a new direct exact-head review request');
-  assert.ok(/any prior blocking finding that bounds a\s+re-review/.test(chatgpt),
-    'bounded re-review carries the prior blocking finding');
   assert.ok(/Their parked\s+versions exited successfully without performing a review/.test(riskLabels),
     'risk documentation records the demonstrated false-progress failure');
   assert.ok(/do not wake ChatGPT, satisfy the review, or add API spend/.test(riskLabels),
@@ -233,5 +204,5 @@ function checkShippedWorkflowsAndHandoff() {
   await checkWorkflowApiPrivacy();
   for (const stage of ['fetch', 'helper', 'paginate', 'check']) await mergeCardCanary(stage);
   checkShippedWorkflowsAndHandoff();
-  console.log('PASS live workflow API errors stay private and fail; no artifacts; merge-card check identity; retired reviewer workflows absent; direct review handoff wording.');
+  console.log('PASS live workflow API errors stay private and fail; no artifacts; merge-card check identity; retired reviewer workflows absent.');
 })().catch(error => { console.error(error); process.exitCode = 1; });

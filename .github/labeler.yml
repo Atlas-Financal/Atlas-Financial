@@ -28,7 +28,7 @@ authority-docs:
           - 'docs/ACCOUNT_FACTS.md'
           - 'docs/00_MASTER_PICTURE.md'
           - 'docs/01_OPEN_QUESTIONS.md'
-          - 'CONTEXT.md'
+          - 'AGENTS.md'
           - 'ARCHITECTURE.md'
 
 security:

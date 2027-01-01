@@ -4,7 +4,6 @@ Durable, **non-authoritative** engineering lessons from actual Atlas
 work.
 
 The living list is [`TECHNICAL.md`](TECHNICAL.md).
-How this layer fits: [`../AGENT_CONTEXT.md`](../AGENT_CONTEXT.md).
 
 ## How to load
 
@@ -24,7 +23,7 @@ wrong. It is never:
   spend or borrow
 - Forecast behavior
 - a second planner, store, schema, or authority
-- a substitute for `ARCHITECTURE.md` or `CLAUDE.md`
+- a substitute for `ARCHITECTURE.md` or `AGENTS.md`
 
 If a lesson and an authority document disagree, the authority
 document wins and the lesson is stale. Fix or delete the lesson.
@@ -47,8 +46,7 @@ when all of these hold:
    should be marked `retired` or deleted, with the evidence.
 
 Agents may not maintain a private parallel lessons file and then
-treat it as repository state. Chat scratch is not the handoff
-(`docs/BUILDER_PORTABILITY.md`).
+treat it as repository state. Chat scratch is not the handoff.
 
 ## Format
 

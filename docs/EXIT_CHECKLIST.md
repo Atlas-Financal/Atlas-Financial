@@ -4,7 +4,7 @@ For Dale. This is the finish line for "the team can stop building and Atlas
 runs with occasional repairs". Tick a box only when its evidence exists. A
 green set of checks is not, by itself, a reason to tick anything.
 
-It is a checklist, not a rule. [`CLAUDE.md`](../CLAUDE.md) still holds every
+It is a checklist, not a rule. [`AGENTS.md`](../AGENTS.md) still holds every
 rule, and this page changes none of them. Adapted from the steady-state audit,
 Part 5 (#1611 7233208352) and Part 4 (#1611 7233194768), with the facts since
 then: your model lineup, OD-065 (any model may build) and OD-045 (last known
@@ -102,13 +102,9 @@ These boxes are how it gets checked.
 ## 7. A repair can be done without the team
 
 - [ ] You have approved, by a direct decision, the rules for occasional
-      repairs. Until then the current rules apply, and they expect a lead.
-- [ ] Your lineup gives each repair a builder, a reviewer on a different
-      model, and a merger whose model differs from the reviewer's (it may
-      match the builder's, or be the builder, OD-082, OD-083). For
-      example: Muse reviews; you, or a model that did not review
-      (such as a Grok coding model), merges. Grok Bot, the ledger app, is not
-      in this lineup.
+      repairs (given January 1, 2027: [`AGENTS.md`](../AGENTS.md), section 6).
+- [ ] You can start a builder and, when section 6 asks for it, a fresh reviewer
+      on a different Claude model. Grok Bot, the ledger app, is neither.
 - [ ] Drill: using [`docs/REPAIR_GUIDE.md`](REPAIR_GUIDE.md) and only your normal
       accounts, a fresh session reproduces an invented problem and opens one
       small pull request. The required checks reject a broken version. You can

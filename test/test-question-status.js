@@ -5,15 +5,15 @@
  * docs/01_OPEN_QUESTIONS.md owns status. Household-facing Deep Dive /
  * data.json.questions may explain evidence; they may not independently close
  * a question, including by overloading tier 0 as "answered".
- * docs/positions.csv and BACKLOG.md may record evidence or completed
- * investigation; they may not claim RESOLVED / ANSWERED / CLOSED for a
+ * docs/positions.csv may record evidence or completed
+ * investigation; it may not claim RESOLVED / ANSWERED / CLOSED for a
  * question the canonical file still has OPEN.
  *
  * Q2 and Q20 are the live proving cases. Q2 is ANSWERED 2026-08-29; Q20
  * remains OPEN. The suite must fail if a publication copy independently
  * marks an OPEN question ANSWERED, or presents a canonical-ANSWERED
  * question as still OPEN. Extra-surface proving case: a positions.csv /
- * BACKLOG Q20 close while Q20 is OPEN.
+ * notes-file Q20 close while Q20 is OPEN.
  */
 const fs = require('fs');
 const path = require('path');
@@ -297,7 +297,6 @@ const rendererSource = null;
 const published = data.questions;
 const extraSurfaces = [
   { path: 'docs/positions.csv', text: read('docs/positions.csv') },
-  { path: 'BACKLOG.md', text: read('BACKLOG.md') },
 ];
 const live = findQuestionStatusDefects({
   markdown, publishedQuestions: published, rendererSource, extraSurfaces,
@@ -327,7 +326,7 @@ console.log('=== canonical authority parses ===');
 console.log('\n=== live publication cannot contradict canonical status ===');
 {
   ok(live.defects.length === 0,
-    'live Deep Dive / data.json.questions / positions.csv / BACKLOG.md do not contradict 01_OPEN_QUESTIONS.md',
+    'live Deep Dive / data.json.questions / positions.csv do not contradict 01_OPEN_QUESTIONS.md',
     live.defects.map(d => d.message).join('; ') || 'clean');
   ok(!published.some(q => q.tier === 0 || q.tier === '0'),
     'no published question uses tier 0 as an answered bit');
@@ -352,7 +351,7 @@ console.log('\n=== live publication cannot contradict canonical status ===');
     'canonical-ANSWERED Q9 is not independently presented as OPEN');
   const extraDefects = extraSurfaceDefects(live.canonical, extraSurfaces);
   ok(extraDefects.length === 0,
-    'live positions.csv and BACKLOG.md do not close a canonical-OPEN question',
+    'live positions.csv does not close a canonical-OPEN question',
     extraDefects.map(d => d.message).join('; ') || 'clean');
 }
 
@@ -465,12 +464,10 @@ console.log('\n=== extra-surface mutation recreates the Q20 close ===');
   const withOldPositions = extraSurfaces.map(s => s.path === 'docs/positions.csv'
     ? { ...s, text: `${s.text.replace(/\n$/, '')}\n${OLD_POSITIONS_Q20_ROW}\n` }
     : s);
-  const withOldB20 = extraSurfaces.map(s => s.path === 'BACKLOG.md'
-    ? { ...s, text: `${s.text.replace(/\n$/, '')}\n${OLD_B20}\n` }
-    : s);
-  const withSynthetic = extraSurfaces.map(s => s.path === 'BACKLOG.md'
-    ? { ...s, text: `${s.text.replace(/\n$/, '')}\n${SYNTHETIC_Q20_CLOSE}\n` }
-    : s);
+  // An invented notes file: a prose claim is caught on any surface, not only in the CSV.
+  const withNotes = line => [...extraSurfaces, { path: 'invented-notes.md', text: `# Notes\n${line}\n` }];
+  const withOldB20 = withNotes(OLD_B20);
+  const withSynthetic = withNotes(SYNTHETIC_Q20_CLOSE);
 
   let positionsErr = null;
   let b20Err = null;
@@ -494,8 +491,8 @@ console.log('\n=== extra-surface mutation recreates the Q20 close ===');
   ok(!!positionsErr && /Q20/i.test(positionsErr.message) && /positions\.csv/i.test(positionsErr.message),
     'reintroducing a RESOLVED Q20 positions.csv row fails while Q20 is OPEN',
     positionsErr ? positionsErr.message.split('\n')[0] : 'suite stayed green');
-  ok(!!b20Err && /Q20/i.test(b20Err.message) && /BACKLOG/i.test(b20Err.message),
-    'reintroducing a BACKLOG claim that Q20 is ANSWERED fails while Q20 is OPEN',
+  ok(!!b20Err && /Q20/i.test(b20Err.message) && /invented-notes/i.test(b20Err.message),
+    'a notes-file claim that Q20 is ANSWERED fails while Q20 is OPEN',
     b20Err ? b20Err.message.split('\n')[0] : 'suite stayed green');
   ok(!!syntheticErr && /Q20/i.test(syntheticErr.message) && /ANSWERED|RESOLVED/i.test(syntheticErr.message),
     'a synthetic RESOLVED/ANSWERED Q20 claim outside the authority fails',

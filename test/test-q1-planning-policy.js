@@ -23,7 +23,6 @@ const money = n => Number(n).toFixed(2);
 
 const questions = sourceText(fs.readFileSync(path.join(__dirname, '..', 'docs/01_OPEN_QUESTIONS.md'), 'utf8'));
 const facts = fs.readFileSync(path.join(__dirname, '..', 'docs/ACCOUNT_FACTS.md'), 'utf8');
-const context = fs.readFileSync(path.join(__dirname, '..', 'CONTEXT.md'), 'utf8');
 const interview = fs.readFileSync(
   path.join(__dirname, '..', 'docs/household_interviews/DALE_2026-08-29_COACHING_PLANNING.md'),
   'utf8'
@@ -76,7 +75,7 @@ console.log('\n=== Q12 stays OPEN and Q25 confirms coaching cash is excluded ===
     'Q25 records third-party funds and keeps the external balance outside spendable cash');
 }
 
-console.log('\n=== standing facts and chat context do not describe resale as current planning ===');
+console.log('\n=== standing facts do not describe resale as current planning ===');
 {
   ok(/Household income the plan uses/i.test(facts) && /2026-08-29/.test(facts),
     'ACCOUNT_FACTS has the 2026-08-29 planning-income section');
@@ -84,10 +83,6 @@ console.log('\n=== standing facts and chat context do not describe resale as cur
     'ACCOUNT_FACTS records no shop/resale/inventory business');
   ok(/gravy when it actually arrives/i.test(facts),
     'ACCOUNT_FACTS records leftover as gravy');
-  ok(/historical coaching P&L \(Q1 stays OPEN/i.test(context),
-    'CONTEXT distinguishes historical Q1 from settled planning');
-  ok(/no shop\/resale\/inventory business/i.test(context),
-    'CONTEXT does not describe a resale business as current planning');
   ok(/OWNER-STATED 2026-08-29/i.test(interview) && /No shop \/ resale \/ inventory business/i.test(interview),
     'attributed 2026-08-29 source is filed');
 }

@@ -1,15 +1,15 @@
 # Risk labels and review gates
 
 This file records the repository's merge gates, what each gate checks, and the
-demonstrated failure that justifies it. [`CLAUDE.md`](../CLAUDE.md) owns review
-authority and the bounded review protocol.
+demonstrated failure that justifies it. [`AGENTS.md`](../AGENTS.md), section 6,
+owns who reviews and who merges.
 
 ## Primary risk — exactly one, from the Merge Card
 
 | Label | Meaning | Owner action |
 |---|---|---|
-| `auto-safe` | No published figure moves and no fact changes home. | None. Merge on green when no systems-review trigger fired. A high-risk trigger still waits for Atlas Contract / Systems Review `NO BLOCKERS FOUND` on the current head; a merger other than Atlas decides, never one who reviewed the PR (the builder only under OD-083). |
-| `figures-moved` | A figure the household reads changes. | Read the figures diff and reconcile it with the card. |
+| `auto-safe` | No published figure moves and no fact changes home. | None. Merge on green, unless `AGENTS.md` section 6 asks for a second look; then wait for `NO BLOCKERS FOUND` on the current head. |
+| `figures-moved` | A figure the household reads changes. | None for work Dale asked for; otherwise his yes before the merge. The builder reconciles the figures diff with the card and gets the second look; Dale is told right after, with the figures before and after. |
 | `owner-decision` | A household fact or owner-reserved decision is outstanding. | Answer the exact question. |
 | `blocked` | A hard gate failed or a real blocker remains. | Do not merge. |
 
@@ -58,8 +58,8 @@ not a judgement that the human trigger decision was correct, and not a GitHub
 lock on review findings. A later fix must not turn this check red.
 
 Required governance and a required GitHub status check are different things.
-When a high-risk trigger fires, Atlas Contract / Systems Review remains
-required before merge; this workflow still does not parse or enforce its
+When `AGENTS.md` section 6 asks for a second look, it is required
+before merge; this workflow still does not parse or enforce its
 findings.
 
 Confidence that the change is not junk is the job of `npm test`, the secret
@@ -135,8 +135,8 @@ local hooks.
 
 No workflow can authorize raw-data handling, credentials, security
 infrastructure, a household fact, an estimate-to-verified promotion, a store,
-financial-data connectivity, or a direction change. The owner gate in
-`CLAUDE.md` remains blocking.
+financial-data connectivity, or a direction change. The list "Stop for Dale" in
+`AGENTS.md` remains blocking.
 
 ## Review surfaces
 
@@ -323,76 +323,49 @@ still reads unchanged for that move; that result is not figures evidence for it
 The posting step loads no PR JavaScript: it recomputes the whole public body
 from the inert snapshots and posts only on byte equality, after re-checking the
 live base and head SHAs. Snapshots stay in `RUNNER_TEMP`. The control is
-permanent while figures-moved PRs are accepted on this comment plus the owner's
-private look; the hand-declared class list retires when a mechanical
+permanent while figures-moved PRs are accepted on this comment plus the
+second look; the hand-declared class list retires when a mechanical
 publication registry derives it, and the invented half narrows when a
 page-rendered snapshot over the same inputs supersedes it.
 
-### Atlas Contract / Systems Review — trigger-based required governance
+### Atlas Contract / Systems Review — the second look
 
-This review is required governance when a high-risk trigger in `CLAUDE.md`
-fires, and it is not required otherwise. A reviewer of record — ChatGPT
-(Atlas) or Muse, whichever did not build the PR (OD-027) — performs it on the current exact PR head and records
-factual findings: `BLOCKERS FOUND`, `NO BLOCKERS FOUND`, or `INCOMPLETE`. The
-findings are not merge authorization; a merger other than Atlas
-decides (the builder only under OD-083). The active builder cannot satisfy it.
+The Merge Card keeps this heading because a check reads it. `AGENTS.md`
+section 6 says when the review is required, who does it and how: a fresh
+session on a different Claude model reads the exact head and records
+`BLOCKERS FOUND`, `NO BLOCKERS FOUND`, or `INCOMPLETE`. The builder may merge
+after `NO BLOCKERS FOUND` on that exact head; the reviewer never merges what
+it reviewed.
 
 It is **not** a GitHub status check. `merge-card-check` does not parse or
 enforce reviewer identity, the outcome value, or review-SHA equality.
-
-Request it only on a stable merge candidate, under the preconditions in
-CLAUDE.md "When the review is requested" (the one home for when the review
-may start, including the fast checks and the long suites still running).
-Correct-but-improvable work may proceed; optional advisory suggestions need
-not all be fixed.
-
-A `BLOCKING` result repairs only the named blockers, proves them, and requests
-bounded re-review of that new exact head. If a repair itself introduces
-another genuine high-risk blocker, one bounded repair is reasonable. Further
-blocker-after-blocker churn stops and returns to the decision desk.
 
 ### Retired paid OpenAI first-review / re-review
 
 The paid OpenAI first-review and re-review workflows are retired. Their parked
 versions exited successfully without performing a review, so their green runs
-could be mistaken for progress. Required Atlas Contract / Systems Review is
-routed through the lead to the reviewer of record (ChatGPT (Atlas) or Muse;
-OD-027) with the pull request number and exact head SHA. GitHub handoff
-artifacts are evidence only; they do not wake ChatGPT, satisfy the review, or add API spend (nor do they wake Muse).
+could be mistaken for progress. GitHub handoff
+artifacts are evidence only; they do not wake ChatGPT, satisfy the review, or add API spend.
 
 ### Repair of failed tests
 
 There is no automatic repair. The suspended repair workflows were retired on
-2026-11-03 (see `CLAUDE.md`). A red `tests` or merge-card completeness check is
+2026-11-03. A red `tests` or merge-card completeness check is
 repaired locally by the builder, with the normal tests and genuine review. A
 repair must not weaken a financial test or invent a figure.
 
-ChatGPT decision-desk advice remains optional help. It is a separate role
-from the trigger-based Atlas Contract / Systems Review.
-
 ### Independent improvement audit — optional
 
-Default to at most one advisory pass. A second pass is justified only for a
-high-severity/systemic finding or a response that materially changes a high-risk
-runtime, security, schema, authority, cutover, or product-trust surface. The
-retired `codex-review.yml` freshness reporter is not needed under this rule: an
-ordinary push does not create a requirement to rerun an optional audit. Native
-Codex automatic reviews run on every pull request when it is opened for review
-or marked ready, without an `@codex review` comment. Under `CLAUDE.md`
-("Review lanes, finish lines and rulings"; Independent improvement audit) they
-are not an advisory pass: their findings are dispositioned as usual, and any
-advisory pass is a separate, requested audit. That lane is operational: PR #63 received a real
-`chatgpt-codex-connector[bot]` review that found implementation defects. Codex
-remains advisory. It is not review authority. The `codex-review-request.yml`
-comment dispatcher remains retired: it never successfully posted `@codex review`,
-and it is not replaced by another token or dispatcher. A justified second pass
-remains a human `@codex review` comment. Atlas Contract / Systems Review, Merge
-Card, and Codex→Cursor handling of genuine submitted Codex reviews remain
-intact; deleting the broken dispatcher does not remove a hard merge authority.
+An extra improvement review is optional, and its freshness is never a merge
+condition. Native Codex automatic reviews may run when a pull request is opened
+or marked ready. They are advisory: a real defect they find is fixed, the rest
+blocks nothing. The `codex-review.yml` freshness reporter and the
+`codex-review-request.yml` comment dispatcher remain retired.
 
 ## Control retirement
 
-Governance controls are not grow-only. `CLAUDE.md` owns the lifecycle rule. A
+Governance controls are not grow-only. A production, schema, security, data or
+verification gate is not retired without Dale's explicit decision. Another
 control may be narrowed or retired when another surviving control covers its
 demonstrated failure at least as directly, or when the protected path no longer
 exists and a focused regression test proves that fact.
@@ -409,6 +382,9 @@ as of PR #63. They are not an advisory pass; their findings are dispositioned
 as usual and they remain non-authoritative. Atlas Contract /
 Systems Review, Merge Card, and Codex→Cursor handling of genuine submitted
 reviews remain the surviving authorities.
+
+The automatic pre-review (`claude-pre-review.yml`) was removed in January 2027.
+It was advisory, and its instructions were the archived text of `CLAUDE.md`.
 
 ## Setup
 
@@ -455,8 +431,7 @@ checks only:
   moment after it is marked ready.
 - **Do not re-run a draft's old run** after marking it ready: GitHub replays the
   old event, which still says draft. The ready event has started its own run.
-- **A review needs the full run.** The conditions in `CLAUDE.md`, "When the review
-  is requested", are unchanged: a review candidate is ready for review or
+- **A review needs the full run.** A review candidate is ready for review or
   carries `full-tests`.
 - **A newer push cancels the older runs of the same pull request**, never a
   merge-queue run. The risk-label and privacy guards replace a run that has not
@@ -521,13 +496,13 @@ runs of the privacy and risk-label gates judge the pull request head with the
 `main` copy of the workflow, and they must be green before the pull request can
 be queued. The queue run uses the workflow file as it is in the queue commit,
 so it is an additional check, not a replacement for those. A pull request that
-edits a workflow is always high-risk and gets the full-lane review.
+edits a workflow that protects figures, safety or privacy gets the second look.
 
 **Figures-moved pull requests.** The figures comment compares the pull request
 head with the base it was opened or last updated on. Before queueing a
 `figures-moved` pull request, the merger checks that the comment's base is
 current `main`; if `main` has moved since, use "Update branch" once so the
-comment and the owner's look are against current `main`, then queue. Other
+comment and the second look are against current `main`, then queue. Other
 pull requests do not need to be up to date before queueing.
 
 **Demo digest warning before queueing (#2087).** The advisory workflow checks

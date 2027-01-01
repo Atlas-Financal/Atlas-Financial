@@ -2,7 +2,7 @@
 
 **Status:** Dated advisory audit; not a fact, architecture, sequencing, or backlog authority.
 **Post-B90:** remaining order is
-[`docs/ATLAS_FINANCIAL_BUILD_STRATEGY.md`](../ATLAS_FINANCIAL_BUILD_STRATEGY.md).
+[`docs/ATLAS_FINANCIAL_BUILD_STRATEGY.md`](../archive/ATLAS_FINANCIAL_BUILD_STRATEGY.md).
 A `source` object on every numeric `data.json` leaf is rejected as
 over-architecture.  
 **Audit date:** 2026-08-13  

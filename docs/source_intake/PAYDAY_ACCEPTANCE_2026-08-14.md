@@ -5,7 +5,7 @@ Not a roadmap, not a second planner, and not a household-policy authority.
 
 **As of:** 14 August 2026, after pay landed.
 **Owner:** Dale.
-**Canonical sequence:** [`docs/ATLAS_FINANCIAL_BUILD_STRATEGY.md`](../ATLAS_FINANCIAL_BUILD_STRATEGY.md).
+**Canonical sequence:** [`docs/ATLAS_FINANCIAL_BUILD_STRATEGY.md`](../archive/ATLAS_FINANCIAL_BUILD_STRATEGY.md).
 **Work item:** `BACKLOG.md` `B91`.
 **Open household questions:** [`docs/01_OPEN_QUESTIONS.md`](../01_OPEN_QUESTIONS.md).
 

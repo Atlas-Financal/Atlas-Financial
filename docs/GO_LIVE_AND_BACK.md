@@ -16,8 +16,7 @@ or raw logs in GitHub.
 - [ ] Exact candidate head, current main and a complete Merge Card agree.
   Every moved figure is expected and independently reconciled. For a
   figures-moved PR the published-figures comparison must be against current
-  main; update the branch once and re-check the comparison and owner decision
-  if main moved. An advisory comparison is not permission to ignore a
+  main; update the branch once and re-check the comparison if main moved. An advisory comparison is not permission to ignore a
   discrepancy.
 - [ ] On the PR, the trusted-default-branch `privacy-guard` and
   `risk-label/primary` statuses belong to that head and are green. Its
@@ -32,13 +31,14 @@ or raw logs in GitHub.
   them passes. Do not re-pin Savings guards or regenerate reviewed records
   just to clear a failure.
 - [ ] No unresolved owner-reserved decision or blocker. Where
-  `CLAUDE.md` requires the Atlas Contract / Systems Review, obtain the
-  independent eligible reviewer's **NO BLOCKERS FOUND** on the exact stable
-  head. A builder cannot review its own candidate. The mechanical Merge Card
+  `AGENTS.md` section 6 requires a second look, obtain **NO BLOCKERS FOUND**
+  on the exact stable head from a fresh session on a different Claude model.
+  A builder cannot review its own candidate. The mechanical Merge Card
   check is not that review. If a required review is unavailable, hold the
   release even when you are operating alone.
-- [ ] Backup verified (below), previous working deployment identified,
-  and no old period waiting for a complete save. Pick a quiet time away
+- [ ] Backup verified (below) and previous working deployment identified.
+  If an ended period still waits for its save, a restart can delay that save:
+  tell Dale, but do not wait for it (`AGENTS.md`, section 5). Pick a quiet time away
   from rollover and plan to test before the next release.
 
 The [Risk labels and review gates](RISK_LABELS.md) document these six required
