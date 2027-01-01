@@ -277,13 +277,14 @@ Object.assign(tests, {
     const r = await play(world([interest, shop(8000, { acct: 'travelvisa', pending: true })], [FIRST, SECOND, ['2026-10-04', 12, 'late503', 'restart'], ['2026-10-05', 12]]));
     for (const x of r.slice(1)) assert.deepEqual([x.card('travelvisa'), old(x)], [[0, 90], [cents(old(r[0])[0] - 80), 900]], x.at);
   },
-  async 'a purchase the saved record holds whose amount is corrected afterwards (amendment 3.12)'() {
-    // By hand: 3100 - 250 - 82 - (820 + 100) = 1848 when it is saved; the 100 becomes 80: 1868. The record itself keeps the 100.
+  async 'a purchase the saved record holds whose amount is corrected down afterwards never raises the period'() {
+    // By hand: 3100 - 250 - 82 - (820 + 100) = 1848 when it is saved. The 100 becomes 80: a saved period never goes up again, so 1848 stays
+    // (owner, 2027-01-01; before that amendment 3.12 showed 1868). The record keeps the 100.
     const own = to => ({ id: 9101, acct: 'travelvisa', date: '2026-09-28', cents: 10000, from: at('2026-09-28', 8), ...to });
     const r = await play(world([own({ until: at('2026-10-03', 8) }), own({ cents: 8000, from: at('2026-10-03', 8) })],
       [FIRST, SECOND, ['2026-10-04', 12, 'ok', 'restart'], ['2026-10-05', 12, 'late503'], ['2026-10-16', 12]]));
     assert.deepEqual(old(r[0]), [1848, 920]);
-    same(r, 1, [1868, 900]);
+    same(r, 1, [1848, 920]);
     assert.ok(r.every(x => x.saved.startsWith(r[0].saved.slice(0, -1))), 'the saved close is not touched');
   },
   async 'spending that is called a card payment only after the close stays spent (amendment 3.3)'() {
