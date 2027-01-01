@@ -35,13 +35,13 @@ function group(id, original, credit) {
 }
 
 function observation(asOf, extra, { direct = 90, minimum = 0, income = 1000, budget = 150, read,
-  januaryDirect, bare, minimumCard = A, minimumDate = '2026-12-29' } = {}) {
+  januaryDirect, bare, minimumCard = A, minimumDate = '2026-12-29', payDownOnly = [] } = {}) {
   const w = H.baseWorld(asOf);
   w.windowStart = '2026-12-04';
   w.income[0] = { ...w.income[0], anchor: START, amount: income };
   w.budget[0].plannedPayday = budget;
   w.budget[1].plannedPayday = 0;
-  const cards = extra.some(tx => tx.account === TRAVEL) ? [A, B, TRAVEL] : [A, B];
+  const cards = minimumCard === TRAVEL || extra.some(tx => tx.account === TRAVEL) ? [A, B, TRAVEL] : [A, B];
   w.debts = cards.map((id, i) => {
     const label = 'Invented Card ' + String.fromCharCode(65 + i);
     w.accounts.push({ id, label, providerId: 9101 + i, role: 'revolving-credit', collection: 'debts',
@@ -69,7 +69,7 @@ function observation(asOf, extra, { direct = 90, minimum = 0, income = 1000, bud
   }
   w.planPatch = plan => {
     plan.opening = { asOf: START, representedEvents: [] };
-    plan.cardPurchaseCoverage = { rule: 'aggregate-per-card-per-pay-period', payDownOnly: [],
+    plan.cardPurchaseCoverage = { rule: 'aggregate-per-card-per-pay-period', payDownOnly,
       ...require('./fixtures/card-coverage-opening')(w.windowStart) };
   };
   H.productionOpening(w);
@@ -150,7 +150,13 @@ const third = { start: '2027-01-15', end: '2027-01-28', observed: '2027-01-30' }
 const three = { income: 1400, budget: 400, bare: true, minimum: 50, minimumCard: TRAVEL, minimumDate: '2027-01-12' };
 const spent = row('2026-12-20', TRAVEL, 400), charge = row('2026-12-30', TRAVEL, 20, 'Uncategorised', { payee: 'INTEREST CHARGES' });
 const onCard = (amount, date) => pay(BILLS, amount, date, false, TRAVEL);
+// #2556: no card-side receipt; a uniquely named payer is still its own payment.
+const shortPay = name => row('2026-12-22', BILLS, 60, 'Transfer', { payee: 'AB123 TFR-TO C/C', notes: 'card payment: '+name });
+const shortOpts = { direct:150, minimum:25, minimumCard:TRAVEL, minimumDate:'2026-12-30', payDownOnly:[TRAVEL] };
 const worlds = [
+  ['JOB66 full note', [shortPay('Travel Visa')], 790, shortOpts],
+  ['JOB66 unique short note', [shortPay('Travel')], 790, shortOpts],
+  ['JOB66 named and independent unnamed', [row('2026-12-22',BILLS,45,'Transfer',{payee:'AB123 TFR-TO C/C',notes:'card payment: Travel Visa'}), ...pay(BILLS,12,'2026-12-23',false,TRAVEL),row('2026-12-24',BILLS,137,'Transfer',{payee:'AB321 TFR-TO C/C'})], 656, shortOpts],
   ['board find', a, 1200 - 90 - 60 - 100, { income: 1200 }],
   ['A', a, 750],
   ['partial', [purchase(60), ...weekly(30), ...bills()], 780],
@@ -164,7 +170,8 @@ const worlds = [
   ['Bills first', [purchase(60), ...bills(), ...pay(WEEKLY, 60, '2026-12-28')], 810],
   ['minimum', a, 750, { minimum: 25 }],
   ['later-read minimum', [purchase(29.70), ...weekly(29.70), ...bills(84.80)],
-    [1045.20, 1250 - 120 - 29.70 - 84.80, 1015.50, 1015.50],
+    // The 29.70 real groceries also enter Budget during the running period.
+    [1015.50, 1250 - 120 - 29.70 - 84.80, 1015.50, 1015.50],
     { direct: 120, budget: 120, income: 1250, minimum: 84.80, read: '2026-12-24' }],
   ['older', [row('2026-12-15', A, 60), ...weekly(), ...bills()], 750, { direct: 150 }],
   ['older Bills alone', [row('2026-12-15', A, 60), ...bills()], 810, { direct: 150 }],

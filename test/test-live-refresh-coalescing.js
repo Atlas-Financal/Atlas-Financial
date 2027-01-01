@@ -1,4 +1,7 @@
 'use strict';
+// Counts the workers a refresh starts and ends, so each must end with its refresh: the way back, ATLAS_CALCULATOR_STAYS=off.
+// The calculator that stays loaded has its own test (test-refresh-engine.js).
+process.env.ATLAS_CALCULATOR_STAYS = 'off';
 // The live fetch's provider GETs: me, plaid and manual accounts, categories, tags,
 // the windowed and pending transactions, and the recurring-items read (S1).
 // Seven reads, the recurring-items read, the two budget reads and the 200-day fixed-amount history read (#1355).

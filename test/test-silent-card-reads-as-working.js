@@ -33,7 +33,7 @@ for (const [name, spec, want] of [
   ['30 bought, 20 paid', { rows: [buy(30), ...paid(20)] }, [825, 825, 0]],
   ['nobody ever read its balance, 30 bought', { balance: null, rows: [buy(30)] }, [825, 825, 0]],
   ['40 paid and sent back, in the bank\'s own words', { rows: sentBack(BACK) }, [825, 825, 0]],
-  ['40 paid and sent back, evidence in conflict: held', { rows: sentBack({ ...BACK, parent_id: 777 }) }, [785, 785, 40]],
+  ['40 paid and sent back, only the card\'s own row is in conflict: the 40 is back in Bills', { rows: sentBack({ ...BACK, parent_id: 777 }) }, [825, 825, 0]],
   ['a card with no feed at all, 2,100 carried', { id: 'triangle', balance: 2100 }, [825, 825, 0]],
 ]) {
   const working = figures(spec, 'working');

@@ -14,8 +14,9 @@ const SAVE_LIMIT_MS = 480000;
 function createGate() {
   let held = null, stopSave = null, stopped = false, finishing = false, refreshes = 0, quiet = null;
   const readers = [];
-  let saves = 0, stopSpare = null, idle = null, readings = 0;
+  let saves = 0, archiveSaves = 0, stopSpare = null, idle = null, readings = 0;
   const savers = []; // told when a save begins, before it takes any memory
+  let room = null;
   // Spare work goes first, before a refresh or a save has begun.
   function begin() {
     const stop = stopSpare;
@@ -26,14 +27,18 @@ function createGate() {
     if (refreshes || saves || stopSpare || !idle) return;
     idle.resolve(); idle = null;
   }
-  function saveStarted() {
-    saves++;
+  // `kind`: 'picture' for the one kept picture (retained-picture-store.js); every other save writes to the archive.
+  function saveStarted(kind = 'archive') {
+    const archive = kind === 'picture' ? 0 : 1;
+    saves++; archiveSaves += archive;
     begin();
-    for (const tell of savers) tell();
+    // One that keeps a worker loaded answers with that worker's end: an archive save starts its own worker only then.
+    const leaving = savers.map(tell => tell(kind)).filter(gone => typeof gone?.then === 'function');
+    if (archive) room = leaving.length ? Promise.allSettled(leaving) : null;
     let ended = false;
     return () => {
       if (ended) return;
-      ended = true; saves--;
+      ended = true; saves--; archiveSaves -= archive;
       end();
     };
   }
@@ -84,6 +89,9 @@ function createGate() {
     // A save that has its own worker before it needs the archive session (retained-picture-store.js). Returns its end.
     saveStarted,
     saving() { return saves > 0; },
+    archiveSaving() { return archiveSaves > 0; },
+    // Resolves when what had to leave for the archive save that has begun is gone; null when nothing had to.
+    roomForSave() { return room; },
     // `tell` runs at the start of every save: spare work gives up what it keeps for its next turn (page-answer.js).
     onSave(tell) { savers.push(tell); },
     // Spare work, which nobody waits for (page-answer.js), has its turn only while no refresh and no save runs. One that starts

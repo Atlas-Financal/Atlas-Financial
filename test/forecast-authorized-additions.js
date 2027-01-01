@@ -485,18 +485,19 @@ function proveStackIncome(view, income) {
   }
 }
 // Stack Savings (owner rule, Dale 2026-11-20): the savings balance poured into
-// the goals nearest due first, on the current and next periods only (null on
-// every other). Each goal's saved is between 0 and its needed, both published
+// the goals nearest due first, on the current and every upcoming period (null
+// on a finished one). After the next period the balance is projected to that
+// period's first day (amendment 3.31), so nothing there is tagged calculated. Each goal's saved is between 0 and its needed, both published
 // or both null with trust unavailable; the head is the goals summed, and
 // saved + unallocated is the balance (at most it, once items have left);
 // reasons come from the closed set.
 const SAVINGS_REASONS = new Set(['owner-rule:balance-poured-nearest-due-first', 'balance-current', 'balance-dated', 'balance-carried',
   'balance-unavailable', 'balance-negative', 'rows-items-mismatch', 'pour-stopped-at-unknown-need', 'no-savings-items',
-  'items-two-weeks-after-date-left', 'period-bounds-unknown']);
+  'items-two-weeks-after-date-left', 'period-bounds-unknown', 'balance-projected', 'balance-projection-unavailable']);
 const isFigure = v => typeof v === 'number' && Number.isFinite(v);
 function proveStackSavings(view, savings) {
-  if (!['current', 'next'].includes(view.timelineRole)) {
-    assert.equal(savings, null, 'authorized addition: only the current and next periods publish stackSummary.savings');
+  if (!['current', 'next', 'future'].includes(view.timelineRole) || view.capturedClose) {
+    assert.equal(savings, null, 'authorized addition: a finished period publishes no stackSummary.savings');
     return;
   }
   assert.ok(savings && Array.isArray(savings.items) && savings.totals, 'authorized addition: stackSummary.savings lists items and totals');
@@ -505,6 +506,8 @@ function proveStackSavings(view, savings) {
       : isFigure(item.saved) && isFigure(item.needed) && item.saved >= 0 && item.saved <= item.needed && ['calculated', 'estimated'].includes(item.trust),
     'authorized addition: a goal\'s saved is between 0 and its needed with a trust word, or both null and unavailable');
   }
+  if (view.timelineRole === 'future') assert.ok([savings.totals, ...savings.items].every(row => row.trust !== 'calculated'),
+    'authorized addition: a later period\'s savings is never tagged calculated');
   const t = savings.totals;
   if (t.saved !== null) {
     const cents = v => Math.round(v * 100);

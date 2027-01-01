@@ -1,7 +1,7 @@
 {
  "_about": "Reviewed allowlist for scripts/forecast-size-guard.js. Retire with the guard when the A3 splits are complete (docs/FORECAST_MODULES.md).",
  "baselineFunctions": 745,
- "baselineArrows": 911,
+ "baselineArrows": 909,
  "baselineLines": 18504,
  "wiringAllowanceLines": 40,
  "staleSlack": 200,
@@ -13,7 +13,7 @@
   },
   {
    "kind": "arrows",
-   "count": 55,
+   "count": 54,
    "reason": "Calculator-core switch (owner direction 2026-12-18): the single-owner calculation repair landed in this file; to be moved into modules as the first cleanup after the live walk."
   },
   {

@@ -25,12 +25,13 @@ function page(data){const a=driver.advise(data),active=a.payPeriodViews.find(x=>
 (async()=>{await driver.ready;const [r,t]=[driver.session(),driver.session()];for(const s of [r,t])await s.refresh(...args(A.start,12),'ok',false);for(const date of [A.end,B.start,'2026-12-19','2026-12-20','2026-12-21','2026-12-22','2026-12-23',B.end,C.start,'2027-01-02','2027-01-03','2027-01-04','2027-01-05','2027-01-06','2027-01-07','2027-01-08','2027-01-09']){
  const target=date<C.start?A:B;await t.timed(...args(date,11),target);const y=await t.refresh(...args(date,12),'ok',false),x=await r.refresh(...args(date,13));const p=page(x.data),q=page(y.data),a=closes(r),b=closes(t);console.log('MIN',date,JSON.stringify({press:p,timer:q,pressClose:a,timerClose:b}));
  if(date>='2027-01-06'){
-  const expected=same?[[A.start,800,[]],[B.start,670,[50,80]]]:[[A.start,750,[50]],[B.start,720,[80]]];
+  // One card rule (RULE.md 7): a finished period holds nothing, so both keep 800. In all 2,400 - 150 = 2,250 = 800 + 800 + 650.
+  const expected=same?[[A.start,800,[]],[B.start,800,[50,80]]]:[[A.start,800,[50]],[B.start,800,[80]]];
   for(const rows of [a,b]){
    assert.deepEqual(rows.map(z=>[z.period,z.amount,z.rows.map(v=>v.remaining)]),expected,mode+' two old complete unpaid records stay fixed');
    for(const z of rows.flatMap(v=>v.rows)){assert.equal(z.actual,null);assert.equal(z.status,'planned');assert.equal(z.settlement,'unverified');}
   }
  }
  if(date==='2027-01-07'){assert.ok(Number.isFinite(p.current.amount));assert.ok(Number.isFinite(q.current.amount));}
- if(date>='2027-01-08'){assert.equal(p.current.amount,780,mode+' later150 minus distinct old reserve130 once');assert.equal(q.current.amount,780);}}
+ if(date>='2027-01-08'){assert.equal(p.current.amount,650,mode+' the 150 that left, once: 800 - 150');assert.equal(q.current.amount,650);}}
 driver.close();})().catch(e=>{console.error(e.stack);driver.close();process.exitCode=1;});

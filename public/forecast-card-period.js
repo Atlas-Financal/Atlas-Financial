@@ -541,7 +541,10 @@
     const activity = (rows, figure) => figure.amount === null ? null
       : rows.slice().sort((a, b) => a.date.localeCompare(b.date)).map(row => {
         const shown = { date: row.date, amount: row.cents / 100 };
-        if (!row.guessed) shownDebits.set(shown, [row.ref]); // a guess by amount is listed on the card's sheet, but its row does not count it
+        if (!row.guessed) {
+          shownDebits.set(shown, [row.ref]); // a guess by amount is listed, but its row does not count it
+          if (row.ref) payerCoverage.set(shown, row.ref); // exact in-process paying-side identity only
+        }
         return shown;
       });
     const figures = (id, issuerMinimums) => {
@@ -2456,7 +2459,9 @@
       // displayRepayment is the part of the payments that went to purchases: 0 when the minimum took it all. Where Forecast publishes the
       // money sent to this card without a doubt (OD-043), the row prints that.
       if (displayAmount(line.displayRepayment) !== null) paid = displayAmount(back) > line.displayRepayment.amount
-        && ['calculated', 'estimated'].includes(back.trust) && Array.isArray(back.reasons) && !back.reasons.length ? 'paidBack' : 'displayRepayment';
+        && ['calculated', 'estimated'].includes(back.trust) && Array.isArray(back.reasons)
+        && (!back.reasons.length || (sent?.trust === 'calculated' && displayAmount(sent) === displayAmount(back)
+          && back.reasons.every(reason => NO_CARD_DOUBT.includes(reason)))) ? 'paidBack' : 'displayRepayment';
       else if (CREDIT_DISPLAY_DEFAULTS.noFeedPostedSent && line.noFeed === true && cents(line.spent?.amount) === null
         && cents(sent?.amount) > 0 && sent.trust === 'calculated' && Array.isArray(sent.reasons) && !sent.reasons.length) paid = 'postedPaymentSent';
       else if (CREDIT_DISPLAY_DEFAULTS.paidBackWhereWithheld && line.activityObservedAt == null && displayAmount(back) !== null
@@ -2801,5 +2806,8 @@
       && !!period && spendingCycle(plan, payments[0].date)?.start === period;
   }
   const withoutHeldMinimums = (plan, row, dates, read) => dates.filter(occurrence => !minimumHeldByPayment(plan, row, occurrence, read));
-  return { countedCards, continuedStatements, withoutHeldMinimums, payerCoverageRefOf, namesOneCard, publishCreditRows, creditRowsLeft, cardPaymentsOnly, creditDisplayView, creditDisplayKeys, currentPurchaseRemainder, collectStatementNote, publishStatementNotes, publish, stackCards, stackCreditLines, rememberMinimumBillRows, earlyMinimumPayments, creditHeadTotals, cardBalanceTotal, withIndependentProgress, hasOpenCreditTarget, heldCardIds, confirmedPaymentSent, minimumPayerFigure, closedPayer, payerCards };
+  const returnedPayment = row => postedReturns.has(row) || possibleReturns.has(row);
+  const unclearCredit = row => row.kind === 'credit-unconfirmed' && row.pending === false && !filedPayments.has(row) && !cancelledReceipts.has(row);
+  const lookalikeRow = row => lookalikeTwins.has(row);
+  return { countedCards, returnedPayment, unclearCredit, lookalikeRow, continuedStatements, withoutHeldMinimums, payerCoverageRefOf, namesOneCard, publishCreditRows, creditRowsLeft, cardPaymentsOnly, creditDisplayView, creditDisplayKeys, currentPurchaseRemainder, collectStatementNote, publishStatementNotes, publish, stackCards, stackCreditLines, rememberMinimumBillRows, earlyMinimumPayments, creditHeadTotals, cardBalanceTotal, withIndependentProgress, hasOpenCreditTarget, heldCardIds, confirmedPaymentSent, minimumPayerFigure, closedPayer, payerCards };
 });

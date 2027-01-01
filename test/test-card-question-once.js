@@ -17,6 +17,49 @@ const createMatcher = require(MATCHER);
 const Carry = require('./ledger-simulator/card-ended-purchase-carry');
 const Live = require('../scripts/live-plan');
 
+// Diagnostic answers include private, callable proof readers. Snapshot their
+// data (including Map/Set own properties) without dropping those readers.
+// Across engines compare callable definitions and their relevant outputs;
+// against the same answer also require every original function identity.
+function answerSnapshot(answer, transactions, opts) {
+  const seen = new Map(), functions = [];
+  function clone(value) {
+    if (typeof value === 'function') {
+      functions.push(value);
+      return { functionSource: Function.prototype.toString.call(value) };
+    }
+    if (value == null || typeof value !== 'object') return value;
+    if (seen.has(value)) return seen.get(value);
+    const copy = Array.isArray(value) ? [] : value instanceof Map ? new Map()
+      : value instanceof Set ? new Set() : {};
+    seen.set(value, copy);
+    if (value instanceof Map) for (const [key, item] of value) copy.set(clone(key), clone(item));
+    if (value instanceof Set) for (const item of value) copy.add(clone(item));
+    for (const key of Object.keys(value)) copy[key] = clone(value[key]);
+    return copy;
+  }
+  const alloc = answer.paymentAllocations, refs = new Set([
+    ...(transactions || []).map(row => row.coverageRef).filter(Boolean),
+    ...(alloc instanceof Map ? alloc.keys() : []),
+  ]);
+  const cards = new Set((opts.debts || []).map(row => row.id).filter(Boolean));
+  const starts = new Set([opts.window?.start, opts.cycle?.start,
+    ...(answer.publication?.olderMetMinimum || []).map(row => row.start)].filter(Boolean));
+  const proof = {
+    refs: [...refs].map(ref => [ref, alloc?.payerRefFor?.(ref),
+      alloc?.minimumPartsFor?.(ref), alloc?.purchasePartsFor?.(ref), alloc?.savingsMinimumPartsFor?.(ref)]),
+    cards: [...cards].flatMap(card => [...starts].map(start => [card, start,
+      alloc?.outsideMinimumFor?.(card, start), alloc?.hasLaterMinimum?.(card, start),
+      alloc?.olderGoalDueFor?.(card, start)])),
+    payer: (transactions || []).map(row => [
+      answer.payerEvidence?.payingSidePayment?.(row),
+      answer.payerEvidence?.incomingCardReversal?.(row),
+      answer.payerEvidence?.cardPaymentNoteCard?.(row),
+    ]),
+  };
+  return { data: clone(answer), proof: clone(proof), functions };
+}
+
 function engine({ remembers }) {
   const own = { asked: [], onQuestion: null };
   const prior = require.cache[FORECAST];
@@ -27,7 +70,7 @@ function engine({ remembers }) {
     return Object.assign((transactions, opts) => {
       own.onQuestion?.();
       const answer = matcher(transactions, opts);
-      own.asked.push({ transactions, opts, answer, first: structuredClone(answer) });
+      own.asked.push({ transactions, opts, answer, first: answerSnapshot(answer, transactions, opts) });
       return answer;
     }, matcher);
   };
@@ -104,8 +147,10 @@ for (const [name, household] of Object.entries(households)) {
   check(`${name}: each question gets its own answer, unchanged to the end of the run`, () => {
     assert.equal(got.asked.length, expected.asked.length);
     got.asked.forEach((row, i) => {
-      assert.deepEqual(row.first, expected.asked[i].first, `question ${i + 1}`);
-      assert.deepEqual(structuredClone(row.answer), row.first, `answer ${i + 1} was changed by a reader`);
+      assert.deepEqual(row.first.data, expected.asked[i].first.data, `question ${i + 1}`);
+      assert.deepEqual(row.first.proof, expected.asked[i].first.proof, `question ${i + 1} private proof`);
+      const later = answerSnapshot(row.answer, row.transactions, row.opts);
+      assert.deepEqual(later, row.first, `answer ${i + 1} was changed by a reader`);
     });
   });
   check(`${name}: the whole advice is the reference's, and so are the places that hold one object`, () => {

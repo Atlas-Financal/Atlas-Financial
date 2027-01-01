@@ -4,8 +4,8 @@
 // and the card shows one receipt. The definite one stands by its own note, so the receipt is its receipt: 80 is proven and 20 of the
 // minimum of 100 is still due, whatever the ids and the order of the rows. Surplus counts the cash that left Bills: both payments, once.
 // Invented data, the real reader, admission and page (test/lib/test-admission-b-world.js).
-// By hand: income 1,400 less the Budget 400, less the minimum 100: 900. Two payments of 80 are 60 beyond it: 840. Another 80 to a second
-// card without a minimum: 760. The saved close is 1,400 less 160: 1,240. Both payments left Bills whoever got the second, so it does not wait
+// By hand: income 1,400 less Budget 400 less the two actual payments 160 leaves 840. The still-unproved 20 stays reserved: 820.
+// Another 80 to a second card without a minimum leaves 740. With both receipts proved and no unpaid reserve the current answer is 840. The saved close is 1,400 less 160: 1,240. Both payments left Bills whoever got the second, so it does not wait
 // for a proof (Amendment 3.11): the 20 nobody proved stays due and moves on with the bill. Only a receipt still pending on an everyday card
 // makes the close wait for it.
 const { A, B, at, world, tx, observe, advise, active, cases, R } = require('./lib/test-admission-b-world');
@@ -39,22 +39,22 @@ function reads(rows, options) {
     saved.content.publication.closeStackSurplus?.amount ?? null];
 }
 
-const DUE = [840, 80, false, null, 1240], PAID = [840, 100, true, 2100, 1240];
+const DUE = [820, 80, false, null, 1240], PAID = [840, 100, true, 2100, 1240];
 const shapes = [
   ['one receipt', (a, b) => [byAmount(a), debit(b), receipt(12)], DUE],
   ['one receipt, a day later', (a, b) => [byAmount(a), debit(b), receipt(12, { date: NEXT })], DUE],
-  ['one receipt, still pending', (a, b) => [byAmount(a), debit(b), receipt(12, { pending: true })], payDown => payDown ? DUE : [840, 80, false, null, null]],
+  ['one receipt, still pending', (a, b) => [byAmount(a), debit(b), receipt(12, { pending: true })], payDown => payDown ? DUE : [820, 80, false, null, null]],
   ['one receipt, the one by amount a day earlier', (a, b) => [byAmount(a, { date: BEFORE }), debit(b), receipt(12)], DUE],
   ['one receipt, the one by amount a day later', (a, b) => [byAmount(a, { date: NEXT }), debit(b), receipt(12)], DUE],
   ['one receipt, beside a credit nobody knows', (a, b) => [byAmount(a), debit(b), receipt(12), ['chequing-a', -70, { payee: 'Invented credit', category: null }, { id: 30 }]], DUE],
   ['two receipts', (a, b) => [byAmount(a), debit(b), receipt(12), receipt(13)], PAID],
   ['both by amount, one receipt', (a, b) => [byAmount(a), byAmount(b), receipt(12)], DUE],
   ['both definite, one receipt', (a, b) => [debit(a), debit(b), receipt(12)], PAID],
-  ['one receipt, and 80 to a second card with its own', (a, b) => [byAmount(a), debit(b), receipt(12), toB(20), receipt(21, {}, B)], [760, 80, false, null, 1160], { cards: [A, B] }],
-  ['one receipt, and 80 to a second card without one', (a, b) => [byAmount(a), debit(b), receipt(12), toB(20)], [760, 80, false, null, 1160], { cards: [A, B] }],
-  // Three payments and two receipts on a minimum of 200: 160 is proven, however many of them are definite. 1,400 - 400 - 240: 760.
-  ['two definite and one by amount, two receipts', (a, b) => [byAmount(a), debit(b), debit(9), receipt(12), receipt(13)], [760, 160, false, null, 1160], { minimum: 200 }],
-  ['one definite and two by amount, two receipts', (a, b) => [byAmount(a), debit(b), byAmount(9), receipt(12), receipt(13)], [760, 160, false, null, 1160], { minimum: 200 }],
+  ['one receipt, and 80 to a second card with its own', (a, b) => [byAmount(a), debit(b), receipt(12), toB(20), receipt(21, {}, B)], [740, 80, false, null, 1160], { cards: [A, B] }],
+  ['one receipt, and 80 to a second card without one', (a, b) => [byAmount(a), debit(b), receipt(12), toB(20)], [740, 80, false, null, 1160], { cards: [A, B] }],
+  // Three payments and two receipts on a minimum of 200: 160 is proved. 1,400 - 400 - 240 - 40 still due: 720.
+  ['two definite and one by amount, two receipts', (a, b) => [byAmount(a), debit(b), debit(9), receipt(12), receipt(13)], [720, 160, false, null, 1160], { minimum: 200 }],
+  ['one definite and two by amount, two receipts', (a, b) => [byAmount(a), debit(b), byAmount(9), receipt(12), receipt(13)], [720, 160, false, null, 1160], { minimum: 200 }],
 ];
 for (const payDown of [false, true]) for (const [name, rows, hand, more] of shapes) for (const [a, b] of [[10, 11], [11, 10]]) for (const turned of [false, true]) {
   const list = turned ? rows(a, b).reverse() : rows(a, b);

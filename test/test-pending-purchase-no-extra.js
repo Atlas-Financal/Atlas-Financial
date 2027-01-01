@@ -53,8 +53,8 @@ for (const [name, rows, surplus, options] of [
   ['the same, 130 paid: 12 beyond', [eighty, pending(38, '2026-09-19', shop, { tag_ids: [201] }), ...pay(130, '2026-09-20')], 838],
   ['a savings goal\'s pending purchase is not in Budget', [eighty, buy(70, '2026-09-19'), pending(38, '2026-09-19', shop, { tag_ids: [201] }), ...pay(188, '2026-09-20')], 850],
   ['a pending purchase on another card', [eighty, pending(38, '2026-09-19', shop, { account_id: 3013 }), ...pay(105, '2026-09-20')], 825],
-  // The next period, minimum due again: 40 paid is 15 beyond it. What is still pending from before payday belongs to the period before.
-  ['still pending from the period before', [buy(80, '2026-09-30'), pending(38, '2026-10-01', shop), ...pay(80, '2026-10-01'), ...pay(40, '2026-10-02')], 810,
+  // The next period: the 38 still pending from before payday was counted there, so 40 repays it and is 2 beyond (120 sent for 118).
+  ['still pending from the period before', [buy(80, '2026-09-30'), pending(38, '2026-10-01', shop), ...pay(80, '2026-10-01'), ...pay(40, '2026-10-02')], 848,
     { asOf: '2026-10-03', minimumDate: '2026-10-05' }],
 ]) { const got = read(rows, options); ok(got[0] === surplus && got[1] === surplus, `${name}: ${surplus}`, JSON.stringify(got)); }
 console.log(failures ? `\n${failures} of ${checks} FAILED` : `\nAll ${checks} checks passed`);

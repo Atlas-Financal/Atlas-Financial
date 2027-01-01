@@ -34,8 +34,9 @@ const CASES = [
   ['30 paid against 5 earlier and 40 now', 100, 95, 40, 30, paid(30, NOW), 'Spent $40, Paid back $30, Earlier $5, Still owing $15', 15, 850],
   ['nothing bought now, 40 paid', 100, 45, 0, 30, paid(40, NOW), 'Minimum $0, Paid back $40, Earlier $55, Still owing $15', 55, 850],
   // Where the minimum is the larger, what is left of it is owing, as before.
-  ['80 paid of a minimum of 100, of which 45 was sent early, 60 bought in all', 100, 45, 5, 100, paid(80, NOW), 'Spent $5, Paid back $80, Earlier $55, Still owing $0', 75, 800],
-  ['55 paid of a minimum of 60', 100, 45, 0, 60, paid(55, NOW), 'Minimum $15, Paid back $55, Earlier $55, Still owing $0', 60, 835],
+  // 45 + 80 = 125 left and 100 + 5 of it repays counted purchases: 850 - 20. 45 + 55 = 100 meets the 60 and repays the 100: 850 (the one card rule, #2525).
+  ['80 paid of a minimum of 100, of which 45 was sent early, 60 bought in all', 100, 45, 5, 100, paid(80, NOW), 'Spent $5, Paid back $80, Earlier $55, Still owing $0', 75, 830],
+  ['55 paid of a minimum of 60', 100, 45, 0, 60, paid(55, NOW), 'Minimum $15, Paid back $55, Earlier $55, Still owing $0', 60, 850],
   // #2806 (6): what an earlier period sent toward this minimum is already off the earlier purchases: it stays off both the
   // minimum and the Paid back figure of this period, and is not subtracted again.
   ['30 of the minimum sent before, nothing now', 100, 45, 0, 30, [], 'Minimum $0, Paid back $0, Earlier $55, Still owing $55', 85, 850],

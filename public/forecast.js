@@ -491,7 +491,7 @@
     get prepaidJointCashOutflow() { return prepaidJointCashOutflow; },
     get projectedDalePayroll() { return projectedDalePayroll; },
     get readPayrollPlanningAssumptions() { return readPayrollPlanningAssumptions; },
-    get representedEventEffectiveBy() { return representedEventEffectiveBy; }, get cardStatementDateForDue() { return cardStatementDateForDue; },
+    get representedEventEffectiveBy() { return representedEventEffectiveBy; },
     get representedOccurrence() { return representedOccurrence; },
     get resolveActions() { return resolveActions; },
     get resolveFundingSources() { return resolveFundingSources; },
@@ -2888,7 +2888,7 @@
   // object, the same start and options identical in every other field is
   // reused. This is not a cache across forecasts: the holder lives only for
   // that one search, any differing option (an income override, a scenario,
-  // a disabled id, a different packet) is a miss and recomputes, and a call
+  // a different packet) is a miss and recomputes, and a call
   // without a holder computes exactly as before.
   // What is matched is the options as the walk's caller passed them (`callerOpts`), before expandEvents resolves
   // `dalePayrollWalk`: that resolution is a function of the caller's options alone (the walk data,
@@ -2902,8 +2902,11 @@
   // search, so it matches by identity. test/test-weekly-search-held-income.js
   // varies weeklyVariable alone and checks the expansion and the hold set
   // are unchanged.
+  // The searches of one allocation share a holder. They differ in `disabled`,
+  // which expandEvents reads for bills, commitments and lump sums only, never
+  // for an income event.
   const HELD_OTHER_INCOME_PROBE_ONLY = new Set(
-    ['plannedFlows', 'injections', 'cardCoverageReuse', 'heldOtherIncomeReuse', 'weeklyVariable']);
+    ['plannedFlows', 'injections', 'disabled', 'cardCoverageReuse', 'heldOtherIncomeReuse', 'weeklyVariable']);
   function heldOtherIncomeInputsMatch(a, b) {
     if (a === b) return true;
     if (!a || !b) return false;
@@ -2912,9 +2915,6 @@
       if (HELD_OTHER_INCOME_PROBE_ONLY.has(key)) continue;
       const x = a[key], y = b[key];
       if (x === y) continue;
-      // Each probe builds its own `disabled` array; compare what it lists.
-      if (key === 'disabled' && Array.isArray(x) && Array.isArray(y)
-          && x.length === y.length && x.every((id, i) => id === y[i])) continue;
       return false;
     }
     return true;
@@ -10079,10 +10079,10 @@
   // evidence: a savings credit, debit, or internal-transfer savings leg
   // must not change the reconstructed payday-morning opening. Completeness
   // of the household-cash gap is a separate fail-closed question.
-  function gapMovementAffectsSpendableOpening(mov, plan) {
+  function gapMovementAffectsSpendableOpening(mov, plan, once) { // `once`: shared by the movements of one gap
     if (!gapMovementAffectsJointCash(mov)) return false;
     const id = gapMovementAccountId(mov);
-    if (isRecognizedHouseholdReserve(plan, id)) return false;
+    if (isRecognizedHouseholdReserve(plan, id, once)) return false;
     if (!id) return true;
     const rows = ((plan && plan.startingCash && plan.startingCash.breakdown) || []);
     const hasChequing = rows.some(
@@ -10155,7 +10155,7 @@
     if (!Number.isFinite(Number(openingCash))) return null;
     if (openingAsOf === morningDate) return roundCent(openingCash);
     if (!paydayGapCashComplete(plan, morningDate, opts)) return null;
-    const packet = paydayGapCashPacket(opts);
+    const packet = paydayGapCashPacket(opts), once = {};
     const inGap = [];
     for (const mov of packet.movements) {
       if (!mov || !mov.date) continue;
@@ -10177,7 +10177,7 @@
     }
     let balance = roundCent(openingCash);
     for (const mov of inGap) {
-      if (!gapMovementAffectsSpendableOpening(mov, plan)) continue;
+      if (!gapMovementAffectsSpendableOpening(mov, plan, once)) continue;
       const amt = Number(mov.amount);
       if (!Number.isFinite(amt)) return null;
       balance = roundCent(balance + amt);
@@ -10816,11 +10816,20 @@
       const comment = cut === -1 ? '' : m[1].slice(cut).replace(/\s+/g, ' ').toLowerCase();
       const name = head.replace(/\s*\.{3}\s*\d+\s*$/, '').replace(/\s+/g, ' ').trim().toLowerCase();
       let id = Object.hasOwn(PAYING_SIDE_NOTE_CARDS, name) ? PAYING_SIDE_NOTE_CARDS[name] : 'unknown';
+      if (id === 'unknown' && name) { // #2556: short whole-word name fits exactly one known card; plan aliases still only veto
+        const phrase = cardNoteWords(name), fits = new Set();
+        for (const [alias, card] of Object.entries(PAYING_SIDE_NOTE_CARDS)) if (phrase && cardNoteWithin(phrase, cardNoteWords(alias))) fits.add(card);
+        if (fits.size === 1 && !phrase.split(' ').every(CARD_NOTE_GENERIC_WORDS.has.bind(CARD_NOTE_GENERIC_WORDS))) id = [...fits][0]; }
       // A comment naming another spend card makes the segment 'unknown'; one mentioning the HELOC does not (a spend-card
       // payment's note may say where the money came from).
       if (id !== 'unknown' && Object.keys(CARD_PAYMENT_NOTE_CARDS)
         .some(other => CARD_PAYMENT_NOTE_CARDS[other] !== id && cardPaymentNoteNames(comment, other))) id = 'unknown';
       if (id !== 'unknown' && mentions().some(other => other !== id)) id = 'unknown'; // CORE1-r4 R25 (D2d)
+      // A fixed alias is not authoritative if that same whole-token head fits a different plan card label.
+      if (id !== 'unknown' && Array.isArray(plan?.debts)) for (const other of plan.debts) {
+        const phrase = cardNoteWords(name);
+        if (other?.id !== id && CARD_PAYMENT_NOTE_IDS.has(other?.id) && phrase && cardNoteWithin(phrase, cardNoteWords(other.label))) { id = 'unknown'; break; }
+      }
       found.add(id);
       if (/\(\s*by\s+amount\s*\)/i.test(comment)) byAmount = true;
     }
@@ -13075,20 +13084,6 @@
     }
     return worst;
   }
-  // CORE1-r4 R31 (CC1): the statement date of a card minimum due on `due`, by the observer's own rule (scripts/provider-observe.js
-  // statementCloseDateForDue): the debt's statementCloseDay in the due month (clamped to the month) when at least 7 days before the
-  // due date, else in the previous month. Null when the debt or its close day is unknown (nothing is then settled early).
-  function cardStatementDateForDue(debts, debtId, due) {
-    const debt = (Array.isArray(debts) ? debts : []).find(d => d && String(d.id) === String(debtId));
-    const day = Number(debt?.statementCloseDay);
-    if (!savingsDate(due) || !Number.isInteger(day) || day < 1 || day > 31) return null;
-    const on = (y, m) => { const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
-      return `${y}-${String(m).padStart(2, '0')}-${String(Math.min(day, last)).padStart(2, '0')}`; };
-    const [y, m] = due.split('-').map(Number);
-    const here = on(y, m);
-    if (here <= due && diffDays(here, due) >= 7) return here;
-    return m === 1 ? on(y - 1, 12) : on(y, m - 1);
-  }
   function periodCardCredit(plan, debts, asOf, window, opts, cardMinimums, splitTrust, beyondMinimum, otherCardCharges, unconfirmedCards, displayMinimums) {
     // A harness without the Card module publishes no card target.
     if (!CardPeriodMovement || !Array.isArray(debts) || !window) return null;
@@ -13275,11 +13270,11 @@
     return ids;
   }
 
-  function isRecognizedHouseholdReserve(plan, accountId) {
+  function isRecognizedHouseholdReserve(plan, accountId, once = {}) {
     const id = accountId == null ? '' : String(accountId).trim();
     if (!id) return false;
     if (id === DESIGNATED_RESERVE_ID) return true;
-    return configuredPurposeReserveAccountIds(plan).indexOf(id) !== -1;
+    return (once.reserves ||= configuredPurposeReserveAccountIds(plan)).indexOf(id) !== -1;
   }
 
   function householdCashLocationLabel(plan, id) {
@@ -14191,7 +14186,7 @@
   // Give the card purchase matcher the incumbent Forecast helpers and policy constants.
   const reconcileCardPurchases = registry.useModule(typeof module !== 'undefined' && module.exports && typeof require === 'function'
     ? require('./forecast-card-purchase-matching') : root.ForecastCardPurchaseMatching);
-  registry.provide({ cardMinimumPaidFrom: reconcileCardPurchases.cardMinimumPaidFrom });
+  registry.provide({ cardMinimumPaidFrom: reconcileCardPurchases.cardMinimumPaidFrom, cardStatementDateForDue: reconcileCardPurchases.cardStatementDateForDue });
   classifyCurrentPeriodTransaction.payDownCardInterest = reconcileCardPurchases.payDownCardInterest;
 
   // The planned close's reason for each basis.
@@ -19098,6 +19093,10 @@
   // Pay-period waterfall (A3 step 6d): public/forecast-period-waterfall.js.
   const { calendarHouseholdBudget, calendarPeriodWaterfalls, qualifyHistoricalScheduledIncome, payrollInPaydayOpening } = registry.useModule(typeof module !== 'undefined' && module.exports && typeof require === 'function'
     ? require('./forecast-period-waterfall') : root.ForecastPeriodWaterfall);
+
+  // What cards and the line of credit take off Surplus, one walk (the one card rule): public/forecast-card-rule.js.
+  registry.useModule(typeof module !== 'undefined' && module.exports && typeof require === 'function'
+    ? require('./forecast-card-rule') : root.ForecastCardRule);
 
   // The owner policy that sends the true surplus to the highest-interest debt (A3 step 6e: shared by projectDebts and the
   // recommend module, so it lives here and each reads it through the registry).

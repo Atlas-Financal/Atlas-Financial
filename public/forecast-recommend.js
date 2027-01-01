@@ -18,7 +18,7 @@
   publishBudgetPeriodFundingCore, savingsClosingWalks, cashAssessmentByPeriod, laggedPeriodTerms, planTermsUnderHold, billsAccountReadingByPublication,
   BILLS_ACCOUNT_ID, CALENDAR_MONTH_DAYS, CARD_BILLS_SHORTFALL_ESTIMATE_BASIS, CARD_ESTIMATE_CAUSE, CARD_PURCHASE_TWIN_ESTIMATE_BASIS,
   DALE_PAYROLL_REGIME_FROM, EPSILON, EXTRA_FACILITY_HEADROOM, HOUSEHOLD_CHEQUING_IDS, LUNCH_MONEY_BUDGET_CARRIED,
-  REFUND_LABELS, actualsCoverageState, addDays, cardMinimumPaidFrom, applyCapturedPeriodHistory, assetRows, atLeast, below,
+  REFUND_LABELS, actualsCoverageState, addDays, cardMinimumPaidFrom, cardRuleBooks, cardPaymentDoubtOnly, applyCapturedPeriodHistory, assetRows, atLeast, below,
   billBelongsOnPaydayWaterfall, billInPeriodAssignedLoad, billOccurrenceCashAmount, billPaymentVerified, billScheduleDisplayTrust,
   billsAccountRowEstimated, budgetAllowanceDays, budgetBreakdown, budgetSavingsCashSeed, calendarBillSections, calendarIncomeSections,
   canAutoCoverOpeningGap, capturedHistoryRecords, cardCoverageHolderFor, cardMoneyCents, cardPaymentDestinationConflict, payingSidePayment, cardCoverageNoAdvice, cardCoverageState, cardCoverageTrust, coverageRowCard,
@@ -351,6 +351,9 @@
   // verified g is that same b. Any other case (no numeric shortfall, a guess
   // out of range, a failed verification) runs the bisection below,
   // unchanged.
+  // One allocation runs a search for the whole path and one more for each protected cost, over the same walk options. What does not depend
+  // on the costs a search leaves out (the card coverage, the held income) is worked out in the first and handed to the others.
+  const paydaySearches = new WeakMap(); // walk options -> { plan, asOf, coverage, held }; gone with the options
   function maxFeasiblePaydayRemoval(plan, asOf, masterOpts, loBound, hiBound, extraDisabled) {
     // Card coverage is identical for every probe of this one search.
     const cardCoverageReuse = {
@@ -364,12 +367,16 @@
     };
     // The held Other Income set is identical for every probe of this one search.
     const heldOtherIncomeReuse = { plan, entries: [] };
+    let shared = paydaySearches.get(masterOpts);
+    if (shared?.plan !== plan || shared.asOf !== asOf) {
+      paydaySearches.set(masterOpts, shared = { plan, asOf, coverage: cardCoverageReuse, held: heldOtherIncomeReuse });
+    }
     const checked = new Map();
     const check = cents => {
       let result = checked.get(cents);
       if (result === undefined) {
         result = paydayPlanCheck(plan, asOf, masterOpts, cents / 100, extraDisabled,
-          cardCoverageReuse, heldOtherIncomeReuse);
+          shared.coverage, shared.held);
         checked.set(cents, result);
       }
       return result;
@@ -2446,13 +2453,52 @@
         || open && uncounted && near(tx, 3) && (cents === left || (!row.payingAccount || tx.atlasAccountId === row.payingAccount)
           && cents * 2 >= left && cents <= left * 2));
     };
+    // The wait for this ended period's undecided payments is over (scripts/period-open-rows.js): the save is told so, and the page by the same list.
+    const waitIsOver = !!period?.end && (opts?.unpaidAfterWaitEnd === period.end || (opts?.closedPeriods?.waitsOver || []).includes(period.end));
     const unpaidBill = (row, obligation) => {
       const left = savingsCents(row.planned);
-      const provedUnpaidMinimum = opts?.unpaidAfterWaitEnd === period.end && obligation?.effect === 'payment' && !obligation.nonCash;
+      const provedUnpaidMinimum = waitIsOver && obligation?.effect === 'payment' && !obligation.nonCash;
       return past && complete && (row.kind === 'bill' || provedUnpaidMinimum) && row.status === 'planned' && row.settlement === 'unverified' && row.actual == null
         && left > 0 && savingsCents(row.remaining) === left && trusted(plannedTrust(row)) && row.notReliedUpon !== true && row.paymentPending !== true
         && !(packet.representedActuals || []).some(entry => entry?.id === row.id && [row.date, row.scheduledDate].includes(entry.date))
         && !couldBePaid(row, left);
+    };
+    // The main's close qualifier runs first. A missing card occurrence may be
+    // completed only by the rule's exact posted payer AND posted issuer proof.
+    let ruleMinimumBooks, ruleMinimumRead=false;
+    const provedRuleMinimum = (obligation,row,scheduledDate) => {
+      if(!obligation?.debtId || !past || !complete || addDays(period.end,1)!==spendingCycle(plan,asOf)?.start || row.notReliedUpon===true || row.paymentPending===true || row.settlement==='not-relied-upon') return null;
+      if(!ruleMinimumRead){ruleMinimumBooks=cardRuleBooks(plan,asOf,opts.debts,opts)||[];ruleMinimumRead=true;}
+      const id=String(obligation.debtId), book=ruleMinimumBooks.find(one=>one.start===period.start&&one.ended);
+      if(!book || book.crossPeriodReturns.has(id))return null;
+      const facts=book.minimumFacts.filter(fact=>fact.card===id&&fact.obligationId===obligation.id&&fact.due===row.date&&fact.scheduled===(scheduledDate||row.scheduledDate||row.date)&&fact.cents===savingsCents(row.planned));
+      if(facts.length!==1)return null;
+      const fact=facts[0], sends=fact.provedSends||[];
+      if(fact.left!==0||fact.waited)return null; // what a payment stands for that the bank has not decided proves nothing
+      if((packet.transactions||[]).some(tx=>tx.date>=period.start&&tx.date<=period.end&&(tx.pending===true||tx.contradictoryEvidence||tx.pendingPostedAmbiguous)&&[tx.cardPaymentNoteDestination,tx.cardPaymentDestination,tx.minimumCategoryDebt].includes(id)))return null;
+      if(sends.length) {
+        if(sends.reduce((n,one)=>n+one.cents,0)!==fact.cents)return null;
+        return {actual:sends.filter(one=>one.date>=period.start&&one.date<=period.end).reduce((n,one)=>n+one.cents,0)/100,prepaid:sends.filter(one=>one.date<period.start).reduce((n,one)=>n+one.cents,0)/100,cashSentDates:[...new Set(sends.map(one=>one.date))].sort()};
+      }
+      // A same-card posted Bills/Savings cohort can have indistinguishable
+      // issuer receipts after payday. The existing matcher proves the whole
+      // cohort, not a pairing of individual receipts. It establishes the
+      // ordinary Bills minimum cash only when the rule independently charges
+      // that exact occurrence here; Weekly and any other uncertainty wait.
+      receiptCoverage ||= cardCoverageState(plan,asOf,opts);
+      if(!cardPaymentDoubtOnly(receiptCoverage,packet,period,book.namedRefs))return null;
+      const payers=(packet.transactions||[]).filter(tx=>tx.date>=period.start&&tx.date<=period.end&&tx.amount>0&&book.namedRefs.has(tx.coverageRef));
+      if(payers.length<2||!payers.some(tx=>tx.accountRole==='household-reserve')||!payers.some(tx=>tx.atlasAccountId===BILLS_ACCOUNT_ID)
+        ||!payers.every(tx=>tx.cardPaymentNoteDestination===id&&tx.cardPaymentNoteByAmount!==true&&tx.pending===false&&tx.savingsPostingEvidence==='posted'
+          && !tx.contradictoryEvidence&&!tx.pendingPostedAmbiguous&&!tx.pendingPostedDuplicate&&!!tx.coverageRef)
+        ||new Set(payers.map(tx=>tx.coverageRef)).size!==payers.length)return null;
+      const matches=(receiptCoverage.payments||[]).filter(payment=>payment.date>=period.start&&payment.date<=period.end);
+      const key=(date,amount)=>date+'@'+savingsCents(amount);
+      if(matches.length!==payers.length||!matches.every(payment=>payment.status==='reconciled'&&coverageRowCard(payment)===id)
+        ||matches.map(payment=>key(payment.date,payment.amount)).sort().join('|')!==payers.map(tx=>key(tx.date,tx.amount)).sort().join('|'))return null;
+      const cash=payers.filter(tx=>tx.atlasAccountId===BILLS_ACCOUNT_ID), line=book.cards.get(id);
+      if(line?.dueHere!==fact.cents || line.off<fact.cents || cash.reduce((n,tx)=>n+savingsCents(tx.amount),0)<fact.cents)return null;
+      return {actual:fact.cents/100,prepaid:0,cashSentDates:[...new Set(cash.map(tx=>tx.date))].sort()};
     };
     const settledActual = (rows, direction) => {
       if (!readable || invalidEvidence || !Array.isArray(rows)) return unknown(actualReason || 'Actual evidence unavailable.');
@@ -2527,7 +2573,7 @@
         // The current receipt may settle this exact old statement only
         // after its closing day. The earlier qualified reading and decided
         // wait prove it was unpaid then; never copy today's paid status back.
-        if (past && complete && opts?.unpaidAfterWaitEnd === period.end && scheduledDate && !sends.length
+        if (past && complete && waitIsOver && scheduledDate && !sends.length
             && row.cashPaymentStatus === 'sent' && row.issuerMinimumStatus === 'satisfied'
             && row.cashInclusionStatus === 'included' && savingsCents(row.planned) > 0
             && !couldBePaid(row, savingsCents(row.planned))) {
@@ -2552,7 +2598,12 @@
           // invalid/pending allocation into its scheduled minimum amount.
           if (!sends.length || countedMinimums.has(key)
             || row.notReliedUpon === true || row.settlement === 'not-relied-upon'
-            || sends.some(item => item.householdPaymentEvidence === 'conflict')) { missing++; continue; }
+            || sends.some(item => item.householdPaymentEvidence === 'conflict')) {
+            const proof=!sends.length&&!countedMinimums.has(key)?provedRuleMinimum(obligation,row,scheduledDate):null;
+            if(proof){countedMinimums.add(key);amount=roundCent(amount+proof.actual);known++;evidence.push({id:row.id,date:row.date,scheduledDate,...proof,kind:'minimum-carried',unpaid:0});}
+            else missing++;
+            continue;
+          }
           countedMinimums.add(key);
           const actual = roundCent(sends.reduce((sum, item) => sum + item.cashPaid, 0));
           amount = roundCent(amount + actual); known++;
@@ -2601,7 +2652,11 @@
         } else if (direction === 'bills' && unpaidBill(row, obligation)) {
           known++;
           evidence.push({ id: row.id || null, date: row.date, actual: 0, unpaid: row.planned });
-        } else missing++;
+        } else {
+          const proof=direction==='bills'?provedRuleMinimum(obligation,row,scheduledDate):null;
+          if(proof){amount=roundCent(amount+proof.actual);known++;evidence.push({id:row.id,date:row.date,scheduledDate,...proof,kind:'minimum-carried',unpaid:0});}
+          else missing++;
+        }
       }
       if (!finite(amount)) return unknown();
       return { ...stamp(!known && missing ? null : amount, !known && missing ? 'unavailable' : trust,

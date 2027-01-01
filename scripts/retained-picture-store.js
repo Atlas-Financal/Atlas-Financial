@@ -189,7 +189,7 @@ function joined(record, before, observations) {
   try {
     const next = JSON.parse(record), saved = JSON.parse(before), earlier = saved?.picture;
     if (!earlier) return record;
-    ObservationMemory.joinClosedPeriods(next.picture, [earlier]);
+    ObservationMemory.joinClosedPeriods(next.picture, [earlier], [], observations.recommend);
     if (saved.schema === SCHEMA) {
       ClosedPeriods.keepKnown(next.picture, earlier, observations.keepKnown?.(earlier));
     }
@@ -198,26 +198,39 @@ function joined(record, before, observations) {
   } catch (_) { return record; }
 }
 
+// In a worker: one check. The validation worker's whole work, or one of the things a calculator that stays loaded is asked for
+// (`reads`: which files it has read so far).
+function answer({ operation, input, diagnostics }, port, reads = null) {
+  let timing = null;
+  const onTiming = diagnostics === true ? value => { timing = value; } : undefined;
+  const result = operation === 'encode' ? encode(input, onTiming) : operation === 'decode' ? decode(input, onTiming) : null;
+  if (diagnostics === true && timing) {
+    try { port.postMessage({ type: WORKER_TIMING_MESSAGE, ...timing }); } catch (_) { /* Diagnostics only. */ }
+  }
+  port.postMessage(reads ? { checked: result, reads: reads() } : result);
+}
+
 // At most one save and one restore can reach this executor at a time per store.
 // No credentials, archive connection or retries belong to the validation worker.
 // `report` is told why a null result is not an answer about the picture: 'timeout' (the worker did not finish in time) or
 // 'unavailable' (it could not start, errored or exited). A null with no report means the picture itself was judged invalid.
-function validateOffThread(operation, input, report, waitMs = VALIDATION_WAIT_MS, workerFile = VALIDATION_WORKER, onTiming = null) {
+function validateOffThread(operation, input, report, waitMs = VALIDATION_WAIT_MS, workerFile = VALIDATION_WORKER, onTiming = null, loan = null) {
   return new Promise(resolve => {
     const started = onTiming ? performance.now() : null;
     let workerStartupMs = null;
     let substages = null;
     let worker;
+    const asked = onTiming ? { operation, input, diagnostics: true } : { operation, input };
     try {
-      worker = new Worker(workerFile, {
-        workerData: onTiming ? { operation, input, diagnostics: true } : { operation, input }, env: {}, execArgv: []
-      });
+      worker = loan?.worker || new Worker(workerFile, { workerData: asked, env: {}, execArgv: [] });
     } catch (_) { try { report?.('unavailable'); } catch (__) { /* Diagnostics only. */ } resolve(null); return; }
     let settled = false;
-    const finish = (result, why) => {
+    const exited = () => finish(null, 'unavailable');
+    const finish = (result, why, reads) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      if (loan) worker.off('exit', exited);
       if (why) { try { report?.(why); } catch (_) { /* Diagnostics only. */ } }
       if (onTiming) {
         try {
@@ -228,7 +241,9 @@ function validateOffThread(operation, input, report, waitMs = VALIDATION_WAIT_MS
           onTiming(timing);
         } catch (_) { /* Diagnostics only. */ }
       }
-      void worker.terminate().catch(() => {});
+      if (!loan) void worker.terminate().catch(() => {});
+      else if (why) loan.stop();
+      else loan.giveBack(reads);
       resolve(result);
     };
     const timer = setTimeout(() => finish(null, 'timeout'), waitMs);
@@ -240,10 +255,11 @@ function validateOffThread(operation, input, report, waitMs = VALIDATION_WAIT_MS
     worker.on('message', msg => {
       const timing = onTiming ? acceptWorkerTiming(msg) : null;
       if (timing) { substages = timing; return; }
-      finish(msg);
+      if (loan) finish(msg.checked, undefined, msg.reads); else finish(msg);
     });
     worker.once('error', () => finish(null, 'unavailable'));
-    worker.once('exit', () => finish(null, 'unavailable'));
+    worker.once('exit', exited);
+    if (loan) { worker.unref(); worker.postMessage({ picture: asked }); }
   });
 }
 
@@ -252,9 +268,9 @@ function create({ env: baseEnv = process.env, observations, clock = Date.now, op
   bootRetryDelayMs = BOOT_RETRY_DELAY_MS, maxBootRetries = MAX_BOOT_RETRIES, validationWaitMs = VALIDATION_WAIT_MS,
   restoreValidationWaitMs = RESTORE_VALIDATION_WAIT_MS,
   validationWorker = VALIDATION_WORKER,
-  diagnostics = true,
-  validate = (operation, input, report, onTiming) => validateOffThread(operation, input, report,
-    operation === 'decode' ? restoreValidationWaitMs : validationWaitMs, validationWorker, onTiming) } = {}) {
+  diagnostics = true, lend = async () => null,
+  validate = async (operation, input, report, onTiming) => validateOffThread(operation, input, report,
+    operation === 'decode' ? restoreValidationWaitMs : validationWaitMs, validationWorker, onTiming, await lend(operation).catch(() => null)) } = {}) {
   let env = baseEnv;
   const openStore = open || (() => require('./private-period-history-postgres').openRetainedPicturePostgres({ env }));
   // A failed or busy load is retried at most every RETRY_MS, so a down database never slows every request.
@@ -505,7 +521,7 @@ function create({ env: baseEnv = process.env, observations, clock = Date.now, op
     // newer than the saved one is the ordinary quiet case.
     if (!picture) { note('save-skipped-no-clear-picture'); return false; }
     if (savedAt && Date.parse(picture.checkedAt) <= Date.parse(savedAt)) return false;
-    const ended = gate.saveStarted?.();
+    const ended = gate.saveStarted?.('picture');
     try { return await savePicture(picture, wait); } finally { ended?.(); }
   }
   async function savePicture(picture, wait) {
@@ -558,7 +574,7 @@ function create({ env: baseEnv = process.env, observations, clock = Date.now, op
   return Object.freeze({ ready, offer, attestRestore, diagnosticState });
 }
 
-module.exports = {
+module.exports = { answer,
   FLAG, URL_ENV, DIAGNOSTIC_ENV, WORKER_TIMING_MESSAGE, READY_OUTCOMES, ATTEST_STATES, RESTORE_STATES,
   SCHEMA, MAX_BYTES, VALIDATION_WAIT_MS, RESTORE_VALIDATION_WAIT_MS, enabled, encode, decode, readShared, validateOffThread, create,
 };

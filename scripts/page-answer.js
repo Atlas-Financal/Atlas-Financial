@@ -69,8 +69,9 @@ function apartFromClock(data, inputs) {
   return { at, rest: digest(JSON.stringify([data.plan, data.meta.asOf, rest])) };
 }
 
-// In a worker: the refresh's own, once it is over, or one started for this. `held`: what the server has already.
-function answer({ documents, held = [], periodsFile = PERIODS, keepDisplay = false }, port) {
+// In a worker: the calculator that stays loaded (refresh-engine.js), or one started for this. `held`: what the server has already.
+// `reads`: which files that calculator has read so far.
+function answer({ documents, held = [], periodsFile = PERIODS, keepDisplay = false }, port, reads = null) {
   const Forecast = require('../public/forecast');
   const { question, asItRan } = pageRules(), periods = periodsIn(periodsFile), done = new Set(held);
   for (const text of documents) {
@@ -87,12 +88,12 @@ function answer({ documents, held = [], periodsFile = PERIODS, keepDisplay = fal
         ...(display ? { display, sourceDigest: digest(JSON.stringify(data)) } : {}) });
     }
   }
-  port.postMessage({ finished: true });
+  port.postMessage({ finished: true, ...(reads ? { reads: reads() } : {}) });
 }
 if (!isMainThread && workerData?.kind === KIND) parentPort.on('message', message => answer(message, parentPort));
 
-// `views`: the documents the page may be given next.
-function create({ build, views = () => [], periodsFile = PERIODS, gate = SessionGate.shared, offerDisplay = null }) {
+// `views`: the documents the page may be given next. `lend`: the calculator that stays loaded, when it is free.
+function create({ build, views = () => [], periodsFile = PERIODS, gate = SessionGate.shared, lend = () => null, offerDisplay = null }) {
   const Forecast = require('../public/forecast');
   const { question, asItRan } = pageRules(), periods = periodsIn(periodsFile);
   let held = [], asked = null, wanted = false, waiting = false, cancel = null;
@@ -187,8 +188,8 @@ function create({ build, views = () => [], periodsFile = PERIODS, gate = Session
   // A save needs the memory: the document of the last opening is given up. The work after the save reads the pictures anew.
   const giveUp = () => { if (asked) { asked = null; wanted = true; } };
   gate.onSave?.(giveUp);
-  // A page's refresh is over. With a changed reading its worker is lent, and ended here. With an unchanged one the answer that is held
-  // already serves the new reading too, and nothing is calculated.
+  // A page's refresh is over. With an unchanged reading the answer that is held already serves the new one too, and nothing is calculated.
+  // `worker`: that refresh's own, where no calculator stays loaded. It is lent, and ended here.
   function refreshed({ worker = null, unchangedFrom = null, at = null }) {
     turn++;
     if (!unchangedFrom) { unchanged = []; complete = false; asked = null; }
@@ -197,27 +198,31 @@ function create({ build, views = () => [], periodsFile = PERIODS, gate = Session
   }
   // Works out what is missing, once neither a refresh nor a save needs the processor and the memory.
   function prepare(lent = null) {
-    let worker = lent, timer = null, over = false, batch = null;
+    let worker = lent, loan = null, timer = null, over = false, batch = null;
     if (requests || quiet) { wanted = true; lent?.terminate(); return; }
     const stop = () => { wanted = true; end(); };
     const free = cancel ? null : gate.spare(stop);
-    const end = failed => {
+    const failedWorker = () => end(true);
+    const end = (failed, reads = null) => {
       if (over) return;
       over = true;
       batch = null;
       clearTimeout(timer);
-      worker?.terminate();
+      worker?.off?.('exit', failedWorker);
+      if (!loan) worker?.terminate();
+      else if (reads) loan.giveBack(reads);
+      else loan.stop();
       free(); cancel = null;
       if (failed) { asked = null; wanted = false; } // the page calculates; the next refresh or opening asks again
       if (wanted || asked) later();
     };
     if (!free) { wanted = true; lent?.terminate(); return later(); }
     cancel = stop; wanted = false;
-    // A lent worker is already running. Observe its exit before yielding even once.
     function watch() {
-      worker.once('error', () => end(true));
-      worker.once('exit', () => end(true));
+      worker.once('error', failedWorker);
+      worker.once('exit', failedWorker);
     }
+    // A lent worker is already running. Observe its exit before yielding even once.
     if (lent) {
       if (lent.threadId === -1) return end(true);
       watch();
@@ -229,13 +234,14 @@ function create({ build, views = () => [], periodsFile = PERIODS, gate = Session
         const documents = [...new Set([...views().filter(answerable).map(data => JSON.stringify(data)), ...(asked ? [asked] : [])])];
         if (!documents.length) return end();
         if (!worker) {
-          worker = new Worker(__filename, { workerData: { kind: KIND } });
+          loan = lend();
+          worker = loan?.worker || new Worker(__filename, { workerData: { kind: KIND } });
           watch();
         }
         batch = held;
         worker.on('message', message => {
           if (over) return;
-          if (message.finished) { held = batch; asked = null; turn++; complete = true; for (const entry of held) deliverDisplay(entry); return end(); }
+          if (message.finished) { held = batch; asked = null; turn++; complete = true; for (const entry of held) deliverDisplay(entry); return end(false, message.reads); }
           if (!message.key) return;
           batch = [...batch.filter(entry => !entry.keys.has(message.key)),
             { keys: new Set([message.key]), rest: message.rest, at: message.at, advice: message.advice, ...(message.display ? {display:message.display,sourceDigest:message.sourceDigest} : {}) }].slice(-KEPT);

@@ -18,7 +18,7 @@
     isTdRewardsRedemptionCredit, linkedCategoryRefund, normalizeCategoryLabel,
     obligationOccurrences, pendingHoldReleaseLeg, pendingPostedDuplicateIdSet, savingsCents,
     savingsDate, skipSplitParent, spendingCycle, statementPaymentsReflectedThrough,
-    transactionPendingState, payingSidePayment, recommendationCardAnswers, representedEventEffectiveBy, cardStatementDateForDue,
+    transactionPendingState, payingSidePayment, recommendationCardAnswers, representedEventEffectiveBy,
 }) {
   // A Bills payment debit and its card-side credit post within this many
   // calendar days of each other. Pairing also needs equal cents, both legs'
@@ -26,6 +26,21 @@
   const CARD_PAYMENT_PAIR_DAYS = 3;
   // An issuer return is tied to a payment posted at most one pay period before it. An older one is never guessed at.
   const PAYMENT_RETURN_REACH_DAYS = 14;
+
+  // CORE1-r4 R31 (CC1): the statement date of a card minimum due on `due`, by the observer's own rule (scripts/provider-observe.js
+  // statementCloseDateForDue): the debt's statementCloseDay in the due month (clamped to the month) when at least 7 days before the
+  // due date, else in the previous month. Null when the debt or its close day is unknown (nothing is then settled early).
+  function cardStatementDateForDue(debts, debtId, due) {
+    const debt = (Array.isArray(debts) ? debts : []).find(d => d && String(d.id) === String(debtId));
+    const day = Number(debt?.statementCloseDay);
+    if (!savingsDate(due) || !Number.isInteger(day) || day < 1 || day > 31) return null;
+    const on = (y, m) => { const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
+      return `${y}-${String(m).padStart(2, '0')}-${String(Math.min(day, last)).padStart(2, '0')}`; };
+    const [y, m] = due.split('-').map(Number);
+    const here = on(y, m);
+    if (here <= due && diffDays(here, due) >= 7) return here;
+    return m === 1 ? on(y - 1, 12) : on(y, m - 1);
+  }
 
   // A current opening and a unique matching bank reading prove the Bills
   // balance, even when that balance cannot fund the card reserve.
@@ -357,6 +372,8 @@
     const pendingUnsortedCards = new Set();
     // Cards whose only doubt is which of their equal payments has no name yet: their purchases and every other card stay known.
     const pairDoubts = new Map();
+    // Unproved Weekly repayment has no safe above-minimum deduction. Its
+    // close belongs to the payer's date, not a later issuer receipt date.
     // SEAM1-r3 fix 4 (Manual p.17): the payer of a card payment is any account the plan maps as household cash or reserve,
     // read by its own mapped id; the fixed chequing list only names which cash account moves for the rules that need it.
     const mappedPayerId = tx => householdCashLocationId(tx)
@@ -676,7 +693,7 @@
     const olderMet = [], payDownPaid = [], payDownEarly = [], payDownBack = new Set(), returnedAway = [];
     // The days of the payments whose card is known by the amount, not by name: what counts them is an estimate (OD-042, OD-044).
     const guessedDays = [];
-    const closeDebits = new Map();
+    const closeDebits = new Map(), olderGoalDues = new Map();
     let principalDay = null;
     let independentPlan = null;
     // Lead blocker on #1394: an early payment (no minimum in its own pay
@@ -2420,7 +2437,7 @@
             if (shareable) sharedMinimums.push({ record: derivedPolicy.payments.at(-1), payment: payments.at(-1), shareable,
               closeDebit: closeDebits.get(pair.cash.tx.coverageRef) });
             paymentLinks?.set(pair.card.tx.coverageRef, { index: payments.length - 1,
-              refs: [pair.cash.tx.coverageRef, pair.card.tx.coverageRef, ...taken.map(part => part.ref)] });
+              refs: [pair.cash.tx.coverageRef, pair.card.tx.coverageRef, ...taken.map(part => part.ref)], minimumExcluded: excluded, savingsMinimumParts: outsideParts.map(part=>({obligationId:part.obligationId,scheduledDate:part.scheduledDate,cents:part.outsideCents})) });
           }
           // Credit consumes the same posted allocations as Bills when a statement already
           // includes earlier payments. Keep the per-occurrence remainder for pending progress.
@@ -2516,6 +2533,7 @@
             && (pair.minimumParts || []).some(part => part.amount > 0 && minimums.some(m => !m.carriedFrom && !m.missed && !m.held
               && part.obligationId === m.id && part.scheduledDate === m.scheduledDate)));
           const olderGoalDue = statementPaid ? Math.min(olderDue, Math.max(0, olderGifts - priorGoalRepaid - giftNow.older)) : 0;
+          if (opts.paymentDiagnostics && olderGoalDue > 0) olderGoalDues.set(account + "@" + start, olderGoalDue);
           const earlierDeducted = Math.max(0, olderDue - olderGoalDue - weekly.older);
           const target = goal => goalOpen - goal + olderDue - weekly.older
             + Math.max(0, Math.max(chargeBase - goalOpen + (weekly.now ? ownInterest - interest : 0), owed) - weekly.now);
@@ -3683,10 +3701,32 @@
     // the published allocation, which also feeds display and diagnostics.
     const payerRefs = new Map();
     paymentAllocations.payerRefFor = ref => payerRefs.get(ref);
+    const minimumPartsByPayer = new Map();
+    paymentAllocations.minimumPartsFor = ref => minimumPartsByPayer.get(ref);
+    const savingsMinimumPartsByPayer=new Map();
+    paymentAllocations.savingsMinimumPartsFor=ref=>savingsMinimumPartsByPayer.get(ref);
+    // The already accepted payer's exact purchase parts, kept private just
+    // like its minimum parts. Weekly paid a prior purchase even where the
+    // matcher does not assign a minimum to that payment.
+    const purchasePartsByPayer=new Map();
+    paymentAllocations.purchasePartsFor=ref=>purchasePartsByPayer.get(ref);
+
+    paymentAllocations.olderGoalDueFor = (card,start) => olderGoalDues.get(card + "@" + start) || 0;
     for (const [ref, link] of paymentLinks) {
       if (paymentAllocations.get(ref)?.status === 'reconciled' && typeof link.refs[0] === 'string') {
         acceptedCashRefs.add(link.refs[0]);
         if (link.refs[0] !== ref) payerRefs.set(ref, link.refs[0]);
+        const row = publishedPayments[link.index], raw=payments[link.index];
+        if(link.refs[0]!==ref&&link.savingsMinimumParts?.length&&!savingsMinimumPartsByPayer.has(link.refs[0]))
+          savingsMinimumPartsByPayer.set(link.refs[0],link.savingsMinimumParts);
+        if(link.refs[0]!==ref&&raw?.purchases?.length&&!purchasePartsByPayer.has(link.refs[0]))
+          purchasePartsByPayer.set(link.refs[0],raw.purchases.filter(part=>typeof part.ref==='string'&&savingsCents(part.amount)>0)
+            .map(part=>({ref:part.ref,date:part.date,cents:savingsCents(part.amount)})));
+        if (link.refs[0] !== ref && Array.isArray(row.minimumOccurrences) && (row.minimumOccurrences.length || link.minimumExcluded) && !minimumPartsByPayer.has(link.refs[0])) {
+          // An empty allocation is explicit only when the matcher ruled out
+          // minimum settlement; it is distinct from a missing proof.
+          minimumPartsByPayer.set(link.refs[0], row.minimumOccurrences);
+        }
       }
     }
     // A payment and the cash its issuer return gave back are one card movement each, and cancel.
@@ -3752,7 +3792,7 @@
         minimumOverlap: incumbentMinimum, settledCents: currentPaid?.minimum ?? null,
         currentPurchaseSettledCents: currentPaid?.purchases ?? null });
     }
-    return { publication, annotations, paymentAllocations, purchaseRepaymentCarry, acceptedRefunds,
+    return { publication, annotations, paymentAllocations, purchaseRepaymentCarry, acceptedRefunds, payerEvidence: payerReading,
       householdVisibleRefs: visibleRefs, acceptedCashRefs, aggregateReversalCashRefs,
       notedCreditPairs: noteReceipts, ...(derivedPolicy ? { coveragePolicy: derivedPolicy } : {}) };
   }
@@ -3794,6 +3834,7 @@
   };
   reconcileCardPurchases.payerEvidence = payerEvidence;
   reconcileCardPurchases.cardMinimumPaidFrom = cardMinimumPaidFrom;
+  reconcileCardPurchases.cardStatementDateForDue = cardStatementDateForDue;
   reconcileCardPurchases.payDownCardInterest = payDownCardInterest;
   return reconcileCardPurchases;
 });
