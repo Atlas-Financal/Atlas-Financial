@@ -284,8 +284,8 @@
   const provedZeroSpent = line => line.cardActivityHold !== true && publishedZeroSpent(line);
   // CORE1-r4 R5 (RC3): a card whose only withheld spending is an unknown-purpose credit, with no purchases: a printed $0 (not held).
   const creditIgnoredZero = line => line.cardActivityHold !== true && line.creditDisplay?.spent === 'displaySpent' && amountOf(line.displaySpent) === 0;
-  // A designated no-feed card is one whose spending Forecast does not publish; if it ever did, the card would be observed and print its pair.
-  const unobservedNoFeed = line => line.noFeed === true && amountOf(line.spent) == null;
+  // A designated no-feed card is one with no known purchases (a finished period's read counts them as 0); with any, it prints its pair.
+  const unobservedNoFeed = line => line.noFeed === true && !(amountOf(line.spent) > 0);
   const minimumOnlyRow = line => line.id !== 'heloc' && line.state !== 'not-a-spend-card' && line.cardActivityHold !== true
     && (unobservedNoFeed(line) || provedZeroSpent(line));
   function minimumFigureHtml(line, view) {
@@ -517,9 +517,9 @@
   const helocProvedZeroMinimum = line => supportedAmount(line.minimum) == null && amountOf(line.target) === 0
     && COVERAGE_TRUST.includes(trustOf(line.target)) && !(line.target.reasons || []).length
     ? { amount: 0, trust: line.target.trust, reasons: [] } : null;
-  const helocStillOwing = line => amountOf(line.minimumRemainder) == null
+  const helocStillOwing = (line, left) => amountOf(left) == null
     && (supportedAmount(line.minimum) === 0 || helocProvedZeroMinimum(line))
-    ? { amount: 0 } : line.minimumRemainder;
+    ? { amount: 0 } : left;
   // Only Forecast supplies the three figures. A missing operand stays
   // unavailable, even when another part of the card is known.
   function sheetHtml(line, h, view) {
@@ -588,10 +588,10 @@
         : Math.max(0, Math.round((amountOf(line.minimum) - line.minimumPaidBefore) * 100) / 100) } : null;
     const sheetMinimum = earlyMinimum || line.minimum;
     // A payment that names this card and is still pending counts here as on the row: paid back, and off what is still owing.
-    const waiting = loan ? null : line.paidFromAnyAccount ? line.paidFromAnyAccount : line.creditDisplay?.paid === 'paidBack' && line.paidBack?.reasons?.includes('includes-pending') ? line.paidBack : null;
+    const waiting = line.paidFromAnyAccount ? line.paidFromAnyAccount : (loan || line.creditDisplay?.paid === 'paidBack') && line.paidBack?.reasons?.includes('includes-pending') ? line.paidBack : null;
     const due = amountOf(sheetMinimum), rest = amountOf(line.minimumRemainder), sent = waiting && amountOf(repaidFigure(waiting));
     const minimumLeft = [due, rest, sent].every(num) ? { ...line.minimumRemainder, amount: Math.min(rest, Math.max(0, Math.round((due - sent) * 100) / 100)) } : line.minimumRemainder;
-    const paidPrinted = !onlyMinimum || earlyMinimum ? payment : repaidFigure(loan && amountOf(line.minimumPaid) == null ? line.paidBack : (!loan && (waiting || line.confirmedPaymentTotal || (line.noFeed && ['postedPaymentSent', 'paidBack'].includes(line.creditDisplay?.paid) && line[line.creditDisplay.paid]))) || line.minimumPaid);
+    const paidPrinted = !onlyMinimum || earlyMinimum ? payment : repaidFigure(loan ? line.paidBack : waiting || line.confirmedPaymentTotal || (line.noFeed && ['postedPaymentSent', 'paidBack'].includes(line.creditDisplay?.paid) && line[line.creditDisplay.paid]) || line.minimumPaid);
     // #2577: the lines give the total. Earlier purchases are printed as they stood before this period's payments, Paid back takes them
     // off once, and what is left is the larger of all purchases and the minimum (amendment 3.8) less that. Read only beside a total
     // Forecast knows, never above it, and never below what is still open of the minimum or over the limit. No published figure changes.
@@ -603,7 +603,7 @@
     const lineLeft = bought == null ? null : Math.max(0, Math.max(bought, dueCents) - repaidCents, inCents(minimumLeft) || 0, inCents(over) || 0);
     const byLines = lineLeft != null && lineLeft <= inCents(whole);
     const opening = byLines && (earlier || bought >= dueCents) ? before : earlier;
-    const sheetLeft = byLines ? { ...whole, amount: lineLeft / 100 } : onlyMinimum ? (loan ? helocStillOwing(line) : owing(minimumLeft)) : ownLeft;
+    const sheetLeft = byLines ? { ...whole, amount: lineLeft / 100 } : onlyMinimum ? (loan ? helocStillOwing(line, minimumLeft) : owing(minimumLeft)) : ownLeft;
     const together = [spentPrinted, payment, byLines ? sheetLeft : ownLeft, opening, over].filter(Boolean).map(amountOf);
     const exact = together.every(num) && together.some(n => !Number.isInteger(n));
     const item = (label, figure) => {
