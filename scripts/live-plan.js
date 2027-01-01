@@ -1984,6 +1984,20 @@ function forecastFrom(data, opts) {
   };
 }
 
+// A failed provider account connection is already a sanitized, per-account
+// observation (not a missing clock or an old balance). Keep only uniquely
+// mapped credit identities for the existing display marker. No transaction,
+// balance, raw provider status, or permission to spend crosses this path.
+const creditConnectionId = id => typeof id === 'string' && /^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/.test(id);
+function failedCreditConnections(report) {
+  const rows = report?.currentPeriodActuals?.syncEvidence;
+  if (!Array.isArray(rows)) return [];
+  return rows.filter(row => ['revolving-credit', 'heloc'].includes(row?.role)
+    && row.syncEvidence === 'failed' && row.reason === 'sync-status-failure' && row.fields?.status === true
+    && creditConnectionId(row.id) && rows.filter(other => other?.id === row.id).length === 1)
+    .map(row => row.id);
+}
+
 function failedOverlay(canonical, reason, extra) {
   const sanitized = sanitizeLiveFailureReason(reason);
   if (extra?.quiet !== true) logLiveFailure(sanitized);
@@ -2019,6 +2033,10 @@ function failedOverlay(canonical, reason, extra) {
     fetchedAt: report && report.fetchedAt || null,
     observedAt: report && report.fetchedAt || null,
   });
+  // A failed opening has no transaction packet. Its own checked connection
+  // identities are harmless display evidence, even with all figures held.
+  const failedCredits = failedCreditConnections(report);
+  if (failedCredits.length) next.liveOverlay.failedCreditConnections = failedCredits;
   RT.attachTo(next, {
     canonical,
     report: extra && extra.report,
@@ -2125,9 +2143,13 @@ function projectRetainedAttempt(raw) {
   const timestamp = value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(value)
     && Number.isFinite(Date.parse(value)) ? value : null;
   const reasons = new Set(RETAINED_ATTEMPT_REASONS);
+  const failedCredits = raw?.source === 'provider' && timestamp(raw.checkedAt)
+    && Array.isArray(raw.failedCreditConnections) ? raw.failedCreditConnections.filter(id => creditConnectionId(id)
+      && raw.failedCreditConnections.filter(other => other === id).length === 1) : [];
   return raw ? { source: raw.source === 'provider' ? 'provider' : null,
     qualified: false, checkedAt: timestamp(raw.checkedAt), attemptedAt: timestamp(raw.attemptedAt),
-    reason: reasons.has(raw.reason) ? raw.reason : 'current-observation-unavailable' } : null;
+    reason: reasons.has(raw.reason) ? raw.reason : 'current-observation-unavailable',
+    ...(failedCredits.length ? { failedCreditConnections: failedCredits } : {}) } : null;
 }
 
 // Display only: preserve one complete worker publication wholesale. A failed
@@ -2579,7 +2601,9 @@ async function applyForServer(canonical, env, options) {
     }
     let purchaseSeals = null; // what this reading knows of split purchases (split-purchase.js): never part of what is served
     try { if (qualified) purchaseSeals = require('./split-purchase').read(payload); } catch (_) { /* Then a missing purchase stays missing. */ }
+    const failedCredits = options?.evidence ? [] : failedCreditConnections(report);
     options?.onObservation?.({ qualified, checkedAt: report.fetchedAt || null, evidence, coverageDiagnostics,
+      ...(failedCredits.length ? { failedCreditConnections: failedCredits } : {}),
       ...(purchaseSeals ? { purchaseSeals } : {}),
       ...(observedReady && !qualified ? { observedReady: true } : {}),
       ...(householdAccountId ? { householdAccountId } : {}),

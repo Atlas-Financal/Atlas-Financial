@@ -178,8 +178,12 @@ console.log('\n=== 2b. only a marked line publishes, on whichever line it stands
     twoMarked: 'item: Synthetic First\nitem: SECONDLINE',
     emptyThenMarked: 'item: (receipt 2031-03-05)\nitem: Synthetic Later',
     laterPaypal: 'weekly shop\nPayPal: SECONDLINE',
+    shopThenItem: 'PayPal: Corner Books (receipt 2031-03-05)\nitem: Garden atlas',
+    shopThenEmpty: 'PayPal: Corner Books (receipt 2031-03-05)\nitem: (receipt 2031-03-05)',
   });
   ok(!hasNote(byKey.laterPaypal), 'a PayPal line counts on the first line alone');
+  ok(noteOf(byKey.shopThenItem) === 'Garden atlas', 'an item line says what was bought and wins over the PayPal shop above it');
+  ok(noteOf(byKey.shopThenEmpty) === 'Corner Books', 'an item line that names nothing leaves the PayPal shop');
   ok(noteOf(byKey.lf) === 'Synthetic Film', 'LF: only the item: line publishes');
   ok(noteOf(byKey.crlf) === 'Synthetic Stream', 'CRLF: only the item: line publishes');
   ok(noteOf(byKey.cr) === 'Synthetic Show', 'CR: only the item: line publishes');
