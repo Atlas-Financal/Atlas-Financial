@@ -716,7 +716,11 @@ if (!isMainThread) {
   }
   function failedAttempt(check, reason) {
     return { source: 'provider', qualified: false, checkedAt: check?.checkedAt || null,
-      attemptedAt: new Date(Date.now()).toISOString(), reason: reason || 'current-observation-unavailable' };
+      attemptedAt: new Date(Date.now()).toISOString(), reason: reason || 'current-observation-unavailable',
+      // The rejected candidate's connection failures, never its financial
+      // picture. withLatestCompleteRefresh projects only these canonical IDs.
+      ...(check?.checkedAt && check.failedCreditConnections?.length
+        ? { failedCreditConnections: check.failedCreditConnections } : {}) };
   }
   function emitTiming(job) {
     if (job.logged) return;
