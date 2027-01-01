@@ -65,8 +65,7 @@ async function proveSavingsItemTwoWeeks() {
   assert.deepEqual([afterItem.saved, afterItem.needed], [null, null], 'dated before the period: gone from the pour');
   assert.equal(after.savings.details.find(d => d.key === KITE).commitmentCost.taggedSpend.amount, purchase.cents / 100,
     'its tally and list stay');
-  assert.equal(after.row, 'Invented kite —',
-    'the row is listed with the dash for funded (no funded figure); it opens to its tally (#2181)');
+  assert.equal(after.row, own.row, 'in the next pay period it is still the Completed row (owner, 2027-01-01)');
   const loom = after.savings.items.find(item => item.id === 'commitment:loom');
   assert.equal(after.savings.totals.needed, loom.needed, 'the tally-only row is outside the card totals');
 
@@ -76,7 +75,7 @@ async function proveSavingsItemTwoWeeks() {
   assert.ok(keptItem, 'a finished goal with a tally stays after its two weeks');
   assert.deepEqual([keptItem.saved, keptItem.needed], [null, null], 'still no share and no claim');
   assert.equal(kept.savings.details.find(d => d.key === KITE).commitmentCost.taggedSpend.amount, purchase.cents / 100, 'and the same tally');
-  assert.equal(kept.row, 'Invented kite —');
+  assert.equal(kept.row, own.row);
   assert.equal(kept.savings.totals.reasons.includes('items-two-weeks-after-date-left'), false, 'nothing left the card');
 
   // The same goal without a tagged purchase: on the card on the last day of its two weeks, gone the day after.
