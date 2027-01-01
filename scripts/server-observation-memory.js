@@ -496,8 +496,14 @@ function closeReading(data, seals) {
     // Nor does a failed one; one without any sync field (undefined) has none to give.
     synced.set(account.id, synced.has(account.id) ? null : account.transactionSyncDay ?? (account.syncEvidence === 'absent' ? undefined : null));
   }
-  return { start: reading.start, asOf: reading.asOf, present: reading.present, checkedAt, synced, ...(seals ? { purchaseSeals: seals } : {}),
-    windowStart: whole ? window.startDate : null, listStart: listed ? window.startDate : null,
+  const creditAccounts = new Set((syncEvidence || []).filter(row => row.role === 'revolving-credit'
+    && (syncEvidence || []).filter(other => other.id === row.id).length === 1).map(row => row.id));
+  // Private proof only. The complete list can disprove disappearance when
+  // another same-side candidate appears under a new ref (either sign).
+  const creditSides = transactions.filter(row => row?.accountRole === 'revolving-credit')
+    .map(row => ({ ref: row.coverageRef, account: row.atlasAccountId, date: row.date, amount: Number(row.amount) }));
+  return { start: reading.start, asOf: reading.asOf, present: reading.present, checkedAt, synced, creditAccounts, creditSides,
+    ...(seals ? { purchaseSeals: seals } : {}), windowStart: whole ? window.startDate : null, listStart: listed ? window.startDate : null,
     rows: OpenRows.listed(data), posted: OpenRows.posted(data), pending: OpenRows.pendingRefs(data), external: OpenRows.externalRefs(data) };
 }
 
@@ -575,10 +581,22 @@ function openList(period, pictures, seed) {
   let list = seed || null;
   for (const picture of [...pictures].sort((a, b) => (a.checkedAt < b.checkedAt ? -1 : 1))) {
     list = OpenRows.join(list, listOf(picture.openRows, period));
-    if (list?.at >= picture.checkedAt) continue; // its own rows are in its list
+    if (list?.at > picture.checkedAt) continue; // same instant also learns a new offset witness from a legacy list
     try { list = OpenRows.advance(list, closeReading(picture.data), period); } catch (_) { /* It says nothing. */ }
   }
   return list;
+}
+
+// One proof for the running-page lost-purchase gate, its carried-reference
+// memory, and both saves. An earlier genuine posting is never released.
+function cancelledPendingOffsets(period, current, pictures) {
+  if (!current?.windowStart || current.windowStart > period.start) return new Set();
+  try {
+    const list = OpenRows.advance(openList(period, pictures), current, period);
+    const refs = OpenRows.cancelledRefs(list, current, period);
+    for (const [ref] of purchaseCheck(period, pictures)?.posted || []) refs.delete(ref);
+    return refs;
+  } catch (_) { return new Set(); } // Unreadable old witness never releases a purchase.
 }
 
 function inCloseScope(picture, scope) {
@@ -611,9 +629,12 @@ function closeGap(known, current, stored) {
   const unread = stored && !stored.data;
   const pictures = stored?.data && inCloseScope(stored, known.scope) ? [stored] : [];
   current = withReplaced(current, current?.purchaseSeals, [known, ...pictures]);
-  const gap = closeLacks(unread ? { ...known, unseen: true } : shownBefore(known, pictures), current);
   const posted = known.period && purchaseCheck(known.period, pictures, known.purchaseCheck);
   const open = known.period && current ? openJudged(known, current, stored, known.scope) : null;
+  const cancelled = open ? OpenRows.cancelledRefs(open.list, current, known.period) : new Set();
+  for (const [ref] of posted?.posted || []) cancelled.delete(ref);
+  const seen = unread ? { ...known, unseen: true } : shownBefore(known, pictures);
+  const gap = closeLacks({ ...seen, refs: seen.refs.filter(ref => !cancelled.has(ref)) }, current);
   // A sent pending row also enters the purchase census. The timer advances
   // only its canonical open list, not the page's first-miss purchase clock.
   // After five delivered days, that exact absent pending ref is decided here;
@@ -847,8 +868,13 @@ function joinClosedPeriods(picture, earlier, timed = []) {
     }
   }
   for (const ref of lostPosted.keys()) if (own.present.has(ref)) lostPosted.delete(ref);
-  let missing = closeLacks(shownBefore(asked || { end: Forecast.addDays(own.start, -1), refs: [] }, earlier), own);
   const current = withReplaced(closeReading(picture.data), seals, peersOf), latest = endedBefore(picture.data, own.start);
+  const cancelled = Object.keys(lost).length ? cancelledPendingOffsets({ start: own.start, end: own.end }, current, peersOf) : new Set();
+  for (const ref of cancelled) delete lost[ref];
+  const priorSeen = shownBefore(asked || { end: Forecast.addDays(own.start, -1), refs: [] }, earlier);
+  const cancelledPrior = latest && priorSeen.refs.some(ref => !own.present.has(ref))
+    ? cancelledPendingOffsets(latest, current, peersOf) : new Set();
+  let missing = closeLacks({ ...priorSeen, refs: priorSeen.refs.filter(ref => !cancelledPrior.has(ref)) }, own);
   const older = latest && endedBefore(picture.data, latest.start);
   const purchaseChecks = [latest, older].filter(Boolean).map(period => {
     const mine = checks?.find(check => check.end === period.end);
@@ -1225,7 +1251,10 @@ function create() {
       const refs = new Set([...held.flatMap(entry => entry.purchases?.start === current.start
         && entry.purchases.end === current.end ? entry.purchases.refs : []), ...carriedRefs(context, accountId, current)]);
       const next = evidenceStamp(data, checkedAt, cashEvidenceAt);
-      const lost = stillHeld(context, accountId, current, [...refs].filter(ref => !current.present.has(ref)).sort(), next, held);
+      const missingRefs = [...refs].filter(ref => !current.present.has(ref));
+      const cancelled = missingRefs.length ? cancelledPendingOffsets(current, withReplaced(closeReading(data, seals), seals, holders(context, accountId)),
+        [slot?.display, slot?.clearDisplay].filter(entry => eligible(entry, context, accountId))) : new Set();
+      const lost = stillHeld(context, accountId, current, missingRefs.filter(ref => !cancelled.has(ref)).sort(), next, held);
       if (!lost.length) return lost;
       // LANE-B2/B3 (TL D1, H1 and H1b): a reading that lost a purchase but reads LOWER than the served picture cannot
       // raise Surplus; refusing it would serve more than the reading itself (BASE's). It is installed, at the same
@@ -1577,8 +1606,11 @@ function create() {
         });
         if (carried && same(carried, retained.context, who)) seen.push(carried);
         const period = next || seen.reduce((newest, p) => (!newest || p.start > newest.start ? p : newest), null);
-        const refs = period ? [...new Set(seen.filter(p => p.start === period.start && p.end === period.end)
+        const missingRefs = period ? [...new Set(seen.filter(p => p.start === period.start && p.end === period.end)
           .flatMap(p => p.refs))].filter(ref => !next?.present.has(ref)).sort() : [];
+        const cancelled = next && missingRefs.length ? cancelledPendingOffsets(next, withReplaced(closeReading(retained.data, retained.purchaseSeals),
+          retained.purchaseSeals, holders(retained.context, who)), [slot?.display, slot?.clearDisplay].filter(entry => eligible(entry, retained.context, who))) : new Set();
+        const refs = missingRefs.filter(ref => !cancelled.has(ref));
         carried = refs.length ? { context: structuredClone(retained.context), householdAccountId: who,
           start: period.start, end: period.end, refs,
           ...(retained.purchaseSeals ? { purchaseSeals: SplitPurchase.follow(retained.purchaseSeals, holders(retained.context, who)
