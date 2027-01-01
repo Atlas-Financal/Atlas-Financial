@@ -661,7 +661,7 @@ function putPayPeriods(put, putField, advice) {
     }
     // Stack Savings (owner rule, Dale 2026-11-20): the savings balance, the
     // head (saved / needed), what is left unallocated and each goal's saved,
-    // needed and trust, copied as published (current and next periods only).
+    // needed and trust, copied as published (current and upcoming periods).
     const savings = view.stackSummary && view.stackSummary.savings;
     const savingsTotals = savings && savings.totals;
     if (savingsTotals) {

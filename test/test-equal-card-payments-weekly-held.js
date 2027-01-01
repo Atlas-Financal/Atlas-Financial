@@ -71,6 +71,12 @@ async function proveWeeklyHeld() {
   for (const [name, [rows, off]] of Object.entries(CLEAN)) same(page(rows, 20), { surplus: 1300 - off, coverage: 'ready', codes: [] }, name + ': its own figure');
   for (const name of ['Bills, then Weekly', 'Savings, then Weekly', 'Savings, Bills and Weekly']) same(await saved(HELD[name]), ['not saved', 'not saved'], name + ': the finished pay period is not saved');
   for (const name of ['Savings, then Bills', 'Bills, then Savings']) same(await saved(CLEAN[name][0]), [1400, 1400], name + ': the finished pay period is saved');
+  // Both payer debits belong to the ended cycle; issuer receipts only arrive
+  // in its successor. The ambiguity holds Weekly's payer period, not the
+  // later receipt period. The Savings/Bills control still saves 1500−100.
+  const delayed = (rows, receiptDay) => rows.map((row, i) => i ? { ...row, day: receiptDay } : row);
+  same(await saved([...delayed(B(20), 23), ...delayed(W(22), 24)], 25), ['not saved', 'not saved'], 'Weekly payer before payday, ambiguous card receipts later: hold the payer close');
+  same(await saved([...delayed(B(20), 23), ...delayed(S(22), 24)], 25), [1400, 1400], 'Savings payer before payday, card receipts later: own cash only');
   console.log(checks + ' checks passed');
 }
 module.exports = { page, saved, HELD, CLEAN, B, S, W, late, unpaid };

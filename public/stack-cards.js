@@ -389,7 +389,7 @@
   // pours; this card prints. Head "$saved / $needed" with a bar; open, one row per goal, "$saved / $needed" with its
   // own small bar, then what is left over as Unallocated (only when Forecast publishes it above $0). A withheld figure
   // is a dash, never $0 and never hidden: the goal names always show. Forecast publishes the card for the current
-  // and next periods only (stackSummary.savings is null elsewhere, and then there is no card).
+  // and every upcoming period (stackSummary.savings is null on a finished one, and then there is no card).
   // #2248 (Dale, 2026-12-07): the two published figures a Funded row prints under its badge, asked of the opened sheet (one
   // home): the sheet's Funded and the ledger's Spent, text and number each. Null for an item with no tagged spending.
   function itemFacts(detail) {
@@ -460,7 +460,7 @@
       return strip('savings', 'Savings', 'Balance', money(t.balance), null, 0, '<ul class="sc-list">' + remainder + '</ul>',
         null, null, isEst(t.balanceHeadTrust), true);
     }
-    var currentDetails = view.timelineRole === 'next'
+    var currentDetails = view.timelineRole === 'next' || view.timelineRole === 'future'
       ? buildCtx?.recommendation?.payPeriodViews?.find(function (p) { return p && p.timelineRole === 'current' && !p.capturedClose; })?.stackSummary?.savings?.details
       : null;
     var finishedGoals = [];

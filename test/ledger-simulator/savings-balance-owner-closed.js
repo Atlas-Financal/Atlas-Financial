@@ -3,8 +3,9 @@
 // #2414 (Dot's FINISH, #2307 7600690715). When every goal on the Current Savings roster is explicitly owner-closed, with exactly one
 // matching owner-paid detail each and nothing unpaid, the card shows its existing Balance (same reported stock, same date context,
 // same trust word) and nothing more. Unallocated, saved and needed stay unpublished, the broader all-due state is not set, and the
-// assistant packet, Next, history and allocation do not move. Invented data only; the expected Balance is the invented reported Savings
-// stock (261.01 on the invented opening), not computed by the code under test.
+// assistant packet, Next, history and allocation do not move. Only the cards of later periods carry a balance of their own (amendment
+// 3.31). Invented data only; the expected Balance is the invented reported Savings stock (261.01 on the invented opening), not computed
+// by the code under test.
 const assert = require('node:assert/strict');
 const Memory = require('../../scripts/server-observation-memory');
 const Packet = require('../../scripts/assistant-packet');
@@ -95,10 +96,20 @@ async function proveSavingsBalanceOwnerClosed() {
   assert.equal(unavailable.totals.balanceHeadTrust, undefined, 'unavailable stock: no Balance head');
   assert.doesNotMatch(unavailable.savingsText, /Balance \| \$/, 'unavailable stock prints no Balance number');
 
-  // 5. Current only: Next and the captured history do not get the head.
-  for (const view of both.views.filter(v => v.timelineRole !== 'current')) {
+  // 5. Next and the captured history do not get the head. A later period's card (amendment 3.31) stands on what Savings holds on its
+  // first day: the reported 261.01 and each Surplus until then. No goal is left to fund, so all of it is Unallocated.
+  //   261.01 + 1,350.56 (Oct 9) + 1,529.51 (Oct 23) = 3,141.08; + 1,319.45 = 4,460.53; + 1,529.51 = 5,990.04; + 1,450.42 = 7,440.46
+  for (const view of both.views.filter(v => v.timelineRole === 'next' || v.timelineRole === 'past')) {
     assert.equal(view.stackSummary?.savings?.totals?.balanceHeadTrust, undefined, 'Next / history: no Balance head');
   }
+  const ahead = Array.from(both.views).filter(v => v.timelineRole === 'future');
+  assert.deepEqual(Array.from(both.views).filter(v => v.timelineRole !== 'past').map(v => v.stackSummary.surplus.amount),
+    [1350.56, 1529.51, 1319.45, 1529.51, 1450.42, 1398.54], 'the Surplus of each period from the current one on');
+  assert.deepEqual(ahead.map(v => { const { items, totals } = v.stackSummary.savings;
+    return [v.start, items.length, totals.balance, totals.unallocated, totals.balanceHeadTrust]; }), [
+    ['2026-11-06', 0, 3141.08, 3141.08, 'estimated'], ['2026-11-20', 0, 4460.53, 4460.53, 'estimated'],
+    ['2026-12-04', 0, 5990.04, 5990.04, 'estimated'], ['2026-12-18', 0, 7440.46, 7440.46, 'estimated'],
+  ], 'later periods: the projected balance, all of it unallocated');
 
   // 6. A roster row paid by a linked settlement, not owner-closed, never qualifies.
   const settled = await settlementPaid();

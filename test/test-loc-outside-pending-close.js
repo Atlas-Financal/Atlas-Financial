@@ -53,13 +53,15 @@ function page(d){const a=driver.advise(d),v=a.payPeriodViews.find(v=>v.start===P
  const timerPage=page(timerRead.data),r=await press.refresh(...args(day,hour+0.25)),p=page(r.data),a=records(press),b=records(timer);
  console.log('READ',JSON.stringify({mode,day,hour,...p,timerPage:{old:timerPage.old,current:timerPage.current},refreshSaved:a,timerSaved:b}));
  const settled=ordinary||linked&&(i>5||i===5&&hour===19)||mode==='gone'&&i>=10;
- const old=ordinary?940:i<5?940:settled?(mode==='gone'?960:940):null;
- const current=ordinary||linked&&settled?1800:1750;
+ // One card rule (RULE.md 3, 7). Waiting and linked: 300 + 60 left once, both in December: 3,100 - 360 = 2,740 = 940 + 1,800.
+ // Gone: nothing left. December holds nothing, 1,300; the 290 + 50 go on once: 1,800 - 340 = 1,460.
+ const old=ordinary?940:i<5?940:settled?(mode==='gone'?1300:940):null;
+ const current=mode==='gone'&&settled?1460:1800;
  assert.equal(p.old,old,mode+' '+day+' old page');
  assert.equal(timerPage.old,old,mode+' '+day+' timer old page');
  assert.equal(p.current,current,mode+' '+day+' current page');
  assert.equal(timerPage.current,current,mode+' '+day+' timer current page');
- const expected=settled?[{amount:mode==='gone'?960:940,state:'complete-at-capture',asOf:ordinary?'2027-01-01':linked?'2027-01-05':'2027-01-10',source:{reasons:[],status:'complete'}}]:[];
+ const expected=settled?[{amount:mode==='gone'?1300:940,state:'complete-at-capture',asOf:ordinary?'2027-01-01':linked?'2027-01-05':'2027-01-10',source:{reasons:[],status:'complete'}}]:[];
  assert.deepEqual(a,expected,mode+' '+day+' refresh close');assert.deepEqual(b,expected,mode+' '+day+' timer close');
  }
  }

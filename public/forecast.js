@@ -491,7 +491,7 @@
     get prepaidJointCashOutflow() { return prepaidJointCashOutflow; },
     get projectedDalePayroll() { return projectedDalePayroll; },
     get readPayrollPlanningAssumptions() { return readPayrollPlanningAssumptions; },
-    get representedEventEffectiveBy() { return representedEventEffectiveBy; }, get cardStatementDateForDue() { return cardStatementDateForDue; },
+    get representedEventEffectiveBy() { return representedEventEffectiveBy; },
     get representedOccurrence() { return representedOccurrence; },
     get resolveActions() { return resolveActions; },
     get resolveFundingSources() { return resolveFundingSources; },
@@ -10816,11 +10816,20 @@
       const comment = cut === -1 ? '' : m[1].slice(cut).replace(/\s+/g, ' ').toLowerCase();
       const name = head.replace(/\s*\.{3}\s*\d+\s*$/, '').replace(/\s+/g, ' ').trim().toLowerCase();
       let id = Object.hasOwn(PAYING_SIDE_NOTE_CARDS, name) ? PAYING_SIDE_NOTE_CARDS[name] : 'unknown';
+      if (id === 'unknown' && name) { // #2556: short whole-word name fits exactly one known card; plan aliases still only veto
+        const phrase = cardNoteWords(name), fits = new Set();
+        for (const [alias, card] of Object.entries(PAYING_SIDE_NOTE_CARDS)) if (phrase && cardNoteWithin(phrase, cardNoteWords(alias))) fits.add(card);
+        if (fits.size === 1 && !phrase.split(' ').every(CARD_NOTE_GENERIC_WORDS.has.bind(CARD_NOTE_GENERIC_WORDS))) id = [...fits][0]; }
       // A comment naming another spend card makes the segment 'unknown'; one mentioning the HELOC does not (a spend-card
       // payment's note may say where the money came from).
       if (id !== 'unknown' && Object.keys(CARD_PAYMENT_NOTE_CARDS)
         .some(other => CARD_PAYMENT_NOTE_CARDS[other] !== id && cardPaymentNoteNames(comment, other))) id = 'unknown';
       if (id !== 'unknown' && mentions().some(other => other !== id)) id = 'unknown'; // CORE1-r4 R25 (D2d)
+      // A fixed alias is not authoritative if that same whole-token head fits a different plan card label.
+      if (id !== 'unknown' && Array.isArray(plan?.debts)) for (const other of plan.debts) {
+        const phrase = cardNoteWords(name);
+        if (other?.id !== id && CARD_PAYMENT_NOTE_IDS.has(other?.id) && phrase && cardNoteWithin(phrase, cardNoteWords(other.label))) { id = 'unknown'; break; }
+      }
       found.add(id);
       if (/\(\s*by\s+amount\s*\)/i.test(comment)) byAmount = true;
     }
@@ -13075,20 +13084,6 @@
     }
     return worst;
   }
-  // CORE1-r4 R31 (CC1): the statement date of a card minimum due on `due`, by the observer's own rule (scripts/provider-observe.js
-  // statementCloseDateForDue): the debt's statementCloseDay in the due month (clamped to the month) when at least 7 days before the
-  // due date, else in the previous month. Null when the debt or its close day is unknown (nothing is then settled early).
-  function cardStatementDateForDue(debts, debtId, due) {
-    const debt = (Array.isArray(debts) ? debts : []).find(d => d && String(d.id) === String(debtId));
-    const day = Number(debt?.statementCloseDay);
-    if (!savingsDate(due) || !Number.isInteger(day) || day < 1 || day > 31) return null;
-    const on = (y, m) => { const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
-      return `${y}-${String(m).padStart(2, '0')}-${String(Math.min(day, last)).padStart(2, '0')}`; };
-    const [y, m] = due.split('-').map(Number);
-    const here = on(y, m);
-    if (here <= due && diffDays(here, due) >= 7) return here;
-    return m === 1 ? on(y - 1, 12) : on(y, m - 1);
-  }
   function periodCardCredit(plan, debts, asOf, window, opts, cardMinimums, splitTrust, beyondMinimum, otherCardCharges, unconfirmedCards, displayMinimums) {
     // A harness without the Card module publishes no card target.
     if (!CardPeriodMovement || !Array.isArray(debts) || !window) return null;
@@ -14191,7 +14186,7 @@
   // Give the card purchase matcher the incumbent Forecast helpers and policy constants.
   const reconcileCardPurchases = registry.useModule(typeof module !== 'undefined' && module.exports && typeof require === 'function'
     ? require('./forecast-card-purchase-matching') : root.ForecastCardPurchaseMatching);
-  registry.provide({ cardMinimumPaidFrom: reconcileCardPurchases.cardMinimumPaidFrom });
+  registry.provide({ cardMinimumPaidFrom: reconcileCardPurchases.cardMinimumPaidFrom, cardStatementDateForDue: reconcileCardPurchases.cardStatementDateForDue });
   classifyCurrentPeriodTransaction.payDownCardInterest = reconcileCardPurchases.payDownCardInterest;
 
   // The planned close's reason for each basis.
@@ -19098,6 +19093,10 @@
   // Pay-period waterfall (A3 step 6d): public/forecast-period-waterfall.js.
   const { calendarHouseholdBudget, calendarPeriodWaterfalls, qualifyHistoricalScheduledIncome, payrollInPaydayOpening } = registry.useModule(typeof module !== 'undefined' && module.exports && typeof require === 'function'
     ? require('./forecast-period-waterfall') : root.ForecastPeriodWaterfall);
+
+  // What cards and the line of credit take off Surplus, one walk (the one card rule): public/forecast-card-rule.js.
+  registry.useModule(typeof module !== 'undefined' && module.exports && typeof require === 'function'
+    ? require('./forecast-card-rule') : root.ForecastCardRule);
 
   // The owner policy that sends the true surplus to the highest-interest debt (A3 step 6e: shared by projectDebts and the
   // recommend module, so it lives here and each reads it through the registry).

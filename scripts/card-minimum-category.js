@@ -79,6 +79,12 @@ function namesOlderStatement(tx, noted) {
   return tx.date >= new Date(Date.UTC(year, month, Math.min(day, last))).toISOString().slice(0, 10);
 }
 
+// Which of this card's statements the note names.
+function statementNamed(tx, noted) {
+  const marker = statementNote(tx.notes);
+  return marker && marker.card === noted ? marker.statementDate : null;
+}
+
 // The note names this card's statement that had closed when the money was sent: the payment is for its minimum first.
 function namesStatement(tx, noted) {
   const marker = statementNote(tx.notes);
@@ -353,4 +359,4 @@ function qualifyNotePayments(packet, receipts, groups = []) {
   return { ...packet, payments };
 }
 
-module.exports = { SOURCE, CATEGORIES, NOTE_CARD_IDS, categoryDebt, paymentReversal, precedesMarkedStatement, namesOlderStatement, namesStatement, observe, qualifyNotePayments };
+module.exports = { SOURCE, CATEGORIES, NOTE_CARD_IDS, categoryDebt, paymentReversal, precedesMarkedStatement, namesOlderStatement, statementNamed, namesStatement, observe, qualifyNotePayments };

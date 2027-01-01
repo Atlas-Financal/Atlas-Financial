@@ -323,7 +323,7 @@ function displayHoldCodes(data) {
   if (planWithheld(data)) codes.push('operating-plan-unavailable');
   const limits = data?.refreshTrust?.coverageLimits;
   if (data?.liveOverlay?.applied === true && Array.isArray(limits)
-    && limits.some(limit => limit?.id === 'card-purchase-coverage-unconfirmed')) codes.push('card-purchase-coverage-unconfirmed');
+    && limits.some(limit => limit?.id === 'card-purchase-coverage-unconfirmed' && limit.paymentDoubtOnly !== true)) codes.push('card-purchase-coverage-unconfirmed');
   return codes;
 }
 
@@ -375,6 +375,9 @@ function recommendForDisplay(data) {
 function sameActiveQuestion(before, now, later = false) {
   const { closedPeriods: was, paydayTransferReadAt: wasAt, ...then } = before.options;
   const { closedPeriods: is, paydayTransferReadAt: isAt, ...asked } = now.options;
+  // What an ended period waits for, or waited for, decides what the running one holds (forecast-card-rule.js readBooks): those lists are part of the question.
+  const waits = lists => [lists?.cardWaits || [], lists?.waitsOver || [], lists?.fiveDeliveredMinimumEnds || [], lists?.unsavedEnds || [], (lists?.waitingPaymentFigures || []).map(row => row.end)];
+  if (!isDeepStrictEqual(waits(was), waits(is))) return false;
   if (wasAt !== isAt && !(later && !now.options.periodHistory?.length)) return false;
   const start = Forecast.spendingCycle(now.plan, now.asOf)?.start;
   const ended = [was, is].filter(Boolean).flatMap(lists => [lists.missing, ...(lists.readings || []), ...(lists.reads || []), ...(lists.reviews || [])]);
@@ -519,7 +522,7 @@ function closeReading(data, seals) {
     .map(row => ({ ref: row.coverageRef, account: row.atlasAccountId, date: row.date, amount: Number(row.amount) }));
   return { start: reading.start, asOf: reading.asOf, present: reading.present, checkedAt, synced, creditAccounts, creditSides,
     ...(seals ? { purchaseSeals: seals } : {}), windowStart: whole ? window.startDate : null, listStart: listed ? window.startDate : null,
-    rows: OpenRows.listed(data), posted: OpenRows.posted(data), pending: OpenRows.pendingRefs(data), external: OpenRows.externalRefs(data) };
+    rows: OpenRows.listed(data), posted: OpenRows.posted(data), cards: OpenRows.cardRows(data), pending: OpenRows.pendingRefs(data), external: OpenRows.externalRefs(data) };
 }
 
 function wholeForClose(period, current) {
@@ -697,7 +700,7 @@ function decided(row, current, stored, scope) {
 // an otherwise identical current Forecast input; the canonical private list
 // supplies their full hold once. Nothing here changes a saver input or sends
 // references, seals, identities or a second roster to the page.
-function waitingCashFigures(data, lists, current, start, recommend = Ready.asked) {
+function waitingCashFigures(data, lists, current, start, cardWaits = [], recommend = Ready.asked) {
   const waiting = lists.filter(list => list.end < start).map(list => {
     const period = Forecast.spendingCycle(data.plan, list.end);
     return period ? { period, rows: OpenRows.judge(list, current, period).waitingCashRows, unresolved: list.rows.filter(row => !row.done).length } : null;
@@ -705,12 +708,15 @@ function waitingCashFigures(data, lists, current, start, recommend = Ready.asked
   if (!waiting.length) return [];
   const packet = data.liveOverlay.currentPeriodActuals, rows = packet.transactions || [];
   const refs = new Set(waiting.flatMap(item => item.rows.map(row => row.ref).filter(Boolean)));
-  const excluded = rows.filter(row => row.pending === true && refs.has(row.coverageRef)), ids = new Set(excluded.map(row => String(row.id)));
+  // A payment to a card stays in the reading: the card rule's walk holds it in the period that waits for it, and nothing here adds it again.
+  const walked = new Set(cardWaits.filter(row => row.state === 'listed').map(row => row.by));
+  const excluded = rows.filter(row => row.pending === true && refs.has(row.coverageRef) && !walked.has(row.id)), ids = new Set(excluded.map(row => String(row.id)));
   const stripped = { ...packet, transactions: rows.filter(row => !excluded.includes(row)),
     ...(Array.isArray(packet.representedActuals) ? { representedActuals: packet.representedActuals.filter(row => row.pending !== true
       || ![row.transactionId, ...(row.transactionIds || [])].some(id => ids.has(String(id)))) } : {}) };
   const opts = { ...Forecast.budgetRecommendInputs(data), currentPeriodActuals: stripped,
-    closedPeriods: null, periodHistory: null, periodHistoryStatus: null, waitingEstimateEnds: waiting.map(item => item.period.end) };
+    closedPeriods: null, periodHistory: null, periodHistoryStatus: null, waitingEstimateEnds: waiting.map(item => item.period.end),
+    ...(cardWaits.length ? { cardWaits } : {}) };
   let fresh;
   try { fresh = recommend(data.plan, Forecast.budgetAsOf(data), opts); } catch (_) { /* no supported formula */ }
   return waiting.map(({ period, rows: held, unresolved }) => {
@@ -718,19 +724,28 @@ function waitingCashFigures(data, lists, current, start, recommend = Ready.asked
     if (held.some(row => !row.ref || !Number.isSafeInteger(Math.round(row.amount * 100))
         || Math.round(row.amount * 100) / 100 !== row.amount || row.amount <= 0)) return unavailable;
     const freshView = fresh?.payPeriodViews?.find(view => view.start === period.start && view.end === period.end), figure = freshView?.stackSummary?.surplus;
-    if (!Number.isFinite(figure?.amount) || !figure.terms || figure.basis) return unavailable;
+    if (!Number.isFinite(figure?.amount) || !figure.terms || figure.basis || freshView.cardWaitsUnread) return unavailable;
     // A still-listed row carries its present classification. Own movement
     // is not household cash spent; a named Bills card uses Forecast's
     // incumbent pending/posted card overlap ledger, not another matcher.
     // A vanished row has none of this classification: where scheduled
     // terms could overlap it, do not invent an allocation.
-    const overlapPossible = ['bills', 'mortgage', 'credit'].some(key => !Number.isFinite(figure.terms[key]) || figure.terms[key] !== 0);
+    // An ended period lets go of a minimum nobody paid, so its credit term can be 0 while such a minimum is due there: the row may have paid it.
+    // What the credit term holds only for card payments this period waits for is known, and is no other row's.
+    const mine = cardWaits.filter(row => row.end === period.end), ownHold = mine.reduce((sum, row) => sum + (row.state === 'later' ? 0 : row.cents), 0);
+    const overlapPossible = ['bills', 'mortgage', 'credit'].some(key => !Number.isFinite(figure.terms[key])
+      || figure.terms[key] !== 0 && !(key === 'credit' && Math.round(figure.terms[key] * 100) === ownHold))
+      || (freshView.bills || []).some(bill => bill.kind === 'obligation' && bill.planned > 0 && bill.status !== 'PAID');
     // The incumbent last-reading witness can prove a sole vanished row
     // occupied exactly the ordinary Budget term and nowhere else: its own
     // with/without-one-ref computation changed only that amount. Require
     // today's independent no-row equation to agree with the decided witness;
     // never use the retained Surplus as today's answer.
     const prior = data.liveOverlay.closedPeriods?.readings?.find(r => r.start === period.start && r.end === period.end);
+    // The witness was read while the period ran and held a minimum nobody had paid; an ended period lets go of it (RULE.md, 7). So today's figure may be
+    // higher by just that much: not more than the unpaid minimums due there, and only in what stands beside the Budget.
+    const unpaidMinimums = (freshView?.bills || []).reduce((sum, bill) => sum + (bill.kind === 'obligation' && bill.debtId !== 'mortgage' && bill.status !== 'PAID' && bill.planned > 0 && bill.remaining === bill.planned ? Math.round(bill.planned * 100) : 0), 0);
+    const letGo = (amount, beside, was) => { const go = Math.round(amount * 100) - Math.round(was.amount * 100); return go >= 0 && go <= unpaidMinimums && was.beside - beside === go ? go : null; };
     const retainedBudgetOnly = (row, neutral = false) => {
       if (unresolved !== 1 || held.length !== 1 || prior?.open?.length !== 1 || prior.open[0] !== row.ref
           || !prior.decided || !(prior.asOf >= period.start && prior.asOf <= period.end)) return false;
@@ -740,9 +755,9 @@ function waitingCashFigures(data, lists, current, start, recommend = Ready.asked
       return Number.isFinite(a.amount) && Number.isFinite(b.amount) && cent(b.amount) - cent(a.amount) === delta
         && Number.isFinite(a.budget) && Number.isFinite(b.budget) && cent(a.budget) - cent(b.budget) === delta
         && ['beside','held','unnamed'].every(key => Number.isSafeInteger(a[key]) && a[key] === b[key])
-        && cent(figure.amount) === cent(b.amount) && cent(figure.terms.household) === cent(b.budget)
+        && letGo(figure.amount, currentBeside, b) !== null && cent(figure.terms.household) === cent(b.budget)
         && Number.isFinite(freshView.budgetHold) && currentHeld === b.held
-        && currentBeside === b.beside && cent(figure.unassignedPayments || 0) === b.unnamed;
+        && cent(figure.unassignedPayments || 0) === b.unnamed;
     };
     // The existing possible-candidate census may have one new posted
     // debit on the exact old date. For an unplanned held mortgage/income
@@ -775,21 +790,23 @@ function waitingCashFigures(data, lists, current, start, recommend = Ready.asked
           || cent(b.amount) - cent(a.amount) !== delta || cent(a.budget) - cent(b.budget) !== delta
           || !['beside','held','unnamed'].every(k => Number.isSafeInteger(a[k]) && Number.isSafeInteger(b[k]))
           || a.held - b.held !== (heldType ? delta : 0) || a.beside - b.beside !== (heldType ? delta : 0) || a.unnamed !== b.unnamed
-          || cent(figure.amount) !== cent(a.amount) || cent(figure.terms.household) !== cent(a.budget)) return false;
+          || cent(figure.terms.household) !== cent(a.budget)) return false;
+      const go = cent(figure.amount) - cent(a.amount); // an unpaid minimum the ended period lets go of, whole or none
+      if (go !== 0 && go !== unpaidMinimums) return false;
       try {
         const without = recommend(data.plan, Forecast.budgetAsOf(data), { ...opts,
           currentPeriodActuals: { ...stripped, transactions: stripped.transactions.filter(tx => tx !== actual) } })
           .payPeriodViews.find(view => view.start === period.start && view.end === period.end)?.stackSummary?.surplus;
-        return !!without?.terms && !without.basis && cent(without.amount) === cent(b.amount)
+        return !!without?.terms && !without.basis && cent(without.amount) === cent(b.amount) + go
           && cent(without.amount) - cent(figure.amount) === delta && cent(without.terms.household) === cent(b.budget)
           && cent(figure.terms.household) - cent(without.terms.household) === delta
           && ['income','bills','mortgage','credit','savingsItemSpending'].every(k => (without.terms[k] ?? 0) === (figure.terms[k] ?? 0))
           && (without.unassignedPayments || 0) === (figure.unassignedPayments || 0);
       } catch (_) { return false; }
     };
-    const cardRows = [];
     let cents = 0;
     for (const row of held) {
+      if (rows.some(tx => tx.coverageRef === row.ref && walked.has(tx.id))) continue;
       const debit = excluded.find(tx => tx.coverageRef === row.ref);
       // The same still-listed native reference can be tracked by an older
       // wait even after the bank moves its date into a later period. Its
@@ -806,7 +823,11 @@ function waitingCashFigures(data, lists, current, start, recommend = Ready.asked
         if (listed.length === 1 && listed[0].date === debit.date && listed[0].account === row.account
             && listed[0].amount === debit.amount && destination?.start > period.end) continue;
       }
-      if (!debit) { if (sameDayHeldActual(row)) continue; if (overlapPossible && !retainedBudgetOnly(row)) return unavailable; cents += Math.round(row.amount * 100); continue; }
+      if (!debit) { if (sameDayHeldActual(row)) continue; const inWalk = row.to && mine.some(item => item.state === 'waited' && item.card === row.to.card && item.date === row.date && item.cents === Math.round(row.amount * 100));
+        if (inWalk && ['bills', 'mortgage'].every(key => figure.terms[key] === 0) && !(freshView.bills || []).some(bill => bill.kind === 'obligation' && bill.planned > 0)) continue;
+        if (overlapPossible && !retainedBudgetOnly(row)) return unavailable;
+        if (row.to && !inWalk) continue; // its posted copy stands in this reading, here or in the next period: never both
+        cents += Math.round(row.amount * 100); continue; }
       const cls = Forecast.classifyCurrentPeriodTransaction(debit, data.plan, { packet, currentPeriodActuals: packet });
       if (cls?.kind === 'internal-movement' || Forecast.pendingInternalMovementLeg(debit, { currentPeriodActuals: packet }, Forecast.budgetAsOf(data))) continue;
       // A positively identified own-account debit can also have just one
@@ -822,10 +843,6 @@ function waitingCashFigures(data, lists, current, start, recommend = Ready.asked
           && !rows.some(tx => tx.accountRole === 'household-external' && tx.amount === -row.amount
             && tx.date >= Forecast.addDays(row.date, -5) && tx.date <= Forecast.addDays(row.date, 5))
           && retainedBudgetOnly(row, true)) continue;
-      if ((cls?.kind === 'card-payment' || cls?.kind === 'transfer' && ['transfer-label','kind-hint'].includes(cls.reason)) && debit.cardPaymentNoteDestination && ['chequing-a','chequing-b'].includes(row.account)
-          && !debit.pendingPostedAmbiguous && !debit.contradictoryEvidence && !debit.pendingAmountEstimated) {
-        cardRows.push(debit); continue;
-      }
       // The same native sorted pending occurrence that operating Bills
       // already reserves: only excess is additional. A note/label alone,
       // or competing rows under a link, proves no such overlap.
@@ -841,23 +858,10 @@ function waitingCashFigures(data, lists, current, start, recommend = Ready.asked
         && figure.terms.bills >= bill.planned && same.length === 1 && new Set(uniqueRow).size === 1 ? Math.round(bill.planned * 100) : 0;
       cents += Math.max(0, Math.round(row.amount * 100) - reserve);
     }
-    let cardCents = 0;
-    if (cardRows.length) {
-      // Add only this period's visible card rows back. The separate display
-      // ledger already computes extra cash after minimum and purchase overlap.
-      try {
-        const display = recommend(data.plan, Forecast.budgetAsOf(data), { ...opts, finishedPendingPage: true,
-          currentPeriodActuals: { ...stripped, transactions: [...stripped.transactions, ...cardRows] } });
-        const hold = display.payPeriodViews.find(view => view.start === period.start && view.end === period.end)?.stackSummary?.finishedPendingSurplus;
-        if (hold?.pendingProofCount !== cardRows.length || !Number.isFinite(hold.pendingCardPayments)) return unavailable;
-        cardCents = Math.round(hold.pendingCardPayments * 100);
-      } catch (_) { return unavailable; }
-    }
-    if (!Number.isSafeInteger(cents) || !Number.isSafeInteger(cardCents) || !Number.isFinite(figure.terms.household)) return unavailable;
-    return { end: period.end, amount: (Math.round(figure.amount * 100) - cents - cardCents) / 100,
+    if (!Number.isSafeInteger(cents) || !Number.isFinite(figure.terms.household)) return unavailable;
+    return { end: period.end, amount: (Math.round(figure.amount * 100) - cents) / 100,
       ...(Number.isFinite(figure.unassignedPayments) && figure.unassignedPayments > 0 ? { unassignedPayments: figure.unassignedPayments } : {}),
-      terms: { ...figure.terms, household: (Math.round(figure.terms.household * 100) + cents) / 100,
-        credit: (Math.round(figure.terms.credit * 100) + cardCents) / 100 } };
+      terms: { ...figure.terms, household: (Math.round(figure.terms.household * 100) + cents) / 100 } };
   });
 }
 
@@ -876,8 +880,9 @@ function rehearse(data, { last = null, lists = [], readings = [], refs = [] }) {
       ? Forecast.spendingCycle(data.plan, data.liveOverlay.paydayViewAsOf) : own).start : '9999', ready.recommend);
     if (own && lists.length) {
       const current = closeReading(data), seen = ended?.surplus ? [...readings.filter(row => row.start !== ended.start), ended.surplus] : readings;
+      const advanced = lists.map(list => OpenRows.advance(list, current, Forecast.spendingCycle(data.plan, list.end))).filter(Boolean);
       waitingCashFigures({ ...data, liveOverlay: { ...data.liveOverlay, closedPeriods: { readings: seen } } },
-        lists.map(list => OpenRows.advance(list, current, Forecast.spendingCycle(data.plan, list.end))).filter(Boolean), current, own.start, ready.recommend);
+        advanced, current, own.start, OpenRows.cardWaits(advanced, current), ready.recommend);
     }
   } catch (_) { /* What was answered stands; the server asks the rest itself. */ }
   return ready.list;
@@ -887,7 +892,7 @@ function joinClosedPeriods(picture, earlier, timed = [], recommend = undefined) 
   const seals = picture.purchaseSeals, peersOf = earlier.filter(entry => inCloseScope(entry, { context: picture.context, accountId: picture.householdAccountId }));
   const own = withReplaced(purchasesIn(picture), seals, peersOf), { closedPeriods: kept, ...overlay } = picture.data.liveOverlay;
   if (!own) return;
-  const { lost: listed, missing: asked, lostPosted: keptPosted, purchaseChecks: checks, waitingPaymentEnds: _previousWaits, waitingPaymentFigures: _previousFigures, ...dated } = kept || {};
+  const { lost: listed, missing: asked, lostPosted: keptPosted, purchaseChecks: checks, waitingPaymentEnds: _previousWaits, waitingPaymentFigures: _previousFigures, cardWaits: _previousCardWaits, waitsOver: _previousWaitsOver, fiveDeliveredMinimumEnds: _previousFive, unsavedEnds: _previousUnsavedEnds, ...dated } = kept || {};
   const lost = { ...listed }, lostPosted = new Map((keptPosted || []).map(row => [row[0], row]));
   for (const entry of earlier) {
     const theirs = purchasesIn(entry);
@@ -926,16 +931,23 @@ function joinClosedPeriods(picture, earlier, timed = [], recommend = undefined) 
   }).filter(list => list && (list.rows.length || list.read || Object.keys(list.ends || {}).length || list.final));
   // Transient aggregate for this fresh bank read. The private list itself
   // never leaves the server and no saved-close schema changes.
-  const waitingPaymentFigures = waitingCashFigures(picture.data, openRows, current, own.start, recommend);
+  const cardWaits = OpenRows.cardWaits(openRows, current);
+  const waitingPaymentFigures = waitingCashFigures(picture.data, openRows, current, own.start, cardWaits, recommend);
+  // An ended period whose wait is over reads as it is saved, also while this page has not read the saved record yet.
+  const waitsOver = openRows.filter(list => list.end < own.start && (list.final ? list.waited === true || list.rows.length > 0
+    : OpenRows.unpaidAfterWait(Forecast.spendingCycle(picture.data.plan, list.end), { ...OpenRows.judge(list, current, Forecast.spendingCycle(picture.data.plan, list.end)), list, known: list.first < current.checkedAt }, current))).map(list => list.end);
+  const fiveDeliveredMinimumEnds = openRows.filter(list => !list.final && list.end < own.start && OpenRows.minimumAbsenceAfterFive(Forecast.spendingCycle(picture.data.plan, list.end), { ...OpenRows.judge(list, current, Forecast.spendingCycle(picture.data.plan, list.end)), list, known: list.first < current.checkedAt }, current)).map(list => list.end);
   // A sent transfer gone from the list is missing for the page too: it keeps the period's last reading, or a dash.
   const sent = latest && own.asOf <= Forecast.addDays(latest.end, CLOSE_WAIT_DAYS)
     ? (purchaseChecks.find(check => check.end === latest.end)?.posted || [])
       .filter(row => row[3] && row[2] && !own.present.has(row[0])).map(row => row[0]) : [];
   if (sent.length) missing = { end: latest.end, ...missing, refs: [...new Set([...(missing?.refs || []), ...sent])].sort() };
   if (seals) picture.purchaseSeals = SplitPurchase.follow(seals, peersOf.map(entry => entry.purchaseSeals).filter(Boolean));
-  picture.data.liveOverlay = { ...overlay, ...(missing || waitingPaymentFigures.length || purchaseChecks.length || lostPosted.size || Object.keys({ ...dated, ...lost }).length
+  // An ended period that was read while it ran and is not saved yet: what it leaves unpaid goes on from its first day on.
+  const unsavedEnds = openRows.filter(list => !list.final && list.end < own.start && Forecast.financialDate(list.first) <= list.end).map(list => list.end);
+  picture.data.liveOverlay = { ...overlay, ...(missing || waitingPaymentFigures.length || cardWaits.length || waitsOver.length || fiveDeliveredMinimumEnds.length || unsavedEnds.length || purchaseChecks.length || lostPosted.size || Object.keys({ ...dated, ...lost }).length
     ? { closedPeriods: { ...dated, ...(Object.keys(lost).length ? { lost } : {}), ...(missing ? { missing } : {}),
-      ...(waitingPaymentFigures.length ? { waitingPaymentFigures } : {}),
+      ...(waitingPaymentFigures.length ? { waitingPaymentFigures } : {}), ...(cardWaits.length ? { cardWaits } : {}), ...(waitsOver.length ? { waitsOver } : {}), ...(fiveDeliveredMinimumEnds.length ? { fiveDeliveredMinimumEnds } : {}), ...(unsavedEnds.length ? { unsavedEnds } : {}),
       ...(lostPosted.size ? { lostPosted: [...lostPosted.values()] } : {}), ...(purchaseChecks.length ? { purchaseChecks } : {}) } } : {}) };
   // Beside the data, not in it: only the two saves ask for it, so the page never gets it. What older periods were saved without stays too.
   const ends = new Set(openRows.map(list => list.end)), saved = new Map([...timed, ...[picture, ...peersOf].flatMap(entry => entry.openRows || [])]
@@ -1398,7 +1410,9 @@ function create() {
       return { ...shownBefore(shownHere(accepted && same(accepted, context, null) ? accepted : null, end), pictures), scope,
         ...((pictures[0] || accepted)?.purchaseSeals ? { purchaseSeals: structuredClone((pictures[0] || accepted).purchaseSeals) } : {}),
         ...(period?.end === end ? { period, purchaseCheck: purchaseCheck(period, pictures) } : {}),
-        openRows: openList(period?.end === end ? period : { end, start: end }, pictures, timedOpen(scope, { end })) };
+        openRows: openList(period?.end === end ? period : { end, start: end }, pictures, timedOpen(scope, { end })),
+        ...(period?.end === end ? { earlier: endedPeriods(pictures[0].data, period.start).map(ended => ({ period: ended, openRows: openList(ended, pictures, timedOpen(scope, ended)) }))
+          .filter(row => OpenRows.undecided(row.openRows)) } : {}) };
     },
     // What the timed save's own reading saw of the open rows. The page never gets that reading, but the rows it no longer listed are
     // missing from then on, also while nobody opens the page. Kept here, and with the next picture.
@@ -1601,7 +1615,7 @@ function create() {
           && isDeepStrictEqual(closed.context, context) && data?.liveOverlay?.applied) {
         // Waiting figures belong only to the qualified reading that made
         // them. Unlike saved/read history, never carry them from a prior picture.
-        const { waitingPaymentFigures: _priorWait, ...history } = closed.data.liveOverlay.closedPeriods;
+        const { waitingPaymentFigures: _priorWait, cardWaits: _priorCardWaits, waitsOver: _priorWaitsOver, fiveDeliveredMinimumEnds: _priorFive, unsavedEnds: _priorUnsavedEnds, ...history } = closed.data.liveOverlay.closedPeriods;
         data = { ...data, liveOverlay: { ...data.liveOverlay,
           closedPeriods: structuredClone({ ...history, ...data.liveOverlay.closedPeriods }) } };
       }
