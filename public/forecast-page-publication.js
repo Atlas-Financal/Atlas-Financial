@@ -2769,7 +2769,7 @@
       const [, paid, bought] = rows.get(line?.id) || [], reasons = line?.spent?.reasons;
       if (!isStackFigure(bought) || line.id === 'heloc' || line.spent?.amount !== null || !reasons?.includes('current-period-not-observed')) return line;
       // Its purchases are listed where today's reading still covers the whole period and they add up to what it bought.
-      const charges = whole && !line.noFeed && line.activity ? (line.transactions || []).filter(row => ['charge', 'interest', 'refund', 'movement-unconfirmed'].includes(row.kind)) : null;
+      const charges = whole && !line.noFeed && line.activity ? (line.transactions || []).filter(row => ['charge', 'interest', 'refund'].includes(row.kind)) : null;
       const listed = charges?.reduce((sum, row) => sum + stackCents(row.amount), 0) === stackCents(bought);
       return { ...line, ...(listed ? { activity: { ...line.activity, charges } } : {}), spent: { amount: bought, trust: 'estimated', reasons: reasons.filter(reason => reason !== 'current-period-not-observed') },
         ...(paid === 0 && read.unnamed === (read.ownMoves || 0) && unprovedZeroOnly(line.paidBack) ? { paidBack: { amount: 0, trust: 'estimated', reasons: [] } } : {}) };
