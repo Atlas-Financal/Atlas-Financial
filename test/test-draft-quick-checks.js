@@ -157,8 +157,7 @@ check('a ready pull request, and a draft with full-tests, start every long job; 
     assert(ready.includes(id), id);
   assert.equal(ready.filter(id => id === 'standard-shard').length, 22);
   const labelled = started(shipped, pr('synchronize', { draft: true, labels: ['full-tests'] }));
-  // The automated pre-review is a review, not a test, and stays off drafts.
-  assert.deepEqual(labelled, ready.filter(id => !['review', 'post'].includes(id)));
+  assert.deepEqual(labelled, ready);
   const board = G.parse(shipped['acceptance-scoreboard.yml']);
   const boards = ['board1', 'board2', 'board3', 'board4', 'acceptance-scoreboard'];
   for (const github of [pr('synchronize'), pr('labeled', { draft: true, labels: ['full-tests'] }), queue(),

@@ -4,34 +4,24 @@ The public figures comment reports counts, not acceptance. A comparison may
 succeed only when no compared field moved, no invented input was added, edited
 or removed, and every declared field class is observed by at least one input; a
 declared class that no input observes reads INCOMPLETE and fails. Changed
-figures or a missing baseline remain incomplete until the owner has seen the
-figure-level diff and reconciled every intended change against the merge card,
-as CLAUDE.md requires (its pace rule 16 names the cases where that look is
-not needed: the owner's earlier direct approval of the exact change, or a
-private diff showing 0 household fields moved, recorded by a non-builder). A green count formatter, an evidence receipt, and a
-builder's assertion do not perform that owner look.
+figures or a missing baseline remain incomplete until the figure-level diff has
+been read and every intended change reconciled against the merge card, with the
+second look of [`AGENTS.md`](../AGENTS.md), section 6. Dale does not approve
+figures before the merge; he is told right after it goes live, with every
+figure that moved, before and after. A green count formatter, an evidence
+receipt, and a builder's assertion do not perform that reconciliation.
 
-Two owner decisions of 2026-11-30 narrow when this private route is needed
-(`CLAUDE.md`, rule 16). First, an exact-head public comment reading
-`Comparison: unchanged` with `Coverage: complete` is the zero comparison for
-rule 16 and B3, so no private comparison is made for it (#821 7279617313).
-This private route stays for a changed, withheld or incomplete result. Second,
-while no private comparison is available, a changed or withheld result may
-merge after its review of record and green required checks if household
-fields were compared with complete coverage, and is then live-checked
-promptly after deploy, with any movement shown privately to the owner and a
-revert at once on "no" or an unexpected movement (#821 7284497262). The
-"Published figures review" workflow and its "Which published figures moved"
-job are informational, not a required check (the lead's verified reading,
-#1620 7287180359, not Dale's words): the evidence the rules require is the
-report's content on the exact head, and a red "acceptance withheld" status is
-read as evidence, not as a block by itself. Neither
-decision changes the owner's figures look or rule 15.
+"No figure moved" means the public comment on the exact head reads
+`Comparison: unchanged` with `Coverage: complete`; no private comparison is
+made for it. This private route is for a changed, withheld or incomplete
+result. The "Published figures review" workflow is informational, not a
+required check: a red "acceptance withheld" status is evidence to read, not a
+block by itself.
 
 An unchanged public result says only that no captured field moved on the
 household dated opening and the invented inputs. It does not cover household
 figures at a live opening, page rendering or page-side decisions, or a branch
-the inputs do not reach. It never replaces the owner's look on a figures-moved
+the inputs do not reach. It never replaces the second look on a figures-moved
 pull request. When a figures-moved change lands on no input, record the
 affected surface and input on the card and obtain scope-specific evidence
 through this private route; an unchanged comment is not evidence for that move.
@@ -65,12 +55,12 @@ or credentials are provisioned by this change.
    and prepare fresh evidence. Run `node scripts/figures-private-diff.js verify
    BASE_SHA HEAD_SHA ABSOLUTE_PRIVATE_DIRECTORY` with the newly verified SHAs;
    missing, modified or stale evidence returns 78. Verification proves bytes and
-   revisions, not owner reconciliation.
-4. Through that authorized private location, the owner looks at every changed
-   row and reconciles it against the card. Record the existing review's outcome
+   revisions, not reconciliation.
+4. In that authorized private location, read every changed row and reconcile it
+   against the card. Record the existing review's outcome
    and exact base/head privately; public records may state only that reconciliation
-   occurred, its exact revisions and any sanitized disposition. This is the
-   existing owner look, not another approval ceremony.
+   occurred, its exact revisions and any sanitized disposition. This is
+   part of the second look, not another approval ceremony.
 
    Capture evidence is not a figure. A changed `stack.capture.*` entry (the
    Stack page capture: its status, its per-period block outcomes and its
@@ -85,7 +75,7 @@ or credentials are provisioned by this change.
 There is currently no verified confidential cross-job delivery/receipt mechanism.
 The hosted changed/missing-baseline job therefore stays incomplete; it does not
 consume a self-attested receipt or automatically turn acceptance green. If the
-owner cannot access the approved private evidence, report that delivery blocker
+reviewer cannot access the approved private evidence, report that delivery blocker
 and keep acceptance withheld. An unchanged and complete job requires no new
 evidence route for the captured fields; it is not evidence for anything listed
 as not covered.

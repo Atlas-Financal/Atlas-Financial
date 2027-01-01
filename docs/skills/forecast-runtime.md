@@ -26,9 +26,8 @@ for **L-001**, **L-002**, and **L-006**. Do not load the whole store.
    specification (L-006).
 3. Run `npm test`. Engine or plan-block changes need the Forecast and
    authority-coverage suites.
-4. This class almost always fires a `CLAUDE.md` high-risk trigger.
-   Request Atlas Contract / Systems Review only on a stable merge
-   candidate.
+4. This class almost always needs the second look of `AGENTS.md`,
+   section 6. Request it only on a stable merge candidate.
 
 ## What this skill does not authorize
 

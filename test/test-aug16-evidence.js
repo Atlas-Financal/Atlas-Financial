@@ -144,16 +144,6 @@ console.log('\n=== 5. Telus does not recur after owner-confirmed closure ===');
     'ACCOUNT_FACTS no longer forbids replacing the historical remainder');
   ok(/\$104\.20/.test(facts) && /June/.test(facts),
     'ACCOUNT_FACTS records the June Bell baseline rather than leaving the remainder as Telus');
-  const backlog = sourceText(fs.readFileSync(path.join(__dirname, '..', 'BACKLOG.md'), 'utf8'));
-  const telusFollowUp = (backlog.match(
-    /Historical Telus in the telecom remainder[\s\S]*?(?=Bell baseline vs card-paid)/,
-  ) || [''])[0];
-  ok(telusFollowUp.length > 0,
-    'BACKLOG still has the Historical Telus remainder follow-up');
-  ok(/\bCLOSED\b/.test(telusFollowUp) && /\$0/.test(telusFollowUp),
-    'Telus remainder follow-up is CLOSED at $0 forward');
-  ok(!/\bOPEN\b/.test(telusFollowUp),
-    'Telus remainder follow-up is not left OPEN');
   const periods = require('../public/periods.json');
   const shaw = (plan.bills || []).find(b => b.id === 'shaw');
   const ytdTelecom = periods.periods.ytd.spending.find(s => s.label === 'Telecom');

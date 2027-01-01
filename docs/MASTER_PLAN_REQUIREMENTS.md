@@ -11,8 +11,7 @@ authority and no sequencing.
 |---|---|
 | What Atlas is for, and the one-plan-many-windows product direction | [`../ARCHITECTURE.md`](../ARCHITECTURE.md) |
 | **What one person said, attributed and dated** | [`household_interviews/`](household_interviews/) |
-| Work eligibility, order and interruption | [`ATLAS_FINANCIAL_BUILD_STRATEGY.md`](ATLAS_FINANCIAL_BUILD_STRATEGY.md) |
-| Work and findings | [`../BACKLOG.md`](../BACKLOG.md) |
+| Work, its order and findings | [GitHub issues](https://github.com/Atlas-Financal/Atlas-Financial/issues), after Dale's own requests |
 | Standing facts, once verified | [`ACCOUNT_FACTS.md`](ACCOUNT_FACTS.md) |
 | Balances and published figures | [`positions.csv`](positions.csv), [`../data.json`](../data.json) |
 

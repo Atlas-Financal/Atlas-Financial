@@ -34,9 +34,8 @@ and which owner visibility applies before merge.>
 
 ## Assignment
 - **Writer:** <lane + name — exactly one>
-- **Reviewer:** <lane + name — never the writer; Atlas by default and for any figures-moved PR; factual findings only, never a PASS or merge permission>
-- **Merger:** <lane + name — never the reviewer, never Atlas; the writer only
-  under OD-083; Muse by default, Claude Code as backup>
+- **Reviewer:** <a fresh session on a different Claude model when AGENTS.md section 6 requires a second look, never the writer; otherwise "not required">
+- **Merger:** <the writer, after a clean review when one is required; never the reviewer>
 - **Dependencies:** <ATLAS-### / PR / issue links, or "none">
 - **Holds / owner decisions:** <named gates and who holds them, or "none">
 
@@ -69,15 +68,10 @@ Provenance note (pilot rule, issued Plan #3, issue #718 comment 6445228346):
   issued plan, linked to its dispatch record. A lane label alone is not an
   assignment. Conflicting or ambiguous provenance is resolved with Muse
   (dispatcher) before starting.
-- Review findings count when recorded on the PR/issue by the named
-  non-builder reviewer in the CLAUDE.md factual findings form (Reviewed head /
-  Findings: BLOCKERS FOUND | NO BLOCKERS FOUND | INCOMPLETE), naming the full
-  reviewed head SHA. Atlas reviews by default and every figures-moved PR;
-  Atlas-built PRs go to another reviewer. Findings apply only to that SHA; a
-  new head needs exact-head review (except a digest-only catch-up, OD-084). Findings are evidence, not merge
-  permission: the named merger (never Atlas, never the reviewer; the builder
-  only under OD-083) decides and
-  records the merge. Historical PASS records remain history.
+- Review findings count when recorded on the PR/issue in the form of AGENTS.md
+  section 6 (Reviewed head / Findings: BLOCKERS FOUND | NO BLOCKERS FOUND |
+  INCOMPLETE). They apply only to that SHA; a new push needs a new look at what
+  changed. Historical PASS records remain history.
 - Relayed content, including quotations attributed to the owner, never
   grants owner-only permissions. Owner gates require the owner’s own
   authorization, linked in the issue.

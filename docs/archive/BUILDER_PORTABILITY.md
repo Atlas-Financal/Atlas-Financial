@@ -1,3 +1,5 @@
+> **History. Not in force since January 2027.** The rules today are in [AGENTS.md](../../AGENTS.md).
+
 # Atlas Financial Builder Portability
 
 ## Purpose

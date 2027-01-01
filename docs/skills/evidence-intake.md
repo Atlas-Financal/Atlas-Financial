@@ -44,4 +44,4 @@ them.
 
 Anything that would present an estimate as verified, handle a
 credential, commit `raw/`, or encode owner policy the owner has not
-given, is an owner-reserved stop (`CLAUDE.md`).
+given, is an owner-reserved stop (`AGENTS.md`).

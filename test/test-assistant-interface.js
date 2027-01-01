@@ -1842,12 +1842,7 @@ console.log('\n=== HTTP fail-closed without assistant token ===');
       'OAuth resource server verifies JWTs locally and has no introspection path');
     ok(!/issuer:\s*config\.issuer\.href/.test(oauthSrc),
       'JWT issuer verification does not use URL.href');
-    const readme = fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8');
     const architecture = fs.readFileSync(path.join(ROOT, 'ARCHITECTURE.md'), 'utf8');
-    ok(/issuer-signed JWT access tokens/.test(readme)
-        && /Opaque access tokens are not supported/.test(readme)
-        && /does not introspect/.test(readme),
-      'README constrains the provider contract to issuer-signed JWT access tokens');
     ok(/issuer-signed JWT access tokens/.test(architecture)
         && /does not introspect opaque tokens/.test(architecture),
       'ARCHITECTURE constrains MCP to issuer-signed JWT access tokens with no introspection');
