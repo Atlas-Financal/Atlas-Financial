@@ -166,7 +166,9 @@ Atlas reads four things on a ledger row. A correction shows after the next refre
 - **A tag** says what a purchase was for, or who paid. A goal's tag puts the purchase in that goal. With the goal's tag alone, Savings paid.
 - **A note** says what the bank's text does not, such as which card a payment went to.
 
-None of these moves money or changes a saved period. A note is not proof that a payment arrived.
+None of these moves money or changes a saved period. A note is not proof that a payment arrived. The ledger keeper leaves the Tennis account alone.
+
+When a pending bill row arrives, categorize and link it to the matching recurring bill. Use the original purchase’s tags on a pending refund if that purchase was tagged. Pending does not mean posted or paid.
 
 ### The exact note forms
 
@@ -177,18 +179,26 @@ Put each note on its own line, with no space in front, and keep the lines alread
 | A card was paid, and the card is certain | `card payment: <exact card name>` |
 | A card was paid, and the amount shows which | `card payment: <exact card name> (by amount); seen <date time>` |
 | A bill was paid and the row has no link | `bill paid: <exact name of the recurring bill>` |
+| A pay row | `source: <source of pay>` |
 | Pay came before payday | `early pay for scheduled payday <YYYY-MM-DD>` |
 | The shop's name does not say what was bought | `item: <what it was>` |
 | A goal purchase paid from Savings | `goal: <goal name> \| paid from: Savings` |
 | A goal purchase paid from pay | `goal: <goal name> \| paid from: pay` |
 | Which statement's minimum a payment was for | `minimum: <card>, <YYYY-MM-DD> statement` |
 
+For a PayPal purchase, put these two lines in its note:
+
+```text
+item: <what was bought>
+PayPal: <shop> (receipt <date>)
+```
+
 - Atlas knows only certain spellings of the card names. Keep that list private. An unknown spelling counts as no card.
 - Never name two cards in one note.
 - A `goal:` line only describes the purchase. The tag is what makes it count for the goal, and the tag wins if the two disagree.
 - `card payment:` and `minimum:` each have their own accepted spelling of a card's name. Use the one from the private list for that line.
 - "By amount" is a good guess, not proof. The card's minimum stays held until the card's own side shows the payment.
-- To match by amount, look at charges of the last three days. The payment must equal the charge, or the charge rounded up to the next $5 or $10. If two cards fit, or none does, name the household's default card, still as a guess.
+- To match by amount, look at charges of the last three days, including bill charges and pending charges as well as purchases. The payment must equal the charge, or the charge rounded up to the next $5 or $10. If two cards fit, or none does, name the household's default card, still as a guess.
 - Add a `minimum:` line only when the owner asks for it, and always beside a `card payment:` line.
 - Do not add a `goal:` line to a bill.
 
@@ -198,7 +208,7 @@ Put each note on its own line, with no space in front, and keep the lines alread
 |---|---|
 | The goal's own tag | Puts the purchase, or its refund, in that goal |
 | `Paid by us`, beside the goal's tag | Says it was paid from pay, not from Savings |
-| `bill verified` | Confirms that a linked bill was checked, for example when it cost more than planned |
+| `bill verified` | Confirms every linked bill when it settles; if it cannot be linked, use the exact `bill paid:` note instead |
 
 The tag decides who paid. The `goal:` line should say the same. Do not tag a card payment or a transfer as a goal purchase.
 
