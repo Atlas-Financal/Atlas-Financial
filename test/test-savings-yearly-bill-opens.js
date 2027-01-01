@@ -22,10 +22,10 @@ function read(day, { bill = {}, tag = null, card = false, boat = BOAT } = {}) {
   w.commitments = [{ id: 'boat', label: 'Invented boat', date: '2028-06-01', amount: boat, confidence: 'confirmed', sinkingFund: true }];
   w.bills = [{ ...COVER, ...bill }];
   w.transactions = [H.lm({ date: payday, amount: -1400, category: 'Payroll', account: 'chequing-a', payee: 'Invented employer' })];
-  if (tag) {
+  if (tag || tag === 0) {
     w.tags = [{ id: 731, name: 'Invented tag' }];
     w.links = [{ goalRef: { kind: 'yearly-bill', id: 'cover' }, tagId: '731', occurrenceDate: '2027-02-20', effectiveFrom: w.windowStart, effectiveThrough: '2027-03-06' }];
-    w.transactions.push(H.lm({ date: typeof tag === 'number' ? '2027-02-22' : '2027-02-18', amount: typeof tag === 'number' ? tag : 300, account: 'savings', payee: 'Invented insurer', tags: [731] }));
+    if (tag !== 0) w.transactions.push(H.lm({ date: typeof tag === 'number' ? '2027-02-22' : '2027-02-18', amount: typeof tag === 'number' ? tag : 300, account: 'savings', payee: 'Invented insurer', tags: [731] }));
   }
   w.planPatch = plan => {
     plan.opening.priorAsOf = payday;
@@ -169,9 +169,9 @@ test('the first occurrence, a bill without a first date and a bill that is no sa
 test('a posted tie for this exact bill occurrence can release it; pending, unmatched or other occurrences cannot', () => {
   const r = read('2027-02-21'), bill = r.data.plan.bills.find(x => x.id === 'cover');
   const tied = { id: 'cover', date: '2027-02-20', postedOn: '2027-02-21', actual: 300, transactionId: 'invented', paidTie: true };
-  const date = row => F.savingsLinkTarget.yearlyCardSelection(bill,r.data.plan,'2027-02-21','2028-12-31',
-    { ...r.opts, currentPeriodActuals: { ...r.opts.currentPeriodActuals, representedActuals: [row] } }).date;
-  assert.equal(date(tied),'2028-02-20');
+  const date = row => F.savingsLinkTarget.yearlyCardSelection(bill,r.data.plan,'2027-02-21',
+    { ...r.opts, currentPeriodActuals: { ...r.opts.currentPeriodActuals, representedActuals: [row] } })?.date ?? null;
+  assert.equal(date(tied),null);
   for (const row of [{...tied,pending:true},{...tied,paidTie:false},{...tied,date:'2026-02-20'},{...tied,id:'someone-else'},{...tied,transactionId:null}])
     assert.equal(date(row),'2027-02-20');
 });
@@ -205,7 +205,7 @@ test('the ledger’s matched posted invoice below the plan closes only its own y
   const adv=F.recommend(r.data.plan,day,{...r.data.liveOverlay,debts:r.data.debts});
   assert.ok(!adv.payPeriodViews.find(row=>row.timelineRole==='current').stackSummary.savings.items.some(row=>row.id==='yearly-bill:cover'));
   const bill=r.data.plan.bills.find(row=>row.id==='cover'), onlyMatch={...packet,representedActuals:packet.representedActuals.map(row=>row.id==='cover'?{...row,paidTie:false}:row)};
-  assert.equal(F.savingsLinkTarget.yearlyCardSelection(bill,r.data.plan,day,'2028-12-31',{currentPeriodActuals:onlyMatch}).date,'2028-02-20');
+  assert.equal(F.savingsLinkTarget.yearlyCardSelection(bill,r.data.plan,day,{currentPeriodActuals:onlyMatch}),null);
 });
 
 test('every grace day leaves weekly permission, payday schedule and next funding at the exact base figures', () => {
@@ -222,5 +222,22 @@ test('every grace day leaves weekly permission, payday schedule and next funding
     assert.deepEqual(F.fundingSequence(r.data.plan,day,r.opts).map(row=>row.id),['boat'],day);
     assert.deepEqual(current.stackSummary.savings.items.map(row=>[row.id,row.saved,row.needed]),
       [['yearly-bill:cover',300,300],['commitment:boat',500,500]],day);
+  }
+});
+
+test('a yearly bill inside grace carries its served row and sheet goal, spent, funded and remaining', async () => {
+  for (const paid of [0, 100, 285]) {
+    const r = read('2027-02-23', { tag: paid, boat: 500 });
+    const page = await loadStackPage({ data: r.data });
+    assert.equal(page.status(), 'rendered');
+    const cards = page.blockHtml('cards');
+    const row = cards.match(/<li[^>]*data-stack-sheet="savings:yearly-bill:cover"[^>]*>[\s\S]*?<\/li>/)?.[0] || '';
+    const sheet = page.sandbox.StackSheet.html(page.context(), 'savings:yearly-bill:cover') || '';
+    const strip = text => text.replace(/<[^>]+>/g, ' ').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
+    const rowText = strip(row), sheetText = strip(sheet);
+    assert.ok(rowText.includes('$' + paid + ' spent of $300'), paid + ': ' + rowText);
+    assert.ok(sheetText.includes('Goal $300 Funded $300 Spent $' + paid), paid + ': ' + sheetText);
+    assert.ok(sheetText.includes('Remaining $' + (300 - paid)), paid + ': ' + sheetText);
+    assert.equal(page.errors.length, 0);
   }
 });

@@ -1402,14 +1402,10 @@
     const tally = savingsTaggedTalliesFor(plan, day, packet)?.tallies?.get(bill.id + '@' + occurrence.date);
     return tally && !tally.withheld ? Math.max(0, need - Math.max(0, tally.cents - (tally.pendingCents || 0))) : need;
   };
-  const yearlyBillPaid = (plan, bill, occurrence, day, opts) => yearlyBillClaim(plan, bill, occurrence, day, opts) === 0;
-  savingsLinkTarget.yearlyCardSelection = function (bill, plan, day, end, opts) {
+  savingsLinkTarget.yearlyCardSelection = function (bill, plan, day, opts) {
     const recent = bill.savingsGoal === false ? null : firstEligibleYearlyCardPaidOccurrence(bill, plan, addDays(day, -14), addDays(day, -1));
-    if (recent?.date && recent.date < day && !yearlyBillPaid(plan, bill, recent, day, opts)) return recent;
-    return firstEligibleYearlyCardPaidOccurrence(bill, plan, day, end);
+    return recent?.date && recent.date < day && yearlyBillClaim(plan, bill, recent, day, opts) !== 0 ? recent : null;
   };
-  const yearlyBillFinish = (plan, bill, occurrence, day, opts) => yearlyBillPaid(plan,bill,occurrence,day,opts)
-    ? occurrence.date : addDays(occurrence.date, 14);
   const yearlyBillItem = (bill, next) => {
     const confidence = Object.hasOwn(next, 'confidence') ? next.confidence : bill.confidence;
     return { key: bill.id + '@' + next.date, id: bill.id, label: bill.label, date: next.date, source: 'yearly-card-paid-bill',
@@ -1423,12 +1419,12 @@
     const disabled = new Set(opts?.disabled || []);
     let items = (funding.backing?.items || []).map(item => {
       const bill = item.source === 'yearly-card-paid-bill' && (plan.bills || []).find(row => row.id === item.id);
-      return bill && savingsDate(item.date) ? { ...item, finishDate: yearlyBillFinish(plan,bill,{date:item.date,need:item.needed},day,opts) } : item;
+      return bill && savingsDate(item.date) ? { ...item, finishDate: yearlyBillClaim(plan,bill,{date:item.date,need:item.needed},day,opts) === 0 ? item.date : addDays(item.date, 14) } : item;
     }), rows = funding.rows || [];
     for (const bill of plan.bills || []) {
       if (!isYearlyCardPaidBill(bill,plan) || bill.savingsGoal === false || disabled.has(bill.id)
           || (plan.commitments || []).some(row => row.id === bill.id)) continue;
-      const selected = savingsLinkTarget.yearlyCardSelection(bill,plan,day,day,opts);
+      const selected = savingsLinkTarget.yearlyCardSelection(bill,plan,day,opts);
       if (!selected?.date || selected.date >= day || addDays(selected.date,14) < shownOn
           || items.some(row => row.id === bill.id && row.date === selected.date)) continue;
       const key = 'yearly-bill:' + bill.id, item = yearlyBillItem(bill,selected), used = savingsTaggedOnlyCost(plan,
@@ -1437,7 +1433,7 @@
       item.needed = claim == null ? null : claim / 100;
       if (used) item.commitmentCost = used;
       items = [...items.filter(row => !(row.source === item.source && row.id === bill.id)),item];
-      rows = [...rows.filter(row => row.key !== key),{key,label:bill.label,members:[item.key]}];
+      rows = [...rows.filter(row => row.key !== key),{key,label:bill.label,members:[item.key],...(used ? { commitmentCost: used } : {})}];
     }
     return { ...funding, backing: { ...funding.backing, items }, rows };
   };
