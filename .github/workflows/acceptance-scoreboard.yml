@@ -14,8 +14,8 @@
 # workflow): most of their scenarios still read the previous page, so they are
 # red everywhere and say nothing about a change (#2655). The escaping job reads
 # the current page; it keeps its run on pull requests that are ready for review
-# (docs/RISK_LABELS.md, "Drafts") and on main, because it does not run in the
-# merge queue.
+# (docs/RISK_LABELS.md, "Drafts"). With the private repository’s strict
+# up-to-date PR rule and no queue, that tested merge tree is what lands.
 #
 # Not a required status check; making it required is a ruleset decision for
 # the lead/owner.
@@ -26,8 +26,6 @@
 name: acceptance scoreboard
 
 on:
-  push:
-    branches: [main]
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, labeled]
   workflow_dispatch:

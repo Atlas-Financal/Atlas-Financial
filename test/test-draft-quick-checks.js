@@ -169,7 +169,7 @@ check('a ready pull request, and a draft with full-tests, start every long job; 
   for (const id of [...boards, 'escaping']) assert.equal(G.run(board, manual)[id].result, 'success', id);
 });
 
-check('what the merge queue tested is not run again on main; what it does not run keeps its run there', () => {
+check('after the private strict-PR cutover, no figure/browser/privacy test is repeated on main', () => {
   const push = { event_name: 'push', run_id: 1, event: {} };
   for (const file of ['test.yml', 'postgres-proofs.yml', 'ledger-simulator.yml']) {
     const workflow = G.parse(shipped[file]);
@@ -178,8 +178,11 @@ check('what the merge queue tested is not run again on main; what it does not ru
   }
   for (const [file, id] of [['phone-layout.yml', 'phone-layout'], ['acceptance-scoreboard.yml', 'escaping']]) {
     const workflow = G.parse(shipped[file]);
-    assert(!G.triggers(workflow, queue()) && G.triggers(workflow, push), file);
-    assert.equal(G.run(workflow, push)[id].result, 'success', id);
+    assert(!G.triggers(workflow, queue()) && !G.triggers(workflow, push), file);
+    for (const github of G.PR_TYPES.map(action => pr(action))) {
+      assert(G.triggers(workflow, github), `${file}: ${github.event.action} starts`);
+      assert.equal(G.run(workflow, github)[id].result, 'success', id);
+    }
   }
 });
 

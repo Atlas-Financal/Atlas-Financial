@@ -439,7 +439,7 @@ checks only:
 | Merge card, risk label, privacy guard, Savings pin check | yes | yes | yes |
 | Demo digest preflight (when `public/` changes), category labels | yes | yes | no |
 | `standard` shards, `refresh-isolation` parts, simulator parts, postgres proofs | no | yes | yes |
-| Phone layout, browser escaping | no | yes | no; one run on `main` after the merge |
+| Phone layout, browser escaping | no | yes | no |
 | Published figures review | no | yes | no |
 | Old-page acceptance boards (#2655) | no | no | no; by hand only |
 
@@ -462,8 +462,13 @@ checks only:
   merge-queue run. The risk-label and privacy guards replace a run that has not
   started and let a started one finish, because they publish a status on the
   exact head.
-- **After a merge** the suites the queue ran are not repeated: the queue tested
-  the exact commit that became `main`, and `main` moves only through the queue.
+- **Private repository cutover only.** The owner must first verify the six required
+  checks are enforced, disable the merge queue and require branches to be up to date
+  before merging. Merge one PR at a time, update a stale head and rerun all checks;
+  the exact tested merge tree is the one that lands. No browser rerun on `main` is
+  needed then. Keep queue workflow hooks dormant for rollback; do not activate
+  this change while queue-based merges can still land a different tree. The six
+  required names, draft/full-tests behavior, and all existing tests are unchanged.
 
 `test/test-draft-quick-checks.js` works out from the shipped workflow files which
 jobs start for each event and runs the required checks' own shells on the
