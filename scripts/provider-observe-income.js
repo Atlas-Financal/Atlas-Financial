@@ -514,6 +514,37 @@ function salarySourceReceipts(input, rules) {
   return receipts;
 }
 
+// Owner, 2027-01-01: money from an account outside the household (the earner's own) that the ledger files under an income category other
+// than pay is Other income where it lands. Proof is the bank's reference on both sides: one debit in the outside account and, on one
+// household cash account, receipts that add up to it (several when the ledger split it). A filed amount that could hold the pay itself is
+// left a transfer: as large as a pay at the source that no transfer of its own has moved on, or near a payday whose pay this read does
+// not show. Returns the filed receipts.
+function outsideIncomeMoves(input, rules) {
+  const flags = tx => Forecast.classifyCurrentPeriodTransaction.derivedFlags({ originalName: tx.originalName });
+  const cents = tx => Math.round(lunchMoneyDebitAmount(tx.amount) * 100), sum = list => list.reduce((total, tx) => total + cents(tx), 0);
+  const role = tx => mappingFor(input.accountMap, tx.providerAccountId)?.atlasRole, account = tx => String(tx.providerAccountId);
+  const rows = (input.transactions || []).filter(tx => tx && hasPostedReceipt(tx) && parseIsoDate(tx.date) && tx.currency === 'cad'
+    && !tx.isGroup && !tx.coverageCurrencyConflict && !tx.pendingPostedAmbiguous);
+  const receipt = tx => cents(tx) < 0 && role(tx) === 'household-cash' && flags(tx).bankTfrReceipt === true;
+  const filed = tx => tx.isIncome === true && !NEAR_PAYDAY_SALARY_CATEGORY.test(String(tx.categoryLabel || '')) && receipt(tx);
+  const pays = (rules || []).filter(rule => Array.isArray(rule?.salaryReceiptPayeePatterns));
+  return new Set(rows.filter(filed).filter(tx => {
+    const sides = rows.filter(other => businessDaysApart(other.date, tx.date) <= 1 && flags(other).tfrReference === flags(tx).tfrReference);
+    const debits = sides.filter(other => cents(other) > 0), credits = sides.filter(other => cents(other) < 0), [debit] = debits;
+    if (debits.length !== 1 || role(debit) !== EXTERNAL_LIVE_ROLE || flags(debit).tfrDirection !== 'TO' || sum(sides) !== 0
+      || !credits.every(other => receipt(other) && account(other) === account(tx))) return false;
+    const amount = -sum(credits.filter(filed)), from = Forecast.addDays(tx.date, -31);
+    const deposits = rows.filter(other => cents(other) < 0 && account(other) === account(debit) && other.date >= from && other.date <= tx.date
+      && pays.some(rule => salaryPayee(other, rule) || bankSaysPay(other, rule)));
+    const movedOn = pay => rows.some(other => cents(other) === cents(pay) && other.date >= pay.date && receipt(other) && !filed(other));
+    return !deposits.some(pay => -cents(pay) <= amount && !movedOn(pay)) && !pays.some(rule => {
+      const near = (left, right) => payWaitDays(left, right) <= rule.postingBusinessDays;
+      return scheduledEventsOnRange(input.plan, from, Forecast.addDays(tx.date, 31)).some(event => event.id === rule.eventId && near(event.date, tx.date)
+        && amount >= Math.abs(Number(event.amount)) * WHOLE_PAY_SHARE * 100 && !deposits.some(pay => near(event.date, pay.date)));
+    });
+  }));
+}
+
 // The earner's own account pays the household's line of credit and only the rest of the pay is moved to Bills. The whole pay is
 // income already (salarySourceReceipts), so that payment is the household's: it settles the line's minimum and comes off, never one
 // without the other. Read only from an exact picture, all of it in one pay period: one posted debit of the pay account and one posted
@@ -723,5 +754,6 @@ return {
   salaryReceiptTransferHits,
   salarySourceReceipts,
   keptBackLinePayments,
+  outsideIncomeMoves,
 };
 };

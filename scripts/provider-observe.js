@@ -4851,6 +4851,7 @@ const {
   salaryReceiptTransferHits,
   salarySourceReceipts,
   keptBackLinePayments,
+  outsideIncomeMoves,
 } = require('./provider-observe-income.js')({
   EXTERNAL_LIVE_ROLE,
   Forecast,
@@ -10946,6 +10947,8 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
     return categoryId && categoryId !== 'uncategorised' && categoryId !== 'other-spend' && named
       ? categoryId : null;
   };
+  const outsideMoves = mapDoc ? outsideIncomeMoves({ transactions: collapsed, accountMap: mapDoc, plan: opts.planForIdentity || opts.plan },
+    opts.identityRules) : new Set();
   for (const tx of collapsed) {
     if (!tx) continue;
     const mapping = mapDoc ? mappingFor(mapDoc, tx.providerAccountId) : null;
@@ -11030,6 +11033,9 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
     // carries the resulting booleans, never the ids.
     const flags = Forecast.classifyCurrentPeriodTransaction.derivedFlags({ ...derivedInput,
       categoryId: tx.categoryId, recurringId: tx.recurringId }, opts.plan);
+    // Proved to come from outside the household and filed as income: an income credit, no transfer of the household's own.
+    const outsideIncome = outsideMoves.has(tx);
+    if (outsideIncome) Object.assign(flags, { internalTransferIdentity: false, tfrReference: null, tfrDirection: null, bankTfrReceipt: false });
     // CORE1-r4 R25 (D2d, VERC-S14): the plan's labels for the spend cards are aliases too (opts.plan carries no debts). Read
     // the note again with them: a definite card becomes 'unknown' when the note also mentions another card. Only ever vetoes.
     if (flags.cardPaymentNoteDestination && flags.cardPaymentNoteDestination !== 'unknown' && opts.planForIdentity
@@ -11184,6 +11190,7 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
       // The note speaks of the minimum in other words: no statement to settle, but not a note that names only the card.
       ...(amount > 0 && flags.cardPaymentNoteDestination && /\bminimum\b/i.test(tx.notes || '') && !MinimumCategory.namesStatement(tx, flags.cardPaymentNoteDestination) ? { cardMinimumMentioned: true } : {}),
       ...payrollEvidence,
+      ...(outsideIncome ? { outsideIncome: true } : {}),
       outgoingETransferIdentity,
       ...(eTransferDescriptor ? { eTransferDescriptor: true } : {}),
       ...(flags.tdCardPaymentIdentity === true ? { tdCardPaymentIdentity: true } : {}),
