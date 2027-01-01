@@ -110,7 +110,7 @@ Exceptions: `test/lib/cards-one-rule/RULE.md` and the comments in `public/foreca
 
 - A period is saved as complete only after it has ended and its evidence is whole; a row still pending at the bank holds it open.
 - If a pending row disappears, Atlas waits for five more days on which that account delivered data.
-- The saved record never changes. A purchase the bank sends late still lowers that period's Surplus on the page; a refund that comes late changes only the running period (planned, issue #2890).
+- The saved record never changes. A purchase the bank sends late still lowers that period's Surplus on the page; nothing that comes later, a refund for example, raises it above the saved figure.
 
 ## 5. Going live, and going back
 
