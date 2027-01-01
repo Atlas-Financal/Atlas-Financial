@@ -12,20 +12,20 @@ const COVER = { id: 'cover', label: 'Invented cover', frequency: 'yearly', month
   confidence: 'confirmed', jointCash: false };
 const BOAT = 900000;
 
-function read(day, { bill = {}, tag = null, card = false } = {}) {
+function read(day, { bill = {}, tag = null, card = false, boat = BOAT } = {}) {
   const payday = F.addDays('2026-10-09', 14 * Math.floor(F.diffDays('2026-10-09', day) / 14));
   const w = H.baseWorld(day);
   w.savingsPool = {};
   w.windowStart = F.addDays(payday, -60);
   // The label opens the 2027 pay figures, so that the cards run to the end of 2027.
   w.income[0].label = 'Payroll - Seaspan';
-  w.commitments = [{ id: 'boat', label: 'Invented boat', date: '2028-06-01', amount: BOAT, confidence: 'confirmed', sinkingFund: true }];
+  w.commitments = [{ id: 'boat', label: 'Invented boat', date: '2028-06-01', amount: boat, confidence: 'confirmed', sinkingFund: true }];
   w.bills = [{ ...COVER, ...bill }];
   w.transactions = [H.lm({ date: payday, amount: -1400, category: 'Payroll', account: 'chequing-a', payee: 'Invented employer' })];
   if (tag) {
     w.tags = [{ id: 731, name: 'Invented tag' }];
     w.links = [{ goalRef: { kind: 'yearly-bill', id: 'cover' }, tagId: '731', occurrenceDate: '2027-02-20', effectiveFrom: w.windowStart, effectiveThrough: '2027-03-06' }];
-    w.transactions.push(H.lm({ date: '2027-02-18', amount: 300, account: 'savings', payee: 'Invented insurer', tags: [731] }));
+    w.transactions.push(H.lm({ date: typeof tag === 'number' ? '2027-02-22' : '2027-02-18', amount: typeof tag === 'number' ? tag : 300, account: 'savings', payee: 'Invented insurer', tags: [731] }));
   }
   w.planPatch = plan => {
     plan.opening.priorAsOf = payday;
@@ -174,4 +174,53 @@ test('a posted tie for this exact bill occurrence can release it; pending, unmat
   assert.equal(date(tied),'2028-02-20');
   for (const row of [{...tied,pending:true},{...tied,paidTie:false},{...tied,date:'2026-02-20'},{...tied,id:'someone-else'},{...tied,transactionId:null}])
     assert.equal(date(row),'2027-02-20');
+});
+
+test('a settled part payment holds only the unpaid share', () => {
+  const r=read('2027-02-23',{tag:100}), cover=r.now('current').items.find(row=>row.id==='yearly-bill:cover');
+  assert.deepEqual([cover.saved,cover.needed],[200,200]);
+});
+
+test('the ledger’s matched posted invoice below the plan closes only its own yearly occurrence', () => {
+  const Live = require('../scripts/live-plan'), day='2027-02-23', due='2027-02-20', posted='2027-02-22';
+  const w=H.baseWorld(day), ID='7123499';
+  w.savingsPool={};w.windowStart='2026-12-01';
+  w.accounts.push({id:'travelvisa',providerId:9004,role:'revolving-credit',collection:'debts',label:'Invented card',value:485});
+  w.debts=[{id:'travelvisa',label:'Invented card',structure:'Revolving',secured:false,balance:485,pending:0,rate:0.2,limit:3000}];
+  w.commitments=[{id:'boat',label:'Invented boat',date:'2028-06-01',amount:500,confidence:'confirmed',sinkingFund:true}];
+  w.bills=[{...COVER,payingAccount:'travelvisa',householdObligation:true}];
+  w.identityRules.push({eventId:'cover',linkedFrom:'2026-01-01',lunchMoneyRecurringIds:[ID],atlasAccountId:'travelvisa',direction:'debit',
+    requiredCurrency:'cad',requiredPostingEvidence:'posted',postingDateRule:'covers-early-or-due-on-or-before-posting',settlementFrom:'lunchmoney-matched-occurrences'});
+  w.transactions=[H.lm({date:'2027-02-12',amount:-1400,category:'Payroll',account:'chequing-a',payee:'Invented employer'}),
+    H.lm({id:760111,date:posted,amount:285,account:'travelvisa',providerAccountId:9004,payee:'Invented insurer',raw:{recurring_id:Number(ID)}})];
+  w.planPatch=plan=>{plan.savingsEarmarks.pools[0].goalRefs.push({kind:'yearly-bill',id:'cover'});};
+  H.productionOpening(w);
+  const recurringItems={status:'read',read:{unexpectedPaginationEvidence:false,requestedWindow:{startDate:'2026-12-01',endDate:day},
+    items:[{providerId:ID,status:'reviewed',unavailableFields:[],criteria:{startDate:due,endDate:null,granularity:'year',quantity:1,anchorDate:due,
+      currency:'CAD',plaidAccountId:'9004',manualAccountId:null},matches:{expectedOccurrenceDates:[due],missingTransactionDates:[],foundTransactions:[{date:posted,transactionId:760111}]}}]}};
+  const r=Live.fromObservation({data:H.canonicalOf(w,H.planOf(w)),payload:{...H.rawPayload(w),recurringItems},accountMap:H.accountMapOf(w),identity:H.identityOf(w)});
+  assert.ifError(r.error);
+  const packet=r.data.liveOverlay.currentPeriodActuals, ties=packet.representedActuals.filter(row=>row.id==='cover'&&row.date===due);
+  assert.equal(ties.length,1,JSON.stringify(ties));assert.equal(ties[0].occurrenceLink,'provider-matched');assert.equal(ties[0].actual,285);
+  const adv=F.recommend(r.data.plan,day,{...r.data.liveOverlay,debts:r.data.debts});
+  assert.ok(!adv.payPeriodViews.find(row=>row.timelineRole==='current').stackSummary.savings.items.some(row=>row.id==='yearly-bill:cover'));
+  const bill=r.data.plan.bills.find(row=>row.id==='cover'), onlyMatch={...packet,representedActuals:packet.representedActuals.map(row=>row.id==='cover'?{...row,paidTie:false}:row)};
+  assert.equal(F.savingsLinkTarget.yearlyCardSelection(bill,r.data.plan,day,'2028-12-31',{currentPeriodActuals:onlyMatch}).date,'2028-02-20');
+});
+
+test('every grace day leaves weekly permission, payday schedule and next funding at the exact base figures', () => {
+  // The exact base has one unavailable schedule on payday itself; the new Savings roster must not invent readiness.
+  const reference=[[1455,1039.29],[1455,831.43],[1460,625.71],[1465,418.57],[1465,209.29],[1250,2500],
+    [1345,2497.86],[1420,2434.29],[1425,2239.29],[1425,2035.71],[1430,1838.57],[1435,1640],[1435,1435],[1440,1234.29]];
+  for(const [i,expected] of reference.entries()){
+    const day=F.addDays('2027-02-21',i), r=read(day,{boat:500});
+    const current=r.advice.payPeriodViews.find(row=>row.timelineRole==='current'), next=r.advice.payPeriodViews.find(row=>row.timelineRole==='next');
+    assert.deepEqual([r.advice.weekly,r.advice.currentPeriodAction.weeklyCap,r.advice.currentPeriodAction.spendPermission],
+      [expected[0],...expected],day);
+    const status=i===5?'unavailable':'ready';
+    assert.deepEqual([current.paydaySchedule.status,next.plannedCostFunding.status],[status,status],day);
+    assert.deepEqual(F.fundingSequence(r.data.plan,day,r.opts).map(row=>row.id),['boat'],day);
+    assert.deepEqual(current.stackSummary.savings.items.map(row=>[row.id,row.saved,row.needed]),
+      [['yearly-bill:cover',300,300],['commitment:boat',500,500]],day);
+  }
 });

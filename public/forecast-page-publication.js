@@ -1625,7 +1625,8 @@
     const role = view.timelineRole;
     if (role !== 'current' && role !== 'next' && !ahead) return null;
     const today = result && result.savingsFunding && typeof result.savingsFunding === 'object' ? result.savingsFunding : null;
-    const funding = ahead ? ahead.funding : role === 'next' ? savingsLinkTarget.openedBy(plan, asOf, opts, today, view.start) : today;
+    const cardToday = ahead ? null : savingsLinkTarget.yearlyGraceRoster(plan, asOf, opts, today, role === 'next' ? view.start : financialDate(asOf));
+    const funding = ahead ? ahead.funding : role === 'next' ? savingsLinkTarget.openedBy(plan, asOf, opts, cardToday, view.start) : cardToday;
     // When an item leaves the card (OD-062, Dale 2026-11-26; #1802): it stays
     // on the card, with its tally and list, through the tally's own cutoff
     // (savingsOccurrenceCutoff: its date plus 14 days inclusive), then leaves.

@@ -5581,7 +5581,7 @@
     let index = (plan.commitments || []).length;
     for (const b of plan.bills || []) {
       if (!isYearlyCardPaidBill(b, plan) || !b.id || commitmentIds.has(b.id)) continue;
-      const selected = savingsLinkTarget.yearlyCardSelection(b, plan, asOf, horizon.end, opts);
+      const selected = firstEligibleYearlyCardPaidOccurrence(b, plan, asOf, horizon.end);
       if (!selected || !selected.date || savingsLinkTarget.yearlyNotYetOpen(b, plan, selected.date, asOf)) continue;
       const date = selected.date;
       const need = selected.need;
