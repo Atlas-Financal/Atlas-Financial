@@ -8,7 +8,7 @@
 })(typeof window !== 'undefined' ? window : globalThis, function createPagePublication(lookup) {
   const {
     addDays, aggregateCommitmentCost, BILLS_ACCOUNT_ID, CardPeriodMovement, DESIGNATED_RESERVE_ID, billScheduleDisplayTrust, billsAccountReadingByPublication,
-    missingPayBusinessDaysAfter, MISSING_DEPOSIT_BUSINESS_DAYS, incomeReceivedAmount, incomeClassOfStream,
+    missingPayBusinessDaysAfter, MISSING_DEPOSIT_BUSINESS_DAYS, incomeReceivedAmount, incomeClassOfStream, isDaleBonusStream,
     billsAccountTransactionsByPublication, calendarIncomeContribution, currentPeriodActualsPacket, historicalIncomeRowUnproven,
     expandEvents, financialDate, periodBillLoadPartsByPeriod, periodCardCredit, periodCardCreditByPeriod, periodWaterfallTotalTrust,
     householdInternalMovements, householdRowSpent, independentCardPlan, closeCardHold, roundCent, savingsCommitmentId, savingsDate, savingsLinkTarget, savingsOccurrenceCutoff, skipSplitParent,
@@ -3015,7 +3015,10 @@
   const STACK_INCOME_LINE = Object.freeze({ dale: 'dale', amanda: 'amanda', other: 'other', named: 'other' });
   // The one selection of which published line an income row belongs to: the Other income line's rows are exactly the rows
   // for which this returns 'other', for the published amount, its receipt list and the receipt-name scope alike.
-  const incomeLineOf = row => (row && Object.hasOwn(STACK_INCOME_LINE, row.incomeClass) ? STACK_INCOME_LINE[row.incomeClass] : null);
+  // Dale's bonus stands in Other income, not in Dale's income (owner, 2027-01-01).
+  const isBonusRow = row => row?.id === 'payrollBonus' || isDaleBonusStream(row);
+  const incomeLineOf = row => (!row || !Object.hasOwn(STACK_INCOME_LINE, row.incomeClass) ? null
+    : isBonusRow(row) ? 'other' : STACK_INCOME_LINE[row.incomeClass]);
   // The Bills account stack card (Dale's decision recorded on #821; lead brief #1620 7181064255). Forecast's projection
   // of the active pay period's Bills account reading and its own ledger transactions: nothing is matched or paired here
   // (rule 17), and the page prints these fields as given.
@@ -3170,7 +3173,8 @@
     for (const row of saved.income) {
       if (row?.otherIncome === true) continue; // in the saved other income already
       if (!row?.id) return null;
-      cents[STACK_INCOME_LINE[incomeClassOfStream({ id: row.id, label: row.label })]] += stackCents(calendarIncomeContribution(row));
+      const own = { id: row.id, label: row.label };
+      cents[isBonusRow(own) ? 'other' : STACK_INCOME_LINE[incomeClassOfStream(own)]] += stackCents(calendarIncomeContribution(row));
     }
     if (cents.dale + cents.amanda + cents.other !== stackCents(saved.incomeTotal)) return null;
     const line = value => ({ amount: value / 100, trust });
@@ -3250,7 +3254,7 @@
       const items = lines.other.map(row => {
         const held = row.toConfirm === true;
         const identity = joined.get(row) || null;
-        const stream = !held && row.incomeClass === 'named' && !row.otherIncome ? boundReceiptText(row.label) : '';
+        const stream = !held && (row.incomeClass === 'named' || isBonusRow(row)) && !row.otherIncome ? boundReceiptText(row.label) : '';
         const name = (identity ? boundReceiptText(identity.name) : '') || stream;
         const note = identity ? boundReceiptText(identity.note) : '';
         return {

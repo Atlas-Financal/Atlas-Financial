@@ -32,6 +32,8 @@ One pay, the other pay and other income make the total income. Bills, Budget, Mo
 | Savings | money in Savings / what open goals still need |
 | Bills account | one amount: the bank's balance, with its date |
 
+![The whole Budget page on a phone](manual/budget-page.png)
+
 - Tap the two amounts to see what is left, over, or still to go. Tap again to go back.
 - Tap the round arrow to open or close a card. Tap a row for its details. Close them with the X, or pull them down.
 - Press and hold a card, then drag it, to change the order. Each phone remembers its own order.
@@ -52,6 +54,8 @@ A category with no row of its own goes into **Other spending**.
 
 ### Credit
 
+![The Credit line opened: every card with paid back and spent](manual/credit-list.png)
+
 Each card shows what was paid back and what was spent in this period. The smaller amount under the name is the whole balance, which can hold older debt. Tap a card to see its purchases, its payments and the date its minimum is due.
 
 ![A card opened: spent, paid back, still owing and the minimum's due date](manual/card.png)
@@ -66,7 +70,7 @@ The big amount is what is really in Savings. Below it are the goals, earliest fi
 
 ![A goal opened: what came from Savings, what the household paid, and what remains](manual/savings-goal.png)
 
-**Later pay periods have a Savings card too.** The card on a later period shows what Savings would hold on that period's first day if the household stays on budget. It is a plan, not a balance.
+**Later pay periods have a Savings card too.** The card of the next period still shows what Savings holds today. From the period after that on, a card shows what Savings would hold on that period's first day if the household stays on budget. It is a plan, not a balance.
 
 ## 2. How each figure is worked out
 
@@ -108,7 +112,7 @@ One rule covers all cards: **every purchase, every card minimum and every older 
 
 *Example: Card A has $100 of groceries that are already in Budget, and a $25 minimum. Atlas holds $100 in all, not $125. Paying the $100 takes nothing more off.*
 
-*Example: Card B has a $50 minimum and no purchases. Nobody pays it, and $50 comes off this period. Paying it in the next period takes nothing more off.*
+*Example: Card B has a $50 minimum and no purchases. Nobody pays it, and $50 comes off this period. While it stays open, the next period keeps holding it; paying it then replaces the hold and takes nothing more off.*
 
 The Credit line in the income panel is what comes off. The Credit card lower down shows payments and purchases. The two are meant to differ.
 
@@ -131,11 +135,13 @@ Money in Savings fills the earliest goal first. What is left goes to the next on
 A purchase for a goal can be paid from Savings or from pay:
 
 - **From Savings:** it counts only in the goal. Surplus does not change.
-- **From pay:** it counts once in Other spending, and it also shows in the goal as **Paid by us**. It does not use up Savings.
+- **From pay:** it counts once in its ordinary Budget category (Other spending if it has none), and it also shows in the goal as **Paid by us**. It does not use up Savings.
 
 What remains in a goal is what it was given, less what was spent from Savings. [Running Atlas, page 4](RUNNING_ATLAS.md#4-read-a-savings-item) has an example.
 
 ### Savings on later pay periods
+
+![A later pay period with its Savings card opened](manual/later-savings.png)
 
 Atlas starts with what is in Savings now and walks forward, one period at a time:
 
@@ -145,7 +151,7 @@ Atlas starts with what is in Savings now and walks forward, one period at a time
 - Money moved to Savings early counts once.
 - A goal that falls due on the way is paid and leaves the card.
 
-*Example: Savings holds $5,000 and no goal falls due. Three periods end $300 over, $100 short and $250 over. Savings would hold $5,300, then still $5,300, then $5,450: $100 of the $250 makes up the short period first. If $200 of the first $300 was moved early, the result is the same.*
+*Example: Savings holds $5,000 and no goal falls due. Three periods end $300 over, $100 short and $250 over. The next period's card still shows today's $5,000. The cards after it show $5,300 and then $5,450: $100 of the $250 makes up the short period first. If $200 of the first $300 was moved early, the result is the same.*
 
 ## 3. The ledger: notes, links and tags
 
@@ -175,6 +181,8 @@ Put each note on its own line, with no space in front, and keep the lines alread
 
 - Atlas knows only certain spellings of the card names. Keep that list private. An unknown spelling counts as no card.
 - Never name two cards in one note.
+- A `goal:` line only describes the purchase. The tag is what makes it count for the goal, and the tag wins if the two disagree.
+- `card payment:` and `minimum:` each have their own accepted spelling of a card's name. Use the one from the private list for that line.
 - "By amount" is a good guess, not proof. The card's minimum stays held until the card's own side shows the payment.
 - To match by amount, look at charges of the last three days. The payment must equal the charge, or the charge rounded up to the next $5 or $10. If two cards fit, or none does, name the household's default card, still as a guess.
 - Add a `minimum:` line only when the owner asks for it, and always beside a `card payment:` line.
@@ -190,7 +198,7 @@ Put each note on its own line, with no space in front, and keep the lines alread
 
 The tag decides who paid. The `goal:` line should say the same. Do not tag a card payment or a transfer as a goal purchase.
 
-*Example: a $40 present has the goal's tag and `Paid by us`. Other spending rises by $40, and the goal shows $40 paid by us. Savings does not change.*
+*Example: a $40 present has the goal's tag and `Paid by us`. Its Budget category rises by $40, and the goal shows $40 paid by us. Savings does not change.*
 
 ## 4. Payday, and when a period is saved
 
@@ -214,7 +222,7 @@ Five days of deliveries can take longer than five calendar days. The full steps 
 
 **A saved period is never rewritten.** A later correction in the ledger does not change the record.
 
-**Something that arrives after a save.** The saved record itself never changes. A purchase that the bank sends late still belongs to the finished period, so its page shows that Surplus lower by the amount. **Planned:** a refund that arrives later changes nothing there: the money is a lower card debt, and the running period shows it.
+**Something that arrives after a save.** The saved record itself never changes. A purchase that the bank sends late still belongs to the finished period, so its page shows that Surplus lower by the amount. **Planned:** a saved period can go down later, but never above the saved Surplus. So a refund that arrives after the save changes nothing there: the money is a lower card debt, and the running period shows it.
 
 *Example of the planned rule: a $60 purchase is in a saved period. A $60 refund arrives a week later. The saved period keeps the $60. The card owes $60 less now.*
 
@@ -251,6 +259,8 @@ The green triangle opens and closes the chat. The assistant there is called **Mo
 - **Ask about a row.** With the chat open, tap a row or a purchase, then ask. Hold to choose more than one. The page itself answers simple questions, such as how much is left.
 - **Correct something.** Say what is wrong. Money says exactly what it would change and asks first. Nothing changes until you say **Yes**. If the change is not right, say **No**.
 - **After a Yes.** Money reports back, and the page refreshes.
+
+![Money asks before it changes anything](manual/chat-question.png) ![After the Yes, Money reports back](manual/chat-done.png)
 
 *Example: you tap a $40 purchase and write "This was a present, we paid for it." Money offers to add the goal's tag and `Paid by us`. You say Yes.*
 
