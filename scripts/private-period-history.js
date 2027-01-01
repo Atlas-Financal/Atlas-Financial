@@ -592,7 +592,7 @@ function periodsSourceValid(periods) {
 
 // `ended`: captureClosing's period, from the calendar alone. The one reading below then also says whether that is the period to save;
 // if it names another one the answer is null, and nothing is captured.
-function capture(input, { now = () => new Date(), unpaidAfterWaitEnds = [], cardWaits = [] } = {}, ended = null) {
+function capture(input, { now = () => new Date(), unpaidAfterWaitEnds = [], fiveDeliveredMinimumEnds = [], cardWaits = [] } = {}, ended = null) {
   // Caller supplies already-read evidence; never accept a credential/environment.
   const clean = safeJson(input);
   if (clean && Object.hasOwn(clean, 'capturedAt')) fail('history-capture-clock-owned');
@@ -649,6 +649,7 @@ function capture(input, { now = () => new Date(), unpaidAfterWaitEnds = [], card
     // Existing captured forecastOptions retain it for deterministic replay.
     if (kind === 'closing' && closingCycle && Array.isArray(unpaidAfterWaitEnds)
         && unpaidAfterWaitEnds.includes(closingCycle.end)) forecastOptions.unpaidAfterWaitEnd = closingCycle.end;
+    if (kind === 'closing' && closingCycle && Array.isArray(fiveDeliveredMinimumEnds) && fiveDeliveredMinimumEnds.includes(closingCycle.end)) forecastOptions.fiveDeliveredMinimumEnd = closingCycle.end;
     if (cardWaits.length) forecastOptions.cardWaits = cardWaits;
     step = 'forecast';
     advice = Forecast.recommend(refreshed.data.plan, asOf, forecastOptions);
@@ -798,7 +799,7 @@ function keepsEverySavedFigure(older, later) {
   if (!older || typeof older !== 'object') return older === later;
   return !!later && typeof later === 'object' && Object.keys(older).every(key => READING_KEYS.has(key) || keepsEverySavedFigure(older[key], later[key]));
 }
-function captureClosing(input, { now = () => new Date(), unpaidAfterWaitEnds = [], cardWaits = [] } = {}) {
+function captureClosing(input, { now = () => new Date(), unpaidAfterWaitEnds = [], fiveDeliveredMinimumEnds = [], cardWaits = [] } = {}) {
   // Rollover seam (issue #818 slice 1): given an already-read private
   // observation, capture the latest closed period as a `closing` record.
   // The seam owns the closing selection — a caller-named kind or period
@@ -814,8 +815,8 @@ function captureClosing(input, { now = () => new Date(), unpaidAfterWaitEnds = [
   // One reading does both, naming the period and saving it (#2530): a reading dated after the ended period lies in the period it was
   // fetched in, so the calendar already names the only period it can close. Should it ever name another one, that one is captured.
   const ended = endedBeforeRead(clean);
-  const candidate = ended && capture({ ...clean, kind: 'closing', periodStart: ended.start }, { now, unpaidAfterWaitEnds, cardWaits }, ended);
-  return candidate || capture({ ...clean, kind: 'closing', periodStart: latestClosedPeriod(clean, ended).start }, { now, unpaidAfterWaitEnds, cardWaits });
+  const candidate = ended && capture({ ...clean, kind: 'closing', periodStart: ended.start }, { now, unpaidAfterWaitEnds, fiveDeliveredMinimumEnds, cardWaits }, ended);
+  return candidate || capture({ ...clean, kind: 'closing', periodStart: latestClosedPeriod(clean, ended).start }, { now, unpaidAfterWaitEnds, fiveDeliveredMinimumEnds, cardWaits });
 }
 function appendClosing({ destination, enabled = false, input, now } = {}) {
   // Idempotent rollover append: a trigger may observe the same rollover

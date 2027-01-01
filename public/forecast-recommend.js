@@ -2448,9 +2448,31 @@
     };
     // The wait for this ended period's undecided payments is over (scripts/period-open-rows.js): the save is told so, and the page by the same list.
     const waitIsOver = !!period?.end && (opts?.unpaidAfterWaitEnd === period.end || (opts?.closedPeriods?.waitsOver || []).includes(period.end));
+    // After five independently delivered complete account days, prove this
+    // exact minimum unpaid. A different proved card may have been paid; a
+    // possibly relevant payment (including an unknown destination) still waits.
+    const fiveDelivered = !!period?.end && (opts?.fiveDeliveredMinimumEnd === period.end || (opts?.closedPeriods?.fiveDeliveredMinimumEnds || []).includes(period.end));
+    const unpaidMinimumAfterFive = (row, obligation) => {
+      if (!fiveDelivered || !obligation?.debtId || obligation.effect !== 'payment' || obligation.nonCash || !Array.isArray(packet?.transactions)) return false;
+      const card = String(obligation.debtId), scheduled = statementOccurrenceIdentity(plan, row.id, row.scheduledDate || row.date);
+      const closed = cardMinimumPaidFrom(plan, opts?.debts || plan?.debts, card, scheduled || row.date), from = closed && closed < period.start ? closed : period.start;
+      return !packet.transactions.some(tx => {
+        if (!tx || tx.isGroup === true || tx.accountRole === 'household-external' || tx.pendingPostedDuplicate === true || tx.cardPendingExcess === true
+          || tx.representedBill === true || tx.helocRecurringBillOverlap === true || !savingsDate(tx.date) || tx.date < from || tx.pending === false && tx.date > through) return false;
+        if (tx.amount > 0) {
+          const payer = payingSidePayment(tx);
+          if (!payer && !tx.cardMinimumMentioned && !tx.minimumCategoryDebt) return false;
+          const known = cardPaymentDestinationConflict(tx) || payer?.reason === 'card-payment-destination-conflict' || payer?.byAmountCard ? null
+            : payer?.trust === 'calculated' ? payer.cardId : tx.cardMinimumOwned === true ? tx.minimumCategoryDebt || null : null;
+          return !known || known === card;
+        }
+        const own = tx.atlasAccountId || tx.account || tx.accountId;
+        return tx.amount < 0 && String(own) === card && (isRevolvingCardAccount(tx) || tx.accountRole === 'heloc') && !['refund','reversal'].includes(tx.kindHint || tx.kind);
+      });
+    };
     const unpaidBill = (row, obligation) => {
       const left = savingsCents(row.planned);
-      const provedUnpaidMinimum = waitIsOver && obligation?.effect === 'payment' && !obligation.nonCash;
+      const provedUnpaidMinimum = (waitIsOver || unpaidMinimumAfterFive(row, obligation)) && obligation?.effect === 'payment' && !obligation.nonCash;
       return past && complete && (row.kind === 'bill' || provedUnpaidMinimum) && row.status === 'planned' && row.settlement === 'unverified' && row.actual == null
         && left > 0 && savingsCents(row.remaining) === left && trusted(plannedTrust(row)) && row.notReliedUpon !== true && row.paymentPending !== true
         && !(packet.representedActuals || []).some(entry => entry?.id === row.id && [row.date, row.scheduledDate].includes(entry.date))
@@ -2566,7 +2588,7 @@
         // The current receipt may settle this exact old statement only
         // after its closing day. The earlier qualified reading and decided
         // wait prove it was unpaid then; never copy today's paid status back.
-        if (past && complete && waitIsOver && scheduledDate && !sends.length
+        if (past && complete && (waitIsOver || unpaidMinimumAfterFive(row, obligation)) && scheduledDate && !sends.length
             && row.cashPaymentStatus === 'sent' && row.issuerMinimumStatus === 'satisfied'
             && row.cashInclusionStatus === 'included' && savingsCents(row.planned) > 0
             && !couldBePaid(row, savingsCents(row.planned))) {
