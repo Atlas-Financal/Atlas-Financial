@@ -13,6 +13,7 @@
  *   waited for in the same way, from its first day after that, whatever the other accounts have delivered.
  *   Then the period is saved without it. That is no proof: the list keeps which rows were undecided, and the log says so.
  * The list is kept with the picture (its openRows, beside the data that the page gets), so both saves and a restarted server know it. */
+const crypto = require('node:crypto');
 const Forecast = require('../public/forecast');
 
 // The longest gap found between the first day a pending row is gone and the day its posted copy is listed, plus one day; never above 7. (5
@@ -48,9 +49,14 @@ const openIn = (packet, period) => openRows(packet).filter(tx => inside(tx.date,
 
 // Only an opaque seal of the bank-written payee, never the payee text.
 const payeeSealOf = tx => tx?.originalDescriptionKnown === true && typeof tx.bankPayeeSeal === 'string' && /^[0-9a-f]{64}$/.test(tx.bankPayeeSeal) ? tx.bankPayeeSeal : null;
+// Without that seal only the pairing below asks what else is known, and the
+// list never keeps it: a bank name that cannot be compared (a picture from
+// before the seal), or else the name that the ledger shows, sealed as well.
+const unsealedName = tx => tx.originalDescriptionKnown === true ? { unsealed: 'not-comparable' }
+  : tx.displayedPayee ? { unsealed: crypto.hash('sha256', 'atlas-open-row-shown-payee/v1:' + tx.displayedPayee) } : {};
 const bankRow = tx => ({ ref: typeof tx.coverageRef === 'string' ? tx.coverageRef : null,
   account: tx.atlasAccountId || tx.account || null, date: tx.date, amount: Number(tx.amount),
-  ...(payeeSealOf(tx) ? { payeeSeal: payeeSealOf(tx) } : {}) });
+  ...(payeeSealOf(tx) ? { payeeSeal: payeeSealOf(tx) } : unsealedName(tx)) });
 // The open rows of a reading, for the list. Posted debits can consume a
 // possible-successor step as well, but never prove that another ref settled.
 const listed = data => openRows(data.liveOverlay.currentPeriodActuals).map(bankRow);
@@ -90,7 +96,12 @@ const least = values => values.reduce((a, b) => (a < b ? a : b));
 // a posted side without the same ref) defeats cancellation.
 const cents = row => Number.isFinite(row?.amount) && Number.isSafeInteger(Math.round(row.amount * 100))
   && Math.round(row.amount * 100) / 100 === row.amount ? Math.round(row.amount * 100) : null;
-const opposite = (a, b) => a && b && a.ref && b.ref && a.ref !== b.ref && a.account != null
+// A purchase at one shop and a refund from another are no pair: the payee is
+// the same, or neither row has one. With only one named nothing says that
+// they belong together, so the purchase stays open.
+const samePayee = (a, b) => knownSeal(a) || knownSeal(b) ? knownSeal(a) && a.payeeSeal === b.payeeSeal
+  : a.unsealed !== 'not-comparable' && a.unsealed === b.unsealed;
+const opposite = (a, b) => a && b && samePayee(a, b) && a.ref && b.ref && a.ref !== b.ref && a.account != null
   && a.account === b.account && a.date === b.date && cents(a) && cents(a) === -cents(b);
 function offsetPairs(reading, period) {
   if (!reading.windowStart || reading.windowStart > period.start) return new Map();
@@ -196,7 +207,7 @@ function advance(list, reading, period) {
   const open = reading.rows.filter(row => row.ref && inside(row.date, period)), here = new Set(open.map(row => row.ref));
   const observed = new Map(reading.rows.filter(row => row.ref).map(row => [row.ref, row]));
   const all = [...reading.rows, ...(reading.posted || [])].filter(row => row.ref);
-  const learn = row => rows.set(row.ref, rows.has(row.ref) ? joinRow(rows.get(row.ref), row) : row);
+  const learn = ({ unsealed, ...row }) => rows.set(row.ref, rows.has(row.ref) ? joinRow(rows.get(row.ref), row) : row);
   const seenTogether = row => {
     const separate = all.filter(other => sameDebitSide(row, other)).map(other => other.ref).sort();
     return separate.length ? { ...row, separate } : row;
