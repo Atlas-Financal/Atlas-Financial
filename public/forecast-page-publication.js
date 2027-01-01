@@ -901,6 +901,14 @@
       const dated = savings?.totals?.reasons?.some(reason => SAVINGS_ORDER_UNKNOWN.includes(reason))
         && Number.isFinite(savings.totals.balance)
         ? stackSavings(view, result, asOf, plan, opts, true) : null;
+      // The authenticated card and its sheet can omit a proved already-met
+      // due-day claim. Use the same nearest-first display pour on that roster;
+      // do not send a different backing, plan, archive or assistant packet.
+      const paidToday = savings && !dated && !view.capturedClose && savings.totals.trust === 'calculated'
+        && Number.isFinite(savings.totals.unallocated)
+        ? savingsLinkTarget.pageDueDayPaid(plan, asOf, opts, result.savingsFunding) : null;
+      const dueDayCandidate = paidToday?.size ? stackSavings(view, result, asOf, plan, { ...opts, [savingsPageDueDay]: paidToday }) : null;
+      const dueDaySavings = dueDayPageOnly(savings, dueDayCandidate, result.savingsFunding, paidToday);
       ({ credit, creditBreakdown } = extraOnItsCard(view, credit, creditBreakdown, bills, surplus));
       // CORE1-r4 R29 (C8, TL prevention (a)): the page's current pay period (the active view, not a saved close) publishes the one
       // row model: each Credit line's {paid, total} and their sum. Display only; every other figure of the publication is unchanged,
@@ -911,6 +919,7 @@
         : view.lookback ? finishedCredit(view, credit, opts) : credit;
       view.stackSummary = Object.assign(view.stackSummary || {},
         dated ? { savingsAtBalance: dated } : {},
+        dueDaySavings ? { savingsOnDueDay: dueDaySavings } : {},
         closedBudget ? { closedBudget } : {},
         unsortedShown ? { budgetRows: unsortedShown.rows, budgetUnsorted: unsortedShown.unsorted } : budgetRows ? { budgetRows } : {},
         budgetEstimate ? { budgetEstimate } : {},
@@ -1389,6 +1398,26 @@
   const savingsFigureCents = v => Math.round(v * 100);
   const stackWeakerTrust = (a, b) => a === 'unavailable' || b === 'unavailable' ? 'unavailable'
     : STACK_TRUST_RANK[b] > STACK_TRUST_RANK[a] ? b : a;
+  // Private selector for a second *page* reading of the existing pour.
+  // Canonical savings/backing remain exactly as published for every consumer.
+  const savingsPageDueDay = Symbol('savings-page-due-day');
+  // Display-only may release the met occurrence's own share; it must not
+  // change a different goal's share, trust or sheet while its assistant
+  // projection still reads the canonical pour. A scarce other goal calls
+  // for an allocator/owner decision, not divergent page funding figures.
+  function dueDayPageOnly(before, after, funding, paid) {
+    if (!before || !after || !paid?.size || !Number.isFinite(after.totals.unallocated)
+        || after.totals.unallocated <= before.totals.unallocated) return null;
+    const keys = new Set((funding?.rows || []).filter(row => row.members?.length === 1 && paid.has(row.members[0])).map(row => row.key));
+    if (!keys.size || !before.items.some(row => keys.has(row.id))) return null;
+    const other = (stack, property, id) => (stack[property] || []).filter(row => !keys.has(row[id]));
+    if (![['items', 'id'], ['details', 'key'], ['rowDetails', 'key']].every(([property, id]) =>
+      JSON.stringify(other(before, property, id)) === JSON.stringify(other(after, property, id)))) return null;
+    const amount = before.totals.saved - after.totals.saved;
+    if (!(amount > 0) || savingsFigureCents(after.totals.unallocated - before.totals.unallocated) !== savingsFigureCents(amount)
+        || !['balance', 'fundedGross', 'goal', 'spent', 'stillToFund', 'trust'].every(c => before.totals[c] === after.totals[c])) return null;
+    return after;
+  }
   const SAVINGS_ORDER_UNKNOWN = ['savings-balance-withdrawal-order-unconfirmed', 'savings-balance-card-payment-order-unconfirmed'];
   function stackSavingsBalance(funding, pendingOutflowCents = 0) {
     const stock = funding && funding.stock && funding.stock.reportedStock;
@@ -1579,7 +1608,7 @@
     let running = atBalance ? 'estimated' : balance.trust;
     for (const [i, { item }] of order.entries()) {
       position.set(item && item.key, i);
-      const need = gone.has(item?.key) ? 0 : item?.needed;
+      const need = gone.has(item?.key) || opts?.[savingsPageDueDay]?.has(item?.key) ? 0 : item?.needed;
       const known = left !== null && item && typeof item.date === 'string' && isSavingsFigure(need)
         && need >= 0 && Object.hasOwn(STACK_TRUST_RANK, item.trust);
       const cap = item?.commitmentCost?.originalCost;

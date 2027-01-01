@@ -2268,6 +2268,58 @@
   }
   const savingsDailyBackingContexts = new WeakMap();
   const savingsReportBeforeTaggedDebit = new WeakMap();
+  // Private, transient proof for the authenticated due-day Savings page. A
+  // same-day stock date is not proof that its posted debits are in it: only
+  // the existing movement/order reader can establish that. No canonical
+  // backing, settlement or saved record consumes this map.
+  const savingsDueDayDebitsIncluded = new WeakMap();
+  savingsLinkTarget.pageDueDayPaid = function (plan, day, opts, funding) {
+    const result = new Set(), stock = funding?.stock?.reportedStock;
+    const packet = currentPeriodActualsPacket(opts), included = stock && savingsDueDayDebitsIncluded.get(stock);
+    if (!included?.size || stock.status !== 'ready' || stock.freshness !== 'current' || stock.pendingState !== 'clear'
+        || stock.checkedAsOf !== day || packet?.observationAsOf !== day || packet.savingsLinks?.asOf !== day
+        || packet.transactionCoverage !== 'complete' || packet.pendingCoverage !== 'complete'
+        || packet.savingsFetchCoverage?.complete !== true || packet.savingsFetchCoverage.startDate !== packet.coverageStart
+        || packet.savingsFetchCoverage.endDate !== day || packet.coverageThrough !== day
+        || !Array.isArray(packet.savingsMovementUnconfirmed) || packet.savingsMovementUnconfirmed.length
+        || !Array.isArray(packet.transactions) || savingsReportBeforeTaggedDebit.has(stock)) return result;
+    // The native yearly cost's tally is still sheet-only. Release its DISPLAY
+    // claim only for the one confirmed occurrence due today, fully paid by
+    // its own directly posted Savings debit(s) in these very balances. An
+    // attributed payment through a card/transfer, partial, refund, pending,
+    // wrong or unknown tag, or a before/after timing ambiguity cannot qualify.
+    for (const item of funding?.backing?.items || []) {
+      const cost = item?.commitmentCost, spend = cost?.taggedSpend;
+      const cents = savingsCents(cost?.originalCost?.amount), rows = spend?.recon;
+      if (item?.source !== 'yearly-card-paid-bill' || item.date !== day || item.trust !== 'calculated'
+          || item.finished || item.inactive || item.paymentStatus === 'paid' || item.key !== item.id + '@' + day
+          || !Number.isSafeInteger(cents) || cents <= 0 || cost.originalCost.status !== 'known'
+          || savingsCents(item.needed) !== cents || spend?.sheetOnly !== true || spend.status !== 'known'
+          || spend.retainedAsOf || spend.pendingAmount || spend.pendingRefundAmount || spend.fromPay
+          || savingsCents(spend.amount) !== cents || !Array.isArray(rows) || !rows.length
+          || new Set(rows.map(row => String(row?.id))).size !== rows.length) continue;
+      const bills = (plan.bills || []).filter(bill => bill?.id === item.id);
+      if (bills.length !== 1 || bills[0].frequency !== 'yearly' || bills[0].jointCash !== false) continue;
+      let sum = 0;
+      const proved = rows.every(row => {
+        const matches = packet.transactions.filter(tx => String(tx?.id) === String(row?.id));
+        const tx = matches[0], account = householdCashLocationId(tx), amount = savingsCents(row?.amount);
+        if (matches.length !== 1 || !tx || !(amount > 0) || row.pending !== false || row.date !== day
+            || tx.date !== day || savingsCents(tx.amount, true) !== amount || tx.pending !== false
+            || tx.savingsPostingEvidence !== 'posted' || tx.currency !== 'cad' || tx.accountRole !== 'household-reserve'
+            || !included.has(account) || !tx.coverageRef || packet.transactions.filter(other => other?.coverageRef === tx.coverageRef).length !== 1
+            || [tx.atlasAccountId, tx.accountId, tx.account].some(alias => alias != null && alias !== '' && alias !== account)
+            || tx.contradictoryEvidence || tx.coverageCurrencyConflict || tx.pendingPostedAmbiguous || tx.pendingPostedDuplicate
+            || tx.isGroup || tx.parentId != null || tx.isLedgerGroup || tx.representedBill || tx.provedPayerReceipt
+            || isTdCardPaymentIdentity(tx) || isInternalTransferIdentity(tx) || isInternalHouseholdTransfer(tx)
+            || payingSidePayment(tx) || pendingHoldReleaseLeg(tx, packet) || provenInternalMovementForTx(tx, { currentPeriodActuals: packet })) return false;
+        sum += amount;
+        return Number.isSafeInteger(sum);
+      });
+      if (proved && sum === cents) result.add(item.key);
+    }
+    return result;
+  };
   savingsLinkTarget.reportedFundsAfterTaggedDebit = reported =>
     reported ? savingsReportBeforeTaggedDebit.get(reported) : undefined;
   // One account boundary: qualify posted evidence and compare its own cutoff.
@@ -2753,6 +2805,7 @@
       && Number.isSafeInteger(reported[savingsReportedCents]);
     const withdrawals = { cents: 0, reason: null, cardDebits: new Set(), included: new Set(), leaving: new Map() };
     const coherenceReason = reportedKnown ? savingsReportedMovementCoherence(plan, day, opts, reported, withdrawals) : null;
+    if (reportedKnown && withdrawals.included.size) savingsDueDayDebitsIncluded.set(reported, withdrawals.included);
     // Requirement knowledge can extend beyond permission to project payroll.
     // Reuse native recurrence and funding rows; do not import a PDF scenario.
     let end = knowledgeHorizon(plan, day, opts).end;

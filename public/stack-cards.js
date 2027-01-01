@@ -398,7 +398,7 @@
   }
   function savingsCard(view) {
     var dated = view.stackSummary?.savingsAtBalance;
-    var sv = dated || get(view, ['stackSummary', 'savings']);
+    var sv = dated || view.stackSummary?.savingsOnDueDay || get(view, ['stackSummary', 'savings']);
     if (!sv || typeof sv !== 'object') return '';
     var items = Array.isArray(sv.items) ? sv.items.filter(function (i) { return i && i.label; }) : [];
     var details = new Map((sv.details || []).map(function (item) { return [item.key, item]; }));
@@ -464,6 +464,9 @@
       ? buildCtx?.recommendation?.payPeriodViews?.find(function (p) { return p && p.timelineRole === 'current' && !p.capturedClose; })?.stackSummary?.savings?.details
       : null;
     var finishedGoals = [];
+    if (view.timelineRole === 'next' && view.stackSummary?.savingsOnDueDay) {
+      currentDetails = buildCtx?.recommendation?.payPeriodViews?.find(function (p) { return p && p.timelineRole === 'current' && !p.capturedClose; })?.stackSummary?.savingsOnDueDay?.details || currentDetails;
+    }
     var openRows = items.map(function (i) {
       // #1808 (Dale, #821 7263574345): the row is always funded / needed with its bar on funding, tagged purchases
       // or not. Spent and what remains are in the opened item.
