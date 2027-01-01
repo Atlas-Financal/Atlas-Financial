@@ -12,10 +12,11 @@ const COVER = { id: 'cover', label: 'Invented cover', frequency: 'yearly', month
   confidence: 'confirmed', jointCash: false };
 const BOAT = 900000;
 
-function read(day, { bill = {}, tag = null, card = false, boat = BOAT } = {}) {
+function read(day, { bill = {}, tag = null, card = false, boat = BOAT, stock = 1000, posted = null } = {}) {
   const payday = F.addDays('2026-10-09', 14 * Math.floor(F.diffDays('2026-10-09', day) / 14));
   const w = H.baseWorld(day);
   w.savingsPool = {};
+  w.accounts.find(row => row.id === 'savings').value = stock;
   w.windowStart = F.addDays(payday, -60);
   // The label opens the 2027 pay figures, so that the cards run to the end of 2027.
   w.income[0].label = 'Payroll - Seaspan';
@@ -25,7 +26,7 @@ function read(day, { bill = {}, tag = null, card = false, boat = BOAT } = {}) {
   if (tag || tag === 0) {
     w.tags = [{ id: 731, name: 'Invented tag' }];
     w.links = [{ goalRef: { kind: 'yearly-bill', id: 'cover' }, tagId: '731', occurrenceDate: '2027-02-20', effectiveFrom: w.windowStart, effectiveThrough: '2027-03-06' }];
-    if (tag !== 0) w.transactions.push(H.lm({ date: typeof tag === 'number' ? '2027-02-22' : '2027-02-18', amount: typeof tag === 'number' ? tag : 300, account: 'savings', payee: 'Invented insurer', tags: [731] }));
+    if (tag !== 0) w.transactions.push(H.lm({ date: posted || (typeof tag === 'number' ? '2027-02-22' : '2027-02-18'), amount: typeof tag === 'number' ? tag : 300, account: 'savings', payee: 'Invented insurer', tags: [731] }));
   }
   w.planPatch = plan => {
     plan.opening.priorAsOf = payday;
@@ -62,14 +63,14 @@ test('the later cards: this year\'s bill to its date, then nothing, then the nex
   const starts = r.advice.payPeriodViews.filter(row => row.timelineRole === 'future').map(row => row.start);
   for (const start of ['2027-02-12', '2027-02-26', '2027-07-30', '2027-08-13']) assert.ok(starts.includes(start), start);
   for (const start of starts) {
-    if (start <= '2027-03-06') withCover(r.card(start), '2027-02-20', start);
+    if (start <= '2027-02-20') withCover(r.card(start), '2027-02-20', start);
     else if (start < '2027-08-01') withoutCover(r.card(start), start);
     else withCover(r.card(start), '2028-02-20', start);
   }
-  // This year's 300 leaves the projected Savings once after grace: 300 less than the Surplus alone would make it. The next one takes nothing on the way.
+  // This year's 300 leaves the projected Savings once on its date: 300 less than the Surplus alone would make it. The next one takes nothing on the way.
   const grows = (from, to) => cents(r.card(to).totals.balance) - cents(r.card(from).totals.balance) - cents(r.view(from).stackSummary.surplus.amount);
-  assert.equal(grows('2027-02-12', '2027-02-26'), 0);
-  assert.equal(grows('2027-02-26', '2027-03-12'), -30000);
+  assert.equal(grows('2027-02-12', '2027-02-26'), -30000);
+  assert.equal(grows('2027-02-26', '2027-03-12'), 0);
   assert.equal(grows('2027-07-30', '2027-08-13'), 0);
 
   const page = await loadStackPage({ data: r.data });
@@ -93,7 +94,8 @@ test('the same on the real card, by the day asked', () => {
   for (const day of ['2027-02-19', '2027-02-20', '2027-02-21']) {
     const r = read(day);
     withCover(r.now('current'), '2027-02-20', day);
-    withCover(r.now('next'), '2027-02-20', day + ' next');
+    if (day === '2027-02-21') withoutCover(r.now('next'), day + ' next');
+    else withCover(r.now('next'), '2027-02-20', day + ' next');
   }
   for (const day of ['2027-03-07', '2027-07-31']) {
     const r = read(day);
@@ -109,7 +111,7 @@ test('the same on the real card, by the day asked', () => {
 });
 
 test('the next and the later cards are the same whatever day they are asked on', () => {
-  // Asked between the date and August 1, today's own card has no cover; a card that starts on or after August 1 has it all the same.
+  // The reading after the date keeps the unpaid bill only today; the projected cards use the old payment date.
   for (const day of ['2027-02-19', '2027-02-21', '2027-07-31', '2027-08-01']) {
     const r = read(day);
     const ahead = r.advice.payPeriodViews.filter(row => ['next', 'future'].includes(row.timelineRole)).map(row => row.start);
@@ -118,7 +120,7 @@ test('the next and the later cards are the same whatever day they are asked on',
       const text = day + ' for ' + start;
       // The next card keeps this year's bill through its own period, as it did.
       if (start >= '2027-08-01') withCover(r.card(start), '2028-02-20', text);
-      else if (start <= '2027-03-06') withCover(r.card(start), '2027-02-20', text);
+      else if (day === '2027-02-19' && r.view(start).timelineRole === 'next') withCover(r.card(start), '2027-02-20', text);
       else withoutCover(r.card(start), text);
     }
   }
@@ -239,5 +241,30 @@ test('a yearly bill inside grace carries its served row and sheet goal, spent, f
     assert.ok(sheetText.includes('Goal $300 Funded $300 Spent $' + paid), paid + ': ' + sheetText);
     assert.ok(sheetText.includes('Remaining $' + (300 - paid)), paid + ': ' + sheetText);
     assert.equal(page.errors.length, 0);
+  }
+});
+
+
+test('before a yearly bill falls due, the later cards pay the date once, not the grace cutoff', () => {
+  const r = read('2027-01-01', { bill: { day: 10, firstDue: '2027-02-10' } });
+  const feb = r.card('2027-02-12'), jan = r.card('2027-01-29');
+  assert.equal(feb.totals.balance, (cents(jan.totals.balance) + cents(r.view('2027-01-29').stackSummary.surplus.amount) - 30000) / 100);
+  assert.ok(!feb.items.some(row => row.id === 'yearly-bill:cover'));
+  assert.equal(r.card('2027-02-26').totals.balance,
+    (cents(feb.totals.balance) + cents(r.view('2027-02-12').stackSummary.surplus.amount)) / 100);
+});
+
+test('actual late unpaid yearly bill holds today, and every next or later balance equals paid today', () => {
+  for (const day of ['2027-02-23','2027-03-06']) {
+    // The paid reference uses a posted payment already reflected in the observed 700, avoiding an unqualified same-day bank balance order.
+    const late = read(day,{tag:0}), paid = read(day,{tag:300,stock:700,posted:F.addDays(day,-1)});
+    assert.deepEqual(late.now('current').items.map(row=>[row.id,row.saved]), [['yearly-bill:cover',300],['commitment:boat',700]],day);
+    const later = r => r.advice.payPeriodViews.filter(v=>['next','future'].includes(v.timelineRole)).map(v=>({start:v.start,balance:v.stackSummary.savings.totals.balance,items:v.stackSummary.savings.items.map(i=>[i.id,i.saved,i.needed])}));
+    assert.ok(later(late)[0].start === (day === '2027-02-23' ? '2027-02-26' : '2027-03-12'),day);
+    assert.equal(later(paid)[0].balance,700,day+' paid comparator bank balance');
+    assert.equal(later(late)[0].balance,700,day+' project 300 paid once');
+    const views=late.advice.payPeriodViews.filter(v=>['current','next'].includes(v.timelineRole));
+    assert.equal(later(late)[1].balance,(70000+views.reduce((s,v)=>s+cents(v.stackSummary.surplus.amount),0))/100,day+' hand first later');
+    assert.deepEqual(later(late),later(paid),day+' next and all later cards');
   }
 });
