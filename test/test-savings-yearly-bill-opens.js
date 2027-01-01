@@ -12,7 +12,7 @@ const COVER = { id: 'cover', label: 'Invented cover', frequency: 'yearly', month
   confidence: 'confirmed', jointCash: false };
 const BOAT = 900000;
 
-function read(day, { bill = {}, tag = null } = {}) {
+function read(day, { bill = {}, tag = null, card = false } = {}) {
   const payday = F.addDays('2026-10-09', 14 * Math.floor(F.diffDays('2026-10-09', day) / 14));
   const w = H.baseWorld(day);
   w.savingsPool = {};
@@ -29,6 +29,7 @@ function read(day, { bill = {}, tag = null } = {}) {
   }
   w.planPatch = plan => {
     plan.opening.priorAsOf = payday;
+    if (card) plan.obligations = [...(plan.obligations || []), { id: 'inv-min', label: 'Invented card minimum', debtId: 'inv-card', amount: 1, frequency: 'monthly', day: 1, confidence: 'confirmed' }];
     plan.savingsEarmarks.pools[0].goalRefs.push({ kind: 'yearly-bill', id: 'cover' });
     plan.payrollPlanningAssumptions = { salaryRaiseFactor: 1, bonusRate: 0, authorizedThroughYear: 2027 };
   };
@@ -130,6 +131,12 @@ test('the first occurrence is told by the bill\'s own dates, also over February 
   withoutCover(read('2027-03-03', { bill: { ...leap, firstDue: '2027-03-01' } }).now('current'), 'March 1, 2028 is the second');
 });
 
+test('a bill that names the card it is paid with waits the same way', () => {
+  const on = day => read(day, { card: true, bill: { jointCash: undefined, payingAccount: 'inv-card' } });
+  assert.equal(due(on('2027-02-19').now('current')), '2027-02-20', 'this year\'s');
+  for (const day of ['2027-02-21', '2027-07-31']) assert.equal(due(on(day).now('current')), undefined, day + ': next year\'s waits');
+  assert.equal(due(on('2027-08-01').now('current')), '2028-02-20', 'open');
+});
 test('unpaid after its date, or bought with its tag: the payment is read as before, only the next goal is held back', () => {
   for (const tag of [false, true]) {
     const before = read('2027-02-20', { tag }), after = read('2027-02-21', { tag });

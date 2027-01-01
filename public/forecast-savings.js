@@ -1378,9 +1378,9 @@
   // Once a yearly bill has come, its next occurrence is no savings item until the first day of the month six months before it is due
   // (asked for by the owner, January 1, 2027; the six months are the lead's choice: one due in February opens on August 1).
   // The first one to be paid (a waived one before it does not count), or a bill without firstDue, is never held back. Forecast's funding rows ask here too.
-  const yearlyNotYetOpen = savingsLinkTarget.yearlyNotYetOpen = function (bill, date, day) {
+  const yearlyNotYetOpen = savingsLinkTarget.yearlyNotYetOpen = function (bill, plan, date, day) {
     if (bill.savingsGoal === false || !savingsDate(date) || !savingsDate(bill.firstDue)
-        || !firstEligibleYearlyCardPaidOccurrence(bill, null, bill.firstDue, addDays(date, -1))) return false;
+        || !firstEligibleYearlyCardPaidOccurrence(bill, plan, bill.firstDue, addDays(date, -1))) return false;
     return day < new Date(Date.UTC(Number(date.slice(0, 4)), Number(date.slice(5, 7)) - 7, 1)).toISOString().slice(0, 10);
   };
   const yearlyBillItem = (bill, next) => {
@@ -1397,7 +1397,7 @@
     const opened = (plan.bills || []).flatMap(bill => {
       if (!isYearlyCardPaidBill(bill, plan) || taken.has(bill.id)) return [];
       const next = firstEligibleYearlyCardPaidOccurrence(bill, plan, day, yearlyCardPaidSearchEnd(bill, day));
-      return next?.date && yearlyNotYetOpen(bill, next.date, day) && !yearlyNotYetOpen(bill, next.date, start)
+      return next?.date && yearlyNotYetOpen(bill, plan, next.date, day) && !yearlyNotYetOpen(bill, plan, next.date, start)
         ? [yearlyBillItem(bill, next)] : [];
     });
     return !opened.length ? funding : { ...funding, backing: { ...funding.backing, items: [...items, ...opened] },
@@ -1435,7 +1435,7 @@
       const bill = (own.bills || []).find(row => row?.id === item.id);
       for (let paid = item.date; bill && paid < start;) {
         const from = addDays(paid, 1), next = firstEligibleYearlyCardPaidOccurrence(bill, own, from, yearlyCardPaidSearchEnd(bill, from));
-        if (!next?.date || yearlyNotYetOpen(bill, next.date, start)) break;
+        if (!next?.date || yearlyNotYetOpen(bill, own, next.date, start)) break;
         later.push({ ...yearlyBillItem(bill, next), follows: item.key });
         paid = next.date;
       }
@@ -3033,7 +3033,7 @@
       if (!isYearlyCardPaidBill(bill,plan) || disabled.has(bill.id) || notSavingsGoal.has(bill.id) || competing.has(bill.id)
           || seq.some(row => row.id === bill.id)) continue;
       const selected = firstEligibleYearlyCardPaidOccurrence(bill,plan,day,end);
-      if (!selected || yearlyNotYetOpen(bill,selected.date,day)) continue;
+      if (!selected || yearlyNotYetOpen(bill,plan,selected.date,day)) continue;
       append({id:bill.id,label:bill.label,date:selected.date,need:selected.need,
         confidence:Object.hasOwn(selected,'confidence')?selected.confidence:bill.confidence,source:'yearly-card-paid-bill'});
     }
