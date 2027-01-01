@@ -153,6 +153,70 @@ figures. Record safe outcome codes and commit privately, not source data
 or raw error/log content. A temporarily unavailable provider alone is not
 a reason to restore data.
 
+### Immediately after a version switch: the archive's one session
+
+In the January 1 switch reported by the release lead, the old version still
+held the archive writer's only database session. The successor's archive
+connection was refused with SQLSTATE `53300` for about two minutes; the
+page showed dashes until the old session cleared on its own. The lead reports
+that the first complete reading reconciled to the same figures. That is one
+observed transition, not a guaranteed recovery time or a live-service test
+of this guide.
+
+The archive role has a connection limit of one. Reads and captures take
+turns within a process; during a deploy two processes can still compete.
+On the current main source (reviewed at
+`a493f3a7261f3937a08a72afc060e3dfc8821c71`), a cold archive starts a read
+as the server begins listening and automatically asks again until it has
+records. It pauses 15 seconds between the first 20 retry attempts, then
+two minutes between later attempts, waiting for its own process's holder
+to release the session. Connection and read work also takes time: these
+are retry pauses, not a five-minute deadline. The ordinary boot provider
+warm-up is a separate single attempt, not an archive retry loop.
+
+What you may see is a healthy page with the intended running commit, but
+dashes where the archive is needed (or an honestly dated retained picture),
+while the provider refresh may already have completed. The saved periods
+are unavailable, not zero, lost, or reconstructed from today's plan.
+A private archive capture refusal can show
+`history-store-unavailable` with sanitized diagnostic
+`stage=connect, category=sql, code=53300`. A history read logs
+`period-history-read` with an outcome such as
+`history-store-unavailable`; after recovery it should report
+`outcome=read`. The read log does not necessarily include the SQLSTATE.
+The HTTP health check alone does not certify either the archive or the
+provider reading.
+
+- **First five minutes:** if the intended commit is healthy and the only
+  problem is this brief overlapping-session refusal, pause further merges
+  and let the retries run. Do not repeatedly refresh or redeploy.
+  After about two minutes, look again; use one ordinary page refresh if
+  needed after the archive read succeeds. Do not mark the release complete
+  until the saved history is readable and the first qualified current
+  reading passes all checks above.
+- **Still refused at five minutes:** this is longer than the observed
+  transition. Keep the release on hold, inspect the private deployment
+  status (is the previous version still draining?) and the sanitized
+  archive/read outcomes. Allow the later retry interval; do not infer
+  that a worker has released its session merely from an HTTP timeout.
+- **Still refusing or no successful archive read by ten minutes**, or
+  earlier if a different error, integrity refusal, wrong version,
+  security problem or unexplained figure movement appears: treat this
+  as an incident, not an ordinary switch. Record the elapsed time,
+  running SHA, safe codes and last verified reading privately; preserve
+  both history and pending capture evidence. Have the lead establish
+  the cause and confirm previous-version retirement before any recovery
+  decision. The ten-minute point is an owner escalation threshold, not
+  an application timeout or proof of data loss.
+
+Do not kill a session, alter the role limit, remove locks, change archive or
+capture settings, run a manual save or restore data to force the page to
+fill in. In particular an uncertain write must be checked against the
+private archive first. Resume normal release work only once the archive
+read, previously completed periods and first qualified provider reading
+all reconcile. If a pay period was waiting to close, use section 5 as
+well.
+
 ## 5. While a pay period waits to be saved
 
 Capture on a qualified refresh requires `ATLAS_PERIOD_HISTORY_CAPTURE=on`.
@@ -236,6 +300,10 @@ established safe recovery, stop and preserve current state.
 [page admission](../scripts/server-live-refresh.js),
 [browser install diagnostic](../scripts/client-timing.js),
 [raw backup](../scripts/backup-raw.ps1), [private history](PRIVATE_PERIOD_HISTORY.md),
+[archive read and cold retries](../scripts/period-history-read.js),
+[session gate](../scripts/period-history-session-gate.js),
+[connection owner](../scripts/settlement-evidence-postgres-connection.js),
+[boot refresh](../scripts/live-refresh-warmup.js),
 [capture on refresh](../scripts/period-history-refresh-capture.js),
 [capture at rollover](../scripts/period-history-auto-capture.js),
 [rollback qualification](../scripts/rollback-qualification-harness.js).
