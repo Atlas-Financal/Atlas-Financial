@@ -2,6 +2,7 @@
 /* Invented hand before execution: 1000 pay - max(150 plan, 150 ordinary spending) = 850.
 A pending +200 and matching -200 on one card/day have zero net once both disappear, neither posts.
 The fresh current and finished periods should read 850, with no extra purchase or income, and both savers may close 850.
+Two different known payees, or one known and one missing, are no pair; two missing ones (the real case) are.
 The same cancellation must never release a lone +200, unequal amount, cross-account/day pair, or a pair with one half posted. */
 const assert = require('node:assert/strict'), path = require('node:path');
 const identity = { schema: 'atlas-provider-transaction-identity/v1', billPaymentPayees: [], rules: [
@@ -40,7 +41,7 @@ function snapshot(rows, day, hour) {
   return { tags: [], recurring: [], categories: Object.entries(CATS).map(([name, id]) => ({ id, name, is_income: name === 'Payroll', exclude_from_totals: name === 'Transfer', exclude_from_budget: false, archived: false, is_group: false })),
     accounts: [...Object.entries(CASH).map(([id, [n, open]]) => ({ id: n, ...named(id), type: 'depository', subtype: 'checking', balance: (open - moved(id)).toFixed(2), limit: null, ...stamp })),
       ...Object.entries(CARDS).map(([id, n]) => ({ id: n, ...named(id), type: 'credit', subtype: 'credit card', balance: (500 + moved(id)).toFixed(2), limit: 8000, ...stamp }))],
-    transactions: seen.map(r => ({ id: r.id, date: r.date, amount: r.amount.toFixed(4), currency: 'cad', payee: r.payee, original_name: r.payee, notes: r.notes || null, category_id: CATS[r.cat],
+    transactions: seen.map(r => ({ id: r.id, date: r.date, amount: r.amount.toFixed(4), currency: 'cad', payee: r.payee, original_name: r.unnamed ? null : r.payee, notes: r.notes || null, category_id: CATS[r.cat],
       plaid_account_id: CASH[r.acct]?.[0] || CARDS[r.acct], is_pending: !!r.pending, group_parent_id: null, status: 'reviewed', tag_ids: [], recurring_id: null, plaid_metadata: null })) };
 }
 
@@ -89,6 +90,19 @@ function proofSeams(){
    rows:[p,n],posted:[],pending:new Set([p.ref,n.ref]),present:new Set([p.ref,n.ref]),external:new Set(),
    creditAccounts:new Set([p.account]),creditSides:[p,n],synced:new Map([[p.account,P.end]])};
  const next={...first,start:JAN.start,asOf:JAN.start,checkedAt:'2027-01-01T20:00:00Z',rows:[],posted:[],pending:new Set(),present:new Set(),creditSides:[],synced:new Map([[p.account,JAN.start]])};
+ const A='a'.repeat(64), B='b'.repeat(64), S=payeeSeal=>({payeeSeal}), N=unsealed=>({unsealed});
+ for(const [name,a,b,cancels] of [['neither payee known',{},{},true],['same known payee',S(A),S(A),true],['different known payees',S(A),S(B),false],
+   ['only the purchase named',S(A),{},false],['only the refund named',{},S(B),false],['bank names of an old picture, not comparable',N('not-comparable'),N('not-comparable'),false],
+   ['same shown name only',N(A),N(A),true],['different shown names only',N(A),N(B),false],['one shown name only',N(A),{},false]]){
+   const rows=[{...p,...a},{...n,...b}], before=O.advance(null,{...first,rows,creditSides:rows},P), l=O.advance(before,next,P);
+   eq([...O.cancelledRefs(l,next,P)].length,cancels?2:0,name+(cancels?' cancels':' is no pair'));eq(O.judge(l,next,P).waits,!cancels,name+(cancels?' leaves no wait':' stays open'));
+   eq(before.rows.some(row=>Object.hasOwn(row,'unsealed')),false,name+': the list keeps nothing new');
+   // A restart can join the kept list with the later one, in either order.
+   for(const j of [O.join(before,l),O.join(l,before)])eq([...O.cancelledRefs(j,next,P)].length,cancels?2:0,name+' after a join');
+ }
+ const old=more=>O.listed({liveOverlay:{currentPeriodActuals:{transactions:[{pending:true,coverageRef:'r',atlasAccountId:'c',date:P.end,amount:1,...more}]}}})[0];
+ eq([old({}).unsealed,old({originalDescriptionKnown:true}).unsealed],[undefined,'not-comparable'],'an old picture without the seal says so');
+ eq([/^[0-9a-f]{64}$/.test(old({displayedPayee:'Invented Shop'}).unsealed),old({displayedPayee:'Invented Shop'}).unsealed===old({displayedPayee:'Other Invented Shop'}).unsealed],[true,false],'a shown name only as a seal');
  const known=O.advance(null,first,P), cancelled=O.advance(known,next,P);
  eq([...O.cancelledRefs(cancelled,next,P)].sort(),[n.ref,p.ref].sort(),'pair decision proof in private list');
  eq(O.judge(cancelled,next,P).waits,false,'exact cancelled pair leaves no wait');
@@ -105,6 +119,12 @@ function proofSeams(){
 }
 (async()=>{proofSeams();await driver.ready;
  await one('exact pair',pair(),[],true,[850]);
+ const named=(a,b)=>pair().map((r,i)=>({...r,...[a,b][i]}));
+ await one('both payees missing',named({payee:null},{payee:null}),[],true,[850]);
+ await one('purchase and refund of two shops',named({},{payee:'Another Invented Shop'}),[],false,[]);
+ await one('two shops without bank names',named({unnamed:true},{unnamed:true,payee:'Another Invented Shop'}),[],false,[]);
+ await one('only the purchase named',named({},{payee:null}),[],false,[]);
+ await one('only the refund named',named({payee:null},{}),[],false,[]);
  await one('lone purchase',pair().slice(0,1),[],false,[]);
  await one('different amount',pair(200,-175),[],false,[]);
  await one('different card',pair(200,-200,{acct:'cashback'}),[],false,[]);
