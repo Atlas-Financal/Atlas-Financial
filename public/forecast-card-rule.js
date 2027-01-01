@@ -17,7 +17,8 @@
     weeklyBeyondComesOff: false,       // 1. preserve incumbent Weekly excess treatment
     namedMinimumRepaysOlder: false,    // 2. explicit minimum purpose precedes other debt
     payDownCardIsLikeAnyCard: true,    // 3. a card being paid down: a payment first repays what was bought on it
-    partPaidPlannedMinimumRolls: false, // 4. only part of a planned (not billed) minimum was paid: the rest does not roll over
+    partPaidPlannedMinimumRolls: true, // EXPERIMENT ONLY: second reading of question 4
+    plannedMinimumContinuesUntilPaid: true, // EXPERIMENT ONLY: owner decision required; not an approved rule
   });
   // Interest lowers Surplus when it is paid (line of credit, December 30, 2026) or when it is charged (cards, D125; asked, not decided).
   const INTEREST_WHEN_PAID = Object.freeze({ heloc: true, payDown: false, everyday: false });
@@ -443,7 +444,18 @@
         // close yet: it was read while it ran, and nothing in it paid this one. Else it would be held in neither period from payday to the save.
         const unpaid = period.awaited || period.sealedUnpaidMinimums?.some(saved=>saved.id===row.obligationId && saved.date===row.due
           && (!saved.scheduledDate||saved.scheduledDate===row.scheduled) && savingsCents(saved.planned)===row.cents && savingsCents(saved.remaining)===row.cents);
-        if ((!ask.partPaidPlannedMinimumRolls && row.left<row.cents) || !unpaid) row.left=0;
+        if (ask.plannedMinimumContinuesUntilPaid) {
+          // Experiment: attach the proof to the exact due occurrence, rather
+          // than asking every subsequent close to prove it anew (it has no
+          // row for this earlier due date). A later actual statement still
+          // supersedes the planned occurrence, and payments lower the same
+          // remaining cents in the normal walk above.
+          if (row.due >= period.start && (unpaid || period.sealedPlannedRemainders?.some(saved =>
+            saved.id===row.obligationId && saved.date===row.due
+            && (!saved.scheduledDate||saved.scheduledDate===row.scheduled)
+            && savingsCents(saved.planned)===row.cents && savingsCents(saved.remaining)>0))) row.plannedCarryProved=true;
+          if (!row.plannedCarryProved) row.left=0;
+        } else if ((!ask.partPaidPlannedMinimumRolls && row.left<row.cents) || !unpaid) row.left=0;
       }
       // An inferred unnamed receipt alone is not the incumbent proof of a partial carry.
       if(period.ended) for(const row of open) if(!row.planned && row.due<=period.end && row.left>0 && row.left<row.cents && row.receiptOnlyPaid && !row.directPaid && !row.read) row.left=0;
@@ -884,10 +896,13 @@
       const sealedMinimums=sealed?.length===1 ? (sealed[0].publication?.bills||[]).filter(row=>row.kind==='obligation'
         && row.status==='PAID' && row.settlement==='represented' && row.remaining===0 && row.confidence==='confirmed') : [];
       const sealedUnpaidMinimums=sealed?.length===1 ? (sealed[0].publication?.bills||[]).filter(row=>row.kind==='obligation' && row.confidence==='confirmed' && row.remaining>0 && row.remaining===row.planned && ['planned','still due','unpaid'].includes(String(row.status).toLowerCase())) : [];
+      const sealedPlannedRemainders = sealed?.length===1 ? (sealed[0].publication?.bills||[]).filter(row=>row.kind==='obligation'
+        && row.confidence==='confirmed' && savingsCents(row.remaining)>0 && savingsCents(row.remaining)<savingsCents(row.planned)
+        && row.settlement==='represented' && row.partlyPaidRemainder===true) : [];
       // What a saved close took off for its cards in all, minimums included. Payments on the line of credit stand in its held cash.
       const sealedLines = savedKnown ? savedLinesTaken({ ...saved.publication, predictedEndingBalanceTerms: savedTerms }, plan) : null;
       const sealedCredit = Number.isSafeInteger(sealedLines?.credit) ? sealedLines.credit + Math.min(sealedLines.held, payments.reduce((sum, pay) => sum + (pay.card === 'heloc' && !pay.savings && !pay.bounced ? pay.cents : 0), 0)) : null;
-      return { start: cycle.start, end: cycle.end, through: ended ? cycle.end : asOf, ended, awaited, sealedMinimums, sealedUnpaidMinimums, billedHere: billedHere.get(cycle.start) || [], sealedCredit, interestExact, interestTotal,
+      return { start: cycle.start, end: cycle.end, through: ended ? cycle.end : asOf, ended, awaited, sealedMinimums, sealedUnpaidMinimums, sealedPlannedRemainders, billedHere: billedHere.get(cycle.start) || [], sealedCredit, interestExact, interestTotal,
         lateCents: payments.reduce((sum, pay) => sum + (pay.late && !pay.savings ? pay.cents : 0), 0), olderMetMinimum:(minimumRecon?.publication?.olderMetMinimum||[]).filter(row=>row.start===cycle.start).map(row=>({...row,cents:cents(row.amount)})), olderGoalDues: [...new Set(payments.map(pay=>pay.card).filter(Boolean))].map(id=>[id,minimumProof?.olderGoalDueFor?.(id,cycle.start)||0]), charges, uncounted, excluded, external, goals, returns, payments, spent, unclear, covers, over, payDown, crossPeriodReturns, cancelledPayments };
     });
     // The periods still to come: the minimums that fall due in them, against what the cards will still be owed.
