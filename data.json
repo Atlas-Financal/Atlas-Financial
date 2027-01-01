@@ -1192,12 +1192,12 @@
                 "id": "fusion-west-spring-2027",
                 "date": "2027-04-06",
                 "label": "Fusion West Spring Season",
-                "amount": 3600,
+                "amount": 4500,
                 "when": "Apr 2027",
                 "budgetCategory": "sport",
                 "confidence": "estimated",
                 "sinkingFund": true,
-                "note": "Owner-requested savings item (Dale, 2026-11-21, lead session: \"Want to add those items to savings\"). Both boys, one item. 2027 season, distinct from the 2026 burrards-team-fees and fusion-household rows. Planning amount set by the owner (Dale, 2026-11-21, lead session, with his correction): per boy, taxes in, both boys; tagged estimated until the 2027 fee is known."
+                "note": "Owner-requested savings item (Dale, 2026-11-21, lead session: \"Want to add those items to savings\"). Both boys, one item. 2027 season, distinct from the 2026 burrards-team-fees and fusion-household rows. Planning amount set by the owner (Dale, 2026-11-21, lead session, with his correction): per boy, taxes in, both boys; tagged estimated until the 2027 fee is known. Amount changed by the owner (Dale, 2027-01-01, lead session)."
             },
             {
                 "id": "box-lacrosse-team-fees-2027",
@@ -1214,13 +1214,13 @@
                 "id": "legends-fast-break-2027",
                 "date": "2027-06-14",
                 "label": "Legends Fast Break",
-                "amount": 3500,
+                "amount": 5000,
                 "when": "Jun 2027",
                 "tripWindow": "Jun 14–15, 2027",
                 "budgetCategory": "travel",
                 "confidence": "estimated",
                 "sinkingFund": true,
-                "note": "Owner-requested savings item (Dale, 2026-12-30, lead session). Planning amount and dates set by the owner; tagged estimated until the costs are known."
+                "note": "Owner-requested savings item (Dale, 2026-12-30, lead session). Planning amount and dates set by the owner; tagged estimated until the costs are known. Amount changed by the owner (Dale, 2027-01-01, lead session)."
             },
             {
                 "id": "northwest-summer-open-2027",
@@ -1238,12 +1238,12 @@
                 "id": "logan-birthday-2027",
                 "date": "2027-07-09",
                 "label": "Logan Bday",
-                "amount": 650,
+                "amount": 700,
                 "when": "Jul 2027",
                 "budgetCategory": null,
                 "confidence": "estimated",
                 "sinkingFund": true,
-                "note": "Owner-requested savings item (Dale, 2026-12-30, lead session). Amount and day set by the owner; shown from now on; tagged estimated until the costs are known."
+                "note": "Owner-requested savings item (Dale, 2026-12-30, lead session). Amount and day set by the owner; shown from now on; tagged estimated until the costs are known. Amount changed by the owner (Dale, 2027-01-01, lead session)."
             },
             {
                 "id": "cascade-summer-shootout-2027",
