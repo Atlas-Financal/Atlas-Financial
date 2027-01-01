@@ -18,6 +18,18 @@ test('the same question gets the written answer, which is what Forecast says', (
   assert.deepEqual(got.payPeriodViews, Ready.asked(canonical.plan, asOf, options()).payPeriodViews);
   assert.ok(answer.payPeriodViews.some(view => view.role === 'active' && view.stackSummary));
 });
+test('the sign that a period cannot hold a waiting card payment is kept in the answer', () => {
+  const own = Forecast.recommend;
+  try {
+    for (const unread of [true, false]) {
+      Forecast.recommend = () => ({ payPeriodViews: [{ role: 'active', start: 'a', end: 'b', stackSummary: {}, ...(unread ? { cardWaitsUnread: true } : {}) }] });
+      const worker = Ready.writer(), ready = Ready.create();
+      for (const ask of [Ready.asked, worker.recommend, ready.recommend]) {
+        assert.equal(ask(canonical.plan, asOf, options()).payPeriodViews[0].cardWaitsUnread, unread ? true : undefined);
+      }
+    }
+  } finally { Forecast.recommend = own; }
+});
 test('any difference in the plan, the day or an input is another question', () => {
   const ready = Ready.create();
   ready.add(written().list);

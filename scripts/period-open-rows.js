@@ -241,7 +241,8 @@ function advance(list, reading, period) {
   const next = { end: period.end, first: list?.first < at ? list.first : at, at: list?.at > at ? list.at : at, ...(list?.read ? { read: true } : {}), ends: { ...list?.ends } };
   const today = Forecast.financialDate(at);
   const delivery = reading.windowStart && reading.windowStart <= period.start
-    ? Object.fromEntries([...reading.synced].map(([account, day]) => [account, day && day <= today && day > period.end ? [day] : []])) : {};
+    ? Object.fromEntries([...reading.synced].filter(([, day]) => day !== undefined) // a card kept by hand has no bank sync to wait for
+      .map(([account, day]) => [account, day && day <= today && day > period.end ? [day] : []])) : {};
   const deliveryDays = mergeDelivery(period.end, list?.deliveryDays, delivery);
   if (Object.keys(deliveryDays).length) next.deliveryDays = deliveryDays;
   if (reading.listStart && reading.listStart <= period.start) {
@@ -346,8 +347,10 @@ function minimumAbsenceAfterFive(period, judgment, reading) {
   if (!period || !judgment?.known || judgment.waits || !reading?.windowStart || reading.windowStart > period.start) return false;
   // A minimum with no pending predecessor needs independently delivered days, not simply a seen period end or the wall clock. A stale, absent or newly missing account and a possible payment still pending cannot establish absence.
   const list = judgment.list, today = Forecast.financialDate(reading.checkedAt), delivered = list?.deliveryDays || {};
-  if (!allDelivered(list) || !(reading.synced instanceof Map) || reading.synced.size === 0 || reading.synced.size !== Object.keys(delivered).length) return false;
-  if ([...reading.synced].some(([account, day]) => day !== today || !Object.hasOwn(delivered, account))) return false;
+  // An account that never had a bank sync (a card kept by hand) is not counted; one that had it and lost it still stands against the proof.
+  const counted = reading.synced instanceof Map ? [...reading.synced].filter(([account, day]) => day !== undefined || Object.hasOwn(delivered, account)) : [];
+  if (!allDelivered(list) || counted.length === 0 || counted.length !== Object.keys(delivered).length) return false;
+  if (counted.some(([account, day]) => day !== today || !Object.hasOwn(delivered, account))) return false;
   return true;
 }
 
