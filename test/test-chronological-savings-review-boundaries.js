@@ -169,15 +169,14 @@ for (const unknown of ['price', 'pending']) test('pre-payday ' + unknown + ' rem
   assert.equal(packet.period.actualSaved, null);
 });
 // Independent annual-waiver allocation: $119 stock, $61 yearly card bill
-// occurrence 2026-10-25 waived, next payable 2027-10-25, later $88 on 2027-11-01.
-// The bill states no firstDue, so its next occurrence is a savings item at once; with one it waits (its own test below).
+// firstDue 2026-10-25 waived, next payable 2027-10-25, later $88 on 2027-11-01.
 // Hand-listed due-date-first: 6100 then min(5800, 8800) = 5800, leftover 0.
 function annualWaiver(later) {
   const input = fx.ledger();
   input.plan.commitments = later ? [{ id: 'later', label: 'Invented later cost', date: '2027-11-01',
     amount: 88, confidence: 'confirmed', sinkingFund: true }] : [];
   input.plan.bills = [{ id: 'annual', label: 'Invented annual card bill', frequency: 'yearly',
-    month: 10, day: 25, amount: 61, confidence: 'confirmed',
+    month: 10, day: 25, firstDue: '2026-10-25', amount: 61, confidence: 'confirmed',
     jointCash: false, noPaymentRequiredOn: ['2026-10-25'] }];
   return input;
 }
@@ -244,17 +243,6 @@ for (const later of [true, false]) test('two waived annual occurrences retain th
   assert.equal(packet.backing.unallocated, later ? 0 : 58);
   assert.equal(packet.backing.items.reduce((sum, row) => sum + Math.round(row.saved * 100), 0)
     + Math.round(packet.backing.unallocated * 100), 11900);
-});
-
-test('with a first date, the occurrence after the waived first one waits for its opening day and holds no money', () => {
-  // October 25, 2027 opens on April 1, 2027. Until then the later cost of 88 is the only need: 119 - 88 = 31 stays over.
-  for (const amount of [61, null]) {
-    const input = annualWaiver(true);
-    Object.assign(input.plan.bills[0], { firstDue: '2026-10-25', amount });
-    const packet = F.recommend(input.plan, input.asOf, { ...input.opts, weeklyVariable: 0, debts: [] }).savingsFunding;
-    assert.deepEqual([...packet.backing.items, ...packet.unresolved].map(row => [row.id, row.needed, row.saved]), [['later', 88, 88]]);
-    assert.equal(packet.backing.unallocated, 31);
-  }
 });
 
 for (const value of [null, '']) for (const waived of [false, true]) test('annual ' + JSON.stringify(value) + ' amount stays unknown' + (waived ? ' after a waiver' : ' on first payable'), () => {

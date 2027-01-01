@@ -499,17 +499,10 @@ console.log('=== Savings consumers retain invalid requirements without reallocat
   }
   // A waiver/credit against a valid price removes just that occurrence.
   // The next payable yearly price remains 24, after both club dates, so
-  // 119 backs 60 + 59 + 0 in the existing due-date order. With a first date the
-  // next one is held off the card until six months before it: 60 + 59.
+  // 119 backs 60 + 59 + 0 in the existing due-date order.
   for (const relief of [{ noPaymentRequiredOn: ['2026-10-25'] }, { utilityAccountCredit: 24 }]) {
     const x = input('combined');
     Object.assign(x.plan.bills.find(r => r.id === 'home-cost'), relief);
-    const held = funding(x, 'combined').backing;
-    ok(held.status === 'ready' && !held.items.some(i => i.id === 'home-cost')
-      && held.items.find(i => i.id === 'far').saved === 59, 'the occurrence after a waived/credited first one waits for its opening day');
-    // The credit belongs to the first date, so only the waiver can be read without one.
-    if (relief.utilityAccountCredit) continue;
-    delete x.plan.bills.find(r => r.id === 'home-cost').firstDue;
     const packet = funding(x, 'combined'), bill = packet.backing.items.find(i => i.id === 'home-cost');
     ok(packet.backing.status === 'ready' && bill.date === '2027-10-25' && bill.needed === 24
       && bill.saved === 0 && packet.backing.items.find(i => i.id === 'far').saved === 59,

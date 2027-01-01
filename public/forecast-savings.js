@@ -1377,10 +1377,10 @@
 
   // Once a yearly bill has come, its next occurrence is no savings item until the first day of the month six months before it is due
   // (asked for by the owner, January 1, 2027; the six months are the lead's choice: one due in February opens on August 1).
-  // The first occurrence, or a bill without firstDue, is never held back. Forecast's funding rows ask here too.
+  // The first one to be paid (a waived one before it does not count), or a bill without firstDue, is never held back. Forecast's funding rows ask here too.
   const yearlyNotYetOpen = savingsLinkTarget.yearlyNotYetOpen = function (bill, date, day) {
     if (bill.savingsGoal === false || !savingsDate(date) || !savingsDate(bill.firstDue)
-        || !occurrences(bill, bill.firstDue, addDays(date, -1)).length) return false;
+        || !firstEligibleYearlyCardPaidOccurrence(bill, null, bill.firstDue, addDays(date, -1))) return false;
     return day < new Date(Date.UTC(Number(date.slice(0, 4)), Number(date.slice(5, 7)) - 7, 1)).toISOString().slice(0, 10);
   };
   const yearlyBillItem = (bill, next) => {
