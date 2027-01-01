@@ -32,7 +32,7 @@
   seaspanPayPeriodsIntersecting, serialFundingAllocations, settlementReliefIndex, settlementRowRelief,
   simulate, simulationCashFloor, skipSplitParent, spendableHouseholdCash, spendingCycle,
   timelinePayPeriodWindows, transactionCoverageStatus, txMatchesScheduledIncome,
-  unavailableCommitmentCost, withholdCommitmentCost, yearlyCardPaidSearchEnd,
+  unavailableCommitmentCost, withholdCommitmentCost, yearlyCardPaidNotYetOpen, yearlyCardPaidSearchEnd,
   } = lookup;
 
   function savingsCents(value, signed) {
@@ -1404,7 +1404,7 @@
       const bill = (own.bills || []).find(row => row?.id === item.id);
       for (let paid = item.date; bill && paid < start;) {
         const from = addDays(paid, 1), next = firstEligibleYearlyCardPaidOccurrence(bill, own, from, yearlyCardPaidSearchEnd(bill, from));
-        if (!next?.date) break;
+        if (!next?.date || yearlyCardPaidNotYetOpen(bill, next.date, start)) break;
         const confidence = Object.hasOwn(next, 'confidence') ? next.confidence : bill.confidence;
         later.push({ key: item.id + '@' + next.date, id: item.id, label: item.label, date: next.date, source: item.source,
           needed: savingsCents(next.need) == null ? null : next.need,
@@ -3005,7 +3005,7 @@
       if (!isYearlyCardPaidBill(bill,plan) || disabled.has(bill.id) || notSavingsGoal.has(bill.id) || competing.has(bill.id)
           || seq.some(row => row.id === bill.id)) continue;
       const selected = firstEligibleYearlyCardPaidOccurrence(bill,plan,day,end);
-      if (!selected) continue;
+      if (!selected || yearlyCardPaidNotYetOpen(bill,selected.date,day)) continue;
       append({id:bill.id,label:bill.label,date:selected.date,need:selected.need,
         confidence:Object.hasOwn(selected,'confidence')?selected.confidence:bill.confidence,source:'yearly-card-paid-bill'});
     }

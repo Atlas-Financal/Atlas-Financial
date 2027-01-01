@@ -1828,7 +1828,11 @@
       const tallyOnly = role === 'current' && coherent && afterDate.has(row.key) && memberKeys.length === row.members?.length;
       const itemFunding = taggedSpend && !ownerPaid ? savingsLinkTarget.itemFunding({ key: row.key, members: memberKeys, tallyOnly, goal: originalCost && { ...originalCost, trust: savingsLinkTarget.goalTrust(ahead ? ahead.plan : plan, memberKeys) }, unpooled: savingsLinkTarget.unpooled(ahead ? ahead.plan : plan, asOf, memberKeys) },
         taggedSpend, out.find(item => item.id === row.key), asOf, opts) : null;
-      if (role !== 'current' && !itemFunding) return [];
+      // The day the item has to be funded by (owner, December 30, 2026): its first date still open. A finished or closed one has none.
+      const dueOn = ownerPaid || tallyOnly ? null : memberKeys.filter(key => !finishedKeys.has(key)).map(key => allItems.find(item => item?.key === key)?.date)
+        .filter(savingsDate).sort()[0] || null;
+      // A yearly bill's next occurrence has no tag of its own yet, so no tally: its row still says when it is due.
+      if (role !== 'current' && !itemFunding) return dueOn && row.key.startsWith('yearly-bill:') ? [{ key: row.key, members: memberKeys, dueOn }] : [];
       const costCents = originalCost?.status === 'known' && isSavingsFigure(originalCost.amount)
         ? savingsFigureCents(originalCost.amount) : null;
       const fundedAmount = itemFunding?.fundedNet.amount;
@@ -1904,9 +1908,6 @@
       // A separately published unpooled share can still be shown when there is no current tally.
       const displayFunded = groupDisplay || retainedMember || isSavingsFigure(grossDisplay?.amount)
         ? grossDisplay : itemFunding?.fundedNet;
-      // The day the item has to be funded by (owner, December 30, 2026): its first date still open. A finished or closed one has none.
-      const dueOn = ownerPaid || tallyOnly ? null : memberKeys.filter(key => !finishedKeys.has(key)).map(key => allItems.find(item => item?.key === key)?.date)
-        .filter(savingsDate).sort()[0] || null;
       if (role !== 'current') return [{ key: row.key, members: memberKeys, ...(dueOn ? { dueOn } : {}), itemFunding: { funded: displayFunded }, ...goalOnly,
         ...(fundingBasis ? { fundingBasis } : {}),
         commitmentCost: { taggedSpend: { status: displaySpend.status, amount: displaySpend.amount,

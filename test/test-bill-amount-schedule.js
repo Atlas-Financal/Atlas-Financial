@@ -439,9 +439,10 @@ const W = ['2027-01-01', '2027-04-30'];
   ok(fig(s35a).extraDebtReason === annualMsg && sav(s35a).status === 'unavailable',
     'S35c annual-savings-and-daily-mixed: a waived annual null-term occurrence cannot hide a second, non-waived one',
     J({ fig: fig(s35a), savings: sav(s35a) }));
-  const s35d = mk(i => { i.plan.bills[0].noPaymentRequiredOn = ['2026-10-25'];
+  // Without a first date, so that the later occurrence is a savings item at once (with one it waits until six months before).
+  const s35d = mk(i => { delete i.plan.bills[0].firstDue; i.plan.bills[0].noPaymentRequiredOn = ['2026-10-25'];
     i.plan.bills[0].amountSchedule = [{ from: '2026-10-01', until: '2028-01-01', amount: null }]; });
-  const s35dCtl = mk(i => { i.plan.bills[0].noPaymentRequiredOn = ['2026-10-25'];
+  const s35dCtl = mk(i => { delete i.plan.bills[0].firstDue; i.plan.bills[0].noPaymentRequiredOn = ['2026-10-25'];
     i.plan.bills[0].amountSchedule = [{ from: '2026-10-01', until: '2028-01-01', amount: 5 }]; });
   ok(sav(s35d).status === 'unavailable' && sav(s35dCtl).status === 'ready',
     'S35d daily-funding-mixed-same-bill: waiving one occurrence of a long null term does not clear a later non-waived occurrence in the funding timeline',
