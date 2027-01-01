@@ -66,11 +66,11 @@ A line of credit shows what was paid against its **minimum**, not against purcha
 
 ### Savings
 
-The big amount is what is really in Savings. Below it are the goals, earliest first. A goal shows its date, what it has and what it costs. **Funded** means its money is all there. A goal can have a start day. Before that day it is not shown and counts in no total. The next occurrence of a yearly bill paid by card stays hidden until the first day of the month six months before it is due; its date appears on later cards. The rule does not change when its first occurrence appears.
+The big amount is what is really in Savings. Below it are the goals, earliest first. A goal shows its date, what it has and what it costs. **Funded** means its money is all there. A goal can have a start day. Before that day it is not shown and counts in no total. The next occurrence of a yearly bill paid by card stays hidden until the first day of the month six months before it is due; its date appears on later cards. The first payment of a yearly bill is never held back. The six-month wait applies to the ones after it. A yearly bill that is not paid on its date stays on the card for 14 more days and keeps its money.
 
 To change a goal's planned cost, tell the Atlas maintainer which exact goal and its new target. This changes the plan, not its ledger tag or its funded amount. It moves no money.
 
-A finished goal stands under **Completed** from the day after its last day and stays there in later pay periods, for as long as it is on the card. A group or an open goal with a pending part does not get that badge just because a date passed.
+A finished goal stands under **Completed** on the running period's Savings card from the day after its last day. It stays there as new pay periods begin, for as long as it is on the card. A group or an open goal with a pending part does not get that badge just because a date passed.
 
 ![A goal opened: what came from Savings, what the household paid, and what remains](manual/savings-goal.png)
 
@@ -82,7 +82,7 @@ A finished goal stands under **Completed** from the day after its last day and s
 
 Each pay counts once. Before payday it is the expected amount. When the pay arrives, the real deposit takes its place. Other income counts when it arrives and does not repeat by itself.
 
-Money moved between the household's own accounts is not income. One exception: money one of you earned elsewhere and moves in from your own outside account. Filed in the ledger as income other than pay, it counts once as Other income, if the bank's reference is on both sides. Not filed that way, it stays a transfer.
+Money moved between the household's own accounts is not income. One exception: money one of you earned elsewhere and moves into Bills or Weekly from your own outside account. Filed in the ledger as income other than pay, it counts once as Other income, if the bank's reference is on both sides. Not filed that way, it stays a transfer. Never file a pay that way, or it counts twice.
 
 *Example: one pay of $3,000, the other pay of $1,000 and a $200 repayment from a friend make $4,200.*
 
@@ -92,7 +92,7 @@ The whole planned amount for the period comes off at the start. Paying a bill th
 
 A linked payment that arrives up to two days after the bill's planned day pays that bill, once. This holds across a payday too. The payment does not show again as spending.
 
-A bill charged to a card counts as paid once the charge has posted and is known to be that bill. It also shows on the card, but counts once.
+A bill charged to a card counts as paid once the charge is known to be that bill, even while it is still pending. It also shows on the card, but counts once.
 
 *Example: a $120 bill is planned for the 12th. Its linked payment arrives on the 14th. The bill is paid. Nothing more comes off.*
 
@@ -151,7 +151,7 @@ Atlas starts with what is in Savings now and walks forward, one period at a time
 
 - A period's Surplus goes to Savings on the next payday.
 - A short period does not take money out of Savings. The next surpluses make it up first. Only the rest is saved.
-- A posted, identified bonus counts once as Other income in the period it arrives. The Savings projection earmarks that bonus before making up a short period. Only the household moves the money; that move is not new income.
+- A bonus counts once, as Other income: the expected amount, until the real deposit takes its place. On later cards it goes to Savings before a short period is made up. Only the household moves the money; that move is not new income.
 - Money moved to Savings early counts once.
 - A goal that falls due on the way is paid and leaves the card.
 
@@ -168,7 +168,7 @@ Atlas reads four things on a ledger row. A correction shows after the next refre
 
 None of these moves money or changes a saved period. A note is not proof that a payment arrived. The ledger keeper changes nothing on an earner's own outside account.
 
-When a pending bill row arrives, categorize and link it to the matching recurring bill. Use the original purchase's tags on a pending refund if that purchase was tagged. Pending does not mean posted or paid.
+When a pending bill row arrives, categorize and link it to the matching recurring bill. Use the original purchase's tags on a pending refund if that purchase was tagged. Pending does not mean posted. But a pending bill payment that the ledger has linked or sorted already counts as paid: the row shows a check mark, or … until it posts.
 
 ### The exact note forms
 
@@ -179,7 +179,7 @@ Put each note on its own line, with no space in front, and keep the lines alread
 | A card was paid, and the card is certain | `card payment: <exact card name>` |
 | A card was paid, and the amount shows which | `card payment: <exact card name> (by amount); seen <date time>` |
 | A bill was paid and the row has no link | `bill paid: <exact name of the recurring bill>` |
-| A pay row | `source: <source of pay>` |
+| A pay row | `source: <source of pay>`, without the words coach, business, refund, reversal or reimbursement |
 | Pay came before payday | `early pay for scheduled payday <YYYY-MM-DD>` |
 | The shop's name does not say what was bought | `item: <what it was>` |
 | A goal purchase paid from Savings | `goal: <goal name> \| paid from: Savings` |
@@ -208,7 +208,7 @@ PayPal: <shop> (receipt <date>)
 |---|---|
 | The goal's own tag | Puts the purchase, or its refund, in that goal |
 | `Paid by us`, beside the goal's tag | Says it was paid from pay, not from Savings |
-| `bill verified` | Confirms every linked bill when it settles; if it cannot be linked, use the exact `bill paid:` note instead |
+| `bill verified` | Confirms every linked bill when it settles; if it cannot be linked, use the exact `bill paid:` note, and add this tag too when it cost much more than planned |
 
 The tag decides who paid. The `goal:` line should say the same. Do not tag a card payment or a transfer as a goal purchase.
 
@@ -236,7 +236,7 @@ Five days of deliveries can take longer than five calendar days. The full steps 
 
 **A saved period is never rewritten.** A later correction in the ledger does not change the record.
 
-**Something that arrives after a save.** The saved record itself never changes. A purchase that the bank sends late still belongs to the finished period and can lower its shown Surplus. It never rises above the saved amount. A refund that arrives after the save changes nothing there: the money is a lower card debt, and the running period shows it.
+**Something that arrives after a save.** The saved record itself never changes. A purchase that the bank sends late still belongs to the finished period and can lower its shown Surplus. It never rises above the saved amount. A refund that arrives after the save can only make up for purchases that arrived late. The card debt is lower either way, and the running period shows it.
 
 *Example: a $60 purchase is in a saved period. A $60 refund arrives a week later. The saved period keeps the $60. The card owes $60 less now.*
 
