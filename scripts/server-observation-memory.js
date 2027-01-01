@@ -501,8 +501,7 @@ function closeReading(data, seals) {
   // Private proof only. The complete list can disprove disappearance when
   // another same-side candidate appears under a new ref (either sign).
   const creditSides = transactions.filter(row => row?.accountRole === 'revolving-credit')
-    .map(row => ({ ref: row.coverageRef, account: row.atlasAccountId, date: row.date, amount: Number(row.amount),
-      ...(row.originalDescriptionKnown === true && typeof row.bankPayeeSeal === 'string' ? { payeeSeal: row.bankPayeeSeal } : {}) }));
+    .map(row => ({ ref: row.coverageRef, account: row.atlasAccountId, date: row.date, amount: Number(row.amount) }));
   return { start: reading.start, asOf: reading.asOf, present: reading.present, checkedAt, synced, creditAccounts, creditSides,
     ...(seals ? { purchaseSeals: seals } : {}), windowStart: whole ? window.startDate : null, listStart: listed ? window.startDate : null,
     rows: OpenRows.listed(data), posted: OpenRows.posted(data), pending: OpenRows.pendingRefs(data), external: OpenRows.externalRefs(data) };

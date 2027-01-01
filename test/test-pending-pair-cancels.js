@@ -2,7 +2,8 @@
 /* Invented hand before execution: 1000 pay - max(150 plan, 150 ordinary spending) = 850.
 A pending +200 and matching -200 on one card/day have zero net once both disappear, neither posts.
 The fresh current and finished periods should read 850, with no extra purchase or income, and both savers may close 850.
-Two different known payees, or one known and one missing, are no pair; two missing ones (the real case) are.
+Only two rows without a bank payee (the real case) are a pair. Two shops, or one named and one not, are a purchase and something else;
+the same shop twice can be a hotel hold released before its real charge posts (test-save-waits-for-bank-attack.js, case 3).
 The same cancellation must never release a lone +200, unequal amount, cross-account/day pair, or a pair with one half posted. */
 const assert = require('node:assert/strict'), path = require('node:path');
 const identity = { schema: 'atlas-provider-transaction-identity/v1', billPaymentPayees: [], rules: [
@@ -50,8 +51,8 @@ const P = {start:'2026-12-18',end:'2026-12-31'}, JAN={start:'2027-01-01',end:'20
 const page=(d,p)=>driver.advise(d).payPeriodViews.find(v=>v.start===p.start);
 const closes=s=>s.rows.map(r=>JSON.parse(r.record).content).filter(c=>c.kind==='closing'&&c.period.start===P.start).map(c=>c.publication.closeStackSurplus?.amount??null);
 const pair=(positive=200,negative=-200,other={})=>[
- row('travelvisa','2026-12-31',positive,'Invented Shop','Groceries',{uid:600001,pending:true}),
- row('travelvisa','2026-12-31',negative,'Invented Shop','Groceries',{uid:600002,pending:true,...other})];
+ row('travelvisa','2026-12-31',positive,null,'Groceries',{uid:600001,pending:true}),
+ row('travelvisa','2026-12-31',negative,null,'Groceries',{uid:600002,pending:true,...other})];
 const expected=850;
 let fails=0, count=0;
 const eq=(actual,wanted,label)=>{count++;try{assert.deepEqual(actual,wanted);console.log('PASS',label,JSON.stringify(actual));}catch(e){fails++;console.log('FAIL',label,'expected',JSON.stringify(wanted),'got',JSON.stringify(actual));}};
@@ -91,7 +92,7 @@ function proofSeams(){
    creditAccounts:new Set([p.account]),creditSides:[p,n],synced:new Map([[p.account,P.end]])};
  const next={...first,start:JAN.start,asOf:JAN.start,checkedAt:'2027-01-01T20:00:00Z',rows:[],posted:[],pending:new Set(),present:new Set(),creditSides:[],synced:new Map([[p.account,JAN.start]])};
  const A='a'.repeat(64), B='b'.repeat(64), S=payeeSeal=>({payeeSeal}), N={unsealed:true};
- for(const [name,a,b,cancels] of [['neither payee known',{},{},true],['same known payee',S(A),S(A),true],['different known payees',S(A),S(B),false],
+ for(const [name,a,b,cancels] of [['neither payee known',{},{},true],['same known payee',S(A),S(A),false],['different known payees',S(A),S(B),false],
    ['only the purchase named',S(A),{},false],['only the refund named',{},S(B),false],['bank names of an old picture, not comparable',N,N,false],['one of them not comparable',N,{},false]]){
    const rows=[{...p,...a},{...n,...b}], before=O.advance(null,{...first,rows,creditSides:rows},P), l=O.advance(before,next,P);
    eq([...O.cancelledRefs(l,next,P)].length,cancels?2:0,name+(cancels?' cancels':' is no pair'));eq(O.judge(l,next,P).waits,!cancels,name+(cancels?' leaves no wait':' stays open'));
@@ -118,12 +119,13 @@ function proofSeams(){
 (async()=>{proofSeams();await driver.ready;
  await one('exact pair',pair(),[],true,[850]);
  const named=(a,b)=>pair().map((r,i)=>({...r,...[a,b][i]}));
- await one('both payees missing',named({payee:null},{payee:null}),[],true,[850]);
- await one('purchase and refund of two shops',named({},{payee:'Another Invented Shop'}),[],false,[]);
+ const shop={payee:'Invented Shop'};
+ await one('hold and release of one named shop',named(shop,shop),[],false,[]);
+ await one('purchase and refund of two shops',named(shop,{payee:'Another Invented Shop'}),[],false,[]);
  // The ledger's own text says nothing about the bank's payee.
- await one('no bank payee on either, a ledger text on both',named({unnamed:true},{unnamed:true}),[],true,[850]);
- await one('only the purchase named',named({},{payee:null}),[],false,[]);
- await one('only the refund named',named({payee:null},{}),[],false,[]);
+ await one('no bank payee on either, a ledger text on both',named({...shop,unnamed:true},{...shop,unnamed:true}),[],true,[850]);
+ await one('only the purchase named',named(shop,{}),[],false,[]);
+ await one('only the refund named',named({},shop),[],false,[]);
  await one('lone purchase',pair().slice(0,1),[],false,[]);
  await one('different amount',pair(200,-175),[],false,[]);
  await one('different card',pair(200,-200,{acct:'cashback'}),[],false,[]);

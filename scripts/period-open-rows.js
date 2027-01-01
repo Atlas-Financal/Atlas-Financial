@@ -92,12 +92,11 @@ const least = values => values.reduce((a, b) => (a < b ? a : b));
 // a posted side without the same ref) defeats cancellation.
 const cents = row => Number.isFinite(row?.amount) && Number.isSafeInteger(Math.round(row.amount * 100))
   && Math.round(row.amount * 100) / 100 === row.amount ? Math.round(row.amount * 100) : null;
-// A purchase at one shop and a refund from another are no pair: the payee is
-// the same, or neither row has one. With only one named nothing says that
-// they belong together, so the purchase stays open.
-const samePayee = (a, b) => knownSeal(a) || knownSeal(b) ? knownSeal(a) && a.payeeSeal === b.payeeSeal
-  : !a.unsealed && !b.unsealed;
-const opposite = (a, b) => a && b && samePayee(a, b) && a.ref && b.ref && a.ref !== b.ref && a.account != null
+// Only two sides for which the bank names no payee. Two shops are a purchase
+// and another shop's refund. One shop is no proof either: a hotel or fuel hold
+// is released first, and its real charge posts days later. All of these wait.
+const nameless = row => !knownSeal(row) && !row.unsealed;
+const opposite = (a, b) => a && b && nameless(a) && nameless(b) && a.ref && b.ref && a.ref !== b.ref && a.account != null
   && a.account === b.account && a.date === b.date && cents(a) && cents(a) === -cents(b);
 function offsetPairs(reading, period) {
   if (!reading.windowStart || reading.windowStart > period.start) return new Map();
@@ -120,9 +119,7 @@ function absentOffset(a, b, reading, period) {
     && reading.creditAccounts?.has(a.account) && reading.synced.get(a.account) === reading.asOf
     && a.listed < reading.checkedAt && !reading.present.has(a.ref) && !reading.present.has(b.ref)
     && Array.isArray(reading.creditSides) && !reading.creditSides.some(row => row.account === a.account
-      && row.date >= a.date && (Math.abs(cents(row)) === Math.abs(cents(a))
-        || (knownSeal(row) && [a, b].some(side => knownSeal(side) && side.payeeSeal === row.payeeSeal
-          && Math.sign(side.amount) === Math.sign(row.amount) && !separateRefs(side).includes(row.ref)))));
+      && row.date >= a.date && Math.abs(cents(row)) === Math.abs(cents(a)));
 }
 function cancelledRefs(list, reading, period) {
   const rows = new Map((list?.rows || []).map(row => [row.ref, row]));
