@@ -36,6 +36,47 @@ function transferEvidence(transfer, byId, byRef) {
     ? { entries, date: transfer.date, total: transfer.total } : null;
 }
 
+// A pending authorisation may be the same money as a subsequently posted,
+// provider-matched bill. This is not a posted purchase reclassified after a
+// close: the old hold was never a second purchase. Require the native link,
+// the one exact paid occurrence and the same account and amount. The bill's
+// own dated reserve/cost remains in Forecast's ordinary bill calculation.
+function settledBillPosts(packet, payload, byId, byRef, period) {
+  const entries = packet.representedActuals || [], candidates = [];
+  const idsOf = row => row?.transactionIds || [row?.transactionId];
+  for (const entry of entries) {
+    const ids = idsOf(entry);
+    if (entry?.pending === true || entry?.paidTie !== true || entry.occurrenceLink !== 'provider-matched'
+        || !entry.date || entry.date > period.end || ids.length !== 1 || !ids[0]
+        || entries.filter(row => idsOf(row).includes(ids[0])).length !== 1
+        || entries.filter(row => row?.id === entry.id && row.date === entry.date).length !== 1) continue;
+    const tx = byId.get(ids[0]);
+    const cents = Math.round(Number(tx?.amount) * 100);
+    if (!tx || !tx.coverageRef || byRef.get(tx.coverageRef) !== tx || tx.pending !== false
+        || tx.savingsPostingEvidence !== 'posted' || tx.representedBill !== true || tx.currency !== 'cad'
+        || !['household-cash', 'revolving-credit'].includes(tx.accountRole) || !tx.atlasAccountId
+        || tx.pendingPostedAmbiguous || tx.coverageCurrencyConflict || tx.currencySettlementUnconfirmed
+        || tx.date !== entry.postedOn || tx.date < entry.date || !Number.isSafeInteger(cents) || cents <= 0
+        || !Number.isFinite(entry.actual) || Math.round(entry.actual * 100) !== cents) continue;
+    candidates.push({ tx, cents });
+  }
+  if (!candidates.length) return new Map();
+  const Observer = require('./provider-observe');
+  const originals = Observer.normalizeLunchMoneyPayload(payload).transactions;
+  const out = new Map();
+  for (const { tx, cents } of candidates) {
+    const matches = originals.filter(row => Observer.cardCoverageReference(row) === tx.coverageRef);
+    const posted = matches.filter(row => row.savingsPostingEvidence === 'posted'), final = posted[0];
+    if (posted.length !== 1 || !final.plaidPendingTransactionId || !final.plaidTransactionId
+        || final.plaidPendingTransactionId === final.plaidTransactionId || final.date !== tx.date
+        || final.currency !== 'cad' || Math.round(Number(final.amount) * 100) !== cents
+        || matches.length > 2 || !matches.every(row => row === final || (row.savingsPostingEvidence === 'pending'
+          && row.plaidTransactionId === final.plaidPendingTransactionId))) continue;
+    out.set(tx.coverageRef, { account: tx.atlasAccountId, cents });
+  }
+  return out;
+}
+
 function read(data, activity, payload) {
   const period = activity?.previousBudget, packet = data.liveOverlay?.currentPeriodActuals;
   const window = packet?.transactionWindow;
@@ -64,6 +105,7 @@ function read(data, activity, payload) {
   }
   const balances = new Map((activity.balances || []).map(row => [row.id, row.balance]));
   return { start: period.start, end: period.end, budget, balances, byRef, transactions, whole: period.whole,
+    billPosts: settledBillPosts(packet, payload, byId, byRef, period),
     older: (period.older || []).filter(row => window.startDate <= row.start),
     transfer: transferEvidence(period.transfer, byId, byRef),
     asOf: packet.observationAsOf, checkedAt: payload.fetchedAt };
@@ -200,7 +242,9 @@ function wholeRead(previous, next, there) {
   }
   if (!sums.size) return previous;
   for (const [ref, row] of prior || []) {
-    if (ledger.has(ref) || !next.byRef.has(ref) && (row.cents < 0 || row.hold && fresh.delete(row.key))) continue;
+    const bill = next.billPosts?.get(ref);
+    if (ledger.has(ref) || (row.hold && bill?.account === row.account && bill.cents === row.cents)
+        || !next.byRef.has(ref) && (row.cents < 0 || row.hold && fresh.delete(row.key))) continue;
     const gone = row.gone ?? next.checkedAt, kept = !next.byRef.has(ref) || row.stopped ? row
       : { ...row, stopped: next.checkedAt, last: previous.read.at, ...(row.atStart ? {} : { after: row.after ?? previous.read.base }) };
     if (!row.hold) ledger.set(ref, kept);
@@ -233,9 +277,9 @@ function followed(kept, { start, end }) {
 }
 
 // What wholeRead takes from a bank read, and no more. A server that began without the saved picture holds it until it meets that one.
-function wholeInputs({ whole, transactions, byRef, checkedAt, asOf }) {
+function wholeInputs({ whole, transactions, byRef, checkedAt, asOf, billPosts }) {
   const used = new Set((whole?.rows || []).flatMap(row => row.entries.map(entry => entry.id)));
-  return { whole, checkedAt, asOf, byRef: new Set(byRef.keys()), transactions: transactions.filter(tx => used.has(tx.id))
+  return { whole, checkedAt, asOf, billPosts, byRef: new Set(byRef.keys()), transactions: transactions.filter(tx => used.has(tx.id))
     .map(({ id, coverageRef, atlasAccountId, date, originalMerchant, amount, savingsPostingEvidence }) =>
       ({ id, coverageRef, atlasAccountId, date, originalMerchant, amount, savingsPostingEvidence })) };
 }
