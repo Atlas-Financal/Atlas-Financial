@@ -2877,6 +2877,8 @@
       delta += cents - before.get(id);
       latest = whole.at(-1).asOf;
     }
+    // #2890: after the save a finished period may read lower, never above its record. Less spent than saved: the record stands whole.
+    if (delta < 0) return null;
     const budget = Math.round(view.budgetHold * 100) + delta;
     if (!rows.length || !Number.isSafeInteger(budget) || budget < 0) return null;
     view.budgetRevision = { originalBudget: view.budgetHold, rows, asOf: latest, ...(late.length ? { added: late.length } : {}) };

@@ -174,9 +174,9 @@ Object.assign(tests, {
     const card = (cents, day, to) => shop(cents, { acct: 'travelvisa', from: at(day, 8), ...to });
     const r = await play(world([card(8000, '2026-10-03'), card(8000, '2026-10-03'), card(-3000, '2026-10-05')], [FIRST, SECOND, ['2026-10-05', 12, 'ok', 'restart'], ['2026-10-16', 12]]));
     assert.deepEqual(r.map(x => old(x)), [[1948, 820], [1788, 980], [1818, 950], [1818, 950]]);
-    // 30 back on what the record itself holds: 820 - 30 = 790, 1,948 + 30 = 1,978.
+    // 30 back on what the record itself holds: never above the record (#2890), 1,948 stands.
     const s = await play(world([shop(-3000, { from: at('2026-10-05', 8) })], [FIRST, SECOND, ['2026-10-05', 12, 'ok', 'restart'], ['2026-10-16', 12]]));
-    assert.deepEqual(s.map(x => old(x)), [[1948, 820], [1948, 820], [1978, 790], [1978, 790]]);
+    assert.deepEqual(s.map(x => old(x)), [[1948, 820], [1948, 820], [1948, 820], [1948, 820]]);
   },
   async 'money back that returns under another number counts once, and not while no whole read holds it'() {
     // Two of 80 and 30 back: 950 and 1,818. Without the 30: 980 and 1,788. The list is dropped at the next payday, the figure stays.
