@@ -4792,6 +4792,7 @@ const {
   salaryDescriptionEligible,
   salaryReceiptTransferHits,
   salarySourceReceipts,
+  keptBackLinePayments,
 } = require('./provider-observe-income.js')({
   EXTERNAL_LIVE_ROLE,
   Forecast,
@@ -12148,6 +12149,13 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
   }
   const sourceReceipts = salarySourceReceipts({ transactions: sourceTransactions, transactionWindow: window,
     accountMap: mapDoc, plan: opts.planForIdentity || opts.plan, asOf }, opts.identityRules);
+  // The line's payment out of pay that is income already: read as the line's payment, by amount (estimated), for this reading only.
+  for (const id of keptBackLinePayments({ transactions: sourceTransactions, transactionWindow: window,
+    accountMap: mapDoc, plan: opts.planForIdentity || opts.plan,
+    namesCard: tx => CARD_ISSUER_TEXTS.some(text => text.test(tx.originalName || '') || text.test(tx.payee || '')) }, opts.identityRules, sourceReceipts)) {
+    const debit = txs.find(tx => tx && tx.id === existingLocalId(id));
+    if (debit) Object.assign(debit, { cardPaymentNoteDestination: 'heloc', cardPaymentNoteByAmount: true, cardPaymentCreditPair: true, keptBackLinePayment: true });
+  }
   const packet = {
     schema: 'atlas-current-period-actuals/v1',
     observationAsOf: asOf,

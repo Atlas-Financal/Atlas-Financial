@@ -10959,7 +10959,7 @@
   // note is gone. A row with neither proof stays unconfirmed. Posting, direction, window and row
   // identity are checked by the period publisher.
   function payingSidePayment(tx) {
-    if (!tx || !['household-cash', 'household-reserve'].includes(tx.accountRole)) return null;
+    if (!tx || !['household-cash', 'household-reserve'].includes(tx.accountRole)) return tx?.keptBackLinePayment === true && tx.accountRole === 'household-external' && tx.cardPaymentNoteDestination === 'heloc' ? { cardId: 'heloc', trust: 'estimated' } : null; // out of pay that is income already (provider-observe keptBackLinePayments)
     const payer = tx.atlasAccountId || tx.account || tx.accountId;
     if (typeof payer !== 'string' || !payer.trim()) return null;
     const label = normalizeCategoryLabel(tx.categoryLabel);
