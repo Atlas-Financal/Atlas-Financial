@@ -73,16 +73,17 @@ CASES.push(
     [...without(T, C), pay('2026-11-30', 4000, 'travel')], { records: stated({ 'travel 2026-12': [6000] }) }),
   dec('the same 40.00, already in the 60.00 the issuer read on Dec 1: 929.91, then 894.50 - 60.00 - 30.00', [92991, { travel: 6000 }], [80450, { travel: 6000 }],
     [...without(T, C), pay('2026-11-30', 4000, 'travel')], { records: stated({ 'travel 2026-12': [6000, '2026-12-01'] }) }),
-  // 20.00 of the 35.00 pay the rest, 15.00 repay what Travel bought in the period before (124.63).
-  { what: '40.00 of 60.00 and 35.00 on payday: 894.50 - 20.00 - 30.00', days: [['2026-12-04', 84450, { travel: 0 }]],
+  // 40.00 + 35.00 meet the 60.00. All of the 35.00 repays what Travel bought in the period before (124.63 - 40.00 still open), which came off there:
+  // nothing of it comes off again. Only Cash Back's 30.00 is held: 894.50 - 30.00 (#2525).
+  { what: '40.00 of 60.00 and 35.00 on payday: 894.50 - 30.00', days: [['2026-12-04', 86450, { travel: 0 }]],
     lines: [...without(T, C), pay('2026-11-30', 4000, 'travel'), pay('2026-12-04', 3500, 'travel')], records: stated({ 'travel 2026-12': [6000] }) },
   { what: '30.00 on payday itself: 894.50 - 25.00, the 30.00 repay what is already counted (#2656, 46)', days: [['2026-12-04', 86950, { cashback: 0 }]], lines: [...without(T, C), pay('2026-12-04', 3000, 'cashback')], records: stated() },
   dec('a note naming the statement before: 929.91, then 894.50 - 55.00', [92991, { travel: 2500 }], [83950, { travel: 2500 }],
     [...without(T, C), pay('2026-11-30', 2500, 'travel', '2026-10-20')], { records: stated() }),
   // Emerald's 55.00 of Nov 9 was paid 15.00, so 40.00 is carried into the period from Nov 20.
-  // A payment before Dec 9 counts for Dec 9: 55.00 of the 60.00, and the other 5.00 for the carried 40.00, which leaves 35.00 of it.
-  // Oldest first would be 40.00 and 20.00: 869.91 and 859.50. Both evenings and paydays add up to 1,729.41: each cent has one job either way.
-  dec('60.00 with 40.00 carried and 55.00 next: 929.91 - 60.00 - 35.00, then 894.50', [83491, { emerald: 0 }], [89450, { emerald: 0 }],
+  // Oldest first (lead's settled order): 40.00 of the 60.00 finishes the carried minimum and 20.00 pays the next 55.00.
+  // The next card asks 35.00 once; both days add to 1,729.41 (each cent has one job).
+  dec('60.00 with 40.00 carried and 55.00 next: 929.91 - 60.00, then 894.50 - 35.00', [86991, { emerald: 3500 }], [85950, { emerald: 3500 }],
     [...without('2026-11-03 emerald', T, C), pay('2026-11-09', 1500, 'emerald'), pay('2026-11-30', 6000, 'emerald')], { records: stated(), total: 86991 + 85950 }),
   dec('40.00 with 40.00 carried and 55.00 next, too little for the 55.00: 929.91 - 40.00, then 894.50 - 55.00', [88991, { emerald: 5500 }], [83950, { emerald: 5500 }],
     [...without('2026-11-03 emerald', T, C), pay('2026-11-09', 1500, 'emerald'), pay('2026-11-30', 4000, 'emerald')], { records: stated() }),

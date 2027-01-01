@@ -55,13 +55,16 @@ function page(d){const a=driver.advise(d),v=a.payPeriodViews.find(v=>v.start===P
  const timerPage=page(timerRead.data),r=await press.refresh(...args(day,hour+0.25)),p=page(r.data),a=records(press),b=records(timer);
  console.log('READ',JSON.stringify({mode,day,hour,...p,timerPage:{old:timerPage.old,current:timerPage.current},refreshSaved:a,timerSaved:b}));
  const settled=ordinary||linked&&(i>5||i===5&&hour===19)||mode==='gone'&&i>=10;
- const old=ordinary?-180: i<5?listed:settled?120:null;
- const current=ordinary?800:linked&&settled?320:620;
+ // One card rule (RULE.md 3, 7). Waiting: 100 + 80 are in December's -180, so January is 1,000 - 200 = 800.
+ // Gone: December lets the 180 go, 1,000 - 200 - 200 - 300 = 300; it goes on once, 800 - 180 = 620.
+ // Linked after posting: December keeps the 180 (120); January takes only its own 300: 800 - 300 = 500.
+ const old=ordinary?-180: i<5?listed:settled?(mode==='gone'?300:120):null;
+ const current=ordinary?800:linked&&settled?500:mode==='gone'&&settled?620:800;
  assert.equal(p.old,old,mode+' '+day+' old page');
  assert.equal(p.current,current,mode+' '+day+' current page');
  assert.equal(timerPage.old,old,mode+' '+day+' timer path old page');
  assert.equal(timerPage.current,current,mode+' '+day+' timer path current page');
- const expected=settled?[{amount:ordinary?-180:120,state:'complete-at-capture',asOf:ordinary?'2027-01-01':linked?'2027-01-05':'2027-01-10',source:{reasons:[],status:'complete'}}]:[];
+ const expected=settled?[{amount:ordinary?-180:mode==='gone'?300:120,state:'complete-at-capture',asOf:ordinary?'2027-01-01':linked?'2027-01-05':'2027-01-10',source:{reasons:[],status:'complete'}}]:[];
  assert.deepEqual(a,expected,mode+' '+day+' refresh close');
  assert.deepEqual(b,expected,mode+' '+day+' timer close');
  }

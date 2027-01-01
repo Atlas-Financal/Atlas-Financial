@@ -1,0 +1,50 @@
+{"k":"2719 a. 40 due Dec 30, never paid","hand":[800,760,800,760,800],"got":{"before":800,"running":760,"finished":[760,"not saved","no figure",760],"next":800,"later":800,"trip":0}}
+{"k":"2719 b. the same, paid Jan 4","hand":[800,760,800,760,760],"got":{"before":800,"running":760,"finished":[760,"not saved","no figure",760],"next":760,"later":760,"trip":0}}
+{"k":"2719 c. 17 bought on the card, never paid","hand":[800,760,783,777,800],"got":{"before":800,"running":760,"finished":[760,"not saved","no figure",760],"next":800,"later":800,"trip":0}}
+{"k":"2719 d. 17 bought, paid Jan 4","hand":[800,760,783,777,777],"got":{"before":800,"running":760,"finished":[760,"not saved","no figure",760],"next":777,"later":777,"trip":0}}
+{"k":"2719 e. 60 bought, never paid","hand":[800,740,740,800,800],"got":{"before":800,"running":740,"finished":[740,"not saved","no figure",740],"next":800,"later":800,"trip":0}}
+{"k":"2719 f. a card being paid down, never paid","hand":[800,760,800,760,800],"got":{"before":800,"running":760,"finished":[760,"not saved","no figure",760],"next":800,"later":800,"trip":0}}
+{"k":"2588 a. 40 due Jan 5, paid Dec 31","hand":[760,760,760,800,800],"got":{"before":760,"running":760,"finished":760,"next":800,"later":800}}
+{"k":"2588 b. the same, 10 more on Jan 2","hand":[760,760,760,790,790],"got":{"before":760,"running":760,"finished":760,"next":790,"later":790}}
+{"k":"2588 d. as a., first seen Jan 5, December saved without it","hand":[760,800,800,760,760],"got":{"before":760,"running":800,"finished":800,"next":760,"later":760}}
+{"k":"2738 a. a bill of 18 on the card, only the 40 paid","hand":[800,760,760,800,800],"got":{"before":800,"running":760,"finished":742,"next":800,"later":800}}
+{"k":"2605 d. the same on an everyday card, 160 paid, 60 due","hand":[700,740,740,800,800],"got":{"before":700,"running":740,"finished":640,"next":800,"later":800}}
+{"k":"2605 e. a bill of 50 of this period, nothing paid, 60 due","hand":[800,740,750,790,800],"got":{"before":800,"running":740,"finished":[740,"no figure",740],"next":800,"later":800}}
+{"k":"2605 f. 40 bought on it, nothing paid, 60 due","hand":[800,740,760,780,800],"got":{"before":800,"running":740,"finished":[740,"no figure",740],"next":800,"later":800}}
+{"k":"2708 a. groceries 120 and a gift 50, 170 paid, 30 due","hand":[800,680,680,800,800],"got":{"before":800,"running":680,"finished":650,"next":800,"later":800}}
+{"k":"2708 b. the same, paid as 120 and 50","hand":[800,680,680,800,800],"got":{"before":800,"running":680,"finished":650,"next":800,"later":800}}
+{"k":"2708 c. the same, 200 paid","hand":[800,650,650,800,800],"got":{"before":800,"running":650,"finished":650,"next":800,"later":800}}
+{"k":"2708 d. a gift of 80 alone, 80 paid, 30 due","hand":[800,770,770,800,800],"got":{"before":800,"running":770,"finished":770,"next":800,"later":800}}
+{"k":"2708 e. groceries 100, a gift 80, 180 paid, 120 due","hand":[800,680,680,800,800],"got":{"before":800,"running":680,"finished":620,"next":800,"later":800}}
+{"k":"2525 a. 80 bought last period, the 60 paid","hand":[720,800,800,800,800],"got":{"before":720,"running":800,"finished":800,"next":800,"later":800}}
+{"k":"2525 b. the same, 100 paid","hand":[720,780,780,800,800],"got":{"before":720,"running":780,"finished":780,"next":800,"later":800}}
+{"k":"2525 c. 100 bought last period, 20 of 40 paid on Dec 11, 20 now","hand":[700,800,800,800,800],"got":{"before":700,"running":780,"finished":780,"next":800,"later":800}}
+{"k":"2525 d. 93 bought, 37 paid for November's statement, 40 due","hand":[800,670,670,800,800],"got":{"before":800,"running":707,"finished":[707,"no figure",707],"next":800,"later":800}}
+{"k":"2525 e. 80 bought last period, the note names the 60 of December's statement","hand":[720,740,740,800,800],"got":{"before":720,"running":740,"finished":740,"next":800,"later":800}}
+{"k":"2525 g. the same on an everyday card","hand":[786,774,774,800,800],"got":{"before":786,"running":774,"finished":774,"next":800,"later":800}}
+{"k":"2737 a. 100 bought last period, 100 sent Dec 24, on the card Dec 29","hand":[700,800,800,800,800],"got":{"before":700,"running":760,"finished":760,"next":800,"later":800}}
+{"k":"2737 b. the same, on the card Jan 4","hand":[700,800,800,800,800],"got":{"before":700,"running":760,"finished":760,"next":800,"later":800}}
+{"k":"2737 c. the same, never on the card","hand":[700,800,800,800,800],"got":{"before":700,"running":760,"finished":760,"next":800,"later":800}}
+{"k":"2737 d. nothing bought, 40 sent Dec 24, on the card Dec 29","hand":[800,760,760,800,800],"got":{"before":800,"running":760,"finished":760,"next":800,"later":800}}
+{"k":"2554 a. 60 with its note and receipt, 60 more that name no card, 60 due","hand":[800,680,680,800,800],"got":{"before":800,"running":680,"finished":[740,"no figure",740],"next":800,"later":800}}
+{"k":"2556 a. the 40 paid, the note has a name nobody knows, with receipt","hand":[800,760,760,800,800],"got":{"before":800,"running":720,"finished":[760,"no figure",760],"next":800,"later":800}}
+{"k":"2496 a. 100 bought, the 40 paid","hand":[800,700,700,800,800],"got":{"before":800,"running":700,"finished":700,"next":800,"later":800}}
+{"k":"row a. 80 bought, 100 paid, on the card the same day","hand":[800,700,700,800,800],"got":{"row":"100 / 80","before":800,"running":700,"finished":700,"next":800,"later":800}}
+{"k":"row b. the same, on the card a day later","hand":[800,700,700,800,800],"got":{"row":"100 / 80","before":800,"running":700,"finished":700,"next":800,"later":800}}
+{"k":"payer a. 60 bought, Weekly pays 60, then Bills 100","hand":[800,640,640,800,800],"got":{"before":800,"running":640,"finished":640,"next":800,"later":800}}
+{"k":"payer b. 60 bought, Bills pays 100, then Weekly 60","hand":[800,700,700,800,800],"got":{"before":800,"running":700,"finished":700,"next":800,"later":800}}
+{"k":"payer c. nothing bought, Weekly pays the 40 due","hand":[800,760,760,800,800],"got":{"before":800,"running":760,"finished":760,"next":800,"later":800}}
+{"k":"payer d. nothing bought, Savings pays the 40 due","hand":[800,800,800,800,800],"got":{"before":800,"running":800,"finished":800,"next":800,"later":800}}
+{"k":"2785 a. 100 bought, 40 back on another card, 100 paid","hand":[800,700,700,800,800],"got":{"before":800,"running":700,"finished":700,"next":800,"later":[800,"not saved"]}}
+{"k":"2785 b. the same, Weekly pays","hand":[800,700,700,800,800],"got":{"before":800,"running":700,"finished":700,"next":800,"later":[800,"not saved"]}}
+{"k":"2785 c. 40 back on the same card, 25 due, Weekly pays 25","hand":[800,740,740,800,800],"got":{"before":800,"running":740,"finished":715,"next":800,"later":800}}
+{"k":"2785 d. bought last period, back now on the same card, the 40 paid","hand":[700,760,860,800,800],"got":{"before":700,"running":800,"finished":900,"next":800,"later":800}}
+{"k":"2588 c. a card being paid down","hand":[760,760,760,800,800],"got":{"before":760,"running":760,"finished":760,"next":800,"later":800}}
+{"k":"2605 a. last period's bill of 100 charged now, 160 paid, 60 due","hand":[700,740,740,800,800],"got":{"before":700,"running":740,"finished":640,"next":800,"later":800}}
+{"k":"2605 b. the same, paid as 60 and 100","hand":[700,740,740,800,800],"got":{"before":700,"running":740,"finished":640,"next":800,"later":800}}
+{"k":"2605 c. the same, 120 due and paid","hand":[700,780,780,800,800],"got":{"before":700,"running":780,"finished":680,"next":800,"later":800}}
+{"k":"2605 g. 100 bought on it, the 60 paid","hand":[800,700,700,800,800],"got":{"before":800,"running":700,"finished":640,"next":800,"later":800}}
+{"k":"2525 f. a card being paid down: interest 14 last period, the 40 paid now","hand":[786,774,774,800,800],"got":{"before":786,"running":760,"finished":760,"next":800,"later":800}}
+{"k":"2525 h. interest 14 now, 54 paid, 40 due, paid down","hand":[800,746,746,800,800],"got":{"before":800,"running":746,"finished":746,"next":800,"later":800}}
+{"k":"2525 i. 80 bought last period on a card being paid down, the 60 paid","hand":[720,800,800,800,800],"got":{"before":720,"running":740,"finished":740,"next":800,"later":800}}
+{"k":"payer e. 60 bought, Savings pays 60, then Bills 100","hand":[800,700,700,800,800],"got":{"before":800,"running":700,"finished":700,"next":800,"later":800}}

@@ -10,7 +10,7 @@
  * Paid before the payday, wholly or partly: a payment comes off the period it left Bills in, once, so the period before (850 too, saved
  * on Nov 20) loses what left early, and this one only what left in it. Open, saved and reopened read the same.
  * If an older version saved that period and took less off, the rest comes off this one, and both writers save it so.
- * The bill itself counts 60 every time. What is not proved to have left in this period stays unknown and saves no complete close.
+ * What is not proved to have left in this period is not taken off in it, and does not keep the close waiting.
  * `node test/test-statement-line-close.js` */
 const test = require('node:test');
 const assert = require('node:assert/strict');

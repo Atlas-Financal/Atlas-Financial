@@ -68,8 +68,10 @@ async function read(rows, { silent = false, payDownOnly } = {}) {
       }
     }
   }
-  // One receipt too few: which payment it belongs to is not this card's doubt alone, so nothing is released (unchanged).
-  check('two payments and one receipt stay held', (await read([paid(160, day), named(160, '2026-09-20'), receipt(160, day)])).coverage, 'unavailable');
+  // #2554: one receipt too few, but one debit names the card. It keeps its receipt; the unnamed one still costs cash once.
+  check('one receipt: named debit keeps the receipt', await read([paid(160, day), named(160, '2026-09-20'), receipt(160, day)]),
+    { status: 'rendered', surplus: -520, unnamed: 160, left: 480, now: null, coverage: 'ready', held: [],
+      first: [true, 160, 160], second: [false, 0, 50] });
 
   // A note that names the card by the amount alone (OD-042) still says which card the cash went to: it counts once, 480 and never 640
   // (Amendment 3.11), and ticks no minimum by itself.

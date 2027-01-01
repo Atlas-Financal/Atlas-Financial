@@ -2,7 +2,8 @@
 // A refresh with nothing new worked a whole recommendation out on the server's own thread, for two figures the held picture had already.
 // Now they stay with the picture. Counted through the real refresh and the real memory: none for a reading that changed nothing, one for
 // each thing that did change or could have, and Forecast is asked again after a failure. Then the claim behind it: the lists of ended
-// periods and the time of the check move neither figure, also where the Surplus is withheld. Invented figures only.
+// periods and the time of the check move neither figure, also where the Surplus is withheld. Only what an ended period waits for does: the running
+// one holds nothing of it (the one card rule), so those lists are part of the question. Invented figures only.
 const assert = require('node:assert/strict');
 const path = require('node:path');
 process.env.REFRESH_HOUSEHOLD_START = '2026-09-18';
@@ -56,6 +57,11 @@ function heldPictures() {
   const same = (a, b, later) => Memory.sameActiveQuestion(a, b, later);
   assert.equal(same(question(undefined, 'a'), question(lists(Forecast.addDays(start, -1)), 'a')), true, 'lists of ended periods');
   assert.equal(same(question(undefined, 'a'), question(lists(start), 'a')), false, 'a list that names the running period');
+  for (const waits of [{ cardWaits: [{ end: Forecast.addDays(start, -1), card: 'invented' }] }, { waitsOver: [Forecast.addDays(start, -1)] }, { unsavedEnds: [Forecast.addDays(start, -1)] },
+    { waitingPaymentFigures: [{ end: Forecast.addDays(start, -1), amount: null }] }]) {
+    assert.equal(same(question(undefined, 'a'), question(waits, 'a')), false, 'an ended period waits: ' + Object.keys(waits));
+    assert.equal(same(question(waits, 'a'), question(structuredClone(waits), 'a')), true, 'and the same wait asks nothing new');
+  }
   assert.equal(same(question(undefined, 'a'), question(undefined, 'b')), false, 'another reading');
   assert.equal(same(question(undefined, 'a'), question(undefined, 'b'), true), true, 'the same reading, checked again');
   const closes = { periodHistory: [{ kind: 'closing' }] };
@@ -86,11 +92,14 @@ function listsMoveNothing(data) {
   const plain = figures(data), start = cycle(data.plan, data.meta.asOf).start, end = Forecast.addDays(start, -1);
   const before = { start: cycle(data.plan, end).start, end };
   if (Number.isFinite(plain[0])) known++; else withheld++;
-  for (const closedPeriods of [undefined, { missing: { end, refs: ['invented'] },
+  // The same reading has the same waits, whatever lists are added to it or taken from it.
+  const { cardWaits, waitsOver, unsavedEnds, waitingPaymentFigures } = data.liveOverlay.closedPeriods || {};
+  const waits = Object.fromEntries(Object.entries({ cardWaits, waitsOver, unsavedEnds, waitingPaymentFigures }).filter(([, list]) => list));
+  for (const lists of [undefined, { missing: { end, refs: ['invented'] },
     readings: [{ ...before, asOf: end, amount: 12.34, budget: 5 }], reviews: [{ ...before, originalReadAt: 'x', rows: [] }],
     reads: [{ ...before, list: [{ asOf: start, at: 'x', unnamed: 700, rows: [['groceries', 99900]] }] }] }]) {
     const copy = structuredClone(data);
-    copy.liveOverlay.closedPeriods = closedPeriods;
+    copy.liveOverlay.closedPeriods = lists || Object.keys(waits).length ? { ...waits, ...lists } : undefined;
     copy.liveOverlay.fetchedAt = '2099-01-01T00:00:00.000Z';
     assert.deepEqual(figures(copy), plain);
   }

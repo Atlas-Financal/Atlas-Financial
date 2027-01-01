@@ -11178,6 +11178,8 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
         && MinimumCategory.precedesMarkedStatement(tx, flags.cardPaymentNoteDestination, payeeDestination)
         ? { cardMinimumBeforeClose: true } : {}),
       ...(amount > 0 && MinimumCategory.namesOlderStatement(tx, flags.cardPaymentNoteDestination) ? { cardMinimumOlderStatement: true } : {}),
+      // Which statement that is: only its own minimum, while it is open, is met by the payment (forecast-card-rule.js).
+      ...(amount > 0 && MinimumCategory.statementNamed(tx, flags.cardPaymentNoteDestination || payeeDestination) ? { cardMinimumStatement: MinimumCategory.statementNamed(tx, flags.cardPaymentNoteDestination || payeeDestination) } : {}),
       ...(amount > 0 && MinimumCategory.namesStatement(tx, flags.cardPaymentNoteDestination) ? { cardMinimumNamed: true } : {}),
       // The note speaks of the minimum in other words: no statement to settle, but not a note that names only the card.
       ...(amount > 0 && flags.cardPaymentNoteDestination && /\bminimum\b/i.test(tx.notes || '') && !MinimumCategory.namesStatement(tx, flags.cardPaymentNoteDestination) ? { cardMinimumMentioned: true } : {}),
@@ -11188,6 +11190,13 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
       // TD "PAYMENT - THANK YOU" card credit (Grok Bot ruling): only the
       // boolean enters the packet, never the bank description.
       ...(flags.tdCardPaymentCredit === true ? { tdCardPaymentCredit: true } : {}),
+      // A positive issuer row with the exact bank payment wording is not
+      // a payment by itself. Preserve only its boolean proof so the card
+      // rule may recognize a separately proved same-card bank return.
+      ...(amount > 0 && tx.pending === false && savingsPostingEvidence === 'posted'
+        && atlasAccountRole(mapping) === 'revolving-credit'
+        && /^payment - thank you$/i.test(String(tx.originalName || '').trim())
+        ? { issuerPositivePaymentWords: true } : {}),
       ...(amount > 0 && tx.pending === false && savingsPostingEvidence === 'posted'
         && atlasAccountRole(mapping) === 'revolving-credit' && MinimumCategory.paymentReversal(tx)
         ? { cardPaymentReversal: true,
@@ -11206,6 +11215,8 @@ function sanitizedCurrentPeriodActualsPass(report, opts) {
       // money onto the card counts from either (owner rule). The generic TD
       // "TFR-TO C/C" names no card and never sets this.
       ...(amount > 0 && payeeDestination ? { cardPaymentDestination: payeeDestination } : {}),
+      // The bank's words can be read as two cards (MBNA and Canadian Tire): they name neither for sure.
+      ...(amount > 0 && payeeDestination === 'mbna' && /\bcan(adian)? tire\b/i.test(tx.originalName || tx.payee || '') ? { cardPaymentWordsUnclear: true } : {}),
       ...(CARD_ISSUER_TEXTS.filter(issuer => issuer.test(tx.originalName || tx.payee || '')).length > 1 ? { payeeNamesTwoCards: true } : {}),
       cardFinanceChargeIdentity: flags.cardFinanceChargeIdentity,
       ...(flags.helocFinanceChargeIdentity === true ? { helocFinanceChargeIdentity: true } : {}),

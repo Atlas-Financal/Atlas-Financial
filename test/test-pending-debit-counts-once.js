@@ -44,7 +44,7 @@ const surplus = (data, period) => driver.advise(data).payPeriodViews.find(view =
 
 // The page of the first period on its last day, on payday, when the bank has decided (Oct 3), and at the end (Oct 8); what both saves hold of
 // it on payday and at the end; the next period on its last day and as both saves hold it. `unpaid`: a card minimum of 12 was never paid.
-// The planned reserve still comes off the ended period, and after five delivered days resolve the missing cash hold the close can save unpaid.
+// The running period holds it, the ended one lets go of it (one card rule), and after five delivered days resolve the missing cash hold the close can save unpaid.
 const canonical = () => { const data = H.canonical(); data.plan.obligations = data.plan.obligations.filter(item => item.id !== 'mortgage-pay'); return data; };
 async function play(rows, { unpaid = false, restart = false, next = true, spent } = {}) {
   const all = rowsFor({ rows: () => [...groceries(spent), ...rows], drop: event => event.rows.some(item => item.cat === 'Mortgage' || unpaid && item.date === '2026-09-20') });
@@ -132,7 +132,9 @@ const both = value => [value, value], WAIT = both('waits');
   for (const kind of ['loan', 'person']) {
     for (const way of ['still pending', 'posts on the last day, no link', 'posts on the first day after, no link', 'posts on the first day after, linked', 'vanishes']) {
       if (kind === 'person' && !/after, no link|vanishes/.test(way)) continue;
-      const { last, payday, known, end, next, nextSaved } = RIGHT[way];
+      // One card rule (RULE.md 7): the ended period lets go of the 12 nobody paid, so it is 12 higher, and the running one holds it once, 12 lower.
+      const free = value => (typeof value === 'number' ? value + 12 : value), { last, nextSaved } = RIGHT[way];
+      const payday = free(RIGHT[way].payday), known = free(RIGHT[way].known), end = free(RIGHT[way].end), next = RIGHT[way].next - 12;
       const expected = kind === 'loan' && ['posts on the first day after, no link', 'vanishes'].includes(way)
         ? { last, payday, known: null, knownSaved: WAIT, savedOnPayday: WAIT, end, saved: both(end), next, nextSaved, currentUnchanged: true }
         : { last, payday, known, end, next, nextSaved };
@@ -148,10 +150,10 @@ const both = value => [value, value], WAIT = both('waits');
   // and 2,128 once the 200 is the next period's. During the unlinked disappearance the old waiting overlap is unknown.
   await check('loan, Budget left over: posts on the first day after, no link', WAYS['posts on the first day after, no link'](KINDS.loan),
     { last: 1778, payday: 1928, savedOnPayday: WAIT, known: null, knownSaved: WAIT, end: 2128, saved: both(2128), nextSaved: both(N - 200), currentUnchanged: true }, { spent: 64000, next: true });
-  // The unpaid minimum is still reserved in the 82. The finished period releases only the 150 unused Budget,
-  // then the resolved, never-posted old cash hold is removed: 3,100 - 250 - 82 - 640 = 2,128.
+  // The finished period releases the 150 unused Budget and the 12 nobody paid (one card rule), which goes on once:
+  // 3,100 - 250 - 70 - 640 - 200 = 1,940; then the resolved, never-posted old cash hold is removed: 2,140.
   await check('loan, Budget left over, a minimum never paid: posts on the first day after, no link', WAYS['posts on the first day after, no link'](KINDS.loan),
-    { last: 1778, payday: 1928, savedOnPayday: WAIT, known: null, knownSaved: WAIT, end: 2128, saved: both(2128), currentUnchanged: true }, { spent: 64000, unpaid: true });
+    { last: 1778, payday: 1940, savedOnPayday: WAIT, known: null, knownSaved: WAIT, end: 2140, saved: both(2140), currentUnchanged: true }, { spent: 64000, unpaid: true });
   // Money that leaves Savings never was in this Surplus.
   await check('from Savings: still pending', WAYS['still pending'](KINDS.fromSavings), { last: 1948, payday: 1948, end: 1948, next: N });
   assert.ok(ran, 'no such case');

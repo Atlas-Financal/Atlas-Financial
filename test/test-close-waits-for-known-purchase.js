@@ -12,7 +12,7 @@ const PERIOD = { start: '2026-09-18', end: '2026-10-01' };
 const NEXT = { start: '2026-10-02', end: '2026-10-15' };
 const WHOLE = [1948, 820, 'complete-at-capture'];
 const SHORT = [2148, 620, 'complete-at-capture'];
-// 910 and not 885: the note names only the card, so the 25 repay the 120 of Sep 27 that are already counted (#2656, case 46).
+// The generic 25 repays the previously counted 120 and meets the minimum with the same cash.
 const NEXT_WHOLE = [910, 0, 'complete-at-capture'];
 const WAITS = 'history-closing-incomplete';
 // A row that was pending and is gone: waited for until its account has synced this many days after the first reading without it.

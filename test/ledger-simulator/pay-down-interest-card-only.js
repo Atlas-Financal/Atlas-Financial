@@ -41,6 +41,7 @@ async function read(rows) {
 const charge = (amount, extra) => ['card', amount, ROW_DATE, 'purchase', { category_name: 'Uncategorized', ...extra }];
 async function provePayDownInterestCardOnly() {
   const none = await read([]);
+  assert.deepEqual([none.close, none.surplus], [1350, 850], 'No prior qualified unpaid minimum: main absolute baseline');
   assert.deepEqual([none.groceriesSpent, none.hold, none.card[0]], [0, 150, 0], 'control: nothing on the card, nothing in the Budget');
 
   // 1. Interest by the bank's own description, filed by the household under a Budget category: still card only.
@@ -55,8 +56,8 @@ async function provePayDownInterestCardOnly() {
     assert.equal(got.hold, none.hold, label + ': the Budget hold does not move');
     assert.deepEqual([got.card[0], got.card[1], got.card[2]], [amount, amount, amount], label + ': counted once on the card (spent, target, deduction)');
     assert.equal(got.card[3], none.card[3] + amount, label + ': the card balance carries it');
-    assert.equal(none.close - got.close, amount, label + ': the planned close drops once, by the card repayment, not twice');
-    assert.equal(none.surplus - got.surplus, amount, label + ': Surplus drops once');
+    assert.equal(got.close, 1350 - amount, label + ': absolute planned close drops once');
+    assert.equal(got.surplus, 850 - amount, label + ': absolute Surplus drops once');
   }
 
   // 2. Controls: the exclusion is the interest marker, not a blanket. A neutral-description purchase on the same card

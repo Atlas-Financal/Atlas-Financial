@@ -28,7 +28,8 @@ function asked(plan, asOf, options) {
   const ends = options.waitingEstimateEnds || [];
   return { payPeriodViews: Forecast.recommend(plan, asOf, options).payPeriodViews
     .filter(view => view.role === 'active' || ends.includes(view.end))
-    .map(({ role, start, end, budgetHold, budgetProgress, bills, stackSummary }) => ({ role, start, end, budgetHold, budgetProgress, bills, stackSummary })) };
+    .map(({ role, start, end, budgetHold, budgetProgress, bills, stackSummary, cardWaitsUnread }) => ({ role, start, end, budgetHold, budgetProgress, bills, stackSummary,
+      ...(cardWaitsUnread ? { cardWaitsUnread } : {}) })) }; // its figure cannot hold the card payments that are waited for
 }
 
 // In the worker: `recommend` answers, and `list` has what it was asked.

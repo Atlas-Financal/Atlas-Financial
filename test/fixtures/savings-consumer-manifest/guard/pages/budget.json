@@ -15,6 +15,7 @@
   "public/forecast-savings.js",
   "public/forecast-budget-inputs.js",
   "public/forecast-period-waterfall.js",
+  "public/forecast-card-rule.js",
   "public/forecast-recommend.js",
   "public/forecast-trajectory.js",
   "public/forecast.js",
@@ -28,5 +29,5 @@
   "public/stack-credit.js",
   "public/stack-sheet.js"
  ],
- "html": "4c94e27a4212e0e70c02a9a75c7bb3888a750c385870edf255a00c2917a32d1f"
+ "html": "194595516694345fd9705df98970976b1c9115631076121fc1376931d46c925f"
 }
