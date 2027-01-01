@@ -57,6 +57,7 @@ function household(c, day, stamp) {
       salaryReceiptPayeePatterns: [WHO] });
   }
   if (c.reserve) w.savingsPool = {}; // Savings as a reserve account, as in the live map
+  w.categories.push(...(c.categories || []));
   if (c.windowStart) w.windowStart = c.windowStart(day);
   const main = [-3, -2, -1, 0, 1, 2, 3].map(n => addDays(c.start, 14 * n)).filter(d => !(c.mainLate || {})[d]).map((date, i) => ({ id: 690000 + i, account: 'bills', date, amount: -1000, payee: 'Invented employer', category: 'Payroll' }));
   w.transactions = [...main, ...c.rows.flat()].filter(r => day >= (r.seen || r.date) && !(r.gone && day >= r.gone)

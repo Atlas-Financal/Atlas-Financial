@@ -514,6 +514,26 @@ function salarySourceReceipts(input, rules) {
   return receipts;
 }
 
+// Owner, 2027-01-01: money from an account outside the household (the earner's own) that the ledger files under an income category other
+// than pay is Other income where it lands. The ledger decides; a wrong filing is corrected there. Proof is the bank's reference on both
+// sides: one debit in the outside account and, on one household cash account, receipts that add up to it (several when the ledger split
+// it). Returns the filed receipts; salaryDescriptionEligible keeps the same rows from being read as the pay.
+function outsideIncomeMoves({ transactions, accountMap }) {
+  const flags = tx => Forecast.classifyCurrentPeriodTransaction.derivedFlags({ originalName: tx.originalName });
+  const cents = tx => Math.round(lunchMoneyDebitAmount(tx.amount) * 100), role = tx => mappingFor(accountMap, tx.providerAccountId)?.atlasRole;
+  const rows = (transactions || []).filter(tx => tx && hasPostedReceipt(tx) && parseIsoDate(tx.date) && tx.currency === 'cad'
+    && !tx.isGroup && !tx.coverageCurrencyConflict && !tx.pendingPostedAmbiguous);
+  const receipt = tx => cents(tx) < 0 && role(tx) === 'household-cash' && flags(tx).bankTfrReceipt === true;
+  return new Set(rows.filter(tx => {
+    if (tx.isIncome !== true || NEAR_PAYDAY_SALARY_CATEGORY.test(String(tx.categoryLabel || '')) || !receipt(tx)) return false;
+    const sides = rows.filter(other => businessDaysApart(other.date, tx.date) <= 1 && flags(other).tfrReference === flags(tx).tfrReference);
+    const [debit, second] = sides.filter(other => cents(other) > 0);
+    return !!debit && !second && role(debit) === EXTERNAL_LIVE_ROLE && flags(debit).tfrDirection === 'TO'
+      && sides.reduce((total, other) => total + cents(other), 0) === 0
+      && sides.every(other => other === debit || (receipt(other) && String(other.providerAccountId) === String(tx.providerAccountId)));
+  }));
+}
+
 // The earner's own account pays the household's line of credit and only the rest of the pay is moved to Bills. The whole pay is
 // income already (salarySourceReceipts), so that payment is the household's: it settles the line's minimum and comes off, never one
 // without the other. Read only from an exact picture, all of it in one pay period: one posted debit of the pay account and one posted
@@ -723,5 +743,6 @@ return {
   salaryReceiptTransferHits,
   salarySourceReceipts,
   keptBackLinePayments,
+  outsideIncomeMoves,
 };
 };
