@@ -40,6 +40,20 @@ const fetched = async () => (await (await real(base + '/james/waiting', { header
     const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, reducedMotion: 'reduce' }), page = await context.newPage(), errors = [];
     page.on('pageerror', e => errors.push(e.message));
     await context.request.post(base + '/login', { form: { password: ENV.SITE_PASSWORD } });
+    // A Money decision invokes the real page refresh. This invented baseSource
+    // application has no provider; its force endpoint otherwise answers with
+    // the old legacy 200 and starts a second reload during our explicit reload.
+    // Stand in for the live provider admission just as the other chat suite
+    // does, using the authenticated fixture's actual body and status.
+    await context.route(u => u.pathname === '/data.json' && u.searchParams.has('refresh'), async route => {
+      const force = new URL(route.request().url()).searchParams.get('refresh') === 'force';
+      const now = await route.fetch({ url: base + '/data.json' });
+      if (now.status() !== 200) return route.fulfill({ response: now });
+      return route.fulfill({ response: now, status: force ? 202 : 200,
+        headers: { ...now.headers(), ...(force ? { 'x-atlas-refresh-state': 'running' } :
+          { 'x-atlas-observation-qualified': 'true', 'x-atlas-refresh-admission': 'eligible-for-display' }) } });
+    });
+
     await page.goto(base + '/'); await page.locator('#money-bot').waitFor(); await page.locator('#money-bot').tap();
     return { context, page, errors, write: async text => { await page.fill('#money-msg', text); await page.press('#money-msg', 'Enter'); },
       heard: text => page.locator('.money-it p', { hasText: text }).waitFor(), line: () => page.locator('.money-wait').allTextContents(), notes: () => page.locator('.money-note').allTextContents(),
