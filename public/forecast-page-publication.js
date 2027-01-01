@@ -1783,11 +1783,16 @@
         ? allItems.find(item => item?.key === memberKeys[0]) : null;
       const doneOn = finishedItem && dated(finishedItem) ? addDays(finishedItem.finishDate || finishedItem.date, 1) : null;
       // A closed goal can use a proved opening. Paid is an independent spending fact.
-      const completedFunded = ownerPaid
+      const completionFunding = ownerPaid
         ? savingsLinkTarget.itemFunding({ key: row.key, members: memberKeys, tallyOnly: true },
-          displaySpend, null, asOf, opts).fundedGross : itemFunding?.fundedGross;
+          displaySpend, null, asOf, opts) : itemFunding;
+      const completedFunded = completionFunding?.fundedGross;
+      // The completed detail alone carries the already-qualified Remaining.
+      // Its open-pool fundingBasis is deliberately absent; do not borrow a new
+      // share, a goal price, or a later reading to fill that gap.
       const completedFigure = { plannedCost: costCents == null ? null : costCents / 100,
         funded: completedFunded?.amount ?? null, spent: spentCents == null ? null : spentCents / 100,
+        remaining: completionFunding?.remaining?.amount ?? null,
         trust: completedFunded?.amount != null ? completedFunded.trust : savingsLinkTarget.goalTrust(plan, memberKeys) };
       const completed = doneOn && pourStart && periodEnd && shownOn && doneOn >= pourStart && doneOn <= periodEnd && doneOn <= shownOn
         && costCents > 0 ? completedFigure : null;

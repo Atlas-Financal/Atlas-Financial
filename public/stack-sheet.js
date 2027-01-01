@@ -312,7 +312,13 @@
     const linkedPaid = cost.paid?.status === 'known' && cost.observedLinked?.amount === cost.paid.amount;
     const over = linkedPaid && cost.overspend?.status === 'known' ? cost.overspend.amount : null;
     const savings = v.stackSummary.savingsAtBalance || v.stackSummary.savings;
-    const funds = item.itemFunding ? item.itemFunding.funded.amount : savings.items.find(entry => entry.id === item.key)?.saved;
+    // Completion is its own published fact. The open-item funding basis no
+    // longer applies, and the sheet never infers the amount from today's pot.
+    const completion = item.completed;
+    const funds = completion ? completion.funded
+      : item.itemFunding ? item.itemFunding.funded.amount : savings.items.find(entry => entry.id === item.key)?.saved;
+    const sheetFunding = completion ? { ...item.itemFunding, remaining: { amount: completion.remaining } } : item.itemFunding;
+    const fundedRow = row('Funded', num(funds) ? txMoney(funds) : completion || item.itemFunding ? '\u2014' : null);
     const planned = cost.originalCost?.status === 'known' ? cost.originalCost.amount : null;
     const goal = savingsGoal(item) ?? (item.goalDisplay ? null : savings.items.find(entry => entry.id === item.key)?.needed);
     const goalRow = row('Goal', num(goal) ? txMoney(goal) : '\u2014');
@@ -322,14 +328,14 @@
     const paid = item.ownerPaid || item.linkedPaid;
     return head('Savings', item.label, dueText(item))
       + (savings.balanceDates ? plain('From bank balance · ' + savings.balanceDates.map(date).join(' / ')) : '')
-      + (paid ? '<dl>' + row('Paid', cost.paid?.status === 'known' ? txMoney(cost.paid.amount) : 'Amount not given')
+      + (paid ? '<dl>' + row('Paid', cost.paid?.status === 'known' && num(cost.paid.amount) ? txMoney(cost.paid.amount) : completion ? '\u2014' : 'Amount not given')
         + row('Planned', num(planned) ? txMoney(planned) : null) + '</dl>'
         + (over > 0 ? plain(`${txMoney(over)} over the ${num(planned) ? txMoney(planned) + ' ' : ''}planned cost`) : '')
         : '')
       + (spentGoalLabel(item, spend) === 'Over goal' || (item.showSpentOfGoal === true && !spend?.retainedAsOf
         && item.goalDisplay?.sameRoster !== false && num(goal) && num(spend?.amount) && spend.amount > goal)
         ? plain('Over goal') : '')
-      + spendHtml(spend, item.itemFunding, paid ? '' : goalRow + row('Funded', num(funds) ? txMoney(funds) : item.itemFunding ? '\u2014' : null))
+      + spendHtml(spend, sheetFunding, paid ? completion ? fundedRow : '' : goalRow + fundedRow)
       + members;
   }
 

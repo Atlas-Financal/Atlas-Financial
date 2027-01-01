@@ -455,7 +455,7 @@
       const heldOf = heldOutflowReader(plan, packet, opts, through);
       for (const tx of packet.transactions) {
         if (!tx || !tx.date || tx.date < windowStart || (through && tx.date > through)
-          || skipSplitParent(tx, packet) || tx.accountRole !== 'household-cash'
+          || skipSplitParent(tx, packet) || (tx.accountRole !== 'household-cash' && tx.keptBackLinePayment !== true)
           || movedCash.has(tx) || isPossibleReplacementPending(tx, duplicateIds)
           || opts.budgetPayerEvidence?.cardDebits?.has(tx)) continue;
         const amount = Number(tx.amount);
@@ -2569,7 +2569,7 @@
       // Prior unpaid card reserves already came off the old close. Keep
       // the bank-date receipt whole, but use the existing earlier-minimum
       // release and cash-excess terms for that old-reserve overlap.
-      const lateCarry = new Map(), lateOther = new Map(), carryApplied = new Map(), lateAppliedRefs = new Map();
+      const lateCarry = new Map(), lateOther = new Map(), carryApplied = new Map(), lateAppliedRefs = new Map(), archivedOwnerRefs = new Set();
       const noteOther = (part, cents) => {
         if (cents <= 0) return;
         lateOther.set(part.card, (lateOther.get(part.card) || 0) + cents);
@@ -2584,8 +2584,9 @@
           if ((incumbentEarly.get(part.card) || []).some(row => row.due === part.due && row.counted > 0)) continue;
           const carried = bills.filter(row => row.carriedRemainder?.obligationId === part.id
             && row.carriedRemainder.from === part.due);
-          if (carried.length > 1) continue;
+          if (carried.length > 1 || part.archivedOwner && carried.length) continue;
           lateAppliedRefs.set(ref, (lateAppliedRefs.get(ref) || 0) + part.cents);
+          if (part.archivedOwner) archivedOwnerRefs.add(ref);
           if (carried.length === 1) {
             const key = part.card + '@' + part.id + '@' + part.due;
             const cents = Math.min(part.cents, Math.max(0, (savingsCents(carried[0].planned, true) || 0) - (carryApplied.get(key) || 0)));
@@ -2715,6 +2716,20 @@
             spendingRoom.set(ref, (spendingRoom.get(ref) || 0) - cents);
             onExact.set(row.account, (onExact.get(row.account) || 0) + cents);
             if (row.spendingCardExcess === true) onSpending.set(row.account, (onSpending.get(row.account) || 0) + cents);
+          }
+        }
+        // A finished period's payDownCash reads its paid rows, not the active
+        // excess list. With the exact archived owned statement and a single
+        // paid row on that card, the remaining same-ref excess is proved too.
+        // Do not attribute an aggregate of several payments, Weekly or a
+        // different statement's reserve to this old receipt.
+        if (lookback && archivedOwnerRefs.size) {
+          const paid = (cardCoverage.payDownPaid || []).filter(row => row.date >= window.start && row.date <= window.end);
+          for (const row of paid) {
+            if (!archivedOwnerRefs.has(row.ref) || paid.filter(other => other.account === row.account).length !== 1
+                || row.ahead || row.weekly || row.minimumReadAfter) continue;
+            const cents = Math.min(spendingRoom.get(row.ref) || 0, savingsCents(row.amount, true) || 0);
+            if (cents > 0) { spendingRoom.set(row.ref, (spendingRoom.get(row.ref) || 0) - cents); onExact.set(row.account, (onExact.get(row.account) || 0) + cents); }
           }
         }
         let totalReleased = 0, spendingReleased = 0;
