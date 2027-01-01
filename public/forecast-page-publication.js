@@ -1497,20 +1497,22 @@
     stream && stream.id === row?.id && stream.supersedesOccurrence?.id === 'payrollBonus');
   // What one pay period leaves over, for the later periods' Savings: its published Surplus, the first day after it, and its bonus.
   // `counted` is the part of the bonus inside that Surplus, and only that is saved: a bonus its period holds to confirm, or does not
-  // count at all, is not. Its arrival changes nothing. What the ledger shows moved from Bills to Savings since then is in today's balance
-  // and is not saved a second time; the rest is still to go there.
+  // count at all, is not. Whether it has arrived changes nothing.
+  // What was moved from Bills to Savings out of this period's money is in today's balance already, so that much less is still to come:
+  // first of the bonus, then of the rest. A move in the days after payday is the finished period's Surplus (paydayTransferSurplus).
   function savingsPeriodAhead(view, plan, opts) {
     const surplus = view.stackSummary?.surplus, cents = value => Number.isFinite(value) ? stackCents(value) : null;
-    return { surplus: cents(surplus?.amount), after: addDays(view.end, 1),
-      bonuses: (Array.isArray(view.income) ? view.income : []).filter(row => isPayrollBonus(row, plan)).map(row => {
-        const received = incomeReceivedAmount(row);
-        const counted = surplus?.incomeBasis === 'verified-only' ? cents(received ?? 0) : cents(calendarIncomeContribution(row));
-        if (received === null) return { date: row.date, counted, saved: row.toConfirm === true ? 0 : Number.isFinite(row.amount) ? counted : null };
-        const arrived = (row.recon || []).map(tx => tx.date).filter(savingsDate).sort()[0] || row.date;
-        const moved = paydayPairs(plan, opts).filter(pair => pair.date >= arrived && pair.date <= view.end)
-          .reduce((sum, pair) => sum + stackCents(pair.amount), 0);
-        return { date: row.date, counted, saved: Math.max(0, counted - moved) };
-      }) };
+    const closing = addDays(view.start, PAYDAY_TRANSFER_WINDOW_DAYS);
+    let moved = paydayPairs(plan, opts).filter(pair => pair.date > closing && pair.date <= view.end)
+      .reduce((sum, pair) => sum + stackCents(pair.amount), 0);
+    const bonuses = (Array.isArray(view.income) ? view.income : []).filter(row => isPayrollBonus(row, plan)).map(row => {
+      const counted = surplus?.incomeBasis === 'verified-only' ? cents(incomeReceivedAmount(row) ?? 0) : cents(calendarIncomeContribution(row));
+      const there = Math.min(moved, Math.max(0, counted || 0));
+      moved -= there;
+      return { date: row.date, counted, saved: row.toConfirm === true ? 0 : Number.isFinite(row.amount) ? counted - there : null };
+    });
+    const left = cents(surplus?.amount);
+    return { surplus: left === null ? null : left - moved, after: addDays(view.end, 1), bonuses };
   }
   // The Savings card of every pay period after the next one (owner, amendment 3.31): what Savings holds on its first day when every
   // period until then ends as its own Surplus says. It runs after every period's Surplus is final and writes those cards only.

@@ -121,9 +121,16 @@ test('the arrival of the bonus, and its move to Savings, change no later card', 
   assert.deepEqual(shown({ patch: arrives() }), planned, 'in Bills');
   assert.deepEqual(shown({ savings: 1300, patch: arrives(...move(300)) }), planned, '300 of it in Savings, 400 in Bills');
   assert.deepEqual(shown({ savings: 1700, patch: arrives(...move(700)) }), planned, 'in Savings');
-  // 300 more than the bonus is any other move: 2,000 + 1,000 + 1,000 = 4,000. So are 300 moved the day before it came: 1,300 + 1,700 + 1,000.
-  assert.deepEqual(shown({ savings: 2000, patch: arrives(...move(1000)) }), [1700, 4000, 5000, 6000, 7000], 'moved with 300 more');
-  assert.deepEqual(shown({ savings: 1300, patch: arrives(...move(300, '2026-10-12')) }), [1700, 4000, 5000, 6000, 7000], 'moved before it came');
+  // 300 more than the bonus is part of A's own Surplus, moved early: Bills has that much less to give. 2,000 + 700 + 1,000 = 3,700.
+  assert.deepEqual(shown({ savings: 2000, patch: arrives(...move(1000)) }), planned, 'moved with 300 more');
+  // A move up to three days after payday (Oct 9) is the finished period's Surplus: 1,300 + 1,700 + 1,000 = 4,000.
+  const more = [1700, 4000, 5000, 6000, 7000];
+  assert.deepEqual(shown({ savings: 1300, patch: arrives(...move(300, '2026-10-09')) }), more, 'the finished period, on payday');
+  assert.deepEqual(shown({ savings: 1300, patch: arrives(...move(300, '2026-10-12')) }), more, 'the finished period, on the third day after');
+  // The same without any bonus: 300 of A's 1,000 moved early leave 3,000; 300 of the finished period make it 3,300.
+  const early = (amount, date) => w => { w.transactions.push(...move(amount, date)); };
+  assert.deepEqual(shown({ bonus: null, savings: 1300, patch: early(300, '2026-10-14') }), [1000, 3000, 4000, 5000, 6000], 'no bonus, moved early');
+  assert.deepEqual(shown({ bonus: null, savings: 1300, patch: early(300, '2026-10-09') }), [1000, 3300, 4300, 5300, 6300], 'no bonus, on payday');
   // Only the Bills side is in the ledger: the 700 comes off A as money nobody has named, 1,000. Savings 1,700: 1,700 + 1,000 + 1,000 = 3,700.
   assert.deepEqual(shown({ savings: 1700, patch: arrives(move(700)[0]) }), [1000, 3700, 4700, 5700, 6700], 'one side of the move');
   // A period that is short without it: A 1,000 - 1,600 = -600, B -200, C -200. The bonus pays none of that, before or after it came:
