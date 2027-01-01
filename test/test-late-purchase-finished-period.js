@@ -8,7 +8,9 @@
  * `node test/test-late-purchase-finished-period.js [part of a name]` */
 const assert = require('node:assert/strict'), path = require('node:path');
 const { H, at, rowsFor, identity, reading } = require('./lib/refresh-household/scenario'), cases = require('./lib/refresh-household/cases');
-const driver = require('./lib/refresh-household/driver')(path.join(__dirname, '..'), { identity });
+// These figure assertions use a loopback mock, not provider connection reuse. Avoid a stale
+// idle loopback socket after a long synchronous render or capture on a loaded shard.
+const driver = require('./lib/refresh-household/driver')(path.join(__dirname, '..'), { identity, closeConnections: true });
 const { loadStackPage, stripMarkup } = require('./lib/budget-page-harness');
 const Cards = require('../public/forecast-card-period'), { carry } = require('../scripts/closed-period-display');
 driver.setMap(H.accountMap);
@@ -38,6 +40,9 @@ async function play(sc) {
   return out;
 }
 const old = (x, start = P) => { const p = x.read.period(start); return p && [p.surplus, p.spent]; };
+const closeRows = (x, start = P) => JSON.parse(x.saved).filter(row =>
+  row.content?.kind === 'closing' && row.content.period.start === start);
+const closeAmounts = (x, start = P) => closeRows(x, start).map(row => row.content.publication.closeStackSurplus.amount);
 const shop = (cents, extra = {}) => ({ acct: 'chequing-b', date: '2026-10-01', cents, from: at('2026-10-03', 8), ...extra });
 const base = { acct: 'chequing-b', date: '2026-09-25', cents: 82000, from: at('2026-09-25', 8) };
 const FIRST = ['2026-10-02', 7.5], SECOND = ['2026-10-03', 12];
@@ -53,7 +58,7 @@ for (const [name, acct] of [['from chequing', 'chequing-b'], ['on a card', 'trav
     assert.deepEqual(old(r[0]), [1948, 820]);
     same(r, 1, [1868, 900]);
     assert.deepEqual([r[1].read.surplus, r[1].read.spent], [95, 0], 'none of it is in the new period');
-    assert.equal(r.at(-1).saved.includes('1948'), true); assert.ok(r.at(-1).saved.startsWith(r[0].saved.slice(0, -1)), 'the saved record is as it was');
+    assert.deepEqual(closeAmounts(r.at(-1)), [1948]); assert.ok(r.at(-1).saved.startsWith(r[0].saved.slice(0, -1)), 'the saved record is as it was');
   };
   tests[`the same ${name}, after a restart that finds no kept picture`] = async () => {
     const r = await play(world([shop(8000, { acct })], [FIRST, SECOND, ['2026-10-05', 12, 'ok', 'forget'], ['2026-10-06', 12, 'down'], ['2026-10-07', 12, 'ok', 'restart'], ['2026-10-16', 12], ['2026-11-01', 12]]));
@@ -160,7 +165,8 @@ Object.assign(tests, {
         [['2026-10-01', 12], FIRST, SECOND, ['2026-10-05', 12], ['2026-10-06', 12], ['2026-10-07', 12, 'ok', 'restart'], ['2026-10-16', 12, 'ok', 'restart']]));
       assert.deepEqual(r.map(x => old(x)), [...Array(4).fill([1868, 900]), ...Array(3).fill([1788, 980])], gone);
       assert.deepEqual(r.map(x => !!x.read.period(P).saved), r.map(x => x.at > '2026-10-06'), gone);
-      assert.ok(r.at(-1).saved.includes('1788') && !r.at(-1).saved.includes('1868'), 'one record, with both');
+      // Hashes and other numeric fields can contain the same digits. Assert the single actual closing figure for this period.
+      assert.deepEqual(closeAmounts(r.at(-1)), [1788], 'one record, with both');
     }
   },
   async 'money back on a late purchase, after a restart'() {
