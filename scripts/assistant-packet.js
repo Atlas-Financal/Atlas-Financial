@@ -857,9 +857,13 @@ function projectSavingsItems(data, advice) {
         ...(spend.retainedAsOf ? { retainedAsOf: spend.retainedAsOf } : {}) }
       : { status: spend?.status === 'withheld' ? 'withheld' : 'unpublished', amount: null };
     if (spend?.breakdown) spent.breakdown = { ...spend.breakdown };
-    // The sheet exposes Remaining alongside known or withheld Spent, not on the Paid path.
-    const remaining = !detail?.ownerPaid && (spend?.status === 'known' || spend?.status === 'withheld')
-      ? detail?.itemFunding?.remaining : null;
+    // A completed sheet has its own qualified Remaining, independent of
+    // the open funding basis. Use exactly that value/trust, including zero
+    // or a withheld amount, without borrowing allocation from today's pool.
+    const remaining = detail?.completed
+      ? { amount: detail.completed.remaining, trust: detail.completed.remainingTrust }
+      : !detail?.ownerPaid && (spend?.status === 'known' || spend?.status === 'withheld')
+        ? detail?.itemFunding?.remaining : null;
     const remainingKnown = Number.isFinite(remaining?.amount);
     return {
       id: clipPacketText(id, 120),

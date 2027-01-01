@@ -502,7 +502,8 @@ async function checkHeldStackBills() {
       ['nothing spent yet', cold, 'known', 38.15, 38.15],
       ['retained Spent', retained, 'withheld', null],
       ['unrelated unreviewed row (no longer a hold)', held, 'known', 251.85, 251.85],
-      ['owner-paid', paid, 'unpublished', null],
+      // The sheet of a goal marked paid prints Remaining with a dash (#2742): withheld, as the sheet's own finished figure says.
+      ['owner-paid', paid, 'withheld', null],
     ]) {
       const page = await loadStackPage({ data });
       assert.equal(page.status(), 'rendered', caseName);
@@ -517,7 +518,7 @@ async function checkHeldStackBills() {
       const item = forecast.savingsItems.items.find(row => row.id === ITEM);
       const shown = amount === null ? '—' : dollar(amount); // not known, or not published: a dash (#2742)
       assert.equal(terms.get('Remaining'), shown, caseName + ': the served sheet control');
-      assert.deepEqual(item.remaining, { status, amount, trust: detail.itemFunding?.remaining.trust ?? null },
+      assert.deepEqual(item.remaining, { status, amount, trust: (detail.completed ? detail.completed.remainingTrust : detail.itemFunding?.remaining.trust) ?? null },
         caseName + ': packet copies the same visible Forecast fact and its trust');
       if (funded !== undefined) assert.equal(terms.get('Funded'), dollar(funded), caseName + ': the hand-worked funded amount');
       // Recorded, not thrown: the cases below still run when the two disagree.
