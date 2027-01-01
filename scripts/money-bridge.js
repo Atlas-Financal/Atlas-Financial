@@ -196,6 +196,8 @@ function createConversation(clock, standIn = false) {
   const undecided = except => list.some(m => m !== except && m !== activeClaim && m.owner !== 'james' && underWay(m)); // what Money waits for; James takes what comes, in its order
   // Money's questions without an answer: its newest line on a message, and nobody said yes or no to it (line: named, closes: meant).
   const answers = (m, id) => (m.line === id || m.closes === id) && m.state !== 'failed';
+  // A Yes that could still be claimed, and so can still be taken back: any one, or the one under this question.
+  const revocable = (m, id = null) => standIn && m.yes && !m.claimed && (WAITS.has(m.state) || m.state === 'held') && (id === null || answers(m, id));
   const newest = to => list.findLast(x => x.to === to && !x.late);
   const unanswered = () => list.filter(m => m.who === 'money' && ASKS.test(m.text) && newest(m.to) === m && !over(m) && !list.some(x => answers(x, m.id)));
   const lineOf = id => list.find(m => m.id === id && m.who === 'money');
@@ -217,10 +219,12 @@ function createConversation(clock, standIn = false) {
     if (!last || !(says || stop)) return null;
     const yes = stop && list.findLast(underWay); // a no after a yes is for whoever has the yes
     if (yes) return yes.owner;
+    // Nobody can tell which question it is for, but it is never turned away while an older Yes can still be claimed: it stops that one.
+    const unclear = () => (stop && list.findLast(m => revocable(m))?.owner) || 'both';
     if (bare && !stop && over(last)) return 'both'; // it can be meant for a line that no longer counts
     const open = owners();
-    if (open.size) return open.size > 1 ? 'both' : [...open][0];
-    return bare ? (over(last) ? 'both' : last.by) : null;
+    if (open.size) return open.size > 1 ? unclear() : [...open][0];
+    return bare ? (over(last) ? unclear() : last.by) : null;
   }
   function toJames(m, at = clock()) {
     if (m.state === 'answered') return;
@@ -268,6 +272,8 @@ function createConversation(clock, standIn = false) {
     outdated({ line: named, nonce, text }) {
       prune();
       const sent = list.find(m => m.nonce === nonce);
+      // A No under a question whose Yes is not claimed yet comes in time, whatever else has happened to that question.
+      if (!sent && named !== null && STOP.test(text) && list.some(m => revocable(m, named))) return false;
       if ((!sent || sent.state === 'held') && activeClaim && SAYS.test(text) && (named !== null || unanswered().length)) return true;
       if (standIn && !sent && named === null && meantFor(text) === 'both') return true;
       const line = named ?? sent?.line ?? (sent && WORD.test(sent.text) ? sent.closes : null); // a bare ok sent again, too
@@ -276,7 +282,8 @@ function createConversation(clock, standIn = false) {
       if (line === null) return false;
       if (sent && !again(sent) && sent.state !== 'held') return false; // the same tap once more: say() hands back what became of it
       const asked = lineOf(line);
-      return !asked || newest(asked.to) !== asked || over(asked) || list.some(m => m !== sent && answers(m, line));
+      return !asked || newest(asked.to) !== asked || over(asked)
+        || list.some(m => m !== sent && answers(m, line) && !(standIn && STOP.test(text) && m.yes && m.state === 'changed')); // a Yes taken back does not stand in the way of its No
     },
     say({ who, text, picks, nonce, line }) {
       prune();
@@ -295,13 +302,12 @@ function createConversation(clock, standIn = false) {
       const yes = pinned && !STOP.test(text) && (line !== null || asked.length > 0); // an ok to "Done." is none
       // From a yes to James on, what Money was told before and left unanswered is void here: it is not offered or sent to Money again.
       if (yes && owner === 'james') for (const m of list) if (m.yes && m.owner === 'money' && WAITS.has(m.state)) this.settle(m, 'changed');
-      // A typed stop takes back an unclaimed Yes even if either assistant
-      // already has its message. This and claim() are synchronous. A permit
-      // already claimed cannot be revoked here; keep its lock until outcome.
-      // A tapped No keeps the existing unfetched-James cancellation rule.
-      if (standIn && STOP.test(text)) for (const m of list) if (m.yes && !m.claimed
-        && ((line === null && (WAITS.has(m.state) || m.state === 'held'))
-          || (m.owner === 'james' && m.state === 'sent' && m.takenAt === null))) this.settle(m, 'changed');
+      // A No takes back an unclaimed Yes even if either assistant already has
+      // its message: a tapped one the Yes under its own question, a typed one
+      // that names no question every open Yes. This and claim() are
+      // synchronous. A permit already claimed cannot be revoked here; keep
+      // its lock until outcome.
+      if (STOP.test(text)) for (const m of list) if (revocable(m, line)) this.settle(m, 'changed');
       return { message: add({ id: id(), who, text, picks, nonce, line, closes, decides, owner, pinned, yes, sentAt: clock(), asked: line && { to: lineOf(line).to, text: lineOf(line).text, claimEpoch: lineOf(line).claimEpoch }, state: 'sending', at: clock() }), known: false };
     },
     again, toJames,
@@ -547,6 +553,7 @@ function create({ env, clock = Date.now } = {}) {
       // A message that surely failed is, sent again, a new one in this.
       if (message.owner !== 'james' && (!known || message.state === 'failed') && (message.line !== null || !STOP.test(message.text)) && (releasing || conversation.behind(message))) {
         conversation.settle(message, 'held');
+        if (STOP.test(message.text)) void release(); // it can have taken back the very Yes that the others waited for
       }
       else if (!known || conversation.again(message)) await go(message);
       if (!res.destroyed) res.json({ message: conversation.shown(message), mark: conversation.mark() });

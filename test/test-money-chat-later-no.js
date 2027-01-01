@@ -46,12 +46,13 @@ async function home() {
     assert.equal(await answer(request, by, text + '. OK?'), 200);
     return (await read()).messages.at(-1).id;
   };
+  const advance = ms => { now += ms; };
   const silence = async () => {
     const first = await post('Anyone?'); now += B.MONEY_SILENT_MS;
     assert.ok((await fetchJames()).some(m => m.id === first.id));
     assert.equal(await answer(first, 'james', 'Here.'), 200);
   };
-  return { post, read, of, fetchJames, answer, claim, ask, silence };
+  return { post, read, of, fetchJames, answer, claim, ask, silence, advance };
 }
 for (const stop of ['No wait', 'STOP.', 'cancel the change']) test('fetched Yes then ' + stop + ' before claim', async () => {
   const w = await home(); await w.silence();
@@ -108,4 +109,68 @@ test('a question sent after completion from an earlier fetch is stale too', asyn
   assert.equal(await w.answer(request, 'james', 'Same change. OK?'), 200);
   const q = (await w.read()).messages.at(-1);
   assert.equal(q.over, true); assert.equal(await w.post('Yes', q.id), 409);
+});
+for (const by of ['james', 'money']) for (const who of ['dale', 'amanda']) test('a No tapped by ' + who + ' under the same question before ' + by + ' claims', async () => {
+  const w = await home(); if (by === 'james') await w.silence();
+  const q = await w.ask(by), yes = await w.post('Yes', q);
+  if (by === 'james') assert.deepEqual((await w.fetchJames()).map(m => m.id), [yes.id]);
+  const no = await w.post('No', q, who);
+  assert.equal(no.state, 'sent', 'the No is taken, not turned away as outdated');
+  assert.equal(await w.claim(yes, by), 400, 'no edit after the No');
+  assert.equal((await w.of(yes.id)).state, 'changed');
+  assert.equal((await w.of(no.id)).state, 'sent', 'and it still reaches the assistant');
+  if (by === 'james') assert.deepEqual((await w.fetchJames()).map(m => m.text), ['No']);
+  assert.equal(await w.claim(no, by), 400);
+  assert.equal(await w.post('Yes', q), 409, 'the question is over');
+  assert.equal(await w.post('No', q), 409, 'a second No adds nothing');
+});
+test('a No tapped under Money\'s first question while a second Yes waits behind it: the second goes out, the No follows', async () => {
+  const w = await home(), q1 = await w.ask('money'), q2 = await w.ask('money');
+  const y1 = await w.post('Yes', q1), y2 = await w.post('Yes', q2); assert.equal(y2.state, 'held');
+  const no = await w.post('No', q1); assert.ok(no.id);
+  await new Promise(done => setTimeout(done, 50));
+  assert.deepEqual([(await w.of(y1.id)).state, (await w.of(y2.id)).state, (await w.of(no.id)).state], ['changed', 'sent', 'held']);
+  assert.equal(await w.claim(y1, 'money'), 400);
+  assert.equal(await w.claim(y2, 'money'), 200, 'a No to one question leaves the other alone');
+  assert.equal(await w.answer(y2, 'money', 'Done.', true), 200);
+  await new Promise(done => setTimeout(done, 50));
+  assert.equal((await w.of(no.id)).state, 'sent', 'the No is delivered, not dropped');
+});
+for (const fetched of [false, true]) test('a No tapped under X leaves the ' + (fetched ? 'fetched' : 'unfetched') + ' Yes to Y alone', async () => {
+  const w = await home(); await w.silence();
+  const x = await w.ask(), y = await w.ask(), yes = await w.post('Yes', y);
+  if (fetched) await w.fetchJames();
+  const no = await w.post('No', x);
+  assert.equal((await w.of(yes.id)).state, 'sent');
+  assert.deepEqual((await w.fetchJames()).map(m => m.id), fetched ? [no.id] : [yes.id, no.id]);
+  assert.equal(await w.claim(yes, 'james'), 200);
+});
+for (const word of ['No', 'stop']) test('a typed ' + word + ' that names no question takes back every open Yes', async () => {
+  const w = await home(); await w.silence();
+  const a = await w.ask(), b = await w.ask(), c = await w.ask(); await w.post('No', c);
+  const yes = [await w.post('Yes', a), await w.post('Yes', b)];
+  await w.fetchJames(); assert.ok((await w.post(word)).id);
+  for (const m of yes) assert.equal(await w.claim(m, 'james'), 400);
+});
+test('a typed No is not turned away because two assistants have open questions while an old Yes can be claimed', async () => {
+  const w = await home(), q = await w.ask('money'), hers = await w.ask('money'), yes = await w.post('Yes', q);
+  w.advance(B.HOLD_MS + 1); // long unanswered, still claimable
+  await w.post('Anyone?'); await w.fetchJames(); await w.ask('james');
+  assert.equal((await w.of(hers)).over, undefined);
+  const no = await w.post('No');
+  assert.ok(no.id, 'the No is taken'); assert.equal(no.by, undefined, 'and goes to Money, who has the Yes');
+  assert.equal(await w.claim(yes, 'money'), 400);
+});
+for (const by of ['james', 'money']) test('after ' + by + ' has claimed, a No comes too late and the outcome is shown as the outcome', async () => {
+  const w = await home(); if (by === 'james') await w.silence();
+  const q = await w.ask(by), yes = await w.post('Yes', q); if (by === 'james') await w.fetchJames();
+  assert.equal(await w.claim(yes, by), 200);
+  assert.equal(await w.post('No', q), 409); await w.post('stop');
+  assert.equal((await w.of(yes.id)).claimPending, true);
+  assert.equal(await w.answer(yes, by, 'Done, moved.', true), 200);
+  const page = await w.read(), line = page.messages.at(-1);
+  assert.deepEqual([line.text, line.claimOutcome, line.to], ['Done, moved.', true, yes.id]);
+  assert.equal((await w.of(yes.id)).state, 'answered'); assert.equal(page.claimOpen, undefined);
+  // over only says that this line can take no Yes; the page hides no line for it, and claimOutcome sets off its refresh.
+  assert.equal(line.over, true);
 });
