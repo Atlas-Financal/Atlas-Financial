@@ -20,7 +20,7 @@ Below it is a row of pay periods, each with its Surplus. A dot marks the running
 
 ### The income panel
 
-One pay, the other pay and other income make the total income. Bills, Budget, Mortgage and Credit come off. What is left is **Surplus after deductions**. Tap a line with a small arrow to see what is in it.
+One pay, the other pay and other income make the total income. Bills, Budget, Mortgage and Credit come off. What is left is **Surplus after deductions**. Tap a line with a small arrow to see what is in it. In a finished period, `Transferred <date>: the amount moved to savings` means the Surplus is the actual move to Savings, not the sum of the lines above it. If the period ended short and there was no move, its calculated minus figure shows. In an old record you may see one line, **Bills and debt payments**, instead of separate Bills, Mortgage and Credit lines.
 
 ### The cards below
 
@@ -44,7 +44,7 @@ A paid bill has a check mark. An unpaid bill shows **Due** and its date. Tap a b
 
 ### Budget
 
-Each row is a spending category from the ledger. Tap the amounts in a row to see what is left or over. Tap the rest of the row to see the purchases, newest first.
+Each row can gather several ledger categories, for example different kinds of eating out. Tap the amounts in a row to see what is left or over. Tap the rest of the row to see the purchases, newest first, when the figures and purchases agree. A saved period has the figures but not the list of purchases.
 
 ![A Budget row opened: spent, planned and the purchase behind it](manual/budget-row.png)
 
@@ -56,21 +56,21 @@ A category with no row of its own goes into **Other spending**.
 
 ![The Credit line opened: every card with paid back and spent](manual/credit-list.png)
 
-Each card shows what was paid back and what was spent in this period. The smaller amount under the name is the whole balance, which can hold older debt. Tap a card to see its purchases, its payments and the date its minimum is due.
+Each card shows what was paid back and what was spent in this period, or the minimum if it is larger. The smaller amount under the name is the whole balance, which can hold older debt. **Still owing** in the card's details is what Atlas counts as left to pay for the period, not that whole balance; it can include unpaid older purchases or money over the limit. Tap a card to see its purchases, its payments and the date its minimum is due. A finished period has no purchase list in a card's details. If its own minimum date is not known, no date is shown.
 
 ![A card opened: spent, paid back, still owing and the minimum's due date](manual/card.png)
 
-A line of credit shows what was paid against its **minimum**, not against purchases.
+A line of credit shows paid back against its **minimum**, not purchases. A card with no purchases and a minimum due also has the minimum as its second figure, even when it has been paid.
 
 ![A line of credit opened: a dash where the payment is not known](manual/line-of-credit.png)
 
 ### Savings
 
-The big amount is what is really in Savings. Below it are the goals, earliest first. A goal shows its date, what it has and what it costs. **Funded** means its money is all there. A goal can have a start day. Before that day it is not shown and counts in no total. The next occurrence of a yearly bill paid by card stays hidden until the first day of the month six months before it is due; its date appears on later cards. The first payment of a yearly bill is never held back. The six-month wait applies to the ones after it. A yearly bill that is not paid on its date stays on the card for 14 more days and keeps its money.
+The big amount is what is really in Savings. Below it are the goals, earliest first. A goal shows its date, what it has and what it costs. **Funded** means its money is all there. A goal can have a start day. Before that day it is not shown and counts in no total. The next occurrence of a yearly bill paid by card stays hidden until the first day of the month six months before it is due; its date appears on later cards. The first payment of a yearly bill is never held back. The six-month wait applies to the ones after it. A yearly bill that is not paid on its date stays on the card for 14 more days and keeps its money. This is on the running card; later cards assume the bill is paid on its due date.
 
 To change a goal's planned cost, tell the Atlas maintainer which exact goal and its new target. This changes the plan, not its ledger tag or its funded amount. It moves no money.
 
-A finished goal stands under **Completed** on the running period's Savings card from the day after its last day. It stays there as new pay periods begin, for as long as it is on the card. A group or an open goal with a pending part does not get that badge just because a date passed.
+A finished goal stands under **Completed** on the running period's Savings card from the day after its last day. It normally leaves the card after the 14th day past its last day. If it still has a known positive amount of tagged spending, it stays on the running card under Completed, holding no money. The next period's card may also list a goal whose last day was less than two weeks ago, when the same goal and spending are still shown. A group or an open goal with a pending part does not get that badge just because a date passed.
 
 ![A goal opened: what came from Savings, what the household paid, and what remains](manual/savings-goal.png)
 
@@ -80,7 +80,7 @@ A finished goal stands under **Completed** on the running period's Savings card 
 
 ### Income
 
-Each pay counts once. Before payday it is the expected amount. When the pay arrives, the real deposit takes its place. Other income counts when it arrives and does not repeat by itself.
+Each pay counts once. Before payday it is the expected amount. When the pay arrives, the real deposit takes its place. Other income counts when it arrives and does not repeat by itself. An expected amount on a later period, such as a bonus or child benefit, is a plan, not a deposit.
 
 Money moved between the household's own accounts is not income. One exception: money one of you earned elsewhere and moves into Bills or Weekly from your own outside account. Filed in the ledger as income other than pay, it counts once as Other income, if the bank's reference is on both sides. Not filed that way, it stays a transfer. Never file a pay that way, or it counts twice.
 
@@ -122,7 +122,7 @@ The Credit line in the income panel is what comes off. The Credit card lower dow
 
 ### Surplus
 
-Income less the four deductions.
+For a running or later period, income less its deductions. A finished period with a proved move from Bills to Savings on payday or within the next three days shows that move as its Surplus. The page says `Transferred <date>: the amount moved to savings`. The lines above it need not add up to that amount. If the period ended short and no money was moved, it shows the calculated minus figure. Do not move money from Bills to Savings on payday or in those next three days if the period ended short: Atlas would read that move as the period's Surplus. If evidence is missing, Atlas may show a last-known figure or a dash.
 
 *Example: $4,200 less $1,200 for Bills, $800 for Budget, $1,000 for Mortgage and $300 for Credit leaves $900.*
 
@@ -186,7 +186,7 @@ Put each note on its own line, with no space in front, and keep the lines alread
 | A goal purchase paid from pay | `goal: <goal name> \| paid from: pay` |
 | Which statement's minimum a payment was for | `minimum: <card>, <YYYY-MM-DD> statement` |
 
-For a PayPal purchase, put these two lines in its note:
+When the only name on a purchase is PayPal and there is no item note, it shows as `PayPal *`. Long item names from notes are shortened with “…” on the page. For a PayPal purchase, put these two lines in its note:
 
 ```text
 item: <what was bought>
@@ -222,8 +222,8 @@ On payday:
 
 1. Refresh once and check that the pay arrived.
 2. Open the period that just ended. Its Surplus can change, because planned money that was not spent is released.
-3. Wait until its Bills card says **At close**. That means the period is saved.
-4. Look at the Bills account. Then move the Surplus to Savings yourself, in your bank, in one transfer. Make other moves to Savings separately, so that they are not taken for the Surplus.
+3. Wait until its Bills card says **At close**. That means the period has been saved with complete evidence after it ended. A pending row keeps the period open. If its Surplus says Transferred, that is money already moved to Savings, not money to move again.
+4. Look at the Bills account. If the period ended short, make no move from Bills to Savings on payday or in the next three days. If there is a positive Surplus and you have not moved it yet, move it yourself, in your bank, in one transfer. Make other moves to Savings separately, so that they are not taken for the Surplus.
 
 Atlas saves a period only when the evidence is in:
 
@@ -244,7 +244,7 @@ Five days of deliveries can take longer than five calendar days. The full steps 
 
 | Sign | What it means | What to do |
 |---|---|---|
-| A dash (—) | Atlas does not know this amount. It does not mean zero. A last-known value is used only when the same period and its evidence still qualify; if required evidence or history is unavailable, the figure may be a dash until it is read. | Refresh once. If it stays, ask what is missing for that period and row. |
+| A dash (—) | Atlas does not know this amount. It does not mean zero. A dash at the top of a finished card means the amount was not recorded or cannot be proved from that period. A last-known value is used only when the same period and its evidence still qualify; if required evidence or history is unavailable, the figure may be a dash until it is read. | Refresh once. If it stays, ask what is missing for that period and row. |
 | `$0` in the Credit list | No activity is known. | Open the card. A dash there means unknown. |
 | `*` beside a card's name | The bank's news about this card is late, or its connection failed. | Check the connection in the ledger. Do not pay again because of it. |
 | `*` beside an amount in a goal | The household paid this from pay. | Nothing. |
@@ -253,7 +253,7 @@ Five days of deliveries can take longer than five calendar days. The full steps 
 | **Not updated** | The last refresh brought nothing new. The time is that of older figures. | Refresh once more later. If it stays, check whether a bank needs a new sign-in. |
 | **New version** | A newer Atlas is ready. | Tap the arrow to load it. |
 | A check mark | This bill is paid. | Nothing. |
-| **At close** | This period is saved. | You can go by its Surplus. |
+| **At close** | This period is saved. | Go by its Surplus; **Transferred** means it was already moved. |
 
 A card without a star can still be behind. If a bank asks for a new sign-in, do it the same day. Only the household signs in, never an assistant.
 
@@ -268,7 +268,7 @@ Other common surprises:
 
 ## 6. The chat
 
-The green triangle opens and closes the chat. The assistant there is called **Money**. The letter beside the text box shows who is writing. Tap it to switch.
+The green triangle opens and closes the chat. It floats above the page; scroll a little if it covers something. The assistant there is called **Money**. The letter beside the text box shows who is writing. Tap it to switch.
 
 - **Ask about a row.** With the chat open, tap a row or a purchase, then ask. Hold to choose more than one. The page itself answers simple questions, such as how much is left.
 - **Correct something.** Say what is wrong. Money says exactly what it would change and asks first. Nothing changes until you say **Yes**. If the change is not right, say **No**.
