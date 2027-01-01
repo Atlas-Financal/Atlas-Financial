@@ -883,7 +883,26 @@
         && (!tdPaymentCreditOnly(card.tx) || (cash.tx.tdCardPaymentIdentity === true
           && (cash.tx.cardPaymentNoteDestination == null || cash.tx.cardPaymentNoteDestination === card.account)));
       // The receipt that proved whose payment a debit is (the walk above) is that debit's and no other's, and the debit has no other receipt.
-      const matches = (card, cash) => provedBy.has(card.tx.coverageRef) || walked.get(cash.tx)?.receipt ? provedBy.get(card.tx.coverageRef) === cash.tx : fits(card, cash);
+      // #2554: a uniquely supported named debit keeps its posted receipt beside otherwise nameless equal debits.
+      // Don't settle a competing return or a payment dated in a newer cycle after this receipt.
+      const soon = (cash, tx) => Math.abs(diffDays(cash.tx.date, tx.date)) <= 14;
+      const cameBack = cash => [...legs.cardDebit, ...returnLegs].some(back => back.cents === cash.cents && soon(cash, back.tx))
+        || pool.some(tx => money(tx) === -cash.cents && tx.date >= cash.tx.date && soon(cash, tx) && mappedPayerId(tx) === cash.account);
+      const nameless = leg => !notePays(leg) && !cardPaymentNoteEvidence(leg.tx) && leg.tx.cardPaymentNoteDestination == null
+        && leg.tx.cardPaymentDestination == null && leg.tx.minimumCategoryDebt == null && leg.tx.cardMinimumOwned !== true;
+      const outnamed = (card, cash) => {
+        if (!legs.cardCredit.includes(card) || legs.cashCredit.includes(cash)
+            || card.tx.pending !== false || card.tx.savingsPostingEvidence !== 'posted' || !nameless(cash) || cameBack(cash)) return false;
+        const names = c => notePays(c) === card.account
+          || (c.tx.pending === false && c.tx.cardPaymentNoteDestination === card.account && c.tx.cardPaymentNoteByAmount === false);
+        const named = [...legs.cashDebit, ...legs.reserveDebit].filter(c => names(c) && c.tx.savingsPostingEvidence === 'posted'
+          && !walked.get(c.tx)?.receipt && fits(card, c)
+          && (c.tx.date <= card.tx.date || periodOf(c.tx.date) === periodOf(cash.tx.date)));
+        return named.length > 0 && named.length >= legs.cardCredit.filter(r => r.account === card.account && r.tx.pending === false
+          && !provedBy.has(r.tx.coverageRef) && named.some(c => fits(r, c))).length;
+      };
+      const matches = (card, cash) => provedBy.has(card.tx.coverageRef) || walked.get(cash.tx)?.receipt ? provedBy.get(card.tx.coverageRef) === cash.tx
+        : fits(card, cash) && !outnamed(card, cash);
       // A qualified Bills note already names its card. Keep the existing
       // TD note path for other funding accounts; contradictory notes pay neither.
       const incumbentNotePays = leg => leg.tx.pending === false && leg.tx.tdCardPaymentIdentity === true

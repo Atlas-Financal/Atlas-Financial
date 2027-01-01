@@ -132,7 +132,7 @@ async function proveEqualPaymentsPairOneToOne() {
   // Controls: the single pair is unchanged, and every asymmetric shape stays held with the same ambiguity.
   assert.equal(run(world([purchase, cashLeg(105, { notes: TRAVEL }), cardCredit(105)])).coverage.status, 'ready');
   const byName = Object.fromEntries(all);
-  for (const name of ['one debit, two receipts', 'two debits, three receipts', 'a third candidate debit',
+  for (const name of ['one debit, two receipts', 'two debits, three receipts',
     'one debit is a represented scheduled amount', 'unequal posting evidence', 'a whole side shifted, not posted']) {
     assert.equal(byName[name].coverage.status, 'unavailable', name + ': stays held');
   }
@@ -143,6 +143,10 @@ async function proveEqualPaymentsPairOneToOne() {
     ['a whole side shifted across the period boundary', 140]]) {
     assert.deepEqual([byName[name].coverage.status, byName[name].period.fromTodayFunding.availableNow], ['ready', available], name + ': counted');
   }
+  // #2554: two named debits have their two receipts; the third nameless debit costs another 105, once.
+  const third = byName['a third candidate debit'];
+  assert.deepEqual([third.coverage.status, third.period.stackSummary.surplus.amount, third.period.stackSummary.surplus.unassignedPayments,
+    third.coverage.reservedCash, third.period.fromTodayFunding.availableNow, third.coverage.payments.length], ['ready', 615, 105, 0, null, 2]);
   held(byName['one debit, two receipts'], 'one debit, two receipts');
   held(byName['two debits, three receipts'], 'two debits, three receipts');
   assert.equal(byName['different amounts pair normally'].coverage.status, 'ready', 'unequal amounts are two unique pairs, not a cohort');
