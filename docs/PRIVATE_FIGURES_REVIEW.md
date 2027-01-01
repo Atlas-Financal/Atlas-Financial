@@ -6,9 +6,9 @@ or removed, and every declared field class is observed by at least one input; a
 declared class that no input observes reads INCOMPLETE and fails. Changed
 figures or a missing baseline remain incomplete until the figure-level diff has
 been read and every intended change reconciled against the merge card, with the
-second look of [`AGENTS.md`](../AGENTS.md), section 6. Dale does not approve
-figures before the merge; he is told right after it goes live, with every
-figure that moved, before and after. A green count formatter, an evidence
+second look of [`AGENTS.md`](../AGENTS.md), section 6. For work Dale
+asked for he is told right after it goes live, with every figure that moved,
+before and after. A figure that moves in other work needs his yes first. A green count formatter, an evidence
 receipt, and a builder's assertion do not perform that reconciliation.
 
 "No figure moved" means the public comment on the exact head reads

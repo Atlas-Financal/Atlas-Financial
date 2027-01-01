@@ -97,12 +97,13 @@ Before anyone merges, the pull request needs:
 - if a reviewer is needed, `NO BLOCKERS FOUND` on that same version. A new push
   needs a new look at what changed;
 - if the card says `figures-moved`: the name of every figure that moves, and
-  why. You do not approve figures before the merge; you are told right after it
-  goes live, before and after.
+  why. For work you asked for, you are told right after it goes live, before
+  and after. A figure that moves in other work needs your yes first.
 
 ## 5. After it merges: check, and undo if needed
 
-Render deploys automatically a few minutes after a merge.
+Automatic deploys are off in Render (January 1, 2027): a merge goes live only
+when someone deploys it. See [Going live, and going back](GO_LIVE_AND_BACK.md).
 
 1. In Render, open the service and check that the latest deploy is live and
    names the merge you expect.

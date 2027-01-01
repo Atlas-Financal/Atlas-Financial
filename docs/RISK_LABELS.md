@@ -9,7 +9,7 @@ owns who reviews and who merges.
 | Label | Meaning | Owner action |
 |---|---|---|
 | `auto-safe` | No published figure moves and no fact changes home. | None. Merge on green, unless `AGENTS.md` section 6 asks for a second look; then wait for `NO BLOCKERS FOUND` on the current head. |
-| `figures-moved` | A figure the household reads changes. | None before the merge. The builder reconciles the figures diff with the card and gets the second look; Dale is told right after, with the figures before and after. |
+| `figures-moved` | A figure the household reads changes. | None for work Dale asked for; otherwise his yes first. The builder reconciles the figures diff with the card and gets the second look; Dale is told right after, with the figures before and after. |
 | `owner-decision` | A household fact or owner-reserved decision is outstanding. | Answer the exact question. |
 | `blocked` | A hard gate failed or a real blocker remains. | Do not merge. |
 

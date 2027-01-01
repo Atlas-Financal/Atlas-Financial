@@ -114,7 +114,7 @@ Exceptions: `test/lib/cards-one-rule/RULE.md` and the comments in `public/foreca
 
 ## 5. Going live, and going back
 
-What Dale asked for goes live once checked, without asking him again. A setting in Render decides whether a merge to `main` deploys by itself; if unsure, assume it does. Before you merge:
+What Dale asked for goes live once checked, without asking him again, also when figures move. So does a change that moves no figure. **A figure that moves in work he did not ask for, or a rule he decided, needs his yes first.** Automatic deploys are switched off in Render (January 1, 2027), so a merge goes live only when someone deploys it; check that the setting is still off. Before you go live:
 
 1. All six required checks are green on the exact version; missing, skipped or cancelled is not green.
 2. The second look in section 6 is done.
@@ -122,7 +122,7 @@ What Dale asked for goes live once checked, without asking him again. A setting 
 4. The private archive has a checked backup, and you know the version to return to.
 5. If an ended period is still waiting to be saved, a restart can delay that save. Say so to Dale; it is no reason to wait.
 
-Afterwards, check the running version and the real page privately, then tell Dale at once what went live and every figure that moved, before and after. He does not approve figures beforehand.
+Afterwards, check the running version and the real page privately, then tell Dale at once what went live and every figure that moved, before and after.
 
 If a figure moved unexpectedly, or Dale says no, stop merging and return to the previous version in Render. Then revert the pull request, or the next deploy brings the fault back. Going back changes code, never the archive or ledger. If the older version may not read today's archive, stop and ask.
 
