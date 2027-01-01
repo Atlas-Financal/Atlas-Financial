@@ -1,71 +1,147 @@
 # Running Atlas
 
-For the owner, from January onward. Atlas helps run the household; it does not move money. [The current rules](../CLAUDE.md) still apply. This guide describes the code on main at `4032e46debc4bdadc987d1d57771945f3db4f196`, not a confirmation of any live setting, deploy or household figure.
+For the household owner, one task per page. This is the public guide to the code on main at [`5043a21362787bc09e5a7ced85a6e2aee4cd9245`](https://github.com/Atlas-Financal/Atlas-Financial/commit/5043a21362787bc09e5a7ced85a6e2aee4cd9245). It is not a record of what is enabled or deployed today. Atlas reads the ledger and works out the page; it does not move money. The [current operating rules](../CLAUDE.md) still apply.
 
-## What runs on its own
+Fill in named blanks privately, never in this public file. No household names, real figures, statements, private screenshots, account identifiers, links to private services, or setting values belong here.
 
-- The site stays on. When you open it, Atlas asks Lunch Money for a fresh read. It cannot make the bank post a payment. The time on the page tells you how fresh its picture is.
-- If history saving is on, a good refresh saves the ended period in the background. If the timed save is on too, it tries when nobody opens the site. It waits for qualified posted rows and balances. A saved close is not a bank balance; later plan changes must not rewrite it.
-- If Render automatic deploy is enabled, a merged fix can go live and restart the site. Check the deployed version; a green health check proves only that the server answers.
+## 1. Check the household each week
 
-**[LEAD: confirm]** The current history switches, backup procedure before each save, whether the last good picture survives restart, live version, and Money/James readiness. Never turn on a setting just to fill a gap.
+1. Open Budget, select **This pay period**, and look at the time beside Refresh. It is the time of the picture, not a promise that every bank is current.
+2. Check the pay, bills due and paid, actual spending and Surplus. A running period keeps the larger of the whole planned Budget or the whole spent Budget; it does not take the larger amount separately for every category.
+3. Open Credit. Check the actual payments, what the card was charged, minimum due dates and what is still owing. An asterisk beside a card or line of credit means its connection failed, the bank read failed, or its own last delivery is at least two days behind a proved peer. It appears only in the running period; it is not a paid mark or a new charge. A fresh answer clears a delay when the evidence clears it. If all accounts are merely quiet together, or a card does not have a feed, lack of new rows alone does not put a star on it. No star does not prove the bank is current.
+4. Open Savings and check what is funded, what has been spent and what is still needed. Check anything unclear against the ledger or bank. Never use a dash as zero, an old figure as new proof, or the star as a reason to make another payment.
+5. Ask for a short private report on open repairs, the version now running and any live check still owed.
 
-## Your routine
+**Owner-only blank:** weekly check day, live-check contact and ordinary ledger contact: ____________________.
 
-**Each week:** Open Budget, select this pay period and read its time. Check pay received, bills due and paid, spending and Surplus. Open Credit: check the payment list, minimum due and money still owing against what posted. Look at Savings: funded, spent from funds, paid by us if applicable, and still needed. Check uncertainty in Lunch Money or the bank. Ask for a short private report on open repairs, what went live and what still needs checking.
+Code: [Credit marking](../public/stack-credit.js), [page figures](../public/forecast-page-publication.js).
 
-**On payday:** Open Atlas shortly after payday. Check that new pay posted in the right account. Select the ended period and check its own pay, spending and payments. Finished Surplus may differ from running Surplus because unused planned spend is released. Pending rows or incomplete evidence may hold the save. Check the saved period again after the bank catches up. Do not force a close or fill a blank.
+---
 
-## Savings: when it is due and what paid for it
+## 2. Open Atlas after a restart or when a bank is slow
 
-- An open Savings item with a planned due date shows **Due** and that date (including the year), under its name in the row and in its opened sheet. Paid or completed items, and items without a date, do not show that line. The due date is the planned day by which the item is to be funded, not proof that it has been paid.
-- A planned goal may have a separate start day (`savingsFrom`). Before that day, the goal is absent from the list, funding allocation, totals and planning projection. On that day it enters the ordinary Savings order. A currently qualified, posted purchase linked to that precise goal can make it appear earlier. A pending purchase, stale retained display or ambiguous link is not that proof. If the accepted early proof is lost before the planned start day, the goal is hidden again. The start day is not the due date.
-- A goal can have an optional tag for purchases paid from ordinary pay. Open its sheet to see the **From savings** and **Paid by us** breakdown when such spending is present. The total **Spent** includes both supported parts. The ordinary-pay purchase still counts once in the pay period where it was paid; it does not use Savings backing or reduce the amount Savings still needs to provide. A refund of a paid-by-us purchase returns to the relevant pay period and reduces that part of Spent, not Savings backing; pending or unsupported refunds do not count as received. Without the tag the ordinary Savings rule is unchanged. A dash means the part is not proved, not zero.
-- Invented example: a $600 goal has a $100 Savings purchase and a $40 paid-by-us purchase. Its sheet reads Spent $140, From savings $100 and Paid by us $40; the $40 is already ordinary pay-period spending. Savings still needs to provide $500, not $460. No actual household values belong here.
+- The first page starts loading and reads saved periods from the private archive even without a page already open. It retries if the archive is busy or cannot be read. With warm-up enabled, the server also starts one ordinary read-only refresh when it starts; opening the site can join it. Warm-up is one attempt, not a new polling schedule.
+- If history capture is on and the same qualified retained picture can be restored, the page may keep its last good reading and its original date while a new read is under way or refused. It does not make that reading fresh.
+- There is a separate optional startup display (`ATLAS_LAST_DISPLAY_CACHE`): only when enabled, a valid earlier reading for the same household, plan and **current pay period** can show a small dated **As of** totals panel while the real page loads. It is display only, not the ledger, a funding plan, or a saved close. The server must first prove the household binding; it is not a guarantee of instant numbers. The panel goes away when the real picture arrives, the period changes, or sign-in is lost. If the stored reading cannot be proved valid, nothing is guessed.
+- With no usable picture or display, loading and unavailable figures are expected. Wait for the first read; press Refresh once if needed. If the time stays old or a card is starred, ask the ledger contact to check the connection. If the archive does not answer, leave its past figures unavailable instead of rebuilding them from today's plan.
 
-**[LEAD: fill in]** Private current goal/date list, the start days and the applicable paid-by-us tags; confirm them in Atlas, not in this public guide.
+**Owner-only blank:** whether warm-up, retained pictures and the optional startup display are configured; the normal refresh time and the current live version: ____________________.
 
-## A pause and a saved period
+Code: [server startup](../server.js), [archive reads](../scripts/period-history-read.js), [retained picture](../scripts/retained-picture-store.js), [optional startup display](../scripts/last-display-store.js).
 
-A release pause is not a signal to alter the ledger. Follow the lead's current posted pause, cutoff and allowed lanes; a payday freeze keeps the relevant merge queues on hold until the lead lifts it, while work allowed by the notice may continue. Do not assume an old freeze is current. The [December 30 owner decision](https://github.com/Atlas-Financal/Atlas-Financial/issues/821#issuecomment-8233452245) removed the blanket wait for the January check or December save: ready fixes may go live, but exact-head review, required green checks, a backup before every save, and the owner's own word before changing a saved period or decided rule still matter. Do not use that decision to override a later explicitly posted pause.
+---
 
-A history pause is different from a release pause. If the history capture setting is not `on`, archive and saved-picture writes are disabled; configured archive reads can continue. Exactly `hold` also disables those reads, so past periods appear unavailable. It does not turn a missing figure into zero or authorize a new record. Only the authorized lead or owner confirms which mode is in effect and when to resume. See [Period history](PRIVATE_PERIOD_HISTORY.md).
+## 3. Check payday and save the ended period
 
-On rollover, a close is final only with a qualified reading dated after the period ended. The opening of the new period can need a later fresh balance; it must not delay an otherwise qualified close. A late opening is recorded with its observed day, not invented as the original opening. If the archive is still loading or unavailable after restart, the current view can withhold figures that need it; a past period without usable saved evidence is unavailable, not today’s recalculation. Read the completed saved period's own recorded figures. Later transactions, refreshes or changes to the current plan must not silently revise that record. Report discrepancies for authorized correction; never overwrite or force an old close.
+1. On payday open Budget, check that the new pay posted to the right account, then select the ended period. Compare its own pay, bills, spending and payments. A completed period releases unused planned spending; its final Surplus can therefore differ from the running view. It is not the bank's closing balance.
+2. The bank decides pending rows, not a timer. All kinds of income, spending, payments and own-account moves in the period count for this check. A row still pending, even if its date moves, keeps the period open without a time limit. Its posted copy must be the same row or a replacement the bank itself links; equal amount and merchant alone do not prove that. Posted rows count by their own date.
+3. If a pending row disappears, Atlas waits for **five more separate delivered days from that account after the first whole reading that missed it**. If a restart meant nobody saw the account's period end, it similarly needs the end or five further delivered days after the first later delivery. Five visits on the same day, five calendar days with no bank delivery, or a restart itself do not satisfy this. The saved picture normally carries the wait list over restart; a failed read of that picture is not proof that nothing is missing. After the five delivered days Atlas may save without the missing row, recording that fact; a still-listed pending row or silent account still holds. Other missing posted evidence or incomplete source proof can still refuse a save. A wait still unresolved after seven days is logged for someone to look at.
+4. With capture on, a qualified refresh attempts a background save. When timed capture is also on, the server tries the latest ended period even if nobody opens the site, at most once in each of the six 15-minute windows starting at 00:00, 04:00, 08:00, 12:00, 16:00 and 20:00 household Pacific time. The windows are shared across restarts. The timer saves the close only; a qualified refresh also records the new opening (with its real observation date if late) and can catch up older periods.
+5. Check again after the bank catches up. A complete close is saved once; subsequent readings do not overwrite its record. The catch-up path may save an eligible older incomplete period as provisional and append the later complete close, but a still-listed pending row prevents even a provisional save. Do not force a close, assign a guessed bank posting, or alter a saved record. A late correction follows its separate authorized record-making rule.
 
-**[LEAD: fill in]** The actual release-pause window and permitted lanes, the current history mode, the date/status of the intended save and its backup, who checks it privately and what confirms the pause can end.
+**Owner-only blank:** history settings, required backup and confirmation before a save, which ended period is waiting, and who checks the save privately: ____________________.
 
-## When something looks odd
+Code: [when pending rows are decided](../scripts/period-open-rows.js), [refresh save](../scripts/period-history-refresh-capture.js), [timed save](../scripts/period-history-auto-capture.js).
+
+---
+
+## 4. Read a Savings item
+
+- A planned **Due** date (with year) is printed under an open item's name both in its row and sheet. It is not proof of payment. A paid/completed item or an item with no date has no Due line.
+- A separately planned start day (`savingsFrom`) can keep a goal out of the list, totals and allocation until that day. A qualified posted purchase linked to that precise goal can show it earlier; a pending or ambiguous purchase cannot. Losing the accepted early proof before the start day hides the goal again.
+- If an item has the supported ordinary-pay tag, its sheet can show **From savings** and **Paid by us**. Spent includes both supported parts. The ordinary-pay purchase counts once in that pay period and does not use the Savings pot or reduce the amount Savings still needs to provide. A proved refund reduces the corresponding part; an unsupported refund does not count as received.
+- Made-up example: a goal of 600 has 100 of spending from Savings and 40 paid by us. Its Spent is 140; from Savings is 100; paid by us is 40. Savings still needs to supply 500 for the original goal, not 460. The 40 already counts in ordinary pay-period spending. A missing proof is a dash, not zero.
+
+**Owner-only blank:** current goal/date/start-day and matching tag list: ____________________.
+
+---
+
+## 5. Work through a problem without changing the books
 
 | What you see | What to do |
 |---|---|
-| Old time or turning refresh arrow | Press refresh once; check the time. If still old, ask Money whether the ledger is current. |
-| Dash, blank row or no plan | No supported figure. Never treat it as zero; ask what is missing. |
-| Estimated or last known figure | Not fresh proof. Check the bank before spending. |
-| To confirm or possible deposit | Pay is not proved received. Check the posted deposit. |
-| Pending payment or bill still due | Ask Money to check the posted row and its link. Do not pay twice. |
-| Wrong card payment, minimum or owing | Open the card list; ask Money to check the payer, note and return. |
-| Missing budget target or Savings goal | Check its planned start day and any qualified early purchase first; then ask Money to check the target, due date and tag. |
-| Cash warning or negative Surplus | Check cash and bills due before spending. |
-| Missing or provisional old period | Ask whether its close is saved, complete and readable; leave any gap. |
-| Site will not open | Sign in if asked; otherwise check the latest Render deploy. |
-| Chat has not answered | The stand-in is off without a usable setting. If it is configured, wait for its handover. If an edit may have happened, ask for a lookup, not a repeat. |
+| Old time or turning arrow | Refresh once; wait for the new time. Ask about the bank delivery if it stays old. |
+| Dashes, blank row or no plan | Find what proof is missing. Do not substitute zero. |
+| Dated last view or estimated figure | Check the posted bank evidence before spending. |
+| To confirm or possible deposit | Check the deposited pay and its identity. |
+| Pending payment, a card star or bill still due | Check the exact row, payer, connection and posted link. Do not pay twice. |
+| Wrong minimum or owing | Open Credit and check both sides of the payment and any return. |
+| Missing Savings goal or Budget target | Check its start day, date, tag, target and any proved early purchase. |
+| Negative Surplus | Check the actual cash and bills due before spending. |
+| Missing or provisional past period | Check whether the relevant save exists, is complete and can be read; leave gaps rather than guessing. |
+| Chat has not answered | If an edit may have happened, ask for a lookup, not a repeat. |
+| Site will not open | Sign in if asked; otherwise check the deployed version and its health; a health check does not prove money figures. |
 
-## Ask for a fix and check it live
+**For Money chat:** ask about the specific ledger row. Say Yes only to a specific change you understand. If James is configured, ordinary messages can transfer to James when Money certainly did not get them or has not answered after three minutes. A Yes or No stays with whoever asked. Both assistants must claim a specific Yes before an edit when the stand-in is configured; re-read the ledger first. A claim is not a bank lock: it is in server memory, not shared across processes, and does not survive a restart. A late or uncertain answer is not permission to repeat a change. Look up and reconcile the earlier edit first. Ordinary confirmed ledger procedures are separate from this chat consent rule.
 
-1. Open an issue on the [public GitHub board](https://github.com/Atlas-Financal/Atlas-Financial/issues). Say what looks wrong, which page, current or past period, and if refresh helped. No household names, shops, amounts, statements, private screenshots or passwords. Keep real proof private.
-2. Ask Money first for ledger names, rules, tags or payment links. Each ledger edit needs your specific Yes. If code is needed, ask for one small repair from the current version: a failing case worked out by hand with made-up values, a passing test, and a pull request. Never weaken a test to get green.
-3. A different model reviews the exact new version. `NO BLOCKERS FOUND` is evidence; `BLOCKERS FOUND` needs repair; `INCOMPLETE` needs a finished review. The reviewer never merges what it reviewed; Atlas never merges. If the version changes, review it again under the rules.
-4. Before merge: the lead or eligible merger checks the exact head, Merge Card, risk label, figures evidence and required checks: standard, refresh-isolation, Merge card, risk label, privacy guard and ledger simulator. Missing, stale or red checks stop it. Incomplete figures coverage stays on hold. With no lead, name one yourself or directly decide simpler rules. The Merge line must list the exact head. Never cancel the queue. See [Repair guide](REPAIR_GUIDE.md) and [merge rules](../CLAUDE.md#merge-gate).
-5. After merge, check Render shows the expected live version. Refresh Atlas, compare the affected case with the bank privately, and report only confirmed, wrong or no real case on the issue, with the checked revision. The owner checks real figures after deploy, not before. Close only after the live check is good. Otherwise keep a next step.
+**If code is needed:** describe the page, period, and behavior with made-up figures on the [public issues board](https://github.com/Atlas-Financal/Atlas-Financial/issues). Ask for one small repair, a hand-checked failing case that passes after repair, and independent review of the exact new revision. Keep real proof private. See [Repair guide](REPAIR_GUIDE.md) and [stand-in note](MONEY_CHAT_STAND_IN.md).
 
-**If it got worse:** In Render, select the previous good deploy and roll back. Check the page. That is temporary; check the deploy setting before the next repair goes live. On GitHub, ask for a Revert pull request to undo the bad change, with the same review and checks. Do not change the ledger to hide a broken page.
+**Owner-only blank:** Money and James contact details, and who checks a possibly completed edit: ____________________.
 
-## Who to ask
+---
 
-- **Money:** private ledger questions and proposed corrections. Say Yes only to a named change you understand. No code or merge.
-- **James:** stand-in for Money only when configured. Without the usable stand-in setting, Money's existing chat is unchanged; removing the setting switches the stand-in off at the next start. When enabled, handover of an ordinary message occurs if Money surely did not get it or has not answered after three minutes. A Yes stays with the assistant who asked. Both assistants must get the shared claim before editing and check the ledger again. A claim is only an in-process guard: it does not survive restart or cover separate server processes. Uncertain edits must only be looked up, never blindly repeated. See [James stand-in note](MONEY_CHAT_STAND_IN.md).
-- **Dot:** check issues and tests with invented data; report what passed, failed or remains unknown. Use the [Dot mailbox](https://github.com/Atlas-Financal/Atlas-Financial/pull/2827); it is a permanent draft, not a fix to merge. No private figures or release actions.
-- **Atlas:** conflicting rules, product choices or independent review when eligible. Atlas never merges. The owner decides household facts and new permissions.
+## 6. Pause or release an update
 
-**[LEAD: fill in]** Current Money/James/Atlas contact links, who will take lead and live-check roles, and the Render service/deploy screen to use. Confirm the stand-in is switched off until the owner deliberately enables it and both clients follow the claim protocol; this guide does not inspect live settings, grant access or record keys. See [Lead runbook](LEAD_RUNBOOK.md).
+A release pause is not a signal to edit the ledger. Follow the current posted pause, cutoff and allowed work. A history pause is a separate setting (page 8). The [December 30 decision](https://github.com/Atlas-Financal/Atlas-Financial/issues/821#issuecomment-8233452245) removed the blanket wait for the January check or December save; it does not override a later pause, owner-reserved decision, exact-head review, required checks, figures evidence or the backup requirement before a save.
+
+1. On GitHub, the lead or eligible merger checks the exact head, complete Merge Card, attribution, primary risk label, independent review, applicable figures evidence and all required checks. A changed head needs the applicable new review; red, missing, skipped or stale required checks stop it. Review results of **BLOCKERS FOUND** go back for repair; **INCOMPLETE** needs a completed review. **NO BLOCKERS FOUND** is evidence, not permission to merge. Nobody merges what they reviewed; Atlas never merges. High-risk work needs the designated independent Systems Review. Follow the [merge gate](../CLAUDE.md#merge-gate); never weaken it to fill a gap.
+2. Merge and deployment are different. Render's checked-in configuration requests automatic deploys, but the actual dashboard setting decides what happens. If automatic deploys are off, only an authorized operator starts a deploy of the exact approved version.
+3. Confirm the deployment version on Render, then check the affected case on the live Budget page privately. The owner's own real-figures look happens after deployment. Report the checked revision and status only on the issue. If the check fails, leave the issue open with a next step; if the figures unexpectedly moved, raise a revert. Do not treat a green build or health check as financial proof.
+
+**Owner-only blank:** current release pause, authorized lead/merger, live-check contact, Render service and effective deploy setting: ____________________.
+
+---
+
+## 7. Go back a version safely
+
+This is for the authorized owner or operator, not a repair instruction for the ledger.
+
+1. Record the bad running commit, deployment time, symptom and last known good deployment **privately**. Stop additional releases until the lead knows what happened. Check the actual auto-deploy setting so another deployment does not undo the rollback.
+2. Before going back, establish whether the selected older version can read the current archive and retained storage without changing it. A code rollback is not a database rollback; the existing history and ledger must stay intact. Ask the lead if compatibility is unproved or new storage was activated. Check the documented backup; do not delete records, reset tables, replace credentials or restore old financial files.
+3. In the correct Render service's deploy history, select the exact previous known-good deployment and choose its rollback/redeploy action if the dashboard offers it. Check the action targets that service and revision before confirming. If the dashboard differs, stop and ask rather than choosing another service. Nothing in GitHub history changes just because the host runs older code.
+4. Verify the running revision, sign-in, fresh page time and affected calculation. Check the same saved periods and their recorded amounts privately. Do not force a save to prove a rollback. If it is still wrong, keep the release paused.
+5. For a lasting correction, ask for a GitHub Revert pull request or a narrow forward repair on the proper base. It gets the same tests, exact-head review and gates as any other change. Recheck the effective deploy setting before enabling a subsequent release.
+
+**Owner-only blank:** Render service link, bad deployment, last good deploy and SHA, actual deploy mode, backup location/status, and rollback authorization: ____________________.
+
+See [Repair guide](REPAIR_GUIDE.md) and [history storage](PRIVATE_PERIOD_HISTORY.md). The guide has not inspected Render, its rollback options, deployed commits or storage.
+
+---
+
+## 8. Know the settings
+
+These exact setting names are supported by the pinned code. The values below describe the code, not the dashboard. The owner or authorized operator keeps **actual values private** and changes nothing just to fill a blank.
+
+| Exact name | What it does in the code |
+|---|---|
+| `ATLAS_LIVE_OVERLAY` | `live` selects the read-only bank overlay; absent does not select live mode. |
+| `ATLAS_LIVE_REFRESH_WARMUP` | Exactly `on` starts one read-only refresh at boot, when eligible. |
+| `ATLAS_PERIOD_HISTORY_DATABASE_URL` | Private archive connection. Never publish it. |
+| `ATLAS_PERIOD_HISTORY_CAPTURE` | Exactly `on` allows archive and retained-picture writes; another value blocks these writes. Exactly `hold` also blocks archive reads. For example `off` still permits configured reads. |
+| `ATLAS_PERIOD_HISTORY_AUTO_CAPTURE` | Exactly `on` **and** capture `on` allow the timed close writer. |
+| `ATLAS_LAST_DISPLAY_CACHE` | Exactly `on`, with a configured archive connection and eligible live mode, enables the optional scalar startup display. Separate switch from history capture; do not assume a history pause disables this display. |
+| `SITE_PASSWORD`, `SESSION_SECRET` | Website sign-in and cookie secret. |
+| `LUNCHMONEY_ACCESS_TOKEN`, `ATLAS_PROVIDER_ACCOUNT_MAP_JSON` | Server-side ledger read access and account mapping. |
+| `ATLAS_ASSISTANT_TOKEN` | Separate read-only assistant access, not the website password. |
+| `ATLAS_MCP_RESOURCE_URL`, `ATLAS_OAUTH_ISSUER`, `ATLAS_OAUTH_JWKS_URI` | External assistant authorization setup, if configured. |
+| `MONEY_WEBHOOK_URL`, `MONEY_WEBHOOK_KEY`, `MONEY_REPLY_KEY` | Money chat routing and authentication. |
+| `JAMES_CHAT_KEY` | A usable separate key enables James; absent/invalid means ordinary Money chat, no stand-in. Removing it disables the stand-in at the next start. |
+
+**Owner-only blank:** effective settings checklist (enabled/disabled, no secrets), authentication access owner, standby readiness, storage prerequisite and backup, current release/deploy mode: ____________________.
+
+An environment setting change can restart the service. No setting value, key, URL containing credentials, export of settings, or owner-only blank belongs on GitHub or in public chat. The code also has separate settlement activation settings; this is not the activation guide and no such setting should be added or changed here.
+
+Source: [Render configuration](../render.yaml), [history reader](../scripts/period-history-read.js), [history writers](../scripts/period-history-auto-capture.js), [startup cache](../scripts/last-display-store.js), [chat bridge](../scripts/money-bridge.js).
+
+---
+
+## 9. Who to ask
+
+- **Money** — private questions and permitted ledger corrections.
+- **James** — stand-in only when configured and both clients obey the shared claim protocol.
+- **Dot** — invented-data tests and issue evidence. [Dot mailbox](https://github.com/Atlas-Financal/Atlas-Financial/pull/2827) is a permanent draft, never a repair to merge.
+- **Atlas** — assigned builds, rule conflicts and independent review when eligible. [Atlas mailbox](https://github.com/Atlas-Financal/Atlas-Financial/pull/2826) is also a permanent draft; never merge it.
+- **Lead** — assign the current work, choose the review/merge lane, and identify who checks the deployed result.
+- **Owner** — decide household facts, new rules and reserved permissions. A code merge is not an owner decision.
+
+**Owner-only blank:** names/contact channels of current authorized roles, review coverage and handoff details: ____________________. See [Lead runbook](LEAD_RUNBOOK.md).
