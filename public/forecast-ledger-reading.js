@@ -53,8 +53,8 @@
     // Rule 17 (Grok Bot, 2026-12-04): a transfer between the owner's own accounts whose other side has not posted
     // stays neutral and unconfirmed in its held term, never Other spending. Existing bank transfer evidence only.
     if (cls?.kind !== 'held-outflow' || cls.cardMinimumUnknown === true
-        || (includeTransfers !== true && ownAccountTransfer(tx, cls))
-        || tx.accountRole !== 'household-cash' || tx.pending !== false
+        || (includeTransfers !== true && (ownAccountTransfer(tx, cls) || tx.keptBackLinePayment === true))
+        || (tx.accountRole !== 'household-cash' && tx.keptBackLinePayment !== true) || tx.pending !== false
         || tx.savingsPostingEvidence !== 'posted' || tx.currency?.toLowerCase() !== 'cad'
         || (cls.cardMinimumDisagreement === true && tx.outgoingETransferIdentity !== true
           && tx.cashWithdrawalIdentity !== true)) return null;
@@ -142,7 +142,7 @@
     const duplicateIds = pendingPostedDuplicateIdSet(packet);
     const heldOf = heldOutflowReader(plan, packet, opts, asOf);
     for (const tx of packet.transactions) {
-      if (!tx || !tx.date || tx.accountRole !== 'household-cash') continue;
+      if (!tx || !tx.date || (tx.accountRole !== 'household-cash' && tx.keptBackLinePayment !== true)) continue;
       if (tx.date < cycle.start || tx.date > through || skipSplitParent(tx, packet)
           || isPossibleReplacementPending(tx, duplicateIds) || provedPostedPaymentSuccessor(tx, packet)) continue;
       const cls = heldOf(tx);
@@ -586,8 +586,10 @@
     let accepted = null;
     const helocHoldsByPeriod = new Map();
     let lateReserves;
+    // Bills, Weekly, or the earner's own account out of pay that is income already.
+    const paysTheLine = tx => HOUSEHOLD_CHEQUING_IDS.includes(householdCashLocationId(tx)) || tx.keptBackLinePayment === true;
     const remainingHelocHold = tx => {
-      if (!HOUSEHOLD_CHEQUING_IDS.includes(householdCashLocationId(tx)) || payingSidePayment(tx)?.cardId !== 'heloc') return null;
+      if (!paysTheLine(tx) || payingSidePayment(tx)?.cardId !== 'heloc') return null;
       const observedAsOf = packet.observationAsOf;
       if (!savingsDate(tx.date) || !savingsDate(observedAsOf) || tx.date > observedAsOf) return null;
       const cycle = spendingCycle(plan, tx.date);
@@ -609,7 +611,7 @@
           // Apply the one minimum to its already-qualified household chequing debits in posting order.
           // A minimum proved paid from Weekly is not another Budget or held outflow; a reimbursement
           // between the household's own accounts is not itself a further payment to the line.
-          const householdDebits = payerEvidence.debits.filter(row => HOUSEHOLD_CHEQUING_IDS.includes(householdCashLocationId(row))
+          const householdDebits = payerEvidence.debits.filter(row => paysTheLine(row)
             && !txMatchesRepresentedBill(row, classifyOpts));
           householdDebits.sort((a, b) => a.date.localeCompare(b.date)
             || String(a.coverageRef || a.id).localeCompare(String(b.coverageRef || b.id)));
@@ -663,6 +665,13 @@
     return (tx, cls) => {
       const base = cls || classifyCurrentPeriodTransaction(tx, plan, classifyOpts);
       if (!base || base.kind === 'held-outflow') return base;
+      // The minimum it settles is off as a minimum; what goes beyond that is off here. Where no single minimum of its period takes any
+      // of it (due in another period, two of them, or the payments cannot be read), all of it is off here, as when Bills pays.
+      if (base.kind === 'external' && tx.keptBackLinePayment === true && Number(tx.amount) > 0) {
+        const beyond = remainingHelocHold(tx);
+        if (beyond == null) return heldOutflowResult('transfer-debit-unproven', null);
+        return beyond > 0 ? heldOutflowResult('heloc-payment-above-minimum', { heldAmount: beyond }) : base;
+      }
       const held = unprovenTransferDebit(tx, base, plan, classifyOpts, pairedToCard, remainingHelocHold);
       return held || base;
     };
