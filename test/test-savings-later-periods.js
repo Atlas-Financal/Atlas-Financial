@@ -210,16 +210,16 @@ test('a goal with a start day is on the card only from that day', () => {
     [['boat'], ['sled', 'boat'], ['sled', 'boat'], ['drum', 'sled', 'boat']]);
 });
 
-test('a yearly bill saved for is paid once, and then the plan\'s own next one stands on the card', () => {
-  // 300 on Nov 12. C starts at 3,000, D at 3,000 - 300 + 1,000 = 3,700.
+test('an unpaid yearly bill stays through its grace window, then its projected payout counts once', () => {
+  // 300 on Nov 12 stays in the Nov 20 card. The later card after Nov 26 counts its projected payout once.
   const r = read(world({ patch: w => {
     w.bills.push({ id: 'cover', label: 'Invented cover', frequency: 'yearly', month: 11, day: 12, amount: 300, confidence: 'confirmed', jointCash: false });
     w.planPatch = plan => plan.savingsEarmarks.pools[0].goalRefs.push({ kind: 'yearly-bill', id: 'cover' });
   } }));
   assert.deepEqual(surpluses(r), [1000, 1000, 1000, 1000, 1000], 'it is not in any Surplus');
   assert.deepEqual(rows(r.card('C')), [['cover', 300, 300], ['boat', 2700, 9000]]);
-  assert.deepEqual(rows(r.card('D')), [['boat', 3700, 9000], ['cover', 0, 300]]);
-  assert.deepEqual(balances(r), [3000, 3700, 4700, 5700]);
+  assert.deepEqual(rows(r.card('D')), [['cover', 300, 300], ['boat', 3700, 9000]]);
+  assert.deepEqual(balances(r), [3000, 4000, 4700, 5700]);
 });
 
 test('an unknown balance is a dash on every later card, and the card stands', () => {
