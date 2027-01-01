@@ -19,6 +19,13 @@
       "note": "Seaspan is already on the live payroll label. Do not match a same-day deposit by amount alone."
     },
     {
+      "eventId": "payrollBonus",
+      "lunchMoneyItemNames": ["payroll bonus"],
+      "atlasAccountId": "chequing-a",
+      "direction": "credit",
+      "note": "Only the ledger note 'item: payroll bonus' on the deposit names it. Without the note a deposit near a payday stays to confirm."
+    },
+    {
       "eventId": "amandaSalary15",
       "salaryReceiptPayeePatterns": ["Tennis - Britis PAY"],
       "transactionKind": "transfer",
