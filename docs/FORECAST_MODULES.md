@@ -34,7 +34,8 @@ A later PR must not overwrite what a split just moved: start from current
 |---|---|---|
 | How modules find each other | `public/forecast-registry.js` | `createRegistry()`: `provide`, `lookup`, `useModule`, `publicExports`. Wiring only, no figure logic |
 | Bills calendar and settlement | `public/forecast-bills.js` | `billPaymentState`, `fixedBillPartialPayment`, `billPaymentHistorySummary` (public); calendar, covered-minimum and observation helpers (internal) |
-| Card periods, Credit lines, payment attribution (OD-044) | `public/forecast-card-period.js` | `publish`, `stackCards`, `stackCreditLines`, `creditHeadTotals`, `hasOpenCreditTarget`. Required by `forecast.js` directly |
+| What a card payment or minimum takes off Surplus, and which card it was | `public/forecast-card-rule.js` | The one walk per card; `forecast-card-period.js` and the page only read its answer. Rule: `test/lib/cards-one-rule/RULE.md` |
+| Card periods, Credit lines | `public/forecast-card-period.js` | `publish`, `stackCards`, `stackCreditLines`, `creditHeadTotals`, `hasOpenCreditTarget`. Required by `forecast.js` directly |
 | Matching card purchases and pending holds | `public/forecast-card-purchase-matching.js` | the `reconcileCardPurchases` function |
 | Chequing balances | `public/forecast-chequing.js` | `chequingAvailability`. A standalone script loaded after `forecast.js` |
 | Reading the ledger (held outflows, pending duplicates, transfer pairing, classification) | `public/forecast-ledger-reading.js` (6b, landed) | public: `pendingHoldReleases`; internal: `heldOutflowCycleSpend`, `pendingPostedDuplicateIdSet`, `heldOutflowReader`, `classifyCurrentPeriodTransactionCore`, `sumCategoryActuals`, `pairHouseholdInternalMovements` |

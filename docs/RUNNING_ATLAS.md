@@ -47,7 +47,7 @@ Code: [when pending rows are decided](../scripts/period-open-rows.js), [refresh 
 
 ## 4. Read a Savings item
 
-- A planned **Due** date (with year) is printed under an open item's name both in its row and sheet. It is not proof of payment. A paid/completed item or an item with no date has no Due line.
+- An open Savings item's planned date (including the year) appears under its name in both its row and sheet, without a prefix. It is not proof of payment. A paid/completed item or an item without a date has no date line.
 - A separately planned start day (`savingsFrom`) can keep a goal out of the list, totals and allocation until that day. A qualified posted purchase linked to that precise goal can show it earlier; a pending or ambiguous purchase cannot. Losing the accepted early proof before the start day hides the goal again.
 - If an item has the supported ordinary-pay tag, its sheet can show **From savings** and **Paid by us**. Spent includes both supported parts. The ordinary-pay purchase counts once in that pay period and does not use the Savings pot or reduce the amount Savings still needs to provide. A proved refund reduces the corresponding part; an unsupported refund does not count as received.
 - Made-up example: a goal of 600 has 100 of spending from Savings and 40 paid by us. Its Spent is 140; from Savings is 100; paid by us is 40. Savings still needs to supply 500 for the original goal, not 460. The 40 already counts in ordinary pay-period spending. A missing proof is a dash, not zero.
@@ -139,9 +139,18 @@ Source: [Render configuration](../render.yaml), [history reader](../scripts/peri
 
 - **Money** — private questions and permitted ledger corrections.
 - **James** — stand-in only when configured and both clients obey the shared claim protocol.
-- **Dot** — invented-data tests and issue evidence. [Dot mailbox](https://github.com/Atlas-Financal/Atlas-Financial/pull/2827) is a permanent draft, never a repair to merge.
-- **Atlas** — assigned builds, rule conflicts and independent review when eligible. [Atlas mailbox](https://github.com/Atlas-Financal/Atlas-Financial/pull/2826) is also a permanent draft; never merge it.
-- **Lead** — assign the current work, choose the review/merge lane, and identify who checks the deployed result.
+- **Builder** — investigate and repair the assigned result, using independently worked-out figures and invented households. When a second look is required, the builder may merge only after the exact head gets `NO BLOCKERS FOUND` and all other release gates pass.
+- **Reviewer** — a fresh session on a different Claude model, without the builder's conversation. Work out an expected result independently and try to break the change; report the model, exact head and findings on the pull request. A reviewer never reviews their own work or merges what they reviewed. If no eligible model is available for a required second look, the change waits. See [section 6 of the current rules](../AGENTS.md#6-a-second-look).
 - **Owner** — decide household facts, new rules and reserved permissions. A code merge is not an owner decision.
 
-**Owner-only blank:** names/contact channels of current authorized roles, review coverage and handoff details: ____________________.
+**Owner-only blank:** current builder, eligible reviewer and live-check contact: ____________________.
+
+---
+
+## 10. When the repository is private
+
+- **Render:** confirm that the repository is included in the Render GitHub App installation's repository permissions and that the service's selected Git deployment credential has access to it. If a deploy stops fetching code after the visibility change, the authorized operator can check these two places. See [Render: connect your Git provider](https://render.com/docs/git-provider#fixing-github-app-permissions).
+- **GitHub:** the merge queue is available for public organization repositories, but private organization repositories need Enterprise Cloud. On a plan that supports private-repository branch protection, the authorized administrator can remove the queue requirement and retain required checks and the up-to-date branch requirement; confirm the effective protection, not just the old settings. If the plan cannot enforce those protections, stop for the owner. With no queue, use ordinary pull requests: keep the branch current, review the exact head when required, wait for every required check, then merge through GitHub's normal pull request controls. Do one merge at a time; if main moves, update and recheck the next head. See [merge queues](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/merging-a-pull-request-with-a-merge-queue), [protected branches](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches) and [ordinary merges](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/merging-a-pull-request).
+- **Test minutes:** in GitHub open Actions → workflow → run, and choose Usage under Run details for billable execution by job. For total usage including any runner minute multipliers, open the repository owner's billing overview (for an organization, Settings → Billing & Licensing) and its Usage or Metered usage view. See [job execution time](https://docs.github.com/en/actions/how-tos/monitor-workflows/view-job-execution-time) and [metered usage](https://docs.github.com/en/billing/how-tos/products/view-productlicense-use).
+
+This guide grants no permission to change visibility, settings, access, costs or release gates.
