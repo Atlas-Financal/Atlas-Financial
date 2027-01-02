@@ -126,6 +126,7 @@ These exact setting names are supported by the pinned code. The values below des
 | `ATLAS_MCP_RESOURCE_URL`, `ATLAS_OAUTH_ISSUER`, `ATLAS_OAUTH_JWKS_URI` | External assistant authorization setup, if configured. |
 | `MONEY_WEBHOOK_URL`, `MONEY_WEBHOOK_KEY`, `MONEY_REPLY_KEY` | Money chat routing and authentication. |
 | `JAMES_CHAT_KEY` | A usable separate key enables James; absent/invalid means ordinary Money chat, no stand-in. Removing it disables the stand-in at the next start. |
+| `ATLAS_WIDGET_KEY_1`, `ATLAS_WIDGET_KEY_2` | One read-only key for each phone's home screen widget ([setup](widget/README.md)). Without a usable one its address does not exist. |
 
 **Owner-only blank:** effective settings checklist (enabled/disabled, no secrets), authentication access owner, standby readiness, storage prerequisite and backup, current release/deploy mode: ____________________.
 

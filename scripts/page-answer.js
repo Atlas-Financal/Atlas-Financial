@@ -13,6 +13,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const zlib = require('node:zlib');
 const SessionGate = require('./period-history-session-gate');
+const Widget = require('./widget');
 const PUBLIC = path.join(__dirname, '..', 'public');
 const PERIODS = path.join(PUBLIC, 'periods.json');
 const KIND = 'atlas-page-answer';
@@ -71,16 +72,23 @@ function apartFromClock(data, inputs) {
 
 // In a worker: the calculator that stays loaded (refresh-engine.js), or one started for this. `held`: what the server has already.
 // `reads`: which files that calculator has read so far.
-function answer({ documents, held = [], periodsFile = PERIODS, keepDisplay = false }, port, reads = null) {
+// `widget`: which document the page shows now ({ at, own, id }), for the few figures of the phone's widget (widget.js). `own`: it is here
+// for the widget alone, and no answer of it is kept. `id`: the question of the figures the widget has already.
+function answer({ documents, held = [], periodsFile = PERIODS, keepDisplay = false, widget = null }, port, reads = null) {
   const Forecast = require('../public/forecast');
   const { question, asItRan } = pageRules(), periods = periodsIn(periodsFile), done = new Set(held);
-  for (const text of documents) {
-    for (const data of readings(Forecast, JSON.parse(text), asItRan)) {
+  for (const [at, text] of documents.entries()) {
+    const shown = widget?.at === at, all = readings(Forecast, JSON.parse(text), asItRan);
+    for (const data of shown && widget.own ? all.slice(0, 1) : all) {
       const { key, inputs } = question(Forecast, data, periods);
-      if (done.has(key)) continue;
-      done.add(key);
+      const id = shown && data === all[0] ? Widget.idOf(data, key) : null, forWidget = id !== null && id !== widget.id;
+      const known = done.has(key) || shown && widget.own;
+      if (known && !forWidget) continue;
       const clock = apartFromClock(data, inputs);
       const advice = { ...Forecast.recommend(data.plan, data.meta.asOf, inputs) };
+      if (forWidget) port.postMessage({ widget: { id, ...Widget.read(Forecast, data, advice) } });
+      if (known) continue;
+      done.add(key);
       for (const name of UNREAD) delete advice[name];
       const display = keepDisplay && !data.liveOverlay?.paydayViewAsOf
         ? require('./last-display-store').displayFromAnswer(data, advice) : null;
@@ -93,7 +101,7 @@ function answer({ documents, held = [], periodsFile = PERIODS, keepDisplay = fal
 if (!isMainThread && workerData?.kind === KIND) parentPort.on('message', message => answer(message, parentPort));
 
 // `views`: the documents the page may be given next. `lend`: the calculator that stays loaded, when it is free.
-function create({ build, views = () => [], periodsFile = PERIODS, gate = SessionGate.shared, lend = () => null, offerDisplay = null }) {
+function create({ build, views = () => [], periodsFile = PERIODS, gate = SessionGate.shared, lend = () => null, offerDisplay = null, shown = null }) {
   const Forecast = require('../public/forecast');
   const { question, asItRan } = pageRules(), periods = periodsIn(periodsFile);
   let held = [], asked = null, wanted = false, waiting = false, cancel = null;
@@ -117,6 +125,7 @@ function create({ build, views = () => [], periodsFile = PERIODS, gate = Session
       quiet.unref();
     };
   }
+  let forWidget = null; // the widget's few figures (`shown`: the document the page shows now; without it there are none)
   let complete = false; // everything the page may be given after the newest reading has its answer
   let unchanged = []; // the times of the newest reading: the server confirmed that nothing but the time differs between them
   let turn = 0; // counts what can change which answers are found
@@ -233,6 +242,10 @@ function create({ build, views = () => [], periodsFile = PERIODS, gate = Session
       if (over) return;
       try {
         const documents = [...new Set([...views().filter(answerable).map(data => JSON.stringify(data)), ...(asked ? [asked] : [])])];
+        const now = shown?.(), text = now?.liveOverlay?.applied === true && now.plan && now.meta ? JSON.stringify(now) : null;
+        if (text === null) forWidget = null; // the page shows none, so neither does the widget
+        const own = text !== null && !documents.includes(text);
+        if (own) documents.push(text);
         if (!documents.length) return end();
         if (!worker) {
           loan = lend();
@@ -243,12 +256,14 @@ function create({ build, views = () => [], periodsFile = PERIODS, gate = Session
         worker.on('message', message => {
           if (over) return;
           if (message.finished) { held = batch; asked = null; turn++; complete = true; for (const entry of held) deliverDisplay(entry); return end(false, message.reads); }
+          if (message.widget) { forWidget = message.widget; return; }
           if (!message.key) return;
           batch = [...batch.filter(entry => !entry.keys.has(message.key)),
             { keys: new Set([message.key]), rest: message.rest, at: message.at, advice: message.advice, ...(message.display ? {display:message.display,sourceDigest:message.sourceDigest} : {}) }].slice(-KEPT);
         });
         worker.unref();
-        worker.postMessage({ documents, held: held.flatMap(entry => [...entry.keys]), periodsFile, ...(offerDisplay ? {keepDisplay:true} : {}) });
+        worker.postMessage({ documents, held: held.flatMap(entry => [...entry.keys]), periodsFile, ...(offerDisplay ? {keepDisplay:true} : {}),
+          ...(text !== null ? { widget: { at: documents.indexOf(text), own, id: forWidget?.id } } : {}) });
         timer = setTimeout(() => end(true), LIMIT_MS);
         timer.unref();
       } catch (_) { end(true); }
@@ -259,7 +274,9 @@ function create({ build, views = () => [], periodsFile = PERIODS, gate = Session
     waiting = true;
     void gate.afterWork().then(() => { waiting = false; if (!cancel && (wanted || asked)) prepare(); });
   }
-  return Object.freeze({ body, prepare, refreshed, requestStarted });
+  // With the time of the newest reading that found nothing changed.
+  const widget = () => (forWidget && unchanged.includes(forWidget.at) ? { ...forWidget, at: unchanged.at(-1) } : forWidget);
+  return Object.freeze({ body, prepare, refreshed, requestStarted, widget });
 }
 
 module.exports = { create, answer, pageRules, UNREAD };
