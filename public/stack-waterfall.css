@@ -62,7 +62,7 @@ html.stack-view .stack-waterfall .wf-card .wf-amt { display: inline-flex; align-
 /* The result slab. */
 html.stack-view .stack-waterfall .wf-slab {
   container-type: inline-size;
-  margin-top: 10px; border-radius: 26px; padding: 18px 20px 20px;
+  margin-top: 10px; border-radius: 26px; padding: 18px 14px 20px;
   background: var(--stack-slab); color: var(--stack-slab-fg);
 }
 html.stack-view .stack-waterfall .wf-slab .sl { display: flex; gap: 10px; font-size: 15px; font-weight: 600; opacity: .8; }

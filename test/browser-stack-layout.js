@@ -241,6 +241,29 @@ const slabInk = (page, amount) => page.evaluate(value => {
       await page.close();
     }
 
+    console.log('one column: closed names and buttons stand level, row amounts end together, category bars are equally long');
+    for (const width of [320, 390, 1440]) {
+      const { page, errors } = await open(browser, width);
+      const heads = await page.$$eval('[data-stack-slot]', els => els.map(el => {
+        const top = sel => el.querySelector(sel).getBoundingClientRect().top;
+        const name = el.querySelector('.sc-t, .stack-credit-title').getBoundingClientRect();
+        const go = top('.sc-go, .stack-credit-go');
+        return { sub: !!el.querySelector('.sc-s'), name: name.top + name.height / 2 - go, go: go - el.getBoundingClientRect().top };
+      }));
+      const spread = list => Math.max(...list) - Math.min(...list);
+      ok(heads.length >= 4 && spread(heads.map(h => h.go)) < 1, width + ': every round button is equally far below its card\'s top', JSON.stringify(heads));
+      ok(spread(heads.filter(h => !h.sub).map(h => h.name)) < 1, width + ': every name without a second line stands level with its button', JSON.stringify(heads));
+      await page.evaluate(() => document.querySelectorAll('.sc-card').forEach(d => { d.open = true; }));
+      await openCreditCard(page);
+      const { ends, bars } = await page.evaluate(() => ({
+        ends: [...document.querySelectorAll('.sc-go-row .sc-a, .stack-credit-fig')].map(el => el.getBoundingClientRect().right),
+        bars: [...document.querySelectorAll('.sc-mini')].map(el => el.getBoundingClientRect().width) }));
+      ok(ends.length >= 4 && spread(ends) < 1, width + ': every tappable row\'s amount ends at the same place', JSON.stringify(ends));
+      ok(bars.length >= 2 && bars[0] > 0 && spread(bars) < 1, width + ': every category bar is equally long', JSON.stringify(bars));
+      ok(errors.length === 0, 'no page errors', errors.join('; '));
+      await page.close();
+    }
+
     console.log('control: no check passes without measuring what it names');
     {
       const { page } = await open(browser, 320);
