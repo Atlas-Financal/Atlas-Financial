@@ -752,7 +752,7 @@ publishes setup unknown.
 **Current owner role selection, 2026-10-03 03:16:39 UTC.** Dale changed the
 requested purposes: DEFICIT PLANNING (ending 3074) is for Fusion and related
 sports costs; SAVINGS-DONT TOUCH (ending 8420) is for property tax and home
-insurance. These are two purpose-based planned-cost pools, with individual
+insurance (since 2027-01-01 property tax only: home insurance is a monthly bill). These are two purpose-based planned-cost pools, with individual
 goal earmarks, despite the first account's display name. This supersedes the
 earlier proposed generic shortfall role. The decision desk inspected the
 owner-supplied TD screenshot and confirmed those labels and suffixes; it does

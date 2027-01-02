@@ -106,16 +106,16 @@ for (const [label, rule] of [['missing', (({ linkedFrom, ...r }) => r)(RULE)], [
 }
 ok(O.RECURRING_REFUSAL_CODES.includes('link-anchor-missing'), 'link-anchor-missing is a closed refusal code');
 
-console.log('4. Every committed bill link records linkedFrom: 2026-12-01 for the #1508 links; spotify and rehearsal-space, live before #1508, from their first month; STACKTV from November per the owner receipt');
+console.log('4. Every committed bill link records linkedFrom: 2026-12-01 for the #1508 links; spotify and rehearsal-space, live before #1508, from their first month; STACKTV from November per the owner receipt; home insurance from February 2027, its first monthly payment');
 const EARLIER = { spotify: '2026-09-01', 'rehearsal-space': '2026-11-01' };
-const STACKTV_CUTOVER = '2026-11-01';
+const CUTOVER = { stacktv: '2026-11-01', 'square-one-monthly': '2027-02-01' };
 {
   const billIds = new Set(data.plan.bills.map(b => b.id));
   const named = identity.rules.filter(r => (r.lunchMoneyRecurringIds || []).length && billIds.has(r.eventId));
   // A bill named by several items takes no item's timing, so its rule records no start month (#2722: one item for each part of the bill).
   const parts = named.filter(r => r.lunchMoneyRecurringIds.length > 1), links = named.filter(r => r.lunchMoneyRecurringIds.length === 1);
   ok(J(parts.map(r => [r.eventId, r.linkedFrom])) === J([['bell', undefined]]), 'only the phone bill is named by several items, without linkedFrom', J(parts.map(r => [r.eventId, r.linkedFrom])));
-  const bad = links.filter(r => r.linkedFrom !== (r.eventId === 'stacktv' ? STACKTV_CUTOVER : EARLIER[r.eventId] || '2026-12-01')).map(r => [r.eventId, r.linkedFrom]);
+  const bad = links.filter(r => r.linkedFrom !== (CUTOVER[r.eventId] || EARLIER[r.eventId] || '2026-12-01')).map(r => [r.eventId, r.linkedFrom]);
   ok(links.length > 0 && bad.length === 0, `${links.length} bill links, each with its linkedFrom`, J(bad));
   for (const id of Object.keys(EARLIER)) {
     const b = data.plan.bills.find(x => x.id === id);
@@ -144,8 +144,8 @@ console.log('5. The committed cutovers preserve history before their own dates a
       const b = bills.find(x => x.id === s.billId);
       const served = O.applyRecurringSchedule(b, s);
       const other = b2.find(x => x.billId === s.billId);
-      const cutoff = b.id === 'stacktv' ? STACKTV_CUTOVER : '2026-12-01';
-      const historyEnd = b.id === 'stacktv' ? '2026-10-31' : '2026-11-30';
+      const cutoff = CUTOVER[b.id] || '2026-12-01';
+      const historyEnd = new Date(Date.parse(cutoff) - 864e5).toISOString().slice(0, 10);
       const was = F.occurrences(b, '2025-01-01', historyEnd);
       const now = F.occurrences(served, '2025-01-01', historyEnd);
       if (served.day !== b.day || served.anchor !== b.anchor) moved++;

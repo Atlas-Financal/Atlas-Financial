@@ -24,7 +24,7 @@ the site may hold evidence about a question. They do not close it.
 **Status:** OPEN · **Owner:** Dale
 The convention and the current 2026-10-03 03:16:39 UTC owner-selected roles live
 in `ARCHITECTURE.md`: ending 3074 for Fusion/related sports; ending 8420 for
-property tax/home insurance. Role choice is answered. The owner screenshot
+property tax (home insurance is a monthly bill since 2027-01-01). Role choice is answered. The owner screenshot
 confirms both TD labels and suffixes. A read-only 2026-10-03 provider catalog
 lookup directly links the private EMERGENCY SAVING / `cash:savings` mapping to
 mask 3074, and SAVINGS-DONT TOUCH to mask 8420. Identity and role selection are
