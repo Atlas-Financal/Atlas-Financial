@@ -1,0 +1,1 @@
+Permanent draft mailbox for Atlas coordination. Never merge, mark ready, add labels or request full tests. Public invented examples only. Tasks are lead-dispatched comments, not code.
