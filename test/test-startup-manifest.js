@@ -6,7 +6,7 @@
 // launch landed on whatever URL the shortcut or Safari restore held —
 // including the legacy multi-page interface. This suite reads the
 // shipped files directly and reconciles the standalone icon against the
-// inline brand mark and the brand fills; it does not execute the page.
+// Money bot of public/money-bot.js; it does not execute the page.
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -26,9 +26,6 @@ function attrs(tag) {
   const out = {};
   for (const m of tag.matchAll(/([\w-]+)="([^"]*)"/g)) out[m[1]] = m[2];
   return out;
-}
-function rects(svgText) {
-  return [...svgText.matchAll(/<rect\b[^>]*>/g)].map(m => attrs(m[0]));
 }
 function pngSize(buf) {
   const sig = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
@@ -70,7 +67,7 @@ if (manifest) {
       }
     } else if (icon.type === 'image/svg+xml') {
       const text = buf.toString('utf8');
-      ok(/<svg\b[^>]*viewBox="0 0 32 32"/.test(text), `${label}: SVG carries the brand mark viewBox`);
+      ok(/<svg\b[^>]*viewBox="0 0 100 100"/.test(text), `${label}: SVG carries the Money bot viewBox`);
       ok(icon.sizes === 'any', `${label}: SVG icon declares sizes "any"`, `got ${JSON.stringify(icon.sizes)}`);
     } else {
       ok(false, `${label}: icon type is image/png or image/svg+xml`, `got ${JSON.stringify(icon.type)}`);
@@ -78,30 +75,30 @@ if (manifest) {
   }
 }
 
-// --- The standalone icon is the inline brand mark, faithfully ---------
+// --- The standalone icon is the Money bot, as the page draws it --------
+// Owner 2027-01-01: the home screen icon is the page's own Money bot, glancing up to the right. Body, colours and
+// eyes come from public/money-bot.js; the background fills the square, so the phone rounds it and no edge shows.
 const indexHtml = readPublic('index.html').toString('utf8');
-// The brand mark's class fills were defined in the old Budget page's stylesheet (deleted at C1 S7), so they are
-// written here: the four colours of the mark, which icon.svg must carry.
-const MARK_FILLS = { 'bm-bg': '#0b0c10', 'bm-a': '#0c9a6a', 'bm-b': '#5650e0', 'bm-c': '#d23f8a' };
-const inlineMark = indexHtml.match(/<svg class="blend-mark"[^>]*>([\s\S]*?)<\/svg>/);
-ok(inlineMark !== null, 'index.html still carries the inline blend-mark SVG');
+const bot = readPublic('money-bot.js').toString('utf8');
 const iconSvgBuf = readPublic('icon.svg');
 ok(iconSvgBuf !== null, 'public/icon.svg exists');
-if (inlineMark && iconSvgBuf) {
-  const cssFill = cls => MARK_FILLS[cls] || null;
-  const expected = rects(inlineMark[1]).map(r => ({
-    geometry: [r.x || '0', r.y || '0', r.width, r.height, r.rx || '0'].join('/'),
-    fill: cssFill(r.class),
-  }));
-  const actual = rects(iconSvgBuf.toString('utf8')).map(r => ({
-    geometry: [r.x || '0', r.y || '0', r.width, r.height, r.rx || '0'].join('/'),
-    fill: (r.fill || '').toLowerCase(),
-  }));
-  ok(actual.length === expected.length && expected.length === 5,
-    'icon.svg has the same five rects as the inline mark', `inline ${expected.length}, icon ${actual.length}`);
-  ok(JSON.stringify(actual) === JSON.stringify(expected),
-    'icon.svg rects match the inline mark geometry and the brand fills exactly',
-    `expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
+if (iconSvgBuf) {
+  const icon = iconSvgBuf.toString('utf8');
+  const [, ink, green] = bot.match(/INK = '(#[0-9a-f]{6})', GREEN = '(#[0-9a-f]{6})'/) || [];
+  const body = (bot.match(/d: '([^']+)', fill: GREEN, stroke: GREEN, 'stroke-width': '28'/) || [])[1];
+  const botEyes = [...bot.matchAll(/s\('ellipse', \{ cx: '(\d+)', cy: '(\d+)', rx: '([\d.]+)', ry: '([\d.]+)' \}\)/g)].map(m => m.slice(1).map(Number));
+  const eyes = (icon.match(/<ellipse\b[^>]*>/g) || []).map(attrs);
+  ok(!!body && icon.includes(`<path d="${body}" fill="${green}" stroke="${green}" stroke-width="28" stroke-linejoin="round"/>`),
+    'icon.svg carries the Money bot body of money-bot.js, in its green', body);
+  ok(botEyes.length === 2 && eyes.length === 2 && eyes.every((e, i) => e.fill === ink && Number(e.rx) === botEyes[i][2] && Number(e.ry) === botEyes[i][3])
+    && eyes[1].cx - eyes[0].cx === botEyes[1][0] - botEyes[0][0] && eyes[0].cy === eyes[1].cy,
+    'icon.svg carries the same two eyes, equally far apart', JSON.stringify(eyes));
+  ok(eyes.length === 2 && eyes[0].cx > botEyes[0][0] && eyes[0].cy < botEyes[0][1], 'the eyes glance up to the right', JSON.stringify(eyes));
+  ok(/<rect width="100" height="100" fill="#[0-9a-f]{6}"\/>/.test(icon), 'the background fills the whole square, without corners of its own');
+}
+for (const name of ['apple-touch-icon.png', 'icon-192.png', 'icon-512.png']) {
+  const buf = readPublic(name);
+  ok(buf !== null && buf[25] === 2, `${name} has no transparency (PNG colour type 2)`, buf && `colour type ${buf[25]}`);
 }
 
 // --- index.html head wiring --------------------------------------------
