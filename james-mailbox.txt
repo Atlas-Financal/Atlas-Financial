@@ -1,0 +1,10 @@
+James Mailbox — Never Merge
+
+This draft pull request is James's mailbox. It is never marked ready and never merged.
+
+Wake-up calls for James are posted as comments here. A post counts only when it comes
+from this repository's own account, starts with "JAMES" and ends with "(tech lead session)".
+
+Only two things may stand here: public code work, and wake-up calls without content.
+Nothing from the household ledger — no row, amount, shop, name or date — ever goes here.
+All ledger work stays in the T3 thread.
