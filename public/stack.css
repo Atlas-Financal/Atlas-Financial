@@ -9,7 +9,7 @@ html.stack-view {
   --stack-wf: #f4f2ec; --stack-on: #121316; --stack-on2: rgba(18, 19, 22, .62); --stack-on-line: rgba(18, 19, 22, .13);
   --stack-bills: #c6c9ff; --stack-budget: #dff06e; --stack-cards: #b4ead3; --stack-save: #ffcfb3; --stack-mort: #f5bfe3;
   --stack-slab: #121316; --stack-slab-fg: #ffffff; --stack-slab-good: #dff06e; --stack-slab-bad: #ff9a8c;
-  --stack-t-bg: #17181d; --stack-t-fg: #f4f3ef; --stack-t-muted: #9a9ba3; --stack-t-chip: #33353d;
+  --stack-t-bg: #17181d; --stack-t-fg: #f4f3ef; --stack-t-muted: #a9aab2; --stack-t-chip: #33353d;
   --stack-t-sel: #dff06e; --stack-t-selfg: #121316; --stack-t-neg: #ff8477; --stack-t-negsel: #ff8477;
   --stack-lift: 0 -18px 34px -18px rgba(0, 0, 0, .7);
   --stack-sans: "Outfit", ui-sans-serif, -apple-system, "Segoe UI", system-ui, sans-serif;
@@ -57,7 +57,7 @@ html.stack-view .sc-row .stack-amounts > [data-stack-turned] > :first-child { pl
  * reader only. */
 html.stack-view .stack-top { margin: 0 0 -8px -8px; position: relative; display: flex; align-items: center; min-height: 44px; }
 html.stack-view .stack-top h1 { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-html.stack-view .stack-when { flex: 1; min-width: 0; margin-left: -4px; display: flex; flex-wrap: wrap; column-gap: .25em; font-size: 14px; font-weight: 600; line-height: 1.3; }
+html.stack-view .stack-when { flex: 1; min-width: 0; margin-left: -4px; display: flex; flex-wrap: wrap; column-gap: .25em; font-size: 15px; font-weight: 600; line-height: 1.3; }
 html.stack-view .stack-updated { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* A refresh says itself here and covers nothing (owner, Dale, 2026-12-29): the arrow turns; "Not updated" stands before the time of
  * the older figures when it brought nothing. The word "Updating" is for a screen reader, for a line without a time and for less motion. */
@@ -85,10 +85,10 @@ html.stack-view .stack-edge.is-failed { visibility: visible; background: var(--s
 html.stack-view [data-boot-notice][data-force-refresh].is-loading {
   font-size: 1rem; color: #f4f3ef; text-shadow: 0 1px 4px #070a17, 0 1px 8px #070a17;
 }
-html.stack-view .stack-refresh-status { margin: -10px 0 0; font-size: 12.5px; color: var(--stack-muted); }
+html.stack-view .stack-refresh-status { margin: -10px 0 0; font-size: 13px; color: var(--stack-muted); }
 html.stack-view .stack-refresh-status:empty { display: none; }
 /* Refresh status is screen-reader-only on every started page (styles.css); there is no foot banner. */
-html.stack-view .stack-payday-marker { margin: -10px 0 0; font-size: 12.5px; color: var(--stack-muted); }
+html.stack-view .stack-payday-marker { margin: -10px 0 0; font-size: 13px; color: var(--stack-muted); }
 html.stack-view .stack-payday-marker:empty { display: none; }
 html.stack-view .stack-root .stack-refresh {
   display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; border-radius: 22px;
@@ -136,7 +136,7 @@ html.stack-view .stack-root .stack-chip {
 }
 html.stack-view .stack-chip::after { content: ""; width: 5px; height: 5px; border-radius: 50%; margin-top: 3px; }
 html.stack-view .stack-chip.is-now::after { background: currentColor; }
-html.stack-view .stack-chip-date { font-size: 11px; font-weight: 600; color: var(--stack-t-muted); white-space: nowrap; }
+html.stack-view .stack-chip-date { font-size: 12px; font-weight: 600; color: var(--stack-t-muted); white-space: nowrap; }
 html.stack-view .stack-chip-value {
   min-height: 1.3em; font-size: 13px; font-weight: 800; letter-spacing: -.02em;
   font-variant-numeric: tabular-nums; white-space: nowrap;
@@ -161,7 +161,7 @@ html.stack-view .stack-period-range { margin: 0; font-size: 28px; font-weight: 8
 /* The day watcher marks the old tab. Keep its published figures and dates, not its current labels. */
 html.stack-view[data-page-day-passed] [data-stack-current-label] { display: none; }
 html.stack-view .stack-period-chip {
-  flex: none; font-size: 12.5px; font-weight: 600; color: #ffffff; background: #121316;
+  flex: none; font-size: 13px; font-weight: 600; color: #ffffff; background: #121316;
   border-radius: 999px; padding: 6px 12px; white-space: nowrap;
 }
 /* Cards and credit draw their own coloured blocks; their sections are plain frames in the pile. */

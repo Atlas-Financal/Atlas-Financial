@@ -114,6 +114,8 @@ async function tapping(browser) {
   // The rest of the head opens the card, as before; the choice is another matter.
   for (const card of CARDS) {
     await button(page, card).tap();
+    // Mid-page: near the foot of the page the browser shifts the view when a card opens, and the arrow would be off the screen.
+    await page.evaluate(() => window.scrollTo(0, 300));
     for (const part of ['.sc-t, .stack-credit-title', '.sc-go, .stack-credit-go']) {
       const spot = await page.locator(`${slot(card)} :is(${part})`).first().boundingBox();
       await page.touchscreen.tap(spot.x + Math.min(12, spot.width / 2), spot.y + spot.height / 2);
@@ -124,6 +126,7 @@ async function tapping(browser) {
 
   // A row of the open cards has a sheet of its own on a tap and is left alone.
   for (const [card, toggle, row] of [['bills', 'summary .sc-t', '[data-stack-sheet^="bill:"]'], ['credit', '.stack-credit-go', '[data-stack-sheet^="card:"]']]) {
+    await page.locator(`${slot(card)} ${toggle}`).scrollIntoViewIfNeeded();
     const spot = await page.locator(`${slot(card)} ${toggle}`).boundingBox();
     await page.touchscreen.tap(spot.x + 10, spot.y + spot.height / 2);
     ok(await page.locator(`${slot(card)} ${row}`).count() > 0, card + ': the open card has rows');
