@@ -1502,11 +1502,11 @@
   //            first, and only the rest is saved. A shortage never lowers Savings.
   //   bonus    saved whole on its own date, and taken out of its period's Surplus (`counted`) so that it counts once.
   //   goals    one whose last day is before `until` is paid: its reserve and its nearest-first share of what is there that day leave.
+  //            What it costs beyond that is a shortage like a short period's (#2926): later Surpluses pay it before anything is saved.
   // Null when a Surplus, a bonus or the need of a goal on the way is not known: never a zero.
   savingsLinkTarget.projectAhead = function ({ funds, goals, periods, until, today }) {
     if (!ledgerInt(funds) || funds < 0 || !Array.isArray(periods) || !periods.length) return null;
     const moves = [];
-    let short = 0;
     for (const period of periods) {
       let surplus = period.surplus;
       for (const bonus of period.bonuses) {
@@ -1515,17 +1515,20 @@
         if (bonus.saved > 0) moves.push({ day: bonus.date < today ? today : bonus.date, cents: bonus.saved });
       }
       if (!ledgerInt(surplus)) return null;
-      const paysShortage = Math.min(short, Math.max(0, surplus));
-      short += Math.max(0, -surplus) - paysShortage;
-      if (surplus > paysShortage) moves.push({ day: period.after, cents: surplus - paysShortage });
+      moves.push({ day: period.after, surplus });
     }
     const open = goals.slice().sort((a, b) => (a.date || '\uffff').localeCompare(b.date || '\uffff'));
     for (const goal of open) if (goal.lastDay && goal.lastDay < until) moves.push({ day: goal.lastDay < today ? today : goal.lastDay, goal });
     // Money that arrives on a goal's last day is there for it.
     moves.sort((a, b) => a.day.localeCompare(b.day) || (a.goal ? 1 : 0) - (b.goal ? 1 : 0));
-    let left = funds;
-    for (const { day, cents, goal } of moves) {
-      if (!goal) { left += cents; continue; }
+    let left = funds, short = 0;
+    for (const { day, cents, surplus, goal } of moves) {
+      if (!goal) {
+        const saved = surplus === undefined ? cents : Math.max(0, surplus - short);
+        if (surplus !== undefined) short = Math.max(0, short - surplus);
+        left += saved;
+        continue;
+      }
       if (goal.opensOn && goal.opensOn > day) { open.splice(open.indexOf(goal), 1); continue; }
       const reserves = open.map(row => row.reserve);
       if (!reserves.every(ledgerInt)) return null;
@@ -1539,6 +1542,7 @@
       }
       const out = Math.min(left, share.saved + goal.reserve);
       left -= out;
+      short += goal.need + goal.reserve - out;
       open.splice(open.indexOf(goal), 1);
     }
     return { left };
