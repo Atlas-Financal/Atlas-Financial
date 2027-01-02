@@ -153,7 +153,7 @@ Atlas starts with what is in Savings now and walks forward, one period at a time
 - A short period does not take money out of Savings. The next surpluses make it up first. Only the rest is saved.
 - A bonus counts once, as Other income: the expected amount, until the real deposit takes its place. On later cards it goes to Savings before a short period is made up. Only the household moves the money; that move is not new income.
 - Money moved to Savings early counts once.
-- A goal that falls due on the way is paid and leaves the card.
+- A goal that falls due on the way is paid and leaves the card. If it costs more than Savings holds, the next surpluses make up what is missing first, as for a short period.
 
 *Example: Savings holds $5,000 and no goal falls due. Three periods end $300 over, $100 short and $250 over. The next period's card still shows today's $5,000. The cards after it show $5,300 and then $5,450: $100 of the $250 makes up the short period first. If $200 of the first $300 was moved early, the result is the same.*
 

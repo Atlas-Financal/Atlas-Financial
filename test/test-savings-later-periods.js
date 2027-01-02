@@ -165,13 +165,14 @@ test('without any goal the card stands on later periods with the balance, all of
 
 test('a goal that falls due on the way is paid with what it had, and leaves the card', () => {
   // A and B leave 100 each: C starts at 1,200, kite 600 of 600 and lamp 600 of 900.
-  // Kite (Nov 10) takes 600 and lamp (Nov 12) the 600 it had, not its 900. C leaves 1,000: D starts at 1,000.
+  // Kite (Nov 10) takes 600 and lamp (Nov 12) the 600 it had. Savings is empty and 300 of its 900 is missing.
+  // C leaves 1,000 and makes up the 300 first: D starts at 700.
   const goals = [goal('lamp', '2026-11-12', 900), goal('kite', '2026-11-10', 600), BOAT];
   const r = read(world({ bills: { A: 900, B: 900 }, goals }));
   assert.deepEqual(surpluses(r), [100, 100, 1000, 1000, 1000]);
   assert.deepEqual(rows(r.card('C')), [['kite', 600, 600], ['lamp', 600, 900], ['boat', 0, 9000]]);
-  assert.deepEqual(rows(r.card('D')), [['boat', 1000, 9000]]);
-  assert.deepEqual(balances(r), [1200, 1000, 2000, 3000]);
+  assert.deepEqual(rows(r.card('D')), [['boat', 700, 9000]]);
+  assert.deepEqual(balances(r), [1200, 700, 1700, 2700]);
   assert.equal(r.card('D').totals.goal, 9000);
 
   // Due on the last day of C it is paid before D. Due on D's first day it is still on D's card.
@@ -179,11 +180,39 @@ test('a goal that falls due on the way is paid with what it had, and leaves the 
   assert.deepEqual(rows(read(world({ goals: [goal('kite', '2026-11-20', 600), BOAT] })).card('D')), [['kite', 600, 600], ['boat', 3400, 9000]]);
 
   // A bonus on the goal's own day is there for it. Savings 100, A and B leave nothing, bonus 400 on Nov 10:
-  // kite takes 500 of its 600 and Savings is empty. C's 1,400 less the bonus leaves 1,000: D starts at 1,000.
+  // kite takes 500 of its 600 and Savings is empty. C's 1,400 less the bonus leaves 1,000, less the 100 missing: D starts at 900.
   const sameDay = read(world({ savings: 100, bills: { A: 1000, B: 1000 }, goals: [goal('kite', '2026-11-10', 600), BOAT],
     bonus: { id: 'payrollBonus', date: '2026-11-10', amount: 400 } }));
   assert.deepEqual(surpluses(sameDay), [0, 0, 1400, 1000, 1000]);
-  assert.deepEqual(balances(sameDay), [100, 1000, 2000, 3000]);
+  assert.deepEqual(balances(sameDay), [100, 900, 1900, 2900]);
+});
+
+test('what a goal costs beyond Savings is made up by the next Surpluses before Savings grows', () => {
+  // Savings 400, A and B leave nothing. Kite costs 3,000 on Nov 10: it takes the 400, and 2,600 is missing.
+  //   C leaves   800: 1,800 still missing   D starts at 0
+  //   D leaves 1,000:   800 still missing   E starts at 0
+  //   E leaves 1,000: pays the 800          F starts at 200
+  const kite = goal('kite', '2026-11-10', 3000);
+  const r = read(world({ savings: 400, bills: { A: 1000, B: 1000, C: 200 }, goals: [kite, BOAT] }));
+  assert.deepEqual(surpluses(r), [0, 0, 800, 1000, 1000]);
+  assert.deepEqual(balances(r), [400, 0, 0, 200]);
+  assert.deepEqual(rows(r.card('C')), [['kite', 400, 3000], ['boat', 0, 9000]]);
+  assert.deepEqual(rows(r.card('F')), [['boat', 200, 9000]]);
+
+  // One shortage with a short period: kite at 1,000 is 600 short, C itself 200 short, 800 together. D pays it and saves 200.
+  const both = read(world({ savings: 400, bills: { A: 1000, B: 1000, C: 1200 }, goals: [goal('kite', '2026-11-10', 1000), BOAT] }));
+  assert.deepEqual(surpluses(both), [0, 0, -200, 1000, 1000]);
+  assert.deepEqual(balances(both), [400, 0, 200, 1200]);
+
+  // Exactly enough: nothing is missing. 400 - 400 + 800 = 800. One dollar less in Savings is one dollar to make up: 800 - 1 = 799.
+  const exact = { bills: { A: 1000, B: 1000, C: 200 }, goals: [goal('kite', '2026-11-10', 400), BOAT] };
+  assert.deepEqual(balances(read(world({ savings: 400, ...exact }))), [400, 800, 1800, 2800]);
+  assert.deepEqual(balances(read(world({ savings: 399, ...exact }))), [399, 799, 1799, 2799]);
+
+  // A bonus after the goal goes to Savings whole, as beside a short period. It comes on Nov 24, in D: 700 of D's 1,700.
+  // C pays 800 of the 2,600 missing; D's own 1,000 leaves 800 missing, and Savings holds the 700; E pays the 800 and saves 200.
+  const bonus = { id: 'payrollBonus', date: '2026-11-24', amount: 700 };
+  assert.deepEqual(balances(read(world({ savings: 400, bills: { A: 1000, B: 1000, C: 200 }, goals: [kite, BOAT], bonus }))), [400, 0, 700, 900]);
 });
 
 test('when every goal has been paid the card still stands, with the balance', () => {
@@ -290,10 +319,10 @@ test('a withdrawal that may or may not be in today\'s balance: no balance later 
   const lamp = at(null, [goal('kite', '2026-11-02', 500), goal('lamp', '2026-11-20', 50)]).card('C');
   assert.deepEqual(rows(lamp), [['lamp', 50, 50]]);
   assert.deepEqual([lamp.totals.balance, lamp.totals.unallocated], [null, null]);
-  // Kite at 1,200 takes everything either way: nothing is left, and that is known.
+  // Kite at 1,200 takes everything either way: nothing is left, and that is known. What is then missing, 200 or 600, is not, so neither is D.
   const all = at(null, [goal('kite', '2026-11-02', 1200), BOAT]);
   assert.deepEqual(rows(all.card('C')), [['boat', 0, 9000]]);
-  assert.deepEqual([all.card('C').totals.balance, all.card('D').totals.balance], [0, 1000]);
+  assert.deepEqual([all.card('C').totals.balance, all.card('D').totals.balance], [0, null]);
 });
 
 test('the current, next and finished periods are as they were', () => {

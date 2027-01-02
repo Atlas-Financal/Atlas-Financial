@@ -49,7 +49,10 @@ const expected = {
   // The next period (10-16 to 10-29) holds every goal's date (near 10-21, far 10-28); each goal stays on the card
   // until two weeks after its date (OD-062, #1802), so the next card's club and head need 12.34 less too.
   'period.2026-10-02.stackSavingsNeeded': -C, 'period.2026-10-02.stackSavingsGoal.group:club.needed': -C,
-  'period.2026-10-16.stackSavingsNeeded': -C, 'period.2026-10-16.stackSavingsGoal.group:club.needed': -C,
+  'period.2026-10-16.stackSavingsNeeded': -C, 'period.2026-10-16.stackSavingsGoal.group:club.needed': -C,  // The periods after it (#2926): the club costs more than Savings holds, and the next Surpluses make up what is missing first. With
+  // 12.34 of near already paid, 12.34 less is missing, so Savings grows by that much more, once, and stays so.
+  ...Object.fromEntries(['2026-10-30', '2026-11-13', '2026-11-27', '2026-12-11'].flatMap(start =>
+    ['Balance', 'Unallocated'].map(figure => ['period.' + start + '.stackSavings' + figure, C]))),
 };
 const unchanged = ['period.2026-10-02.budgetHold', 'operating.this.householdBudgetTotal', 'period.2026-10-02.plannedPeriodClose', 'period.2026-10-02.balanceAfterDeductions',
   'period.2026-10-02.predictedEndingBalance', 'period.2026-10-02.stackSurplus', 'operating.this.projectedEnding'];
