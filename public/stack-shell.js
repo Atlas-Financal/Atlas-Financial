@@ -279,6 +279,8 @@ try {
     return list.filter(view => (missing && view.start <= running) || (held && skipped(view, held)))
       .map(view => ({ start: view.start, periodsMissing: missing && view.start <= running }));
   };
+  // The time the page prints for a reading, for the phone's widget (scripts/widget.js).
+  StackBlocks.updatedInstant = d => updatedInstant(d);
   // The reorderable stacks' order rule (below), readable by tests without a page.
   StackBlocks.orderOf = (defaults, saved) => orderOf(defaults, saved);
   if (typeof window !== 'undefined') window.StackBlocks = StackBlocks;

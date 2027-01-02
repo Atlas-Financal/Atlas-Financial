@@ -19,10 +19,10 @@ function day(iso) {
   const parts = /^\d{4}-(\d{2})-(\d{2})$/.exec(iso || '');
   return parts ? MONTHS[parts[1] - 1] + ' ' + Number(parts[2]) : DASH;
 }
-// Small, and only when the reading is older than a day.
+// Small, and only when the reading is older than six hours.
 function oldReading(at) {
   const made = new Date(at || NaN);
-  if (!(Date.now() - made.getTime() > 24 * 3600 * 1000)) return '';
+  if (!(Date.now() - made.getTime() > 6 * 3600 * 1000)) return '';
   return 'Read ' + MONTHS[made.getMonth()] + ' ' + made.getDate() + ', ' + (made.getHours() % 12 || 12) + (made.getHours() < 12 ? ' am' : ' pm');
 }
 
@@ -49,7 +49,8 @@ async function figures() {
     const request = new Request(ADDRESS + '/widget.json');
     request.headers = { Authorization: 'Bearer ' + Keychain.get(KEY) };
     request.timeoutInterval = 20;
-    request.onRedirect = () => null; // the key goes to this one address only
+    // Meant to keep the key at this one address; that Scriptable then stops is not proved. Atlas never redirects a request with the right key.
+    request.onRedirect = () => null;
     const text = await request.loadString();
     if (request.response.statusCode !== 200) return { note: request.response.statusCode < 500 ? 'Key not accepted' : 'No answer' };
     return JSON.parse(text);

@@ -2046,7 +2046,8 @@ A configured secret lives in exactly one of:
   The home screen widget (Dale, 2027-01-01; `scripts/widget.js`, `docs/widget/`) has
   `ATLAS_WIDGET_KEY_1` and `ATLAS_WIDGET_KEY_2`, one for each phone. Dale sets them
   himself. Each opens only a few figures of the running pay period, read-only. The
-  phone holds its own key in the Keychain of the app Scriptable, never in a script;
+  phone holds its own key in the Keychain of the app Scriptable, never in a script,
+  and Dale keeps a copy in his password manager.
   Unattended canonical writes remain not authorised;
 - **local development** — an environment variable in the developer's own shell.
   That is how `SITE_PASSWORD`, `SESSION_SECRET` and `ATLAS_ASSISTANT_TOKEN`

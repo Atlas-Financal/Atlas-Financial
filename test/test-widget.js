@@ -149,8 +149,33 @@ const CASES = {
     }
     assert.equal(sent[0], sent[1]);
   },
+  async 'never fresher than the page'() {
+    // The time beside the page's refresh icon, as the page finds it.
+    const Forecast = require('../public/forecast'), rules = PageAnswer.pageRules(), first = '2026-10-28T20:00:00.000Z', later = '2026-10-29T15:00:00.000Z';
+    const asOfBank = (data, sync) => { data.liveOverlay.currentPeriodActuals.lastSuccessfulSyncAt = sync; return data; };
+    const yesterday = '2026-10-27T18:00:00.000Z', morning = '2026-10-28T15:00:00.000Z';
+    for (const [sync, at] of [[yesterday, yesterday], [morning, first]]) assert.equal((await kept(asOfBank(live(120.4), sync))).figures.at, at, 'the bank of ' + sync);
+    // A kept picture has the time it was made; without one the page shows nothing.
+    const keptPicture = observedAt => ({ ...live(120.4), liveOverlay: { ...live(120.4).liveOverlay, retainedRefresh: { observedAt, attempt: { attemptedAt: later, qualified: false } } } });
+    const advice = Forecast.recommend(live(120.4).plan, DAY, rules.question(Forecast, live(120.4), null).inputs);
+    assert.equal(Widget.read(Forecast, keptPicture(first), advice).at, first);
+    assert.equal(Widget.read(Forecast, keptPicture(null), advice).surplus, null);
+    // Nothing changed since. The next day a check alone moves (server-live-refresh.js): the page keeps the older time, and so does the widget.
+    let now = asOfBank(live(120.4), morning);
+    const server = PageAnswer.create({ build: 'Running commit abc1234', gate: SessionGate.create(), periodsFile: NONE, views: () => [now], shown: () => now });
+    server.prepare();
+    for (let i = 0; i < 2400 && !server.widget(); i++) await pause(25);
+    const again = '2026-10-28T22:00:00.000Z';
+    now = structuredClone(now); now.liveOverlay.fetchedAt = now.liveOverlay.observedAt = again;
+    server.refreshed({ unchangedFrom: first, at: again });
+    await pause(50);
+    assert.deepEqual([server.widget().at, server.widget().surplus], [again, 850], 'the same day: the newer reading\'s');
+    server.refreshed({ unchangedFrom: again, at: later });
+    await pause(50);
+    assert.deepEqual([server.widget().at, rules.updatedInstant(now)], [again, again], 'the next day: the page\'s, not the check\'s');
+  },
   async 'no usable key: no address'() {
-    const good = key(), base = { SITE_PASSWORD: 'invented-site-password', SESSION_SECRET: 'invented-session-secret' };
+    const good = key(), base = { SITE_PASSWORD: key(), SESSION_SECRET: key() };
     for (const env of [{}, { ATLAS_WIDGET_KEY_1: '' }, { ATLAS_WIDGET_KEY_1: good.slice(0, 31) }, { ATLAS_WIDGET_KEY_1: 'ab'.repeat(20) }, { ATLAS_WIDGET_KEY_1: good + ' ' },
       { ATLAS_WIDGET_KEY_1: good, ATLAS_WIDGET_KEY_2: good }, { ATLAS_WIDGET_KEY_1: good, ATLAS_ASSISTANT_TOKEN: good }, { ATLAS_WIDGET_KEY: good }]) {
       const app = createApplication({ env: { ...base, ...env }, baseSource: async () => ({}) });
@@ -215,7 +240,10 @@ const CASES = {
       assert.equal((await ask(base, '/assistant/mcp', by(ONE), 'POST')).status, 503);
       assert.notEqual((await ask(base, Widget.PATH, by(TOKEN))).status, 200, 'nor does the assistant\'s key open this');
       await ask(base, Widget.PATH, by(key()));
-      assert.equal((await ask(base, Widget.PATH, by(ONE))).status, 302, 'after eight wrong tries the right key waits too');
+      r = await ask(base, Widget.PATH, by(key()));
+      assert.deepEqual([r.status, await r.text()], [429, ''], 'after eight wrong tries a wrong key is turned away');
+      for (const right of [ONE, TWO]) assert.equal((await ask(base, Widget.PATH, by(right))).status, 200, 'and the right one never');
+      assert.equal((await ask(base, Widget.PATH)).status, 302);
       assert.ok(await site.login(), 'and the sign-in does not');
 
       await pause(300);
@@ -235,6 +263,7 @@ const CASES = {
       for (const [now, start, surplus] of [['2026-11-06T06:59:00Z', '2026-10-23', 850], ['2026-11-06T08:01:00Z', '2026-11-06', null]]) {
         Date.now = () => Date.parse(now);
         const got = await (await ask('http://127.0.0.1:' + server.address().port, Widget.PATH, { authorization: 'Bearer ' + ONE })).json();
+        assert.deepEqual(Object.keys(got), FIELDS);
         assert.deepEqual([got.start, got.surplus, got.at === null], [start, surplus, surplus === null], Forecast.financialDate(now));
       }
     } finally { Date.now = real; server.closeAllConnections(); server.close(); }
@@ -256,6 +285,10 @@ const CASES = {
     assert.deepEqual(it.printed.slice(2, 5), ['\u2212$350', 'Budget over', '$1,200']);
     assert.equal(it.texts[2].textColor.hex, '#fb9a86');
     assert.match(it.printed.at(-1), /^Read Oct 2\d, \d+ [ap]m$/, 'an old reading says when it was');
+    for (const [hours, old] of [[5.9, false], [6.1, true]]) {
+      it = await phone({ answer: body(), keychain, now: Date.parse(at) + hours * 3600000 });
+      assert.equal(/^Read /.test(it.printed.at(-1)), old, hours + ' hours');
+    }
     it = await phone({ answer: body({ surplus: null, budgetLeft: null, billsLeft: null, at: null }), keychain, now });
     assert.deepEqual([2, 4, 6].map(i => it.printed[i]), [DASH, DASH, DASH]);
     for (const [how, note] of [[{ status: 302 }, 'Key not accepted'], [{ status: 503 }, 'No answer'], [{ fails: true }, 'No connection'], [{ keychain: {} }, 'Open Scriptable, set key']]) {

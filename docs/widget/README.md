@@ -12,7 +12,7 @@ One key for each phone, so that one can be taken back alone. On the PC, open Pow
 $b = New-Object byte[] 32; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); -join ($b | ForEach-Object { $_.ToString('x2') }) | Set-Clipboard
 ```
 
-Save it in your password manager, so that it reaches the phone. Never put it in a chat, a message, a note or GitHub.
+Save it in your password manager, so that it reaches the phone. When you have pasted it there and in Render (step 2), press **Windows + V** and choose **Clear all**: Windows may keep a history of the clipboard. Never put it in a chat, a message, a note or GitHub.
 
 ## 2. Give it to Atlas (owner only)
 
@@ -34,9 +34,9 @@ A key has at least 32 characters, no spaces, and is not used for anything else. 
 
 - The figures are the page's own, in whole dollars, from Atlas's last reading. The widget never starts a reading. To get a new one, open Atlas.
 - A dash means that Atlas has no figure: the page shows a dash too, or a new pay period has begun and Atlas has not read it yet.
-- The time of the reading stands at the bottom when it is older than a day.
+- The time of the reading, the one the page prints, stands at the bottom when it is older than six hours.
 - The iPhone decides when it asks again, about every half hour at best.
-- **Key not accepted**: run the script in Scriptable and choose **Enter a new key**. After eight wrong tries Atlas takes none from there for 15 minutes.
+- **Key not accepted**: run the script in Scriptable and choose **Enter a new key**. After eight wrong tries Atlas turns wrong keys away for 15 minutes; the right key always works.
 
 ## Take a key back
 

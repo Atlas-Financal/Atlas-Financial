@@ -103,7 +103,7 @@ if (!isMainThread && workerData?.kind === KIND) parentPort.on('message', message
 // `views`: the documents the page may be given next. `lend`: the calculator that stays loaded, when it is free.
 function create({ build, views = () => [], periodsFile = PERIODS, gate = SessionGate.shared, lend = () => null, offerDisplay = null, shown = null }) {
   const Forecast = require('../public/forecast');
-  const { question, asItRan } = pageRules(), periods = periodsIn(periodsFile);
+  const rules = pageRules(), { question, asItRan } = rules, periods = periodsIn(periodsFile);
   let held = [], asked = null, wanted = false, waiting = false, cancel = null;
   let requests = 0, quiet = null;
   // The phone never reports when it finishes calculating. Give it a quiet interval
@@ -203,6 +203,13 @@ function create({ build, views = () => [], periodsFile = PERIODS, gate = Session
     turn++;
     if (!unchangedFrom) { unchanged = []; complete = false; asked = null; }
     else unchanged = [...(unchanged.includes(unchangedFrom) ? unchanged : [unchangedFrom]), at].slice(-50);
+    if (unchangedFrom && forWidget) setImmediate(() => {
+      // The same figures. Their time is what the page prints now: a reading of the day before keeps the bank's.
+      try {
+        const now = shown(), same = one => unchanged.includes(one);
+        if (now && forWidget && same(forWidget.reading) && same(Widget.readAt(now))) forWidget = { ...forWidget, at: Widget.shownAt(rules, now) };
+      } catch (_) { /* the older time stays */ }
+    });
     if (!complete || !held.some(entry => unchanged.includes(entry.at))) prepare(worker);
   }
   // Works out what is missing, once neither a refresh nor a save needs the processor and the memory.
@@ -274,9 +281,7 @@ function create({ build, views = () => [], periodsFile = PERIODS, gate = Session
     waiting = true;
     void gate.afterWork().then(() => { waiting = false; if (!cancel && (wanted || asked)) prepare(); });
   }
-  // With the time of the newest reading that found nothing changed.
-  const widget = () => (forWidget && unchanged.includes(forWidget.at) ? { ...forWidget, at: unchanged.at(-1) } : forWidget);
-  return Object.freeze({ body, prepare, refreshed, requestStarted, widget });
+  return Object.freeze({ body, prepare, refreshed, requestStarted, widget: () => forWidget });
 }
 
 module.exports = { create, answer, pageRules, UNREAD };

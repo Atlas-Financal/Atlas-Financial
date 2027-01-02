@@ -4,7 +4,8 @@
 //
 // One address, PATH, answers a few figures of the running pay period to a key that opens nothing else. No setting (NAMES), no address. Without
 // the right key it is an unknown address, answered by the session gate behind it. It reads no cookie, starts no reading, writes nothing and
-// logs nothing; the only thing it notes is a wrong key, with the counter the sign-in has.
+// logs nothing; the only thing it notes is a wrong key, with the counter the sign-in has (after
+// eight of them wrong keys are turned away, the right one never).
 //
 // The figures are the page's own. Where the server works out the page's answer (page-answer.js), `read` takes the running period from it, as
 // Forecast gave it, and asks the page's own code (public/stack-cards.js, stack-shell.js) what its Budget and Bills cards have left. Nothing is
@@ -26,18 +27,21 @@ function pageCards(Forecast) {
   for (const file of ['stack-shell.js', 'stack-cards.js']) vm.runInContext(fs.readFileSync(path.join(PUBLIC, file), 'utf8'), host, { filename: file });
   return { rules: host.window.StackBlocks, cards: host.module.exports };
 }
-// When the reading on the page was made.
+// The reading a document is of.
 const readAt = data => (data.liveOverlay.retainedRefresh ? data.liveOverlay.retainedRefresh.observedAt : data.liveOverlay.fetchedAt) ?? null;
+// The time the page prints for it: the bank's own where that is of an earlier day. A new reading the page prints none for has its own; the
+// page shows no kept picture it cannot date.
+const shownAt = (rules, data) => rules.updatedInstant(data) || (data.liveOverlay.retainedRefresh ? null : data.liveOverlay.fetchedAt) || null;
 // The question, and what else decides what the page shows of its answer: that time, and whether the saved periods are there.
 const idOf = (data, key) => [key, readAt(data), !!data.periodHistory, data.periodHistoryStatus?.status, data.periodHistoryStatus?.reason].join(' ');
 
 // The running period of `advice` as the page prints it; null for a dash.
 function read(Forecast, data, advice) {
-  const at = readAt(data), none = { start: null, end: null, nextPayday: null, surplus: null, budgetLeft: null, billsLeft: null, at: null };
+  const none = { start: null, end: null, nextPayday: null, surplus: null, budgetLeft: null, billsLeft: null, at: null };
   try {
     const view = advice.payPeriodViews.find(row => row?.role === 'active');
-    if (!view || !Number.isFinite(Date.parse(at))) return none; // the page shows no picture it cannot date
-    const { rules, cards } = pageCards(Forecast), taps = {};
+    const { rules, cards } = pageCards(Forecast), taps = {}, at = shownAt(rules, data);
+    if (!view || !at) return none;
     // What a tap on a card's two amounts turns them to.
     rules.headAmounts = (card, html, tap) => { taps[card] = tap; return html; };
     cards.buildCardsHTML({ data, plan: data.plan, recommendation: advice, selectedPeriodKey: view.start, Forecast });
@@ -47,7 +51,7 @@ function read(Forecast, data, advice) {
     };
     const surplus = view.stackSummary?.surplus, figure = surplus?.planningEstimate || surplus; // as stack-waterfall.js
     return { start: view.start, end: view.end, nextPayday: Forecast.spendingCycle(data.plan, view.start).nextPayday,
-      surplus: rules.unshown(data, [view]).length ? null : amount(figure?.amount), budgetLeft: left(taps.budget), billsLeft: left(taps.bills), at };
+      surplus: rules.unshown(data, [view]).length ? null : amount(figure?.amount), budgetLeft: left(taps.budget), billsLeft: left(taps.bills), at, reading: readAt(data) };
   } catch (_) { return none; }
 }
 
@@ -89,10 +93,14 @@ function create({ env, plan, figures, tooManyAttempts, noteAttempt }) {
       if (req.originalUrl !== PATH || req.method !== 'GET') return next();
       const sent = req.rawHeaders.filter((name, i) => i % 2 === 0 && name.toLowerCase() === 'authorization').length;
       if (!sent) return next();
-      // Counted apart from the sign-in: a phone with a withdrawn key locks nobody out of the page.
-      const who = 'widget ' + (req.ip || 'unknown');
-      if (tooManyAttempts(who)) return next();
-      if (sent !== 1 || !rightKey(req.get('authorization') || '', keys)) { noteAttempt(who); return next(); }
+      // The key first: nobody behind the same address can lock the phone out. Wrong ones are counted apart from the sign-in, so that a phone
+      // with a withdrawn key locks nobody out of the page.
+      if (sent !== 1 || !rightKey(req.get('authorization') || '', keys)) {
+        const who = 'widget ' + (req.ip || 'unknown');
+        if (tooManyAttempts(who)) return res.status(429).end();
+        noteAttempt(who);
+        return next();
+      }
       let body = null;
       try { body = JSON.stringify(answer()); } catch (_) { /* no figure at all, and nothing said of it */ }
       // Written out by hand: no ETag, so never an empty 304.
@@ -102,4 +110,4 @@ function create({ env, plan, figures, tooManyAttempts, noteAttempt }) {
   return Object.freeze({ on: keys.length > 0, mount });
 }
 
-module.exports = { create, read, idOf, PATH, NAMES };
+module.exports = { create, read, readAt, shownAt, idOf, PATH, NAMES };
