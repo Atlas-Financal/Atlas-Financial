@@ -83,9 +83,9 @@ for (const id of NEW_IDS.concat(['warriors'])) {
 ok(!(plan.bills || []).some(b => NEW_IDS.includes(b.id)),
   'none of the new costs is also a dated bill');
 ok(!(plan.commitments || []).some(c => c.id === 'home-insurance'),
-  'Square One is not a second plan.commitments home-insurance row');
-ok((plan.bills || []).some(b => b.id === 'square-one'),
-  'Square One lives on plan.bills, not as an undated commitment');
+  'home insurance is no plan.commitments row');
+ok((plan.bills || []).filter(b => /home insurance/i.test(b.label)).length === 1,
+  'home insurance is one plan.bills row');
 ok(!rows.some(r => r.id === 'property-tax' || r.id === 'propertytax'),
   'property tax is not a second plan.commitments row');
 const property = (plan.budget.categories || []).find(c => c.id === 'propertytax');

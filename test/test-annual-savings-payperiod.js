@@ -21,7 +21,7 @@ const snapshotFixture = () => {
 
 // Independent invented ledger: 80 operating + 119 savings; 60 club due
 // October 21, 17.29 annual premium due October 25, 77 receipt November 2.
-// The insurance has the same explicit yearly Savings goal as Square One.
+// The premium is a yearly card-paid bill with an explicit Savings goal.
 function fixture(premium = 17.29) {
   const i = advance(ledger(), '2026-10-10');
   i.plan.income[0].anchor = '2026-08-14';

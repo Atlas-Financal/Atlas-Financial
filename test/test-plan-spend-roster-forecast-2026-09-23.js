@@ -357,14 +357,8 @@ ok(seattleDecRows.length === 1 && seattleDecRows[0].need === 1500
     && seattleDecRows[0].date === '2026-12-04',
   'majorPlans has one seattle-dec row of $1,500 on 2026-12-04');
 ok(!settledPlans.some(p => RETIRED.includes(p.id)), 'majorPlans omits every retired id');
-const squareRows = settledPlans.filter(c => c.id === 'square-one');
-ok(squareRows.length === 1
-    && squareRows[0].need === 3131.76 && squareRows[0].date === '2027-02-10'
-    && squareRows[0].label === 'Square One home insurance',
-  'majorPlans has one Square One row of Forecast need $3,131.76 on 2027-02-10');
-ok(!(data.plan.commitments || []).some(c => c.id === 'square-one'
-    || /square one|home insurance/i.test(`${c.id} ${c.label}`)),
-  'Square One is not a plan.commitments duplicate');
+ok(!settledPlans.some(c => /home insurance/i.test(c.label)),
+  'home insurance is a monthly bill, not a majorPlans row');
 ok(!settledPlans.some(p => p.id === 'amazon-prime' || p.id === 'ultimate-guitar'),
   'monthly card-paid Amazon Prime and yearly joint-cash Ultimate Guitar stay off Plan Spend');
 
@@ -433,27 +427,8 @@ ok(lindenPayHits[0].payday === lindenPeriod.payday
     && lindenPayHits[0].start <= '2026-12-09' && lindenPayHits[0].end >= '2026-12-09',
   'that pay period is the independent cycle that contains 2026-12-09',
   lindenPayHits[0] && `${lindenPayHits[0].payday} ${lindenPayHits[0].start}–${lindenPayHits[0].end} vs ${lindenPeriod.payday}–${lindenPeriod.cycleEnd}`);
-const feb = (traj.months || []).find(m => m.month === '2027-02');
-const febSq = commitmentLines(feb).filter(l => l.id === 'square-one');
-ok(feb && febSq.length === 1 && near(febSq[0].amount, 3131.76) && febSq[0].date === '2027-02-10',
-  'February 2027 Month view contains Square One $3,131.76 once',
-  febSq.map(l => `${l.date} ${l.amount}`).join(', ') || 'missing');
-ok(!(traj.months || []).some(m => m.month !== '2027-02' && commitmentLines(m).some(l => l.id === 'square-one')),
-  'no other month contains Square One');
-const squarePeriod = independentPeriodContaining(anchor, '2027-02-10');
-ok(squarePeriod && squarePeriod.payday <= '2027-02-10' && '2027-02-10' <= squarePeriod.cycleEnd,
-  'independent biweekly walk places 2027-02-10 in one Seaspan cycle',
-  squarePeriod && `${squarePeriod.payday} through ${squarePeriod.cycleEnd}`);
-const squarePayHits = (traj.payPeriods || []).filter(p => commitmentLines(p).some(l => l.id === 'square-one'));
-ok(squarePayHits.length === 1, 'exactly one Seaspan pay period contains Square One',
-  squarePayHits.map(p => `${p.payday} ${p.start}–${p.end}`).join(' ; '));
-const paySquare = commitmentLines(squarePayHits[0]).filter(l => l.id === 'square-one');
-ok(paySquare.length === 1 && near(paySquare[0].amount, 3131.76) && paySquare[0].date === '2027-02-10',
-  'that pay period contains Square One $3,131.76 once');
-ok(squarePayHits[0].payday === squarePeriod.payday
-    && squarePayHits[0].start <= '2027-02-10' && squarePayHits[0].end >= '2027-02-10',
-  'that pay period is the independent cycle that contains 2027-02-10',
-  squarePayHits[0] && `${squarePayHits[0].payday} ${squarePayHits[0].start}–${squarePayHits[0].end} vs ${squarePeriod.payday}–${squarePeriod.cycleEnd}`);
+ok(![...(traj.months || []), ...(traj.payPeriods || [])].some(node => commitmentLines(node).some(l => /home insurance/i.test(l.label || ''))),
+  'no month or pay period lists home insurance as planned spending');
 const fusionMonthAmounts = [];
 for (const month of traj.months || []) {
   for (const line of commitmentLines(month)) {

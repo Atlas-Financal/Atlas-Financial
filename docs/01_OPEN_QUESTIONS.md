@@ -288,9 +288,8 @@ does not restate their amounts, timing, or flexibility. Read the canonical
 rows: `burrards-team-fees`, `warriors`, `seattle-nov`, `seattle-dec`,
 `christmas-2026`, `san-diego`, and the dated
 `fusion-household-*` instalments. Property tax stays the existing reserve.
-Square One home insurance is no longer an undated commitment: it is the
-dated yearly card-paid `plan.bills` row `square-one` (10 February,
-`firstDue` 2027-02-10). Do not copy those values here.
+Square One home insurance is no commitment: it is the monthly Bills account
+`plan.bills` row `square-one-monthly` (owner 2027-01-01). Do not copy those values here.
 
 Owner 2026-09-23 removed these from active future planning. They are not
 hidden rows and they do not encumber Forecast: `downstairs-couch`,
