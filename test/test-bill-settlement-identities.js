@@ -371,21 +371,11 @@ console.log('\n=== 1. standing identities are encoded ===');
       && ((r.payeePatterns || []).length || r.payeePattern || r.originalNamePattern)),
     'ChatGPT Plus Dale has no invented Lunch Money OpenAI/ChatGPT, PayPal, or Gmail payee rule');
   const chatgptAmanda = (identity.rules || []).find(r => r && r.eventId === CHATGPT_AMANDA_ID);
-  ok(chatgptAmanda && chatgptAmanda.settlesWhen === SCHEDULE_TRUST
-      && !chatgptAmanda.payeePattern
-      && !(chatgptAmanda.payeePatterns || []).length
-      && !chatgptAmanda.atlasAccountId
-      && !chatgptAmanda.originalNamePattern,
-    'chatgpt-plus-amanda is schedule-trust-on-due with no bank-payee identity');
-  ok(!(identity.rules || []).some(r => r && r.eventId === CHATGPT_AMANDA_ID
-      && ((r.payeePatterns || []).length || r.payeePattern || r.originalNamePattern)),
-    'ChatGPT Plus Amanda has no invented Lunch Money ChatGPT/Apple, exclusive Apple-only, or exclusive PayPal-merchant payee rule');
-  ok(/iOS \$24\.99/.test(chatgptAmanda.note || '')
-      && /chatgpt-plus-dale/.test(chatgptAmanda.note || '')
-      && !/Order ID/i.test(chatgptAmanda.note || '')
-      && !/exclusive Apple-only/i.test(chatgptAmanda.note || '')
-      && !/OpenAI OpCo/i.test(chatgptAmanda.note || ''),
-    'Amanda rail language names confirmed iOS $24.99, isolates Dale, and invents no Order ID or exclusive Apple/PayPal rail');
+  ok(chatgptAmanda && !chatgptAmanda.settlesWhen && !chatgptAmanda.payeePattern && !(chatgptAmanda.payeePatterns || []).length
+      && !chatgptAmanda.originalNamePattern && chatgptAmanda.lunchMoneyRecurringIds.length === 1
+      && chatgptAmanda.linkedFrom === '2027-01-01' && chatgptAmanda.atlasAccountId === 'chequing-a'
+      && chatgptAmanda.requiredPostingEvidence === 'posted',
+    'chatgpt-plus-amanda settles through its one Lunch Money item or its note, by a posted Bills debit, never by a payee or the date alone');
   const icloud = (identity.rules || []).find(r => r && r.eventId === ICLOUD_ID);
   ok(icloud && icloud.settlesWhen === SCHEDULE_TRUST
       && !icloud.payeePattern
@@ -400,15 +390,15 @@ console.log('\n=== 1. standing identities are encoded ===');
       && !/Order ID/i.test(icloud.note || '')
       && !/exclusive Apple-only/i.test(icloud.note || ''),
     'iCloud rail language mirrors YouTube Apple Services / PayPal and invents no Order ID');
-  ok(/named youtube-premium, named spotify, named chatgpt-plus-dale, named chatgpt-plus-amanda, and named icloud-storage/.test(identity.owns || '')
-      && /YouTube Premium, Spotify, ChatGPT Plus Dale, ChatGPT Plus Amanda, and iCloud Storage are the named schedule-trust exceptions/.test(identity.owns || '')
+  ok(/named youtube-premium, named spotify, named chatgpt-plus-dale, and named icloud-storage/.test(identity.owns || '')
+      && /YouTube Premium, Spotify, ChatGPT Plus Dale, and iCloud Storage are the named schedule-trust exceptions/.test(identity.owns || '')
       && /Do not settle chatgpt-plus-amanda from the Dale rule/.test(identity.owns || '')
       && !/youtube-premium only/.test(identity.owns || '')
       && !/YouTube Premium is the only schedule-trust exception/.test(identity.owns || '')
       && !/YouTube Premium and Spotify are the named schedule-trust exceptions/.test(identity.owns || '')
       && !/YouTube Premium, Spotify, and ChatGPT Plus Dale are the named schedule-trust exceptions/.test(identity.owns || '')
-      && !/YouTube Premium, Spotify, ChatGPT Plus Dale, and iCloud Storage are the named schedule-trust exceptions/.test(identity.owns || ''),
-    'owns names youtube-premium, spotify, chatgpt-plus-dale, chatgpt-plus-amanda, and icloud-storage as the schedule-trust exceptions');
+      && !/ChatGPT Plus Amanda, and iCloud Storage/.test(identity.owns || ''),
+    'owns names youtube-premium, spotify, chatgpt-plus-dale, and icloud-storage as the schedule-trust exceptions');
   const shaw = (identity.rules || []).find(r => r && r.eventId === SHAW_ID);
   ok(shaw && shaw.atlasAccountId === 'chequing-a' && shaw.direction === 'debit'
       && shaw.postingDateRule === EARLY_RULE
@@ -864,10 +854,10 @@ console.log('\n=== 5c. ChatGPT Plus Dale schedule-trust is paid on Forecast day 
   ok(chatgptDaleRepresented(withoutAmanda, CHATGPT_DUE),
     'stripping Amanda still schedule-trusts ChatGPT Plus Dale on Sep 14');
   ok(billUnpaid(recommendFromReport(withoutAmanda, CHATGPT_DUE), CHATGPT_AMANDA_ID, CHATGPT_DUE),
-    'ChatGPT Plus Amanda stays still-due / PENDING without its own schedule-trust rule');
-  ok(chatgptAmandaRepresented(emptyDue, CHATGPT_DUE)
+    'ChatGPT Plus Amanda stays still-due / PENDING without its own rule');
+  ok(!chatgptAmandaRepresented(emptyDue, CHATGPT_DUE)
       && chatgptDaleRepresented(emptyDue, CHATGPT_DUE),
-    'Sep 14 observe schedule-trusts ChatGPT Plus Dale and Amanda independently');
+    'Sep 14 observe schedule-trusts ChatGPT Plus Dale, not Amanda');
   const withoutIcloud = observeWith(identityWithout(identity, [ICLOUD_ID]), CHATGPT_DUE, []);
   ok(!(withoutIcloud.representedEventCandidates || []).some(c => c && c.id === ICLOUD_ID),
     'Dale ChatGPT rule does not invent iCloud settlement; iCloud needs its own named rule');
@@ -908,12 +898,6 @@ console.log('\n=== 5c. ChatGPT Plus Dale schedule-trust is paid on Forecast day 
   ok(!(openaiNoise.representedEventCandidates || []).some(c =>
       c && c.id === CHATGPT_AMANDA_ID && c.providerTransactionId != null),
     'PayPal OpenAI noise does not settle chatgpt-plus-amanda');
-  const amandaFromOpenAI = (openaiNoise.representedEventCandidates || [])
-    .find(c => c && c.id === CHATGPT_AMANDA_ID && c.date === CHATGPT_DUE);
-  ok(amandaFromOpenAI && amandaFromOpenAI.identity === SCHEDULE_TRUST
-      && amandaFromOpenAI.providerTransactionId == null
-      && near(amandaFromOpenAI.observedAmount, CHATGPT_AMANDA_PLANNED),
-    'Amanda on Sep 14 is her own schedule-trust, not Dale PayPal OpenAI identity');
   const afterDue = observeWith(identity, '2026-09-15', []);
   ok((afterDue.representedEventCandidates || [])
       .some(c => c && c.id === CHATGPT_DALE_ID && c.date === CHATGPT_DUE
@@ -991,9 +975,8 @@ console.log('\n=== 5d. iCloud Storage schedule-trust is paid on Forecast day 14 
       && near(hit.observedAmount, ICLOUD_PLANNED),
     'on the due date iCloud Storage is represented from the schedule, not a bank tx');
   ok(icloudRepresented(emptyDue, ICLOUD_DUE)
-      && chatgptDaleRepresented(emptyDue, CHATGPT_DUE)
-      && chatgptAmandaRepresented(emptyDue, CHATGPT_DUE),
-    'Sep 14 observe schedule-trusts iCloud, ChatGPT Plus Dale, and ChatGPT Plus Amanda independently');
+      && chatgptDaleRepresented(emptyDue, CHATGPT_DUE),
+    'Sep 14 observe schedule-trusts iCloud and ChatGPT Plus Dale independently');
   const withoutAmanda = observeWith(identityWithout(identity, [CHATGPT_AMANDA_ID]), ICLOUD_DUE, []);
   ok(!(withoutAmanda.representedEventCandidates || []).some(c => c && c.id === CHATGPT_AMANDA_ID),
     'iCloud schedule-trust does not represent chatgpt-plus-amanda');
@@ -1074,126 +1057,30 @@ console.log('\n=== 5d. iCloud Storage schedule-trust is paid on Forecast day 14 
     'Sep 17 observe still schedule-trusts the Sep 14 iCloud occurrence only when the iCloud rule exists');
 }
 
-console.log('\n=== 5e. ChatGPT Plus Amanda schedule-trust is paid on Forecast day 14 without an LM ChatGPT/Apple payee ===');
+console.log('\n=== 5e. ChatGPT Plus Amanda waits for its posted charge, whose amount varies with the US price ===');
 {
-  ok(near(CHATGPT_AMANDA_PLANNED, 24.99),
-    'independent scheduled amount is $24.99; amount is not identity');
-  const liveAmanda = ((liveData().plan && liveData().plan.bills) || [])
-    .find(b => b && b.id === CHATGPT_AMANDA_ID);
-  ok(liveAmanda && liveAmanda.day === 14 && near(liveAmanda.amount, CHATGPT_AMANDA_PLANNED)
-      && liveAmanda.id !== CHATGPT_DALE_ID,
-    'live plan.bills chatgpt-plus-amanda.day stays 14; schedule-trust uses the existing Forecast day');
-  const liveDale = ((liveData().plan && liveData().plan.bills) || [])
-    .find(b => b && b.id === CHATGPT_DALE_ID);
-  ok(liveDale && liveDale.day === 14 && near(liveDale.amount, CHATGPT_PLANNED),
-    'chatgpt-plus-dale remains a separate $28 PayPal OpenAI bill on the 14th');
-  const identity = identityDoc();
-  const observeSrc = sourceText(readProviderObserveSources());
-  ok(!/apple\.com|itunes|gmail|imap|scrape/i.test(observeSrc),
-    'provider-observe does not invent Apple scrape or Gmail fetch for ChatGPT Plus Amanda');
-  const missing = observeWith(identityWithout(identity, [CHATGPT_AMANDA_ID]), CHATGPT_DUE, []);
-  ok(!(missing.representedEventCandidates || []).some(c => c && c.id === CHATGPT_AMANDA_ID),
-    'without the chatgpt-plus-amanda rule, due-date observe does not invent an Amanda ChatGPT settlement');
-  ok(billUnpaid(recommendFromReport(missing, CHATGPT_DUE), CHATGPT_AMANDA_ID, CHATGPT_DUE),
-    'without the chatgpt-plus-amanda rule the Sep 14 bill stays still-due / PENDING');
-  ok(chatgptDaleRepresented(missing, CHATGPT_DUE)
-      && icloudRepresented(missing, ICLOUD_DUE),
-    'stripping Amanda still schedule-trusts ChatGPT Plus Dale and iCloud on Sep 14');
-  const before = observeWith(identity, CHATGPT_BEFORE, []);
-  ok(!chatgptAmandaRepresented(before, CHATGPT_DUE)
-      && !(before.representedEventCandidates || []).some(c => c && c.id === CHATGPT_AMANDA_ID),
-    'ChatGPT Plus Amanda is not represented the day before it is due');
-  ok(billUnpaid(recommendFromReport(before, CHATGPT_BEFORE), CHATGPT_AMANDA_ID, CHATGPT_DUE),
-    'the day before the due date ChatGPT Plus Amanda remains still-due');
-  const emptyDue = observeWith(identity, CHATGPT_DUE, []);
-  const hit = (emptyDue.representedEventCandidates || [])
-    .find(c => c && c.id === CHATGPT_AMANDA_ID && c.date === CHATGPT_DUE);
-  ok(hit && hit.identity === SCHEDULE_TRUST
-      && hit.settlesWhen === SCHEDULE_TRUST
-      && hit.providerTransactionId == null
-      && near(hit.observedAmount, CHATGPT_AMANDA_PLANNED),
-    'on the due date ChatGPT Plus Amanda is represented from the schedule, not a bank tx');
-  ok(chatgptAmandaRepresented(emptyDue, CHATGPT_DUE)
-      && chatgptDaleRepresented(emptyDue, CHATGPT_DUE)
-      && icloudRepresented(emptyDue, ICLOUD_DUE),
-    'Sep 14 observe schedule-trusts Amanda, Dale ChatGPT, and iCloud independently');
-  ok(!(emptyDue.representedEventCandidates || []).some(c => c && c.id === SHAW_ID),
-    'empty due-date observe does not settle Shaw; Shaw still needs BILLS evidence');
-  ok(!(emptyDue.representedEventCandidates || []).some(c => c && c.id === NETFLIX_ID),
-    'empty Sep 14 observe does not settle Netflix; Netflix still needs WEEKLY evidence');
-  ok(!(emptyDue.representedEventCandidates || []).some(c => c && c.id === SPOTIFY_ID),
-    'Spotify is not schedule-trusted on Sep 14; its due remains the 17th');
-  const youtubeDue = observeWith(identity, YOUTUBE_DUE, []);
-  ok((youtubeDue.representedEventCandidates || [])
-      .some(c => c && c.id === YOUTUBE_ID && c.date === YOUTUBE_DUE
-        && c.identity === SCHEDULE_TRUST && c.providerTransactionId == null),
-    'YouTube Premium schedule-trust on Sep 2 is unchanged');
-  ok(!(youtubeDue.representedEventCandidates || []).some(c => c && c.id === CHATGPT_AMANDA_ID),
-    'YouTube due-date observe does not schedule-trust ChatGPT Plus Amanda before the 14th');
-  const row = ((emptyDue.currentPeriodActuals || {}).representedActuals || [])
-    .find(r => r && r.id === CHATGPT_AMANDA_ID && r.date === CHATGPT_DUE);
-  ok(row && near(row.actual, CHATGPT_AMANDA_PLANNED) && !row.transactionId,
-    'representedActuals names chatgpt-plus-amanda@Sep 14 without a transactionId');
-  const appleNoise = observeWith(identity, CHATGPT_DUE, [{
-    id: 9705, account_id: 1001, date: CHATGPT_DUE, amount: CHATGPT_AMANDA_PLANNED,
-    is_pending: false, payee: 'APPLE', original_name: 'APPLE.COM/BILL',
-  }]);
-  const appleHit = (appleNoise.representedEventCandidates || [])
-    .find(c => c && c.id === CHATGPT_AMANDA_ID && c.date === CHATGPT_DUE);
-  ok(appleHit && appleHit.identity === SCHEDULE_TRUST
-      && appleHit.providerTransactionId == null,
-    'an Apple.com/Bill row is not used as ChatGPT Plus Amanda identity');
-  ok(!(appleNoise.representedEventCandidates || []).some(c =>
-      c && c.id === CHATGPT_AMANDA_ID && c.providerTransactionId != null),
-    'iOS cadence is trusted without requiring an LM ChatGPT or Apple payee match');
-  ok(chatgptDaleRepresented(appleNoise, CHATGPT_DUE)
-      && !(appleNoise.representedEventCandidates || []).some(c =>
-        c && c.id === CHATGPT_DALE_ID && c.providerTransactionId != null),
-    'Apple noise does not settle chatgpt-plus-dale; Dale stays its own schedule-trust');
-  const afterDue = observeWith(identity, '2026-09-15', []);
-  ok((afterDue.representedEventCandidates || [])
-      .some(c => c && c.id === CHATGPT_AMANDA_ID && c.date === CHATGPT_DUE
-        && c.identity === SCHEDULE_TRUST && c.providerTransactionId == null),
-    'on/after the due date schedule-trust still emits the Sep 14 Amanda ChatGPT settlement');
-  const advice = recommendFromReport(emptyDue, CHATGPT_DUE);
-  ok(billPaid(advice, CHATGPT_AMANDA_ID, CHATGPT_DUE),
-    'schedule-trust on the due date marks ChatGPT Plus Amanda PAID');
-  ok(billPaid(advice, CHATGPT_DALE_ID, CHATGPT_DUE)
-      && billPaid(advice, ICLOUD_ID, ICLOUD_DUE),
-    'Dale ChatGPT and iCloud schedule-trust on Sep 14 remain PAID independently');
-  ok(billUnpaid(advice, NETFLIX_ID, NETFLIX_DUE)
-      || !actionBill(advice, NETFLIX_ID, NETFLIX_DUE),
-    'Netflix identity-plus-evidence is unchanged: empty Sep 14 observe does not mark Netflix PAID');
-
-  const remaining = adviceRow => {
-    const bills = (((adviceRow && adviceRow.currentPeriodAction) || {}).bills) || [];
-    return bills
-      .filter(row => row && row.settlement !== 'represented')
-      .reduce((sum, row) => sum + Math.abs(Number(row.remaining != null
-        ? row.remaining : row.planned) || 0), 0);
-  };
-  const beforeRemain = remaining(recommendFromReport(missing, CHATGPT_DUE));
-  const afterRemain = remaining(advice);
-  ok(near(roundCent(beforeRemain - afterRemain), CHATGPT_AMANDA_PLANNED),
-    'matching ChatGPT Plus Amanda schedule-trust releases independently the planned $24.99',
-    `${beforeRemain} → ${afterRemain} vs ${CHATGPT_AMANDA_PLANNED}`);
-
-  const withAmanda = observeWith(identity, SPOTIFY_DUE, []);
-  const withoutAmanda = observeWith(identityWithout(identity, [CHATGPT_AMANDA_ID]), SPOTIFY_DUE, []);
-  const idsOn = (report, id) => (report.representedEventCandidates || [])
-    .filter(c => c && c.id === id)
-    .map(c => [c.id, c.date, c.identity, c.providerTransactionId].join('|'))
-    .sort()
-    .join(';');
-  ok(idsOn(withAmanda, SPOTIFY_ID) === idsOn(withoutAmanda, SPOTIFY_ID)
-      && idsOn(withAmanda, YOUTUBE_ID) === idsOn(withoutAmanda, YOUTUBE_ID)
-      && idsOn(withAmanda, CHATGPT_DALE_ID) === idsOn(withoutAmanda, CHATGPT_DALE_ID)
-      && idsOn(withAmanda, ICLOUD_ID) === idsOn(withoutAmanda, ICLOUD_ID)
-      && idsOn(withAmanda, NETFLIX_ID) === idsOn(withoutAmanda, NETFLIX_ID),
-    'adding chatgpt-plus-amanda does not change Spotify, YouTube, ChatGPT Plus Dale, iCloud, or Netflix settlement');
-  ok(chatgptAmandaRepresented(withAmanda, CHATGPT_DUE)
-      && !chatgptAmandaRepresented(withoutAmanda, CHATGPT_DUE),
-    'Sep 17 observe still schedule-trusts the Sep 14 Amanda ChatGPT occurrence only when the Amanda rule exists');
+  const identity = identityDoc(), rule = identity.rules.find(r => r.eventId === CHATGPT_AMANDA_ID), item = rule.lunchMoneyRecurringIds[0];
+  const charge = (amount, more = {}) => ({ id: 9705, account_id: 1001, date: CHATGPT_DUE, amount, is_pending: false,
+    payee: 'PAYPAL MSP', original_name: 'PAYPAL MSP', ...more });
+  const read = txs => observeWith(identity, CHATGPT_DUE, txs);
+  const hits = report => (report.representedEventCandidates || []).filter(c => c && c.id === CHATGPT_AMANDA_ID);
+  const empty = read([]);
+  ok(!hits(empty).length && billUnpaid(recommendFromReport(empty, CHATGPT_DUE), CHATGPT_AMANDA_ID, CHATGPT_DUE),
+    'on its due date without a charge the bill is still due');
+  ok(chatgptDaleRepresented(empty, CHATGPT_DUE) && icloudRepresented(empty, ICLOUD_DUE),
+    'ChatGPT Plus Dale and iCloud keep their schedule trust');
+  for (const [name, tx] of [['its item', charge(26.1, { recurring_id: Number(item) })],
+    ['the note', charge(26.1, { notes: 'bill paid: ChatGPT Plus — Amanda' })]]) {
+    const report = read([tx]), hit = hits(report);
+    ok(hit.length === 1 && String(hit[0].providerTransactionId) === '9705' && near(hit[0].observedAmount, 26.1),
+      'a charge of another amount with ' + name + ' settles it, at the amount charged');
+    ok(billPaid(recommendFromReport(report, CHATGPT_DUE), CHATGPT_AMANDA_ID, CHATGPT_DUE), 'and the bill is paid: ' + name);
+  }
+  ok(!hits(read([charge(CHATGPT_AMANDA_PLANNED)])).length, 'the same amount without link or note settles nothing');
+  ok(!hits(read([charge(CHATGPT_AMANDA_PLANNED, { payee: 'APPLE', original_name: 'APPLE.COM/BILL' })])).length,
+    'an Apple.com/Bill row is not its charge');
+  ok(!hits(read([charge(26.1, { recurring_id: Number(item), is_pending: true })])).some(c => c.postingDateRelation === SCHEDULE_TRUST),
+    'a pending charge is never taken as paid by the date');
 }
 
 console.log('\n=== 6. independent remaining-bill deltas ===');
@@ -1325,12 +1212,10 @@ console.log('\n=== 8. schedule-trust uses the financial as-of, never fetchedAt =
   const amandaDue = readyObserve(identity, CHATGPT_DUE, '2026-09-18', []);
   ok(O.householdFinancialDate({}, amandaDue.observations) === CHATGPT_DUE,
     'provider cash evidence independently dates the Amanda ChatGPT financial as-of as Sep 14');
-  ok(chatgptAmandaRepresented(amandaDue, CHATGPT_DUE)
-      && ((amandaDue.currentPeriodActuals || {}).representedActuals || [])
-        .some(r => r && r.id === CHATGPT_AMANDA_ID && r.date === CHATGPT_DUE && !r.transactionId),
-    'both observe surfaces settle ChatGPT Plus Amanda when the financial date reaches the due date');
-  ok(billPaid(recommendFromReport(amandaDue, CHATGPT_DUE), CHATGPT_AMANDA_ID, CHATGPT_DUE),
-    'schedule-trust on the financial due date marks ChatGPT Plus Amanda PAID');
+  ok(!((amandaDue.currentPeriodActuals || {}).representedActuals || []).some(r => r && r.id === CHATGPT_AMANDA_ID),
+    'the financial due date alone settles ChatGPT Plus Amanda on neither surface');
+  ok(billUnpaid(recommendFromReport(amandaDue, CHATGPT_DUE), CHATGPT_AMANDA_ID, CHATGPT_DUE),
+    'without her charge ChatGPT Plus Amanda stays still-due');
   ok(chatgptDaleRepresented(amandaDue, CHATGPT_DUE)
       && icloudRepresented(amandaDue, ICLOUD_DUE),
     'financial due-date observe still schedule-trusts Dale ChatGPT and iCloud independently of Amanda');

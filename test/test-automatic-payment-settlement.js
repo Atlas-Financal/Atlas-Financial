@@ -30,7 +30,6 @@ const NAMED_SCHEDULE_TRUST_IDS = new Set([
   'youtube-premium',
   'spotify',
   'chatgpt-plus-dale',
-  'chatgpt-plus-amanda',
   'icloud-storage',
 ]);
 const EXPECTED = 282.87;
