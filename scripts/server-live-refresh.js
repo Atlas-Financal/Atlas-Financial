@@ -1668,6 +1668,17 @@ if (!isMainThread) {
   function pageViews(canonical, env) {
     return [true, 'pending'].map(slot => retainedDisplay(canonical, env, null, null, false, true, slot)?.data);
   }
+  // An older full picture stands before a saved picture whose load ended after it was made, with older figures, and, as an earlier full
+  // picture does, before a newer one that is withheld (not a scoped one: retainedDisplay serves that before a full picture too).
+  function datedFirst(dated, picture) {
+    return !!dated && !!picture && (evidenceDayNewer(dated.data, picture)
+      || ObservationMemory.displayWithheld(picture.data) && picture.data.liveOverlay.scopedCardRefresh !== true);
+  }
+  // The one picture the page shows now, or none, for the phone's widget (scripts/widget.js). From memory: it starts and notes nothing.
+  function pageShown(canonical, env) {
+    const dated = heldDatedView(canonical, env), picture = retainedDisplay(canonical, env, null, null, false, true, true);
+    return (picture && !datedFirst(dated, picture) ? picture : dated)?.data || null;
+  }
   // The page without any picture is worked out at every status poll, and its few words need a whole recommendation. That one is kept while
   // there is no picture: its evaluation compares the complete input each time (plan, day, options, saved periods), so another question is
   // asked anew, and hands out copies. The document itself is built afresh for each poll. Dropped with the first picture.
@@ -1688,10 +1699,7 @@ if (!isMainThread) {
     const dated = signedOut.has(options.browserActor) ? null : heldDatedView(canonical, env);
     let picture = retainedDisplay(canonical, env, null, null, false, true,
       options.forceRefresh || pageRefresh ? 'pending' : true);
-    // The dated view stands before a saved picture whose load ended after it was made, with older figures, and, as an earlier full picture
-    // does, before a newer one that is withheld (not a scoped one: retainedDisplay serves that before a full picture too).
-    if (dated && picture && (evidenceDayNewer(dated.data, picture)
-      || ObservationMemory.displayWithheld(picture.data) && picture.data.liveOverlay.scopedCardRefresh !== true)) picture = null;
+    if (datedFirst(dated, picture)) picture = null;
     // Same authenticated session only. This delivery is never used on
     // ordinary open, in source replay, or as the last complete publication.
     if (options.refreshStatusOnly && !pageRefresh && options.onPageAdmission) {
@@ -2014,6 +2022,6 @@ if (!isMainThread) {
       if (fresh) startJob(job, input, workerEnv);
     });
   }
-  module.exports = { serve, servePage, pageViews, pageRefreshRuns, lendEngine: () => engine.take(), displayKey, closeKnown, noteOpenRows, discardBrowserDisplay, readRetainedStatus, lastDisplayBinding, acquireSettlement, acquireSettlementWithWitness, withProviderWrite, LIVE_REFRESH_TIMEOUT_MS, MAX_ACTIVE_LIVE_REFRESHES,
+  module.exports = { serve, servePage, pageViews, pageShown, pageRefreshRuns, lendEngine: () => engine.take(), displayKey, closeKnown, noteOpenRows, discardBrowserDisplay, readRetainedStatus, lastDisplayBinding, acquireSettlement, acquireSettlementWithWitness, withProviderWrite, LIVE_REFRESH_TIMEOUT_MS, MAX_ACTIVE_LIVE_REFRESHES,
     FAILED_CHECK_RETRY_GAP_MS, PAGE_SLOT_MILESTONES };
 }

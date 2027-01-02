@@ -2003,7 +2003,8 @@ restate a narrower or wider version.
 
 **Two kinds of secret, and the rule differs.** A **configured secret** is one
 Atlas is given and holds: `SITE_PASSWORD`, `SESSION_SECRET`,
-`ATLAS_ASSISTANT_TOKEN`, the three settings of the chat with Money, and — only if the
+`ATLAS_ASSISTANT_TOKEN`, the three settings of the chat with Money, the two keys of
+the phones' widget, and — only if the
 connectivity gate is ever passed — a provider, API or OAuth credential. A
 **session credential** is one the server *issues* to a browser after a successful
 sign-in: today the signed, expiring `hfd_session` token. Everything below about
@@ -2042,6 +2043,11 @@ A configured secret lives in exactly one of:
   `MONEY_WEBHOOK_KEY` and `MONEY_REPLY_KEY`. Dale sets both keys himself.
   The address is treated like a key: it is never written down in the repository.
   A fourth, `JAMES_CHAT_KEY`, is the key of the stand-in; without it there is none.
+  The home screen widget (Dale, 2027-01-01; `scripts/widget.js`, `docs/widget/`) has
+  `ATLAS_WIDGET_KEY_1` and `ATLAS_WIDGET_KEY_2`, one for each phone. Dale sets them
+  himself. Each opens only a few figures of the running pay period, read-only. The
+  phone holds its own key in the Keychain of the app Scriptable, never in a script,
+  and Dale keeps a copy in his password manager.
   Unattended canonical writes remain not authorised;
 - **local development** — an environment variable in the developer's own shell.
   That is how `SITE_PASSWORD`, `SESSION_SECRET` and `ATLAS_ASSISTANT_TOKEN`
@@ -2066,8 +2072,8 @@ And a configured secret goes **never**: into source control, into `data.json`,
 into `.env`, into a script, into a command line, into a pull request, into a
 log, into GitHub Actions, or into the browser in any form — not in JavaScript,
 not in `localStorage` or any cookie, not in a file the page fetches, not
-embedded in markup. **No configured secret is ever stored client-side**, and
-nothing below relaxes that. The Windows DPAPI blob is ciphertext outside the
+embedded in markup. **No configured secret is ever stored client-side**, but for
+the widget's own key on its phone (above), and nothing below relaxes that. The Windows DPAPI blob is ciphertext outside the
 repository; it is not a second copy of the plaintext token.
 
 #### The session credential

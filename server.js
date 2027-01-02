@@ -39,6 +39,7 @@ const PacketWorker = require('./scripts/assistant-packet-worker.js');
 const RunningBuild = require('./scripts/running-build.js');
 const PageAnswer = require('./scripts/page-answer.js');
 const LastDisplay = require('./scripts/last-display-store.js');
+const Widget = require('./scripts/widget.js');
 const AssistantMcp = require('./scripts/assistant-mcp.js');
 const LunchMoneyAssistant = require('./scripts/assistant-lunchmoney.js');
 const StandingRuntime = require('./scripts/assistant-standing-runtime.js');
@@ -552,6 +553,9 @@ app.all('/assistant/mcp', mcpOAuthGate, (_req, res) => {
 // of its own and is handled here, before the gate. The page's addresses are mounted behind the gate, below.
 const moneyBridge = MoneyBridge.create({ env: environment });
 moneyBridge.mountAnswer(app);
+// The phone's small widget (scripts/widget.js; without a key of its own it does not exist). Handled here, before the gate, and by nothing else.
+const widget = Widget.create({ env: environment, plan: () => loadCanonicalData().plan, figures: () => pageAnswer.widget(), tooManyAttempts, noteAttempt });
+widget.mount(app);
 
 // ---------------------------------------------------------------- gate
 // styles.css is needed by the login page, so it stays public. Everything else
@@ -748,6 +752,10 @@ const runningBuild = budgetHtml.match(/class="running-build"[^>]*>([^<]*)</)?.[1
 // Forecast's answer goes to the page with the data, so the phone does not work it out again. No refresh and no save waits for it.
 const pageAnswer = PageAnswer.create({ build: runningBuild, lend: ServerLiveRefresh.lendEngine, views: () => ServerLiveRefresh.pageViews(loadCanonicalData(), environment)
   .map(view => periodHistoryRead.withHistory(view, { deferRefresh: true })),
+  ...(widget.on && !baseSource ? { shown() {
+    const data = ServerLiveRefresh.pageShown(loadCanonicalData(), environment);
+    return data && periodHistoryRead.withHistory(data, { deferRefresh: true });
+  } } : {}),
   ...(lastDisplayEnabled ? { offerDisplay: lastDisplay.offer } : {}) });
 app.get('/last-display.json', (req,res) => {
   res.set('Cache-Control','no-store');
