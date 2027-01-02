@@ -33,6 +33,8 @@
   // LANE-A2 (3.3(2), 3.8): a pending card row whose posted look-alike twin no link ties to it (primitives.lookalikeTwin).
   // Both count as spending; only the amount common to every resolution of the pair offsets the card minimum. Internal.
   const lookalikeTwins = new WeakSet();
+  // What a card still lists as pending in a period that has ended: no page lists it, the card rule reads it (forecast-card-rule.js).
+  const endedPending = new WeakMap();
   // A return can affect this period's repayments only if a debit or
   // issuer receipt could precede it. A later retry is never its source.
   function paymentAtRisk(card) {
@@ -993,6 +995,7 @@
         else seen.add(published.id);
         if (published.pending) {
           if (role === 'current') card.pending.push(published);
+          else endedPending.set(card, [...(endedPending.get(card) || []), published]);
           continue;
         }
         if (role === 'current' && kind === 'charge' && value > 0 && classification?.kind === 'spend'
@@ -2809,5 +2812,5 @@
   const returnedPayment = row => postedReturns.has(row) || possibleReturns.has(row);
   const unclearCredit = row => row.kind === 'credit-unconfirmed' && row.pending === false && !filedPayments.has(row) && !cancelledReceipts.has(row);
   const lookalikeRow = row => lookalikeTwins.has(row);
-  return { countedCards, returnedPayment, unclearCredit, lookalikeRow, continuedStatements, withoutHeldMinimums, payerCoverageRefOf, namesOneCard, publishCreditRows, creditRowsLeft, cardPaymentsOnly, creditDisplayView, creditDisplayKeys, currentPurchaseRemainder, collectStatementNote, publishStatementNotes, publish, stackCards, stackCreditLines, rememberMinimumBillRows, earlyMinimumPayments, creditHeadTotals, cardBalanceTotal, withIndependentProgress, hasOpenCreditTarget, heldCardIds, confirmedPaymentSent, minimumPayerFigure, closedPayer, payerCards };
+  return { endedPending, countedCards, returnedPayment, unclearCredit, lookalikeRow, continuedStatements, withoutHeldMinimums, payerCoverageRefOf, namesOneCard, publishCreditRows, creditRowsLeft, cardPaymentsOnly, creditDisplayView, creditDisplayKeys, currentPurchaseRemainder, collectStatementNote, publishStatementNotes, publish, stackCards, stackCreditLines, rememberMinimumBillRows, earlyMinimumPayments, creditHeadTotals, cardBalanceTotal, withIndependentProgress, hasOpenCreditTarget, heldCardIds, confirmedPaymentSent, minimumPayerFigure, closedPayer, payerCards };
 });

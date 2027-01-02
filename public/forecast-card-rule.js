@@ -716,9 +716,15 @@
         if (CardPeriodMovement.lookalikeRow(row) || near.some(other => other.amount > tx.amount && other.date > tx.date && shop(tx) && shop(other) === shop(tx))) doubled.set(row.id, false);
         else if (near.some(other => other.amount === tx.amount)) doubled.set(row.id, true);
       }
+      // A period that has ended and is not saved counts what its cards still list as pending as the save will once it has posted. Each of these rows
+      // holds that save open (scripts/period-open-rows.js openRows), so none is ever in a record. Presents are counted below.
+      const pendingOf = card => (!ended ? card.pending || [] : saved ? [] : (CardPeriodMovement.endedPending.get(card) || []).filter(row => {
+        const tx = byId.get(row.id);
+        return tx && !tx.pendingPostedDuplicate && !tx.cardPendingExcess && !provedPostedPaymentSuccessor(tx, packet) && !isGoal(tx);
+      }));
       // What the ledger calls a transfer, a refund or income while the card shows a charge: nobody can say, so it comes off beside the Budget, also where
       // the Budget listed it.
-      for (const card of movement?.cards || []) for (const row of [...(card.posted || []), ...(ended ? [] : card.pending || [])]) {
+      for (const card of movement?.cards || []) for (const row of [...(card.posted || []), ...pendingOf(card)]) {
         if (row.kind === 'movement-unconfirmed' && !row.chargeCategoryUnconfirmed && counted.has(row.id) && counted.get(row.id).amount > 0 && bought(row, byId.get(row.id))) counted.delete(row.id);
       }
       // Nor does a row whose own evidence contradicts itself.
@@ -793,7 +799,7 @@
         && !skipSplitParent(tx, packet) && tx.isGroup !== true && tx.parentId == null
         && tx.contradictoryEvidence !== true && tx.pendingPostedAmbiguous !== true && tx.pendingPostedDuplicate !== true
         && tx.savingsSpendReviewUncertain !== true && cardMoneyCents(tx) !== null;
-      for (const card of movement?.cards || []) for (const row of [...(card.posted || []), ...(ended ? [] : card.pending || [])]) {
+      for (const card of movement?.cards || []) for (const row of [...(card.posted || []), ...pendingOf(card)]) {
         if (counted.has(row.id) || billTx.has(row.id)) continue;
         if (CardPeriodMovement.unclearCredit(row)) unclear.set(card.id, (unclear.get(card.id) || 0) - cents(row.amount));
         const tx = byId.get(row.id), goal = isGoal(tx);
