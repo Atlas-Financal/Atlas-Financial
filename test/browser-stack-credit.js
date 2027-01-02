@@ -204,7 +204,7 @@ const textOf = (page, sel) => page.$eval(sel, el => el.innerText.replace(/\s+/g,
       ok(!(await fp.$('.stack-credit-tick')) && (await fp.$$eval('.stack-credit-name small', els => els.every(e => e.classList.contains('stack-credit-bal')))), 'no row prints a check mark; the only second line is a published balance (owner, Dale, 2026-12-10, which replaces the 2026-12-02 rule)');
       const pairInk = await fp.$$eval('.stack-credit-fig', els => els.map(el => ['.stack-credit-x', '.stack-credit-of'].map(q => {
         const cs = getComputedStyle(el.querySelector(q)); return cs.fontWeight + ' ' + cs.fontSize; })));
-      ok(pairInk.length === 5 && pairInk.every(([x, of]) => x === of && x === '800 19px'), 'paid and total are drawn alike, neither one muted', JSON.stringify(pairInk));
+      ok(pairInk.length === 5 && pairInk.every(([x, of]) => x === '700 18px' && of === '500 18px'), 'paid leads and the total is quieter, as on the other cards (Dale, January 1, 2027)', JSON.stringify(pairInk));
       await fp.click('[data-stack-sheet="card:travelvisa"]');
       await fp.waitForSelector('.stack-sheet');
       // A card's sheet is Forecast's three figures and the activity, with no big pair above them (stack-credit.js takes all three
