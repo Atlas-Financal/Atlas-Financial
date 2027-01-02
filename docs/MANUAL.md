@@ -141,6 +141,10 @@ A purchase for a goal can be paid from Savings or from pay:
 - **From Savings:** it counts only in the goal. Surplus does not change.
 - **From pay:** it counts once in its ordinary Budget category (Other spending if it has none), and it also shows in the goal as **Paid by us**. It does not use up Savings.
 
+A goal's purchase on a card, dated on or before the goal's date, stays owed by Savings until Atlas can prove the card was paid. Until then that money goes to no other goal, also after the goal's date. A purchase dated after it only shows in the goal and moves no other goal. This applies to goals dated January 1, 2027 or later.
+
+To prove it paid, send the card the exact amount of the purchase from Savings, or that amount rounded up to the next dollar, as its own transfer with the `card payment:` note. If a round amount was sent, no note or tag can prove it: split the payment in the ledger, both the Savings row and the card's row, into the exact amount of the purchase and the rest. Keep the note on both Savings parts.
+
 What remains in a goal is what it was given, less what was spent from Savings. [Running Atlas, page 4](RUNNING_ATLAS.md#4-read-a-savings-item) has an example.
 
 ### Savings on later pay periods

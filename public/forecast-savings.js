@@ -1979,9 +1979,9 @@
         const member = { occurrenceKey: item.occurrenceKey,
           direction: item.direction, date: item.date, tagged: true };
         if (!savingsLedgerCommitmentId(plan, item.occurrenceKey)) {
-          const native = tagged.links.some(link => item.linkRefs.includes(link.ref) && /^(yearly-bill|budget-reserve):/.test(link.goalKey || ''));
+          const native = tagged.links.find(link => item.linkRefs.includes(link.ref) && /^(yearly-bill|budget-reserve):/.test(link.goalKey || ''))?.goalKey.split(':')[0];
           const row = (packet.transactions || []).find(tx => tx && String(tx.id) === String(item.transactionRef));
-          if (native && row && isRevolvingCardAccount(row)) spending.set(item.transactionRef, member);
+          if (native && row && isRevolvingCardAccount(row)) spending.set(item.transactionRef, { ...member, native });
           continue;
         }
         spending.set(item.transactionRef, member);
@@ -2012,6 +2012,9 @@
     const member = tx && tx.id != null ? savingsItemMembership(plan, packet, settlementOnly)?.get(String(tx.id)) : null;
     return member && member.date === tx.date ? member : null;
   }
+  // The card rule (#2923) is for goals, yearly bills and reserves dated from this day on. Earlier ones were paid with round transfers that name
+  // the card and no purchase, so the card ledger cannot prove them paid: they stay exactly as they were.
+  const SAVINGS_CARD_OWED_FROM = '2027-01-01';
   // #2181: only card activity that both the tag and the governed item ledger
   // attribute to this occurrence can reserve cash in the Savings pour. A
   // descriptive tag alone does not change funding. Use the incumbent payment
@@ -2028,16 +2031,25 @@
       const tag = savingsItemMember(tx, plan, { packet });
       const settled = savingsItemMember(tx, plan, { packet }, true);
       const looseCard = !settled && savingsItemMember(tx, plan, { packet }, 'unpooled-card');
-      if (!tag?.tagged || (settled || looseCard)?.occurrenceKey !== tag.occurrenceKey) continue;
+      // A yearly bill or dated reserve has its tag alone. Only the Stack reads what it still owes the card (#2923); the native pool is unchanged.
+      // While the charge is pending the bill's own claim still holds it.
+      const native = !datedLiabilities && tag?.native || null;
+      if (!tag?.tagged || native && tx.pending !== false || !native && (settled || looseCard)?.occurrenceKey !== tag.occurrenceKey) continue;
       const id = savingsLedgerCommitmentId(plan, tag.occurrenceKey);
       // A goal no Savings pool names has no relief owner; its exact tagged card purchase still reserves (paid so far is unknown to the pool: 0).
-      const owner = relief?.get(id) || (savingsLinkTarget.unpooled(plan, day, [String(tag.occurrenceKey).replace(/^goal:/, '')])
+      const owner = native ? { occurrenceKey: tag.occurrenceKey, paidCents: 0 } : relief?.get(id) || (savingsLinkTarget.unpooled(plan, day, [String(tag.occurrenceKey).replace(/^goal:/, '')])
         ? { occurrenceKey: tag.occurrenceKey, paidCents: 0 } : null);
       if (owner?.occurrenceKey !== tag.occurrenceKey || owner.uncertain) continue;
       const cents = savingsCents(tx.amount, true);
       if (tag.direction === 'refund' && tx.pending !== false) continue;
-      const reserve = reserves.get(tag.occurrenceKey) || { cents: 0, net: 0, paid: owner.paidCents, unpooled: !!looseCard,
-        planned: savingsCents(commitmentNeed((plan.commitments || []).find(item => item?.id === id))),
+      // A charge dated after its goal's last day is that goal's record only and keeps no money back (owner, #821 7563806796). Nor does one of
+      // a goal finished before the rule. A dated reserve is never finished by its date: its own claim stands until a charge is proved paid.
+      const due = tag.occurrenceKey.slice(tag.occurrenceKey.lastIndexOf('@') + 1);
+      const last = id && savingsMonthOnlyFinish((plan.commitments || []).find(item => item?.id === id), due) || due;
+      const late = !datedLiabilities && native !== 'budget-reserve' && tag.direction === 'charge' && tx.date > last;
+      const reserveKey = tag.occurrenceKey + (late ? '#late' : '');
+      const reserve = reserves.get(reserveKey) || { occurrence: tag.occurrenceKey, record: late || last < SAVINGS_CARD_OWED_FROM, cents: 0, net: 0, paid: owner.paidCents, unpooled: !!looseCard, native,
+        planned: native ? 0 : savingsCents(commitmentNeed((plan.commitments || []).find(item => item?.id === id))),
         evidence: [], accounts: new Set(), firstDate: null };
       reserve.evidence.push(tx.id);
       reserve.net = cents == null || !ledgerInt(reserve.net + cents) ? NaN : reserve.net + cents;
@@ -2047,7 +2059,7 @@
         if (!reserve.firstDate || tx.date < reserve.firstDate) reserve.firstDate = tx.date;
         if (tx.coverageRef) purchases.set(tx.coverageRef, reserve);
       }
-      reserves.set(tag.occurrenceKey, reserve);
+      reserves.set(reserveKey, reserve);
     }
     if (!reserves.size) return out;
     const dates = new Map((reported?.balanceDates || []).map(row => [row.accountId, row.date]));
@@ -2175,8 +2187,8 @@
       // FL-S4: the reserve of an unpooled goal's unpaid tagged charge only makes sense beside a KNOWN Spent (Funded = share + Spent). While the goal's
       // tagged Spent is withheld the sheet shows a dash for Spent and Remaining, and Funded must stay the share it was (a Funded net of a spend the
       // same sheet withholds would break 3.1-1: show each figure supported by its own evidence). Keep the previous reading then.
-      const spentKnown = (() => { const tally = savingsTaggedTalliesFor(plan, day, packet)?.tallies?.get(key); return !!tally && !tally.withheld; })();
-      out.set(key, { net: row.net, evidence: row.evidence, afterCents: row.after === undefined ? (unplacedAfter ? NaN : 0) : row.after,
+      const spentKnown = (() => { const tally = savingsTaggedTalliesFor(plan, day, packet)?.tallies?.get(row.occurrence); return !!tally && !tally.withheld; })();
+      out.set(key, { net: row.net, evidence: row.evidence, occurrence: row.occurrence, native: row.native, record: row.record, afterCents: row.after === undefined ? (unplacedAfter ? NaN : 0) : row.after,
         // An unpooled goal has no pool relief (paid is 0), yet its unpaid tagged charge leaves the pot once: reserve the charge
         // less what a proved Savings payment already took from the reported stock, so the share is not counted again as Spent
         // (Funded = share + Spent). Never below the old reading (a proved after-reading payment). Unknown cents or after-reading payment stay unknown.

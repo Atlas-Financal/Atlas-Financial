@@ -1645,8 +1645,20 @@
     const pourStart = current && typeof current.start === 'string' ? current.start : null;
     const shownOn = role === 'current' ? financialDate(asOf) : typeof view.start === 'string' ? view.start : null;
     const bounded = periodEnd !== null && pourStart !== null && shownOn !== null;
+    const readReserves = () => savingsLinkTarget.cardReserves(plan, asOf, opts, funding?.stock?.reportedStock);
+    const cardReserves = ahead ? ahead.shared.reserves ??= readReserves() : readReserves();
+    // What a goal still owes a card for its tagged purchases (#2923). A payment the card ledger cannot prove frees nothing: then the whole charge.
+    // Unknown while such a payment is newer than the balance: whether it paid this charge, or something else as well, nobody can say.
+    const owedToCard = ({ cents, net, afterCents }) => Number.isNaN(afterCents) ? null
+      : Number.isSafeInteger(cents) ? cents : Number.isSafeInteger(net) ? Math.max(0, net) : null;
+    // A dated reserve keeps its claim past its date. It gives up only what the card ledger proves was paid.
+    const afterCardPaid = item => {
+      const row = item?.source === 'dated-reserve-planning' && isSavingsFigure(item.needed) ? cardReserves.get(item.key) : null;
+      const paid = row && !row.record && Number.isSafeInteger(row.net) ? row.net - (owedToCard(row) ?? row.net) : 0;
+      return paid > 0 ? { ...item, needed: Math.max(0, savingsFigureCents(item.needed) - paid) / 100 } : item;
+    };
     const fundingItems = [...(funding && funding.backing && Array.isArray(funding.backing.items) ? funding.backing.items : []),
-      ...(funding && Array.isArray(funding.unresolved) ? funding.unresolved : [])];
+      ...(funding && Array.isArray(funding.unresolved) ? funding.unresolved : [])].map(afterCardPaid);
     // Settlement-paid goals may still have a backing item, including inside
     // a partly paid group. Owner-confirmed goals may have only a paid row.
     const paidKeys = new Set(fundingItems.filter(item => item?.paymentStatus === 'paid').map(item => item.key));
@@ -1681,12 +1693,16 @@
       && item.commitmentCost.taggedSpend.amount > 0;
     const offCard = new Set(!bounded ? [] : ahead ? gone : allItems.filter(item => dated(item) && !finishedWithTaggedSpend(item)
       && (lateAnnual(item) ? item.finishDate || item.date : savingsOccurrenceCutoff(item.key, item.finishDate || item.date, savingsCommitmentId(plan, item.id))) < shownOn).map(item => item.key));
-    const readReserves = () => savingsLinkTarget.cardReserves(plan, asOf, opts, funding?.stock?.reportedStock);
-    const cardReserves = ahead ? ahead.shared.reserves ??= readReserves() : readReserves();
-    // A finished goal holds no reserve of its own, but a proved Savings payment for its card purchase made after the balance date is
-    // not in the reported stock, so it still leaves the pot once (unknown order holds): Codex P1 on #2395.
-    const afterPaid = key => { const cents = cardReserves.get(key).afterCents; return cents === undefined ? 0 : Number.isFinite(cents) ? cents : null; };
-    const reserveCents = key => !cardReserves.has(key) ? 0 : finishedKeys.has(key) ? afterPaid(key) : cardReserves.get(key).cents;
+    // A finished goal claims nothing more, but what it still owes a card for a charge up to its last day stays in the pot until that is
+    // paid (#2923). Of any other charge (`record`) only a proved payment made after the balance date leaves the pot, once (unknown order
+    // holds): Codex P1 on #2395. The claim of a yearly bill or reserve holds its own charge.
+    const sumCents = list => list.includes(null) ? null : list.reduce((sum, cents) => sum + cents, 0);
+    const afterFinish = row => !row.record ? owedToCard(row) : Number.isFinite(row.afterCents) ? row.afterCents : null;
+    const reserveCents = key => finishedKeys.has(key) ? sumCents([...cardReserves.values()].filter(row => row.occurrence === key).map(afterFinish))
+      : !cardReserves.has(key) || cardReserves.get(key).native ? 0 : cardReserves.get(key).cents;
+    // A yearly bill that has come due claims only what is not charged yet, and then leaves the list: what its card is owed stands by itself.
+    const yearlyOwed = [...cardReserves.values()].filter(row => row.native
+      && !allItems.some(item => item?.key === row.occurrence && !lateAnnual(item))).map(afterFinish);
     // The row's old need leaves this pour, but a tagged card reservation is
     // still cash in the pot until the card's payment is reflected in stock.
     const items = allItems.filter(item => !gone.has(item?.key) || !ahead && reserveCents(item.key) !== 0);
@@ -1704,7 +1720,8 @@
     const walk = funds => savingsLinkTarget.projectAhead({ funds, periods: ahead ? ahead.periods : [{ surplus: 0, after: view.start, bonuses: [] }], until: view.start, today: financialDate(asOf),
       goals: allItems.map(item => ({ date: dated(item) ? item.date : null, lastDay: dated(item) && (ahead || lateAnnual(item)) ? item.finishDate || item.date : null,
         need: isSavingsFigure(item?.needed) && item.needed >= 0 && Object.hasOwn(STACK_TRUST_RANK, item.trust) ? savingsFigureCents(item.needed) : null,
-        reserve: reserveCents(item?.key), opensOn: ahead?.opensOn.get(item?.id) || null })) });
+        reserve: reserveCents(item?.key), opensOn: ahead?.opensOn.get(item?.id) || null }))
+        .concat(ahead ? yearlyOwed.map(reserve => ({ date: null, lastDay: financialDate(asOf), need: 0, reserve, opensOn: null })) : []) });
     let balance = reported, lowFunds = margin === null ? null : Math.max(0, reported.cents - margin);
     const walks = ahead || role === 'next' && allItems.some(lateAnnual);
     if (walks) {
@@ -1740,7 +1757,9 @@
         || !SAVINGS_ORDER_UNKNOWN.includes(balance.pourReason))) return null;
     let left = coherent ? (atBalance && !ahead ? balance.cents : balance.pourCents) : null;
     // Each tagged card charge leaves the pot before the first share. A share cut short that way is an estimate, as the charge's own is.
-    const reserves = order.map(({ item }) => item ? reserveCents(item.key) : 0);
+    const reserves = order.map(({ item }) => item ? reserveCents(item.key) : 0).concat(ahead ? [] : yearlyOwed);
+    if (!ahead && yearlyOwed.includes(null)) left = null;
+    if (!ahead && yearlyOwed.some(cents => cents > 0)) reasons.push('savings-card-reserve-held');
     const reservesHeld = left === null ? 0 : left - savingsLinkTarget.afterReserves(left, reserves);
     if (left !== null) left -= reservesHeld;
     const backed = new Set();

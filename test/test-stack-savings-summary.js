@@ -98,7 +98,7 @@ const copies = {
   ownTrustOnly: mutant("      running = stackWeakerTrust(running, hold > 0 ? 'estimated' : item.trust);", "      running = stackWeakerTrust(balance.trust, hold > 0 ? 'estimated' : item.trust);", 'own trust only'),
   paidKept: mutant("      .filter(row => row && typeof row.key === 'string' && row.paymentStatus !== 'paid')",
     "      .filter(row => row && typeof row.key === 'string')", 'paid kept'),
-  noUnresolved: mutant("      ...(funding && Array.isArray(funding.unresolved) ? funding.unresolved : [])];", '];', 'no unresolved'),
+  noUnresolved: mutant("      ...(funding && Array.isArray(funding.unresolved) ? funding.unresolved : [])].map(afterCardPaid);", '].map(afterCardPaid);', 'no unresolved'),
   neverLeaves: mutant(OFF_CARD, "    const offCard = new Set();", 'never leaves'),
   // The defect #1802 repairs: leaving from the pay period that contains the date.
   leavesInItsPeriod: mutant(OFF_CARD,
