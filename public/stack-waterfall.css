@@ -9,7 +9,7 @@ html.stack-view .stack-waterfall .wf-line {
   display: grid; grid-template-columns: 26px minmax(0, 1fr) auto; align-items: center;
   padding: 9px 0; font-size: 18px; font-weight: 500;
 }
-html.stack-view .stack-waterfall .op { font-size: 19px; font-weight: 700; color: var(--stack-on2); }
+html.stack-view .stack-waterfall .op { font-size: 18px; font-weight: 700; color: var(--stack-on2); }
 html.stack-view .stack-waterfall .lab { display: flex; align-items: center; gap: 10px; min-width: 0; }
 /* The design's marks: a dark letter tile per income line, a card-colour swatch per deduction. */
 html.stack-view .stack-waterfall .wf-av {
@@ -17,7 +17,7 @@ html.stack-view .stack-waterfall .wf-av {
   background: var(--stack-on); color: var(--stack-wf); font-size: 13px; font-weight: 800;
 }
 html.stack-view .stack-waterfall .wf-sw { background: var(--wf-k); box-shadow: inset 0 0 0 1.5px var(--stack-on); }
-html.stack-view .stack-waterfall .wf-line .n { font-weight: 700; font-size: 19px; letter-spacing: -.02em; }
+html.stack-view .stack-waterfall .wf-line .n { font-weight: 700; font-size: 18px; letter-spacing: -.02em; }
 html.stack-view .stack-waterfall .wf-line.tot { font-weight: 800; border-top: 2.5px solid var(--stack-on); margin-top: 6px; padding-top: 13px; }
 html.stack-view .stack-waterfall .wf-line.tot .n { font-weight: 800; }
 /* Credit: the whole line is the toggle; its card minimums open beneath it. */
@@ -48,7 +48,7 @@ html.stack-view .stack-waterfall .wf-other .wf-receipt .wf-card-figures { white-
 html.stack-view .stack-waterfall .wf-cards { list-style: none; margin: 0; padding: 2px 0 6px 62px; }
 html.stack-view .stack-waterfall .wf-card {
   display: flex; justify-content: space-between; align-items: center; gap: 10px;
-  padding: 7px 0; font-size: 16px; color: var(--stack-on2); border-top: 1.5px solid var(--stack-on-line);
+  padding: 7px 0; font-size: 15px; color: var(--stack-on2); border-top: 1.5px solid var(--stack-on-line);
 }
 html.stack-view .stack-waterfall .wf-card .wf-name { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
 /* Keep the card name and the published figures in separate flex rows when a phone is too narrow for both. */
@@ -57,7 +57,7 @@ html.stack-view .stack-waterfall .wf-credit .wf-card .wf-name { flex: 1 0 auto; 
 html.stack-view .stack-waterfall .wf-credit .wf-card .wf-card-figures { margin-left: auto; }
 html.stack-view .stack-waterfall .wf-card b { display: block; font-weight: 600; color: var(--stack-on); }
 html.stack-view .stack-waterfall .wf-card small { display: block; font-size: 13px; line-height: 1.3; }
-html.stack-view .stack-waterfall .wf-card .n { font-size: 16px; font-weight: 600; color: var(--stack-on); }
+html.stack-view .stack-waterfall .wf-card .n { font-size: 15px; font-weight: 600; color: var(--stack-on); }
 html.stack-view .stack-waterfall .wf-card .wf-amt { display: inline-flex; align-items: center; gap: 6px; }
 /* The result slab. */
 html.stack-view .stack-waterfall .wf-slab {
@@ -74,7 +74,7 @@ html.stack-view .stack-waterfall .wf-slab.neg .n { color: var(--stack-slab-bad);
 html.stack-view .stack-waterfall .wf-line .n[data-unpublished]:empty,
 html.stack-view .stack-waterfall .wf-slab .n[data-unpublished] { display: none; }
 html.stack-view .stack-waterfall .wf-card .n[data-unpublished] { display: none; }
-html.stack-view .stack-waterfall .wf-card .wf-dash { font-size: 16px; font-weight: 600; opacity: .5; }
+html.stack-view .stack-waterfall .wf-card .wf-dash { font-size: 15px; font-weight: 600; opacity: .5; }
 html.stack-view .stack-waterfall .wf-slab .wf-dash { display: block; font-weight: 800; line-height: 1.02; margin-top: 2px; opacity: .5; }
 /* The surplus scales with the slab's own width, so a long value such as −$12,345.67 fits inside it at any phone
  * width (never clipped or spilling past the edge); 66px is the ceiling on a wide slab. */
@@ -88,14 +88,13 @@ html.stack-view .stack-waterfall .wf-slab .wf-asof { display: block; font-size: 
   html.stack-view .stack-waterfall .wf-line, html.stack-view .stack-waterfall .wf-toggle {
     grid-template-columns: 16px minmax(0, 1fr) auto; column-gap: 8px; font-size: 15px;
   }
-  html.stack-view .stack-waterfall .op { font-size: 16px; }
-  html.stack-view .stack-waterfall .wf-line .n { font-size: 16px; }
+  html.stack-view .stack-waterfall .op { font-size: 15px; }
+  html.stack-view .stack-waterfall .wf-line .n { font-size: 15px; }
   html.stack-view .stack-waterfall .lab { white-space: nowrap; }
   /* The design's letter tiles and swatches are decoration; below 360px the words and figures need the room
    * ("Amanda’s income" beside a five-figure amount), so the marks step aside. */
   html.stack-view .stack-waterfall .wf-av { display: none; }
   html.stack-view .stack-waterfall .wf-cards { padding-left: 28px; }
-  html.stack-view .stack-waterfall .wf-card, html.stack-view .stack-waterfall .wf-card .n { font-size: 15px; }
 }
 
 html.stack-view .stack-waterfall .wf-card .wf-card-figures {
@@ -105,8 +104,8 @@ html.stack-view .stack-waterfall .wf-card .wf-card-ratio {
   white-space: nowrap;
 }
 
-html.stack-view .stack-waterfall [data-budget-updated] { margin: 10px 14px 0; font-size: 14px; }
-html.stack-view .stack-waterfall .wf-original { margin: 0 14px; font-size: 14px; }
+html.stack-view .stack-waterfall [data-budget-updated] { margin: 10px 14px 0; font-size: 15px; }
+html.stack-view .stack-waterfall .wf-original { margin: 0 14px; font-size: 15px; }
 html.stack-view .stack-waterfall .wf-original summary { cursor: pointer; padding: 14px 0; font-weight: 600; }
 html.stack-view .stack-waterfall .wf-original p { display: flex; justify-content: space-between; gap: 10px; margin: 0; padding-bottom: 10px; overflow-wrap: anywhere; }
 html.stack-view .stack-waterfall .wf-original strong { font-variant-numeric: tabular-nums; white-space: nowrap; }
