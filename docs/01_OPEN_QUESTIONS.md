@@ -24,7 +24,7 @@ the site may hold evidence about a question. They do not close it.
 **Status:** OPEN · **Owner:** Dale
 The convention and the current 2026-10-03 03:16:39 UTC owner-selected roles live
 in `ARCHITECTURE.md`: ending 3074 for Fusion/related sports; ending 8420 for
-property tax/home insurance. Role choice is answered. The owner screenshot
+property tax (home insurance is a monthly bill since 2027-01-01). Role choice is answered. The owner screenshot
 confirms both TD labels and suffixes. A read-only 2026-10-03 provider catalog
 lookup directly links the private EMERGENCY SAVING / `cash:savings` mapping to
 mask 3074, and SAVINGS-DONT TOUCH to mask 8420. Identity and role selection are
@@ -288,9 +288,8 @@ does not restate their amounts, timing, or flexibility. Read the canonical
 rows: `burrards-team-fees`, `warriors`, `seattle-nov`, `seattle-dec`,
 `christmas-2026`, `san-diego`, and the dated
 `fusion-household-*` instalments. Property tax stays the existing reserve.
-Square One home insurance is no longer an undated commitment: it is the
-dated yearly card-paid `plan.bills` row `square-one` (10 February,
-`firstDue` 2027-02-10). Do not copy those values here.
+Square One home insurance is no commitment: it is the monthly Bills account
+`plan.bills` row `square-one-monthly` (owner 2027-01-01). Do not copy those values here.
 
 Owner 2026-09-23 removed these from active future planning. They are not
 hidden rows and they do not encumber Forecast: `downstairs-couch`,

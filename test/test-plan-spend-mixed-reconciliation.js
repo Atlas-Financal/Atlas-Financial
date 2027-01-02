@@ -87,10 +87,10 @@ function namedFor(live, id) {
 }
 
 // --- Case C: yearly card-paid bill only -----------------------------------
-// Square-One-shaped: $150 yearly, due 2026-01-31, $100/payday.
+// $150 yearly, due 2026-01-31, $100/payday.
 {
   const plan = basePlan(100);
-  plan.bills = [{ id: 'square-one', label: 'Square One', frequency: 'yearly',
+  plan.bills = [{ id: 'yearly-premium', label: 'Invented yearly premium', frequency: 'yearly',
     month: 1, day: 31, amount: 150, jointCash: false,
     firstDue: '2026-01-31', confidence: 'confirmed' }];
   const { sched, live, fcTotal, pathAmt } = runFixture(plan);
@@ -98,7 +98,7 @@ function namedFor(live, id) {
   ok(live && cent(live.contribution) === 5000, 'C: contribution $50', live && live.contribution);
   ok(fcTotal === 0 && pathAmt === 5000, 'C: all in protectedPath, none in futureCosts');
   ok(namedSum(live) === 5000, 'C: named allocations sum to contribution');
-  ok(namedFor(live, 'square-one') === 5000, 'C: square-one named exactly $50');
+  ok(namedFor(live, 'yearly-premium') === 5000, 'C: the yearly bill named exactly $50');
 }
 
 // --- Case D: mixed ordinary + reserve -------------------------------------
