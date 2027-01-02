@@ -106,9 +106,9 @@ for (const [label, rule] of [['missing', (({ linkedFrom, ...r }) => r)(RULE)], [
 }
 ok(O.RECURRING_REFUSAL_CODES.includes('link-anchor-missing'), 'link-anchor-missing is a closed refusal code');
 
-console.log('4. Every committed bill link records linkedFrom: 2026-12-01 for the #1508 links; spotify and rehearsal-space, live before #1508, from their first month; STACKTV from November per the owner receipt; home insurance from February 2027, its first monthly payment');
+console.log('4. Every committed bill link records linkedFrom: 2026-12-01 for the #1508 links; spotify and rehearsal-space, live before #1508, from their first month; STACKTV from November per the owner receipt; home insurance from February 2027, its first monthly payment; ChatGPT Plus Amanda from January 2027, on the day its charge really comes');
 const EARLIER = { spotify: '2026-09-01', 'rehearsal-space': '2026-11-01' };
-const CUTOVER = { stacktv: '2026-11-01', 'square-one-monthly': '2027-02-01' };
+const CUTOVER = { stacktv: '2026-11-01', 'square-one-monthly': '2027-02-01', 'chatgpt-plus-amanda': '2027-01-01' };
 {
   const billIds = new Set(data.plan.bills.map(b => b.id));
   const named = identity.rules.filter(r => (r.lunchMoneyRecurringIds || []).length && billIds.has(r.eventId));
